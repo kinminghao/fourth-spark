@@ -73,11 +73,12 @@ function resolveClientForAgent(
   agentRepoId: string | null,
   entries: Array<{ repoId: string; client: RuntimeClient }>,
 ): RuntimeClient | null {
+  const candidates = entries.filter((e) => e.client.automationAllowed !== false)
   if (agentRepoId) {
-    const match = entries.find((e) => e.repoId === agentRepoId)
+    const match = candidates.find((e) => e.repoId === agentRepoId)
     if (match) return match.client
   }
-  const openCode = entries.find((e) => e.client instanceof HttpRuntimeClient)
+  const openCode = candidates.find((e) => e.client instanceof HttpRuntimeClient)
   return openCode?.client ?? null
 }
 
@@ -557,6 +558,7 @@ async function processConsolidationBatch(
 }
 
 async function consolidateAgent(customAgentId: string, client: RuntimeClient): Promise<void> {
+  if (client.automationAllowed === false) return
   const memories = await db
     .select()
     .from(agentMemories)

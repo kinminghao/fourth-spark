@@ -46,7 +46,7 @@ switch (command) {
   case "serve":
   case undefined: {
     const { ensureDependencies } = await import("./cli/paths")
-    ensureDependencies()
+    await ensureDependencies()
     await import("./index")
     const { checkForUpdates } = await import("./cli/upgrade")
     checkForUpdates()

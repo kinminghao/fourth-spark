@@ -28,9 +28,13 @@ export function registerPolishRoutes(app: Hono): void {
     if (err) return err
     if (!body.draft.trim()) return c.json({ error: "draft is required" }, 400)
 
-    const repoClient = runtimeManager.requireClient(repoId)
     const [repo] = await db.select().from(repos).where(eq(repos.id, repoId))
     if (!repo) return c.json({ error: "Repo not found" }, 404)
+    const repoClient = runtimeManager.requireClient(repoId, repo.runtimeType ?? undefined)
+    if (repoClient.automationAllowed === false) {
+      return c.json({ error: "Automation is disabled for the Antigravity runtime" }, 403)
+    }
+    const runtimeType = repo.runtimeType ?? "opencode"
 
     await mkdir(DRAFT_DIR, { recursive: true })
     const filePath = draftPath(repoId, number)
@@ -52,31 +56,37 @@ export function registerPolishRoutes(app: Hono): void {
 
     let client = repoClient
     let workspaceId: string | null = null
+    let cwd = repo.localPath
 
     if (repo.worktreeEnabled) {
       const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, repo.runtimeType)
       workspaceId = workspace.id
+      cwd = workspace.localPath
       client = repoClient.withDirectory(workspace.localPath)
     }
 
     const resolvedAgent = await resolveAgent(client, agent.baseAgent)
-    const session = await client.createSession({ agent: resolvedAgent })
+    const session = await client.createSession({ agent: resolvedAgent, cwd })
     const now = Date.now()
     await db
       .insert(sessionsTable)
       .values({
         id: session.id,
         title: `润色评论 #${number}`,
+        repoId,
         workspaceId,
         issueId: iid,
         customAgentId: COMMENT_POLISHER_ID,
         agent: resolvedAgent ?? null,
+        directory: cwd,
+        runtimeType,
+        runtimeSessionId: session.runtimeSessionId ?? session.id,
         timeCreated: now,
         timeUpdated: now,
       })
       .onConflictDoUpdate({
         target: sessionsTable.id,
-        set: { workspaceId, issueId: iid, customAgentId: COMMENT_POLISHER_ID, timeUpdated: now },
+        set: { repoId, workspaceId, issueId: iid, customAgentId: COMMENT_POLISHER_ID, timeUpdated: now },
       })
 
     try {
@@ -126,9 +136,13 @@ export function registerPolishRoutes(app: Hono): void {
     if (err) return err
     if (!body.title.trim()) return c.json({ error: "title is required" }, 400)
 
-    const repoClient = runtimeManager.requireClient(repoId)
     const [repo] = await db.select().from(repos).where(eq(repos.id, repoId))
     if (!repo) return c.json({ error: "Repo not found" }, 404)
+    const repoClient = runtimeManager.requireClient(repoId, repo.runtimeType ?? undefined)
+    if (repoClient.automationAllowed === false) {
+      return c.json({ error: "Automation is disabled for the Antigravity runtime" }, 403)
+    }
+    const runtimeType = repo.runtimeType ?? "opencode"
 
     await mkdir(DRAFT_DIR, { recursive: true })
     const filePath = issueCreateDraftPath(repoId)
@@ -146,31 +160,37 @@ export function registerPolishRoutes(app: Hono): void {
 
     let client = repoClient
     let workspaceId: string | null = null
+    let cwd = repo.localPath
 
     if (repo.worktreeEnabled) {
       const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, repo.runtimeType)
       workspaceId = workspace.id
+      cwd = workspace.localPath
       client = repoClient.withDirectory(workspace.localPath)
     }
 
     const resolvedAgent = await resolveAgent(client, agent.baseAgent)
-    const session = await client.createSession({ agent: resolvedAgent })
+    const session = await client.createSession({ agent: resolvedAgent, cwd })
     const now = Date.now()
     await db
       .insert(sessionsTable)
       .values({
         id: session.id,
         title: "润色新 Issue",
+        repoId,
         workspaceId,
         issueId: null,
         customAgentId: ISSUE_POLISHER_ID,
         agent: resolvedAgent ?? null,
+        directory: cwd,
+        runtimeType,
+        runtimeSessionId: session.runtimeSessionId ?? session.id,
         timeCreated: now,
         timeUpdated: now,
       })
       .onConflictDoUpdate({
         target: sessionsTable.id,
-        set: { workspaceId, customAgentId: ISSUE_POLISHER_ID, timeUpdated: now },
+        set: { repoId, workspaceId, customAgentId: ISSUE_POLISHER_ID, timeUpdated: now },
       })
 
     try {

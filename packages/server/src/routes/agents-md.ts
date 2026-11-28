@@ -36,12 +36,18 @@ const INSTRUCTION_FILES: Record<string, { fileName: string; globalDir: string }>
   "claude-code": { fileName: "CLAUDE.md", globalDir: join(homedir(), ".claude") },
 }
 
+const INSTRUCTION_SYMLINK_DISABLED = new Set(["antigravity"])
+
 function instructionConfig(runtimeType?: string | null) {
   return INSTRUCTION_FILES[runtimeType ?? "opencode"] ?? INSTRUCTION_FILES.opencode
 }
 
 export function instructionFileName(runtimeType?: string | null): string {
   return instructionConfig(runtimeType).fileName
+}
+
+export function instructionSymlinkEnabled(runtimeType?: string | null): boolean {
+  return !INSTRUCTION_SYMLINK_DISABLED.has(runtimeType ?? "")
 }
 
 const DEFAULT_GLOBAL_PATH = join(globalOpencodeConfigDir(), "AGENTS.md")

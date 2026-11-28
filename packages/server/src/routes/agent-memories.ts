@@ -5,7 +5,7 @@ import { z } from "zod"
 import type { RuntimeClient } from "../core/runtime-client"
 import { db } from "../db/index"
 import type { MemoryVersion } from "../db/schema"
-import { agentMemories, customAgents, sessions as sessionsTable } from "../db/schema"
+import { agentMemories, customAgents, repos, sessions as sessionsTable } from "../db/schema"
 import { syncMessagesList } from "../db/sync"
 import { resolveAgent } from "../lib/agent-validator"
 import { DEFAULT_VARIANT } from "../lib/config"
@@ -97,12 +97,22 @@ agentMemoryRoutes.post("/consolidate", async (c) => {
   const check = await requireMemoryEnabled(agentId)
   if (check.error) return c.json({ error: check.error }, check.status as 403 | 404)
 
-  const { repos } = await import("../db/schema")
+  const [agentRow] = await db
+    .select({ repoId: customAgents.repoId })
+    .from(customAgents)
+    .where(eq(customAgents.id, agentId))
+  if (agentRow?.repoId) {
+    const [repo] = await db.select({ runtimeType: repos.runtimeType }).from(repos).where(eq(repos.id, agentRow.repoId))
+    if (repo?.runtimeType === "antigravity") {
+      return c.json({ error: "Automation is disabled for the Antigravity runtime" }, 403)
+    }
+  }
+
   const allRepoRows = await db.select({ id: repos.id }).from(repos)
   const entries: Array<{ repoId: string; client: RuntimeClient }> = []
   for (const repo of allRepoRows) {
     const client = runtimeManager.getClient(repo.id)
-    if (client) entries.push({ repoId: repo.id, client })
+    if (client && client.automationAllowed !== false) entries.push({ repoId: repo.id, client })
   }
 
   if (entries.length === 0) return c.json({ error: "No runtime clients available" }, 503)
@@ -253,6 +263,9 @@ agentMemoryRoutes.post("/extract", async (c) => {
         results.push({ sessionId: session.id, status: "error", error: "no running client found" })
         continue
       }
+      if (found.client.automationAllowed === false) {
+        return c.json({ error: "Automation is disabled for the Antigravity runtime" }, 403)
+      }
       client = found.client
 
       claim = await claimExtractionAttempt(session.id, "manual")
@@ -322,7 +335,8 @@ agentMemoryRoutes.post("/extract", async (c) => {
           ? await settleExtractionSuccess(session.id, claim.leaseUntil)
           : await settleExtractionFailure(session.id, attempts, claim.leaseUntil)
       settled = true
-      if (!owned) logger.warn({ sessionId: session.id, outcome: outcome.kind }, "manual settle skipped: claim superseded")
+      if (!owned)
+        logger.warn({ sessionId: session.id, outcome: outcome.kind }, "manual settle skipped: claim superseded")
       logger.info(
         { sessionId: session.id, outcome: outcome.kind, timedOut, attempts },
         "manual memory extraction finished",

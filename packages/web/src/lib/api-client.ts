@@ -41,6 +41,8 @@ export interface Session {
   createdAt?: string
   time?: { created?: number; updated?: number }
   parentID?: string
+  runtimeType?: string
+  runtimeSessionId?: string
   cost?: number
   tokens?: SessionTokens
   model?: { providerID?: string; modelID?: string; variant?: string }

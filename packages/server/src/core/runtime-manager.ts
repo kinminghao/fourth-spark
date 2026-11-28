@@ -26,15 +26,17 @@ export interface RuntimeManager {
   listProviders(): RuntimeProvider[]
 
   start(repoId: string, localPath: string, runtimeId?: string): Promise<RuntimeClient>
-  stop(repoId: string): Promise<void>
+  ensureRuntime(repoId: string, localPath: string, runtimeId?: string): Promise<RuntimeClient>
+  stop(repoId: string, runtimeId?: string): Promise<void>
   startAll(): Promise<void>
   stopAll(): Promise<void>
   killAllSync(): void
 
-  getClient(repoId: string | undefined): RuntimeClient | null
-  requireClient(repoId: string | undefined): RuntimeClient
-  isRunning(repoId: string): boolean
-  healthCheck(repoId: string): Promise<RuntimeHealth>
+  getClient(repoId: string | undefined, runtimeId?: string): RuntimeClient | null
+  requireClient(repoId: string | undefined, runtimeId?: string): RuntimeClient
+  listClients(repoId: string): RuntimeClient[]
+  isRunning(repoId: string, runtimeId?: string): boolean
+  healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth>
 
   getHeldAccountId(): string | undefined
   adoptHeldAccount(accountId: string): void
@@ -100,7 +102,8 @@ const DEFAULT_RUNTIME_ID = "opencode"
 
 export function createDefaultRuntimeManager(): RuntimeManager {
   const providers = new Map<string, RuntimeProvider>()
-  const repoProviders = new Map<string, string>()
+  const runtimeClients = new Map<string, { providerId: string; client: RuntimeClient }>()
+  const repoDefaultRuntime = new Map<string, string>()
   let defaultProviderId: string | undefined
   let activeLeaseKeeper: LeaseKeeper | undefined
 
@@ -109,11 +112,92 @@ export function createDefaultRuntimeManager(): RuntimeManager {
     return defaultProviderId ?? DEFAULT_RUNTIME_ID
   }
 
-  function providerFor(repoId: string | undefined): RuntimeProvider | undefined {
+  function clientKey(repoId: string, providerId: string): string {
+    return `${repoId}:${providerId}`
+  }
+
+  function providerFor(repoId: string | undefined, runtimeId?: string): RuntimeProvider | undefined {
     if (!repoId) return undefined
-    const providerId = repoProviders.get(repoId)
+    const providerId = runtimeId ?? repoDefaultRuntime.get(repoId)
     if (!providerId) return undefined
     return providers.get(providerId)
+  }
+
+  function registerWithMonitor(
+    repoId: string,
+    providerId: string,
+    provider: RuntimeProvider,
+    client: RuntimeClient,
+  ): void {
+    if (provider.automationAllowed === false) return
+    sessionMonitor.register(repoId, providerId, client)
+  }
+
+  async function startRuntime(
+    repoId: string,
+    localPath: string,
+    runtimeId: string | undefined,
+    setDefault: boolean,
+  ): Promise<RuntimeClient> {
+    const providerId = resolveProviderId(runtimeId)
+    const provider = providers.get(providerId)
+    if (!provider) throw new Error(`Runtime provider "${providerId}" not registered`)
+
+    const existing = runtimeClients.get(clientKey(repoId, providerId))
+    if (existing && provider.isReady(repoId)) {
+      if (setDefault) repoDefaultRuntime.set(repoId, providerId)
+      return existing.client
+    }
+    runtimeClients.delete(clientKey(repoId, providerId))
+
+    await provider.initialize(repoId, localPath)
+
+    if (needsCredentialPush(provider)) {
+      const accountProvider = provider.accountProvider
+      if (!accountProvider) {
+        throw new Error(`runtime provider "${provider.id}" requires accountProvider for its runtime-push channel`)
+      }
+      const { getAccountProvider } = await import("../lib/account-providers")
+      const adapter = getAccountProvider(accountProvider).credentialAdapter
+      try {
+        const auth = await adapter.read()
+        if (auth?.access) {
+          if (auth.refresh) {
+            await provider.credentialWriter.write({
+              kind: "full",
+              refresh: auth.refresh,
+              access: auth.access,
+              expires: auth.expires,
+            })
+          } else if (auth.expires !== undefined) {
+            await provider.credentialWriter.write({
+              kind: "lease",
+              access: auth.access,
+              expires: auth.expires,
+            })
+          }
+          logger.info({ repoId, providerId }, "synced active credential to runtime")
+        }
+      } catch {}
+    }
+
+    const client = provider.getClient(repoId)
+    if (!client) {
+      throw new Error(`Runtime provider "${providerId}" did not produce a client for repo ${repoId}`)
+    }
+
+    runtimeClients.set(clientKey(repoId, providerId), { providerId, client })
+    if (setDefault) repoDefaultRuntime.set(repoId, providerId)
+    registerWithMonitor(repoId, providerId, provider, client)
+    return client
+  }
+
+  async function stopRuntime(repoId: string, providerId: string): Promise<void> {
+    const provider = providers.get(providerId)
+    runtimeClients.delete(clientKey(repoId, providerId))
+    sessionMonitor.unregister(repoId, providerId)
+    if (provider) await provider.teardown(repoId)
+    if (repoDefaultRuntime.get(repoId) === providerId) repoDefaultRuntime.delete(repoId)
   }
 
   const manager: RuntimeManager = {
@@ -127,80 +211,65 @@ export function createDefaultRuntimeManager(): RuntimeManager {
     },
 
     async start(repoId: string, localPath: string, runtimeId?: string): Promise<RuntimeClient> {
-      const providerId = resolveProviderId(runtimeId)
-      const provider = providers.get(providerId)
-      if (!provider) throw new Error(`Runtime provider "${providerId}" not registered`)
+      return startRuntime(repoId, localPath, runtimeId, true)
+    },
 
-      await provider.initialize(repoId, localPath)
+    async ensureRuntime(repoId: string, localPath: string, runtimeId?: string): Promise<RuntimeClient> {
+      const existing = manager.getClient(repoId, runtimeId)
+      if (existing) return existing
+      return startRuntime(repoId, localPath, runtimeId, false)
+    },
 
-      if (needsCredentialPush(provider)) {
-        const accountProvider = provider.accountProvider
-        if (!accountProvider) {
-          throw new Error(`runtime provider "${provider.id}" requires accountProvider for its runtime-push channel`)
-        }
-        const { getAccountProvider } = await import("../lib/account-providers")
-        const adapter = getAccountProvider(accountProvider).credentialAdapter
-        try {
-          const auth = await adapter.read()
-          if (auth?.access) {
-            if (auth.refresh) {
-              await provider.credentialWriter.write({
-                kind: "full",
-                refresh: auth.refresh,
-                access: auth.access,
-                expires: auth.expires,
-              })
-            } else if (auth.expires !== undefined) {
-              await provider.credentialWriter.write({
-                kind: "lease",
-                access: auth.access,
-                expires: auth.expires,
-              })
-            }
-            logger.info({ repoId, providerId }, "synced active credential to runtime")
-          }
-        } catch {}
+    async stop(repoId: string, runtimeId?: string): Promise<void> {
+      if (runtimeId) {
+        await stopRuntime(repoId, runtimeId)
+        return
       }
-
-      const client = provider.getClient(repoId)
-      if (!client) {
-        throw new Error(`Runtime provider "${providerId}" did not produce a client for repo ${repoId}`)
+      const providerIds = new Set<string>()
+      const prefix = `${repoId}:`
+      for (const key of runtimeClients.keys()) {
+        if (key.startsWith(prefix)) providerIds.add(key.slice(prefix.length))
       }
-
-      repoProviders.set(repoId, providerId)
-      sessionMonitor.register(repoId, client)
-      return client
+      const defaultRuntime = repoDefaultRuntime.get(repoId)
+      if (defaultRuntime) providerIds.add(defaultRuntime)
+      for (const providerId of providerIds) {
+        await stopRuntime(repoId, providerId)
+      }
     },
 
-    async stop(repoId: string): Promise<void> {
-      const provider = providerFor(repoId)
-      if (!provider) return
-      sessionMonitor.unregister(repoId)
-      await provider.teardown(repoId)
-      repoProviders.delete(repoId)
+    getClient(repoId: string | undefined, runtimeId?: string): RuntimeClient | null {
+      if (!repoId) return null
+      const providerId = runtimeId ?? repoDefaultRuntime.get(repoId)
+      if (!providerId) return null
+      const entry = runtimeClients.get(clientKey(repoId, providerId))
+      if (entry) return entry.client
+      return providers.get(providerId)?.getClient(repoId) ?? null
     },
 
-    getClient(repoId: string | undefined): RuntimeClient | null {
-      const provider = providerFor(repoId)
-      if (!provider || !repoId) return null
-      return provider.getClient(repoId)
-    },
-
-    requireClient(repoId: string | undefined): RuntimeClient {
+    requireClient(repoId: string | undefined, runtimeId?: string): RuntimeClient {
       if (!repoId) throw new Error("Missing repoId")
-      const client = manager.getClient(repoId)
+      const client = manager.getClient(repoId, runtimeId)
       if (!client) throw new Error(`Repo ${repoId} is not running`)
       return client
     },
 
-    isRunning(repoId: string): boolean {
-      const provider = providerFor(repoId)
+    listClients(repoId: string): RuntimeClient[] {
+      const prefix = `${repoId}:`
+      const clients: RuntimeClient[] = []
+      for (const [key, entry] of runtimeClients) {
+        if (key.startsWith(prefix)) clients.push(entry.client)
+      }
+      return clients
+    },
+
+    isRunning(repoId: string, runtimeId?: string): boolean {
+      const provider = providerFor(repoId, runtimeId)
       if (!provider) return false
       return provider.isReady(repoId)
     },
 
-    async healthCheck(repoId: string): Promise<RuntimeHealth> {
-      const provider = providerFor(repoId)
+    async healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth> {
+      const provider = providerFor(repoId, runtimeId)
       if (!provider) return { reachable: false }
       return provider.healthCheck(repoId)
     },
@@ -241,9 +310,22 @@ export function createDefaultRuntimeManager(): RuntimeManager {
         activeLeaseKeeper.dispose()
         activeLeaseKeeper = undefined
       }
-      const ids = Array.from(repoProviders.keys())
-      for (const id of ids) {
-        await manager.stop(id)
+      const repoIds = new Set<string>()
+      for (const key of runtimeClients.keys()) {
+        repoIds.add(key.slice(0, key.lastIndexOf(":")))
+      }
+      for (const repoId of repoDefaultRuntime.keys()) repoIds.add(repoId)
+      for (const repoId of repoIds) {
+        const providerIds = new Set<string>()
+        const prefix = `${repoId}:`
+        for (const key of runtimeClients.keys()) {
+          if (key.startsWith(prefix)) providerIds.add(key.slice(prefix.length))
+        }
+        const defaultRuntime = repoDefaultRuntime.get(repoId)
+        if (defaultRuntime) providerIds.add(defaultRuntime)
+        for (const providerId of providerIds) {
+          await manager.stop(repoId, providerId)
+        }
       }
     },
 
@@ -255,7 +337,8 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       for (const provider of providers.values()) {
         provider.killAllSync()
       }
-      repoProviders.clear()
+      runtimeClients.clear()
+      repoDefaultRuntime.clear()
     },
 
     getHeldAccountId(): string | undefined {

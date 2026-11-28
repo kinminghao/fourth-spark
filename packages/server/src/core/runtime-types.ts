@@ -12,6 +12,8 @@ export type Session = {
   parentID?: string
   createdAt?: string
   updatedAt?: string
+  /** Runtime-assigned session id when it differs from the internal id. */
+  runtimeSessionId?: string
 }
 
 export type MessagePart = {
@@ -117,4 +119,6 @@ export interface CredentialWriter {
 //     writes directly; credentials must NOT be pushed to it.
 //   * "runtime-push" — the runtime owns a separate credential store and
 //     receives tokens through its CredentialWriter.
-export type RuntimeCredentialChannel = "account-store" | "runtime-push"
+//   * "external" — the runtime owns authentication end to end (official CLI
+//     login/keyring); fourth-spark must never read or push credentials.
+export type RuntimeCredentialChannel = "account-store" | "runtime-push" | "external"

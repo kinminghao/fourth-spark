@@ -64,6 +64,13 @@
       "when": 1790752348350,
       "tag": "0008_tense_giant_man",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795882913417,
+      "tag": "0009_broken_silk_fever",
+      "breakpoints": true
     }
   ]
 }

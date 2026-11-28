@@ -14,12 +14,22 @@ import type {
   Todo,
 } from "./runtime-types"
 
+export type CreateSessionOpts = {
+  agent?: string
+  title?: string
+  /** Working directory for runtimes that bind cwd at session creation. */
+  cwd?: string
+}
+
 export interface RuntimeClient {
   readonly directory: string
+  /** False for human-driven-only runtimes that must never receive automatic
+   *  continuation, retry, account-switching, or memory-extraction prompts. */
+  readonly automationAllowed?: boolean
   withDirectory(directory: string): RuntimeClient
 
   listSessions(): Promise<Session[]>
-  createSession(opts: { agent?: string; title?: string }): Promise<Session>
+  createSession(opts: CreateSessionOpts): Promise<Session>
   getSession(sessionId: string): Promise<Session>
   deleteSession(sessionId: string): Promise<void>
   getMessages(sessionId: string): Promise<Message[]>
