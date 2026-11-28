@@ -128,6 +128,11 @@ export class AntigravityClient implements RuntimeClient {
   async deleteSession(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) return
+    if (state.process?.alive) {
+      try {
+        await state.process.request("session/close", { sessionId: state.externalId }, 5_000)
+      } catch {}
+    }
     state.process?.close()
     if (this.activeSessionId === sessionId) this.activeSessionId = undefined
     this.sessions.delete(sessionId)

@@ -20,6 +20,7 @@ import {
   settleExtractionSuccess,
 } from "../lib/memory-extractor"
 import { runtimeManager } from "../lib/process-manager"
+import { getSessionClient } from "../lib/session-runtime"
 import { MEMORY_EXTRACTOR_ID, MEMORY_EXTRACTOR_PROMPT } from "../lib/system-agents"
 import { parseBody } from "../lib/validation"
 import { logger } from "../middleware/logger"
@@ -217,17 +218,13 @@ agentMemoryRoutes.delete("/:memId", async (c) => {
 })
 
 async function findClientForSession(sessionId: string): Promise<{ repoId: string; client: RuntimeClient } | null> {
-  const { repos: repoRows } = await import("../db/schema").then((s) => ({ repos: s.repos }))
-  const allRepoRows = await db.select({ id: repoRows.id }).from(repoRows)
-  for (const repo of allRepoRows) {
-    const client = runtimeManager.getClient(repo.id)
-    if (!client) continue
-    try {
-      await client.getSession(sessionId)
-      return { repoId: repo.id, client }
-    } catch {}
-  }
-  return null
+  const [session] = await db
+    .select({ repoId: sessionsTable.repoId })
+    .from(sessionsTable)
+    .where(eq(sessionsTable.id, sessionId))
+  if (!session?.repoId) return null
+  const client = await getSessionClient(session.repoId, sessionId)
+  return client ? { repoId: session.repoId, client } : null
 }
 
 agentMemoryRoutes.post("/extract", async (c) => {

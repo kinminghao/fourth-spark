@@ -408,15 +408,14 @@ export function registerCrudRoutes(app: Hono): void {
 
   app.get("/status", async (c) => {
     const repoId = c.req.param("repoId")
-    const client = runtimeManager.getClient(repoId)
-    if (client) {
+    const clients = repoId ? runtimeManager.listClients(repoId) : []
+    const merged: Record<string, SessionStatus> = {}
+    for (const client of clients) {
       try {
-        return c.json(await client.getSessionStatus())
-      } catch {
-        return c.json({})
-      }
+        Object.assign(merged, await client.getSessionStatus())
+      } catch {}
     }
-    return c.json({})
+    return c.json(merged)
   })
 
   app.get("/:id", async (c) => {
