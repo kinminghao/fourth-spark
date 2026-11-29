@@ -7,12 +7,13 @@ import {
   type ProviderListResponse,
   RuntimeError,
   type Session,
+  type SessionConfig,
   type SessionStatus,
   type Todo,
 } from "../../core/runtime-types"
 import { APP_VERSION } from "../../lib/config"
 import { logger } from "../../middleware/logger"
-import { AcpError, AcpProcess } from "./acp-process"
+import { AcpError, AcpProcess, type JsonRpcId } from "./acp-process"
 import {
   type AntigravitySessionState,
   failTurn as adapterFailTurn,
@@ -21,6 +22,9 @@ import {
   applySessionConfig,
   beginTurn,
   createSessionState,
+  finishPermission,
+  type PermissionOption,
+  startPermission,
   updateToSseBlocks,
 } from "./event-adapter"
 
@@ -28,6 +32,26 @@ const RUNTIME_ID = "antigravity"
 const MAX_EVENT_BUFFER = 1000
 const INITIALIZE_TIMEOUT_MS = 30_000
 const SESSION_NEW_TIMEOUT_MS = 60_000
+const CANCEL_SETTLE_MS = 2_000
+
+type PendingPermission = {
+  key: string
+  requestId: JsonRpcId
+  requestIdString: string
+  sessionId: string
+  options: PermissionOption[]
+  question: {
+    question: string
+    header: string
+    options: Array<{ id: string; label: string; description?: string; kind?: string }>
+    multiple: boolean
+  }
+  messageId: string
+  partId: string
+  toolCallId?: string
+  resolve: (result: unknown) => void
+  timer: ReturnType<typeof setTimeout>
+}
 
 type SessionState = {
   id: string
@@ -39,12 +63,18 @@ type SessionState = {
   process?: AcpProcess
   status: "idle" | "busy" | "error"
   adapter: AntigravitySessionState
+  configOptions: unknown[]
+  models?: unknown
+  modes?: unknown
+  cancelTimer?: ReturnType<typeof setTimeout>
+  configSwitching?: boolean
 }
 
 export class AntigravityClient implements RuntimeClient {
   readonly directory: string
   readonly automationAllowed = false
   private readonly sessions = new Map<string, SessionState>()
+  private readonly pendingPermissions = new Map<string, PendingPermission>()
   private readonly listeners = new Set<(block: string) => void>()
   private readonly eventBuffer: string[] = []
   private activeSessionId: string | undefined
@@ -67,7 +97,7 @@ export class AntigravityClient implements RuntimeClient {
     const process = new AcpProcess({
       cwd,
       onNotification: (method, params) => this.handleNotification(id, method, params),
-      onRequest: (method, params) => this.handleRequest(id, method, params),
+      onRequest: (method, params, requestId) => this.handleRequest(id, requestId, method, params),
       onExit: (code) => this.handleProcessExit(id, code),
     })
 
@@ -103,6 +133,9 @@ export class AntigravityClient implements RuntimeClient {
         process,
         status: "idle",
         adapter,
+        configOptions: isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : [],
+        models: isRecord(result) ? result.models : undefined,
+        modes: isRecord(result) ? result.modes : undefined,
       }
       this.sessions.set(id, state)
       applySessionConfig(adapter, result)
@@ -134,6 +167,8 @@ export class AntigravityClient implements RuntimeClient {
   async deleteSession(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) return
+    this.cancelPendingPermissions(sessionId)
+    this.clearCancelTimer(state)
     if (state.process?.alive) {
       try {
         await state.process.request("session/close", { sessionId: state.externalId }, 5_000)
@@ -161,6 +196,9 @@ export class AntigravityClient implements RuntimeClient {
     if (this.activeSessionId && this.activeSessionId !== sessionId) {
       throw new RuntimeError(RUNTIME_ID, "Another Antigravity session is already running a turn", 409, "")
     }
+    if (state.configSwitching) {
+      throw new RuntimeError(RUNTIME_ID, "A config change is already in progress", 409, "")
+    }
 
     this.activeSessionId = sessionId
     state.status = "busy"
@@ -177,13 +215,31 @@ export class AntigravityClient implements RuntimeClient {
   async abort(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) return
-    state.process?.kill()
-    state.process = undefined
-    state.status = "idle"
-    state.updatedAt = Date.now()
-    if (this.activeSessionId === sessionId) this.activeSessionId = undefined
-    this.emit("session.idle", { sessionID: sessionId, outcome: "cancelled" })
-    this.emit("session.status", { sessionID: sessionId, status: { type: "idle" } })
+    this.cancelPendingPermissions(sessionId)
+    const process = state.process
+    if (!process?.alive) {
+      state.status = "idle"
+      state.updatedAt = Date.now()
+      if (this.activeSessionId === sessionId) this.activeSessionId = undefined
+      return
+    }
+    try {
+      process.notify("session/cancel", { sessionId: state.externalId })
+    } catch {
+      process.kill()
+      state.process = undefined
+    }
+    if (state.cancelTimer) clearTimeout(state.cancelTimer)
+    state.cancelTimer = setTimeout(() => {
+      state.cancelTimer = undefined
+      if (state.status !== "busy") return
+      process.kill()
+      state.process = undefined
+      state.status = "idle"
+      state.updatedAt = Date.now()
+      if (this.activeSessionId === sessionId) this.activeSessionId = undefined
+      this.emit("session.idle", { sessionID: sessionId, outcome: "cancelled" })
+    }, CANCEL_SETTLE_MS)
   }
 
   async getTodos(_sessionId: string): Promise<Todo[]> {
@@ -238,12 +294,60 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   async listQuestions(): Promise<PendingQuestion[]> {
-    return []
+    return Array.from(this.pendingPermissions.values()).map((pending) => ({
+      id: pending.key,
+      requestId: pending.requestIdString,
+      sessionID: pending.sessionId,
+      kind: "permission",
+      questions: [pending.question],
+      tool: { messageID: pending.messageId, callID: pending.toolCallId ?? pending.requestIdString },
+    }))
   }
 
-  async replyQuestion(_requestID: string, _answers: string[][]): Promise<void> {}
+  async replyQuestion(requestID: string, answers: string[][]): Promise<void> {
+    const pending = this.pendingPermissions.get(requestID)
+    if (!pending) throw new Error("No pending permission for this session")
+    const answer = answers[0]?.[0]
+    this.resolvePermission(requestID, selectPermissionResult(pending.options, answer))
+  }
 
-  async rejectQuestion(_requestID: string): Promise<void> {}
+  async rejectQuestion(requestID: string): Promise<void> {
+    const pending = this.pendingPermissions.get(requestID)
+    if (!pending) return
+    this.resolvePermission(requestID, denyPermissionResult(pending.options))
+  }
+
+  async getSessionConfig(sessionId: string): Promise<SessionConfig> {
+    const state = this.sessions.get(sessionId)
+    if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
+    return { configOptions: state.configOptions, models: state.models, modes: state.modes }
+  }
+
+  async setConfigOption(sessionId: string, configId: string, value: string): Promise<unknown> {
+    const state = this.sessions.get(sessionId)
+    if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
+    if (!state.process?.alive) {
+      throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no running ACP process`, 409, "")
+    }
+    if (this.activeSessionId === sessionId) {
+      throw new RuntimeError(RUNTIME_ID, "Cannot change config while a turn is running", 409, "")
+    }
+    state.configSwitching = true
+    try {
+      const result = await state.process.request(
+        "session/set_config_option",
+        { sessionId: state.externalId, configId, value },
+        30_000,
+      )
+      if (isRecord(result) && Array.isArray(result.configOptions)) {
+        state.configOptions = result.configOptions
+        this.emitBlocks(applySessionConfig(state.adapter, { configOptions: result.configOptions }))
+      }
+      return result
+    } finally {
+      state.configSwitching = false
+    }
+  }
 
   async listAgents(): Promise<Agent[]> {
     return []
@@ -259,8 +363,14 @@ export class AntigravityClient implements RuntimeClient {
 
   killAllSync(): void {
     for (const state of this.sessions.values()) {
+      this.clearCancelTimer(state)
       state.process?.kill()
     }
+    for (const pending of this.pendingPermissions.values()) {
+      clearTimeout(pending.timer)
+      pending.resolve(denyPermissionResult(pending.options))
+    }
+    this.pendingPermissions.clear()
     this.activeSessionId = undefined
     this.sessions.clear()
   }
@@ -296,18 +406,41 @@ export class AntigravityClient implements RuntimeClient {
     this.emit("session.update", { sessionID: sessionId, method, params })
   }
 
-  private handleRequest(sessionId: string, method: string, params: unknown): unknown {
-    if (method === "session/request_permission") {
-      this.emit("session.permission", { sessionID: sessionId, permission: params })
-      const optionId = denyOptionId(params)
-      return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } }
-    }
-    return undefined
+  private handleRequest(sessionId: string, requestId: JsonRpcId, method: string, params: unknown): unknown {
+    if (method !== "session/request_permission") return undefined
+    const state = this.sessions.get(sessionId)
+    if (!state) return { outcome: { outcome: "cancelled" } }
+    const record = isRecord(params) ? params : {}
+    const options = readPermissionOptions(record.options)
+    const toolCall = isRecord(record.toolCall) ? record.toolCall : undefined
+    const key = permissionKey(sessionId, String(requestId))
+    const started = startPermission(state.adapter, key, toolCall, options)
+    this.emitBlocks(started.blocks)
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.resolvePermission(key, denyPermissionResult(options))
+      }, permissionTimeoutMs())
+      this.pendingPermissions.set(key, {
+        key,
+        requestId,
+        requestIdString: String(requestId),
+        sessionId,
+        options,
+        question: started.question,
+        messageId: started.messageId,
+        partId: started.partId,
+        toolCallId: asString(toolCall?.toolCallId),
+        resolve,
+        timer,
+      })
+    })
   }
 
   private handleProcessExit(sessionId: string, code: number | null): void {
     const state = this.sessions.get(sessionId)
     if (!state) return
+    this.cancelPendingPermissions(sessionId)
+    this.clearCancelTimer(state)
     state.process = undefined
     state.status = "idle"
     state.updatedAt = Date.now()
@@ -319,6 +452,8 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   private finishTurn(state: SessionState, result: unknown): void {
+    this.clearCancelTimer(state)
+    this.cancelPendingPermissions(state.id)
     state.status = "idle"
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
@@ -326,11 +461,36 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   private failTurn(state: SessionState, err: unknown): void {
+    this.clearCancelTimer(state)
+    this.cancelPendingPermissions(state.id)
     state.status = "idle"
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
     logger.warn({ err, sessionId: state.id }, "Antigravity prompt failed")
     this.emitBlocks(adapterFailTurn(state.adapter, errorMessage(err)))
+  }
+
+  private resolvePermission(key: string, result: Record<string, unknown>): void {
+    const pending = this.pendingPermissions.get(key)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pendingPermissions.delete(key)
+    const state = this.sessions.get(pending.sessionId)
+    if (state) this.emitBlocks(finishPermission(state.adapter, key, result))
+    pending.resolve(result)
+  }
+
+  private cancelPendingPermissions(sessionId: string): void {
+    for (const [key, pending] of this.pendingPermissions) {
+      if (pending.sessionId !== sessionId) continue
+      this.resolvePermission(key, denyPermissionResult(pending.options))
+    }
+  }
+
+  private clearCancelTimer(state: SessionState): void {
+    if (!state.cancelTimer) return
+    clearTimeout(state.cancelTimer)
+    state.cancelTimer = undefined
   }
 
   private emit(type: string, properties: Record<string, unknown>): void {
@@ -361,19 +521,43 @@ function readSessionId(result: unknown): string | undefined {
   return undefined
 }
 
-function denyOptionId(params: unknown): string | undefined {
-  if (!isRecord(params)) return undefined
-  const options = Array.isArray(params.options) ? params.options : []
-  const option = options.find((item) => {
-    if (!isRecord(item)) return false
-    const kind = String(item.kind ?? "")
-    const id = String(item.optionId ?? item.id ?? "")
-    return kind.includes("reject") || kind.includes("deny") || id.includes("deny")
+function permissionTimeoutMs(): number {
+  const value = Number(process.env.FOURTH_SPARK_AGY_PERMISSION_TIMEOUT_MS)
+  return Number.isFinite(value) && value > 0 ? value : 60_000
+}
+
+function permissionKey(sessionId: string, requestId: string): string {
+  return `${sessionId}:${requestId}`
+}
+
+function readPermissionOptions(value: unknown): PermissionOption[] {
+  if (!Array.isArray(value)) return []
+  const options: PermissionOption[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const optionId = asString(item.optionId) ?? asString(item.id)
+    if (!optionId) continue
+    options.push({ optionId, name: asString(item.name), kind: asString(item.kind) })
+  }
+  return options
+}
+
+function denyPermissionResult(options: PermissionOption[]): Record<string, unknown> {
+  const deny = options.find((option) => {
+    const kind = option.kind ?? ""
+    return kind.includes("reject") || kind.includes("deny") || option.optionId.includes("deny")
   })
-  if (!isRecord(option)) return undefined
-  if (typeof option.optionId === "string") return option.optionId
-  if (typeof option.id === "string") return option.id
-  return undefined
+  return deny ? { outcome: { outcome: "selected", optionId: deny.optionId } } : { outcome: { outcome: "cancelled" } }
+}
+
+function selectPermissionResult(options: PermissionOption[], answer: string | undefined): Record<string, unknown> {
+  if (!answer) return denyPermissionResult(options)
+  const match = options.find((option) => option.optionId === answer || option.name === answer || option.kind === answer)
+  return match ? { outcome: { outcome: "selected", optionId: match.optionId } } : denyPermissionResult(options)
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined
 }
 
 function errorMessage(err: unknown): string {

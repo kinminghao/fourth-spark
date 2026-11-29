@@ -318,6 +318,96 @@ function partDeltaBlock(state: AntigravitySessionState, messageID: string, part:
   })
 }
 
+export type PermissionOption = {
+  optionId: string
+  name?: string
+  kind?: string
+}
+
+export function startPermission(
+  state: AntigravitySessionState,
+  requestId: string,
+  toolCall: Record<string, unknown> | undefined,
+  options: PermissionOption[],
+): {
+  blocks: string[]
+  messageId: string
+  partId: string
+  question: {
+    question: string
+    header: string
+    options: Array<{ id: string; label: string; description?: string; kind?: string }>
+    multiple: boolean
+  }
+} {
+  const assistant = ensureAssistant(state)
+  const blocks = [...assistant.blocks]
+  const key = `permission:${requestId}`
+  const question = buildPermissionQuestion(toolCall, options)
+  const input = { questions: [question] }
+  let part = state.parts.get(key)
+  if (!part) {
+    part = {
+      id: `antigravity-${state.sessionShort}-${state.turnIndex}-permission-${sanitizeId(requestId)}`,
+      type: "tool-invocation",
+      toolName: "question",
+      callID: requestId,
+      input,
+      state: { status: "pending", input },
+    }
+    state.parts.set(key, part)
+    assistant.message.parts = [...(assistant.message.parts ?? []), part]
+  } else {
+    part.input = input
+    part.callID = requestId
+    part.toolName = "question"
+    part.state = { ...(part.state ?? {}), status: "pending", input }
+  }
+  blocks.push(partUpdatedBlock(state, assistant.message.id, part))
+  return { blocks, messageId: assistant.message.id, partId: part.id ?? "", question }
+}
+
+export function finishPermission(
+  state: AntigravitySessionState,
+  requestId: string,
+  outcome: Record<string, unknown>,
+): string[] {
+  const part = state.parts.get(`permission:${requestId}`)
+  if (!part || !state.assistantMessageId) return []
+  const error = asString(outcome.error)
+  part.state = {
+    ...(part.state ?? {}),
+    status: error ? "error" : "completed",
+    output: outcome,
+    ...(error ? { error } : {}),
+  }
+  part.output = outcome
+  return [partUpdatedBlock(state, state.assistantMessageId, part)]
+}
+
+function buildPermissionQuestion(
+  toolCall: Record<string, unknown> | undefined,
+  options: PermissionOption[],
+): {
+  question: string
+  header: string
+  options: Array<{ id: string; label: string; description?: string; kind?: string }>
+  multiple: boolean
+} {
+  const toolName = asString(toolCall?.name) ?? asString(toolCall?.title) ?? "tool"
+  const title = asString(toolCall?.title)
+  return {
+    question: title ? `Allow ${toolName}: ${title}?` : `Allow ${toolName}?`,
+    header: "Permission",
+    options: options.map((option) => ({
+      id: option.optionId,
+      label: option.name ?? option.optionId,
+      ...(option.kind ? { description: option.kind, kind: option.kind } : {}),
+    })),
+    multiple: false,
+  }
+}
+
 function sessionUpdatedBlock(state: AntigravitySessionState, usage?: TurnUsage): string {
   const props: Record<string, unknown> = { id: state.sessionId, sessionID: state.sessionId }
   if (usage) {

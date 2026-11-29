@@ -99,13 +99,21 @@ export type TurnUsage = {
   total?: number
 }
 
+export type SessionConfig = {
+  configOptions: unknown[]
+  models?: unknown
+  modes?: unknown
+}
+
 export type PendingQuestion = {
   id: string
+  requestId?: string
   sessionID: string
+  kind?: "question" | "permission"
   questions: Array<{
     question: string
     header?: string
-    options: Array<{ label: string; description?: string }>
+    options: Array<{ id?: string; label: string; description?: string; kind?: string }>
     multiple?: boolean
   }>
   tool?: { messageID: string; callID: string }

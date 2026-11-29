@@ -11,7 +11,7 @@ type PendingRequest = {
 export type JsonRpcId = string | number
 
 export type AcpNotificationHandler = (method: string, params: unknown) => void
-export type AcpRequestHandler = (method: string, params: unknown) => unknown | Promise<unknown>
+export type AcpRequestHandler = (method: string, params: unknown, id: JsonRpcId) => unknown | Promise<unknown>
 
 export type AcpProcessOptions = {
   cwd: string
@@ -101,6 +101,13 @@ export class AcpProcess {
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
       this.send({ jsonrpc: "2.0", id, method, params })
     })
+  }
+
+  notify(method: string, params?: unknown): void {
+    if (!this.proc || this.closed) {
+      throw new AcpError(-32000, "Antigravity ACP process is not running")
+    }
+    this.send({ jsonrpc: "2.0", method, params })
   }
 
   close(): void {
@@ -240,7 +247,7 @@ export class AcpProcess {
 
   private async handleServerRequest(id: JsonRpcId, method: string, params: unknown): Promise<void> {
     try {
-      const result = await this.options.onRequest?.(method, params)
+      const result = await this.options.onRequest?.(method, params, id)
       if (result === undefined) {
         this.respondError(id, -32601, `Unsupported ACP client method: ${method}`)
         return

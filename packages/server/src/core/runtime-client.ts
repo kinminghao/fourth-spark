@@ -10,6 +10,7 @@ import type {
   PromptOpts,
   ProviderListResponse,
   Session,
+  SessionConfig,
   SessionStatus,
   Todo,
 } from "./runtime-types"
@@ -43,5 +44,7 @@ export interface RuntimeClient {
   rejectQuestion(requestID: string): Promise<void>
   listAgents(): Promise<Agent[]>
   getProviders(): Promise<ProviderListResponse>
+  getSessionConfig?(sessionId: string): Promise<SessionConfig>
+  setConfigOption?(sessionId: string, configId: string, value: string): Promise<unknown>
   revert(sessionId: string, messageID: string, partID?: string): Promise<Session>
 }

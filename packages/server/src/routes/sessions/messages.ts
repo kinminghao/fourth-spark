@@ -10,7 +10,7 @@ import { sessionMonitor } from "../../lib/session-monitor"
 import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "../../lib/session-runtime"
 import { parseBody } from "../../lib/validation"
 import { logger } from "../../middleware/logger"
-import { QuestionReplyBody, SessionPromptBody, SessionRevertBody, validateFiles } from "./schemas"
+import { QuestionReplyBody, SessionConfigBody, SessionPromptBody, SessionRevertBody, validateFiles } from "./schemas"
 
 export function registerMessageRoutes(app: Hono): void {
   app.post("/:id/actions/prompt", async (c) => {
@@ -60,6 +60,27 @@ export function registerMessageRoutes(app: Hono): void {
     if (err) return err
     const session = await client.revert(sessionId, body.messageID, body.partID)
     return c.json(session)
+  })
+
+  app.get("/:id/config", async (c) => {
+    const sessionId = c.req.param("id")
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    if (!client.getSessionConfig) {
+      return c.json({ error: "Session config is not supported by this runtime" }, 501)
+    }
+    return c.json(await client.getSessionConfig(sessionId))
+  })
+
+  app.post("/:id/actions/config", async (c) => {
+    const sessionId = c.req.param("id")
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    if (!client.setConfigOption) {
+      return c.json({ error: "Session config is not supported by this runtime" }, 501)
+    }
+    const [body, err] = await parseBody(c, SessionConfigBody)
+    if (err) return err
+    const result = await client.setConfigOption(sessionId, body.configId, body.value)
+    return c.json({ ok: true, result })
   })
 
   app.post("/:id/actions/abort", async (c) => {
