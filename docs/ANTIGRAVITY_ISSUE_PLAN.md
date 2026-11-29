@@ -1,32 +1,32 @@
 # Antigravity Runtime Issue 计划
 
-> 状态：**待建单**（GitHub API 401，Issue 创建通道暂不可用）
+> 状态：**已建单**（2026-11-29）
 > 日期：2026-11-29
 > 设计依据：`docs/ANTIGRAVITY_RUNTIME_DESIGN_V2.md`（分支 `docs/antigravity-runtime-design`，待合并）
-> 用途：GitHub 鉴权恢复后按本文件逐条建 Issue；建单后回填 Issue 号。已建单条目不重复创建。
+> 用途：已按本文件建单，Issue 号见总览；已建单条目不重复创建。
 
 ## 建单规则
 
 - 标题格式：`[阶段][领域] 动作`，阶段取 P1/P2/P3/P4，领域取 server/web/docs。
-- 一个 Issue 对应一个可独立合并的 PR；PR 标题与 Issue 标题一致（squash 合并后即最终提交信息）。
+- 原则上 一个 Issue 对应一个可独立合并的 PR；P1 的 A1–A6 因强依赖由 PR #704 一并实现。PR 标题与主要 Issue 标题一致（squash 合并后即最终提交信息）。
 - 每个 Issue 必须包含：背景、范围、不包含、验收标准、依赖。
 - 未验证的 ACP 能力在代码与文档中标记 `BLOCKED`，不得写成已验证。
 - P0（鉴权后人类驱动 ACP 验证）不是代码 Issue，前置条件见文末。
 
 ## 总览
 
-| ID | 标题 | 阶段 | 依赖 | 状态 |
+| ID | 标题 | 阶段 | 依赖 | Issue |
 |---|---|---|---|---|
-| A1 | `[P1][server] Session Runtime 所有权与数据库字段` | P1 | 无 | 待建单 |
-| A2 | `[P1][server] RuntimeManager 多 Runtime 实例与 Session 路由` | P1 | A1 | 待建单 |
-| A3 | `[P1][server] Runtime-aware 启动依赖检查` | P1 | A1 | 待建单 |
-| A4 | `[P1][server] Antigravity Provider 骨架与 per-session ACP 进程` | P1 | A2 | 待建单 |
-| A5 | `[P1][server] 自动 Prompt 路径隔离 Guard` | P1 | A1 | 待建单 |
-| A6 | `[P1][server] Antigravity Session 创建与消息边界` | P1 | A1, A4 | 待建单 |
-| A7 | `[P2][server] ACP 事件映射、TurnOutcome 与持久化` | P2 | A4 | 待建单 |
-| A8 | `[P3][server] Permission、Model/Mode、Cancel 与 Worktree cwd` | P3 | A7 | 待建单 |
-| A9 | `[P3][web] Capability 驱动的 Runtime UI` | P3 | A1, A5, A8 | 待建单 |
-| A10 | `[P4][server] 故障恢复、Session Load 与回归硬化` | P4 | A7, A8 | 待建单 |
+| A1 | `[P1][server] Session Runtime 所有权与数据库字段` | P1 | 无 | #706 |
+| A2 | `[P1][server] RuntimeManager 多 Runtime 实例与 Session 路由` | P1 | A1 | #707 |
+| A3 | `[P1][server] Runtime-aware 启动依赖检查` | P1 | A1 | #708 |
+| A4 | `[P1][server] Antigravity Provider 骨架与 per-session ACP 进程` | P1 | A2 | #709 |
+| A5 | `[P1][server] 自动 Prompt 路径隔离 Guard` | P1 | A1 | #710 |
+| A6 | `[P1][server] Antigravity Session 创建与消息边界` | P1 | A1, A4 | #711 |
+| A7 | `[P2][server] ACP 事件映射、TurnOutcome 与持久化` | P2 | A4 | #712 |
+| A8 | `[P3][server] Permission、Model/Mode、Cancel 与 Worktree cwd` | P3 | A7 | #713 |
+| A9 | `[P3][web] Capability 驱动的 Runtime UI` | P3 | A1, A5, A8 | #714 |
+| A10 | `[P4][server] 故障恢复、Session Load 与回归硬化` | P4 | A7, A8 | #715 |
 
 ## A1 `[P1][server] Session Runtime 所有权与数据库字段`
 
@@ -50,7 +50,7 @@
 
 **依赖**：无。
 
-**Issue**：待建单。
+**Issue**：#706。
 
 ## A2 `[P1][server] RuntimeManager 多 Runtime 实例与 Session 路由`
 
@@ -74,7 +74,7 @@
 
 **依赖**：A1。
 
-**Issue**：待建单。
+**Issue**：#707。
 
 ## A3 `[P1][server] Runtime-aware 启动依赖检查`
 
@@ -95,7 +95,7 @@
 
 **依赖**：A1。
 
-**Issue**：待建单。
+**Issue**：#708。
 
 ## A4 `[P1][server] Antigravity Provider 骨架与 per-session ACP 进程`
 
@@ -120,7 +120,7 @@
 
 **依赖**：A2。
 
-**Issue**：待建单。
+**Issue**：#709。
 
 ## A5 `[P1][server] 自动 Prompt 路径隔离 Guard`
 
@@ -144,7 +144,7 @@
 
 **依赖**：A1。
 
-**Issue**：待建单。
+**Issue**：#710。
 
 ## A6 `[P1][server] Antigravity Session 创建与消息边界`
 
@@ -166,7 +166,7 @@
 
 **依赖**：A1、A4。
 
-**Issue**：待建单。
+**Issue**：#711。
 
 ## A7 `[P2][server] ACP 事件映射、TurnOutcome 与持久化`
 
@@ -190,7 +190,7 @@
 
 **依赖**：A4。
 
-**Issue**：待建单。
+**Issue**：#712。
 
 ## A8 `[P3][server] Permission、Model/Mode、Cancel 与 Worktree cwd`
 
@@ -214,7 +214,7 @@
 
 **依赖**：A7。
 
-**Issue**：待建单。
+**Issue**：#713。
 
 ## A9 `[P3][web] Capability 驱动的 Runtime UI`
 
@@ -237,7 +237,7 @@
 
 **依赖**：A1、A5、A8。
 
-**Issue**：待建单。
+**Issue**：#714。
 
 ## A10 `[P4][server] 故障恢复、Session Load 与回归硬化`
 
@@ -260,7 +260,7 @@
 
 **依赖**：A7、A8。
 
-**Issue**：待建单。
+**Issue**：#715。
 
 ## P0 前置（非代码 Issue）
 
@@ -272,4 +272,4 @@
 
 ## 变更记录
 
-- 2026-11-29：初稿，等待 GitHub 鉴权恢复后建单。
+- 2026-11-29：已建单 #706–#715。
