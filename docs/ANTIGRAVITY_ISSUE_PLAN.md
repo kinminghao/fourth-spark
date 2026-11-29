@@ -243,6 +243,8 @@
 
 **Issue**：#714。
 
+**实现**：PR #704 `4bf2b44`（runtime 选择、capability gating、Antigravity session config、permission UI）+ `22f08b6`（`GET /api/runtimes` 与 repo capabilities）。web 145 pass、server 317 pass、typecheck/web build 通过；真实浏览器截图 QA 未执行。
+
 ## A10 `[P4][server] 故障恢复、Session Load 与回归硬化`
 
 **背景**：进程崩溃、Server 重启、`session/load` 失败等边界尚未实现与验证。
