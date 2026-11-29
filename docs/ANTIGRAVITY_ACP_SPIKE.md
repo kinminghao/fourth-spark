@@ -1,10 +1,11 @@
 # Antigravity ACP Spike
 
-> 状态：**PLANNED_AWAITING_USER_APPROVAL（交互式 ACP Client 已进入首期范围；尚未登录/执行）**
-> 日期：2026-11-28
+> 状态：**P0_PARTIALLY_VERIFIED（2026-11-29 鉴权后实测；未验证项仍为 BLOCKED）**
+> 日期：2026-11-28（基线）；P0 实测：2026-11-29
 > 范围：只验证 `agy` / Antigravity CLI 的 ACP 协议能力，不实现 Provider，不修改生产代码、数据库、用户配置或凭证。
 > 结论：ACP 启动、stdio framing、`initialize` 已验证；`session/new` 及其后能力尚未执行。交互式自研 ACP Client 按维护者指引进入首期范围（**SUPPORTED_BY_MAINTAINER_GUIDANCE**，非正式合同、非零封号保证）；第三方自动化后端 **NO-GO**；自定义 MCP/额外 System Prompt/多 Session 并发 **DEFERRED**；鉴权验证 **PLANNED_AWAITING_USER_APPROVAL**；生产实施 **AWAITING_CONFIRMATION**。
 > 证据标记：`OFFICIAL` 官方文档；`REAL` 本次 1.5.19 实测；`CODE` 仓库代码；`INFER` 推断；`BLOCKED` 未验证/政策未决。
+> P0 鉴权后结果：[ANTIGRAVITY_ACP_P0.md](ANTIGRAVITY_ACP_P0.md)。本文保留 2026-11-28 未鉴权基线；冲突时以 P0 文档为准。
 
 > **什么是 spike**：限时、可丢弃的技术探针，用来验证“文档没写清但设计必须知道”的协议行为；它不是产品功能，也不是生产实现。本轮没有登录、没有调用模型；鉴权验证等用户明确确认后再做最小规模测试。
 
@@ -183,6 +184,8 @@ antigravity acp --app-data-dir antigravity-cli-spike --gemini-dir .gemini-spike 
 
 ### 2.3 `session/new` — PARTIAL / BLOCKED
 
+> P0 鉴权后：已 **VERIFIED**，返回 `sessionId`、`models`、`modes`、`configOptions`；详见 `ACP_P0.md` 2.2。
+
 请求：
 
 ```json
@@ -221,6 +224,8 @@ Silent sign-in failed; session requests fail with auth_required until the client
 
 ### 2.4 方法探测（未鉴权）
 
+> P0 后：`session/prompt`、`session/update`、permission、`session/load`、`session/set_config_option` 均已实测；`session/cancel` 是 notification。详见 `ACP_P0.md` 2.4–2.10。
+
 对每个方法发送一个最小请求，记录真实返回：
 
 | 方法 | 未鉴权返回 | 结论 |
@@ -236,6 +241,8 @@ Silent sign-in failed; session requests fail with auth_required until the client
 > `session/cancel` 没有返回 JSON-RPC error，也没有 result。不能据此断言“已支持”，只能标记为未实现/未验证。它是进程模型设计的关键证据。
 
 ## 3. Capability 验证矩阵
+
+> 下表是 2026-11-28 未鉴权基线；P0 更新见 `ACP_P0.md` 第 1 节。
 
 | 能力 | 官方定义 | 当前版本（1.5.19）表现 | 真实协议样例 | 验证结论 | 对设计的影响 |
 |---|---|---|---|---|---|
@@ -320,6 +327,8 @@ Silent sign-in failed; session requests fail with auth_required until the client
 
 ## 8. 未验证项与阻塞项
 
+> P0 后多数已实测；剩余未验证项见 `ACP_P0.md` 第 4 节。
+
 ### PLANNED_AWAITING_USER_APPROVAL（未执行）
 
 以下能力没有真实鉴权证据，且当前不做消费者账号鉴权 Spike：
@@ -342,6 +351,8 @@ Silent sign-in failed; session requests fail with auth_required until the client
 - **合规状态**：交互式自研 ACP Client 为 SUPPORTED_BY_MAINTAINER_GUIDANCE；自动化后端 NO-GO；MCP/System Prompt/多 Session 并发 DEFERRED；鉴权验证等用户明确确认。
 
 ## 9. 结论
+
+> P0 后修订：`session/new`、`prompt`、`update`、permission、`load`、config、cancel 已实测；cancel 是 notification，原 prompt 返回 `stopReason: "cancelled"`。详见 `ACP_P0.md`。
 
 - ACP 启动、stdio framing、`initialize` 已真实通过；ACP 技术选型保留。
 - `session/new` 之后的能力全部没有真实证据；不能写“已验证”。
@@ -378,6 +389,8 @@ Silent sign-in failed; session requests fail with auth_required until the client
 
 
 ## 12. Human-driven ACP 验证计划（等待用户确认）
+
+> 状态：已执行（2026-11-29）；结果见 [ANTIGRAVITY_ACP_P0.md](ANTIGRAVITY_ACP_P0.md)。
 
 ### 前置
 

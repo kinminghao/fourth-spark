@@ -1,11 +1,12 @@
 # Antigravity Runtime 设计 V2
 
-> 状态：设计完成，实施未开始
-> 日期：2026-11-28
-> 依据：[架构审查](ANTIGRAVITY_RUNTIME_REVIEW.md)、[ACP Spike](ANTIGRAVITY_ACP_SPIKE.md)
-> 结论：采用 **per-session ACP 进程 + Session 固定 Runtime + 内部/外部 Session ID 分离 + capability 驱动 UI**；在官方澄清与鉴权 Spike 完成前生产实施暂停。
+> 状态：设计完成；P1 已实施；P0 鉴权后实测完成（PARTIALLY_VERIFIED）
+> 日期：2026-11-28（设计）；P0 实测：2026-11-29
+> 依据：[架构审查](ANTIGRAVITY_RUNTIME_REVIEW.md)、[ACP Spike](ANTIGRAVITY_ACP_SPIKE.md)、[P0 实测](ANTIGRAVITY_ACP_P0.md)
+> 结论：采用 **per-session ACP 进程 + Session 固定 Runtime + 内部/外部 Session ID 分离 + capability 驱动 UI**；P0 鉴权后验证已完成主要路径，剩余未验证项见 §19。
 > 本文不把未验证的协议行为写成已实现；标记 BLOCKED 的能力在实施前必须复测。
-> **合规前置**：交互式自研 ACP Client 为 **SUPPORTED_BY_MAINTAINER_GUIDANCE**（非正式合同、非零封号保证）；第三方 Agent 自动化后端为 **NO-GO**；自定义 MCP/额外 System Prompt/多 Session 并发为 **DEFERRED**；鉴权验证 **PLANNED_AWAITING_USER_APPROVAL**；生产实施 **AWAITING_CONFIRMATION**。
+> **P0 实测修订**：下文 §3.3、§5、§13、§17、§18 中仍写 BLOCKED 的项，以 §19 为准。
+> **合规前置**：交互式自研 ACP Client 为 **SUPPORTED_BY_MAINTAINER_GUIDANCE**（非正式合同、非零封号保证）；第三方 Agent 自动化后端为 **NO-GO**；自定义 MCP/额外 System Prompt/多 Session 并发为 **DEFERRED**；鉴权验证 **DONE（PARTIALLY_VERIFIED）**；生产实施 **P1 IMPLEMENTED（PR #704，待评审）**。
 
 ## 1. 设计目标与非目标
 
@@ -424,7 +425,7 @@ sessions
 
 | 阶段 | 内容 | 前置条件 |
 |---|---|---|
-| **P0 人类驱动 ACP 验证** | 用户通过官方 CLI 登录后，最小规模验证 initialize/session/new/prompt/update/permission/model/mode/cancel/load/cwd；不做 MCP、不做额外 System Prompt、不做多 Session 并发 | **PLANNED_AWAITING_USER_APPROVAL** |
+| **P0 人类驱动 ACP 验证** | 用户通过官方 CLI 登录后，最小规模验证 initialize/session/new/prompt/update/permission/model/mode/cancel/load/cwd；不做 MCP、不做额外 System Prompt、不做多 Session 并发 | **DONE（PARTIALLY_VERIFIED，2026-11-29）** |
 | **P1 所有权与骨架** | Session runtime 字段/解析、依赖检查、Provider 注册、per-session ACP 进程、initialize/session/new | P0 + Schema 变更批准 |
 | **P2 事件与持久化** | ACP client、event adapter、turn outcome、DB sync、SSE 缓冲 | P1 |
 | **P3 权限/模型/取消/Worktree** | permission 映射、模型/模式、用户 cancel、cwd/worktree、capability API、UI | P2 |
@@ -528,11 +529,22 @@ sessions
 
 ## 18. 未决问题与阻塞
 
-### WAITING / BLOCKED（实施前必须解决）
+### 已完成（2026-11-29 P0）
 
-- **用户授权验证**：鉴权验证 **PLANNED_AWAITING_USER_APPROVAL**；用户通过官方 CLI 登录后，只做人类驱动的最小规模验证。
-- 鉴权后的 ACP 能力：`session/new`、prompt、update、permission、load、stop reason。
-- `--process-per-session` 的真实进程/内存行为；首期不做多 Session 并发。
+- **用户授权验证**：已由用户通过官方 CLI 完成交互式登录；未读取/复制凭证。
+- 已实测：`session/new`、`prompt`、`session/update`（10 类）、permission allow/deny、model/mode 切换、cancel、`session/load`、`session/list`、`session/close`、usage。
+- 详见 [ANTIGRAVITY_ACP_P0.md](ANTIGRAVITY_ACP_P0.md)。
+
+### WAITING / BLOCKED
+
+- `session/resume` 回退。
+- `session/list` 的 cwd 过滤。
+- 无效 config value 的错误形状。
+- `session/close` 幂等性。
+- allow 模式下的写文件；越界 permission 中止路径。
+- `systemPrompt.append`。
+- 多 Session 并发与 `--process-per-session` 的真实进程/内存行为。
+- Load 后 cwd 的独立 `pwd` 证据；Close 后更长时间窗口的迟到 update。
 - 自定义 MCP / 额外 System Prompt / 多 Session 并发：**DEFERRED**，等待进一步确认。
 - 商业/对外服务的使用条款边界；未确认前不得对外发布。
 - Google 账号/配额/自动化限制的合规确认；维护者回复不是正式合同/零封号保证。
@@ -544,4 +556,69 @@ sessions
 - 是否接受 `session/load` 失败时旧 Session 只读。
 - 是否需要在首期接入 Antigravity 的 mode/plan/artifact，还是只做基础编码任务。
 
-**完成设计审查，停止。未进入生产代码实施阶段。**
+## 19. P0 实测后的设计修订（2026-11-29）
+
+> 本节以 [ANTIGRAVITY_ACP_P0.md](ANTIGRAVITY_ACP_P0.md) 为准；与前文冲突时，本节优先。
+
+### 19.1 JSON-RPC request id
+
+- agy 的 `session/request_permission` 使用 **字符串 id**（如 `"1"`）；客户端必须接受 `string | number`，并原样回传同类型 id。
+- 只接受数字 id 会把 permission 请求当 notification 丢弃，导致 turn 永久挂起（P0 首次 allow run 的 180s 超时）。
+- P1 已修复：`AcpProcess` 的 pending map 与响应路径支持 `string | number`；新增回归测试。
+
+### 19.2 Cancel
+
+- `session/cancel` 是 **notification**，不是 request；没有“cancel 的响应”。
+- 正确判定是原 `session/prompt` 返回 `stopReason: "cancelled"`（本次 3ms），不是等待 cancel 响应。
+- 首期仍保留 kill 进程作为超时兜底；正常路径优先发 `session/cancel` notification。
+- 不应把 cancel 当作 `session.idle` 的普通完成；必须映射为 `cancelled` TurnOutcome。
+
+### 19.3 Permission
+
+- Options 只有 `allow_once` / `reject_once`（`allow` / `deny`），没有 `allow_always`；选择基于 `kind`，不基于 `name` 文案。
+- 读操作可能不触发 permission（`read_file` 直接执行）；`run_command`、`write_file` 才触发。A8 不能假设每个工具调用都有权限闸门。
+- Deny 后工具 `status = "failed"`，`rawOutput` 带明确拒绝文本；turn 仍可能 `end_turn`。不能仅用 turn 结束原因判断权限是否被拒绝。
+- 自动拒绝应选择 reject/deny option；没有该 option 时才回 `{outcome:{outcome:"cancelled"}}`。
+- P1 已修复自动拒绝选择 deny option。
+
+### 19.4 Config / Model / Mode
+
+- `set_config_option` 返回 **完整 configOptions**，不是单条；必须整体替换。
+- 切模型会联动 `thought_level` 的合法值集合；不能只更新 `model`。
+- 模型身份有两套表示：`models.currentModelId`（base+level）与 `configOptions` 的 `model` + `thought_level`。
+- Mode 切换同时产生 `current_mode_update` 与 `config_option_update`；A7/A8 必须都处理。
+- UI/DB 的模型显示以 `configOptions` / `current_mode_update` 为准；模型自报只作辅助。
+
+### 19.5 事件映射
+
+P0 实际出现的 `session/update` 类型：
+
+- `agent_message_chunk`、`agent_thought_chunk`
+- `tool_call`、`tool_call_update`
+- `usage_update`
+- `session_info_update`
+- `config_option_update`、`current_mode_update`
+- `user_message_chunk`（load replay）
+- `available_commands_update`（可忽略）
+
+未出现：`plan`、`subagent_update`、`notice`、`compaction_update`。
+
+`tool_call` 含标准字段之外的 `name`、`args`；`tool_call_update.rawOutput` 可能是字符串（read）或对象（execute，含 `exit_code`/`output`）。映射以 `kind`、`locations`、`rawInput`、`rawOutput` 为准，`name`/`args` 做可选兼容。
+
+### 19.6 Load / List / Close
+
+- `session/load` 成功；`session/resume` 未触发。
+- Message chunk 在 load response **之前**到达；辅助 update 在 response **之后**到达。客户端必须在 response 后继续处理一段时间的 update，不能立刻认为重放结束。
+- 无重复 chunk；无自动重放 prompt；model/mode 回到该 session 默认值。
+- `session/list` 默认返回全局列表；按 cwd 过滤未验证。
+- `session/close` 1ms 返回 `{}`；1.5s 内无迟到 update；幂等性未验证。
+
+### 19.7 Usage / Cost
+
+- `session/prompt` 结果与 `usage_update` 均携带真实 usage（input/output/thought/total，部分含 cachedRead）。
+- cost 仍未知；不得填 0。
+- 探针 transcript 的 `*Tokens` 被 redaction；原始数值在 `.stdout.txt` summary。
+
+### 19.8 仍未验证
+
+`session/resume`、list cwd 过滤、无效 config value、close 幂等性、allow 写文件、越界 permission、`systemPrompt.append`、多 session/并发、load 后 cwd 独立 `pwd`、close 后更长观察窗。
