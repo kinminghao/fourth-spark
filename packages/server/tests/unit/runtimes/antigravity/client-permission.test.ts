@@ -33,6 +33,20 @@ for await (const chunk of Bun.stdin.stream()) {
       write({ jsonrpc: "2.0", id: message.id, result: { sessionId: "external-1", models: { currentModelId: "gemini-4-neon-high" }, modes: { currentModeId: "default" }, configOptions: configOptions() } })
     } else if (message.method === "session/set_config_option") {
       write({ jsonrpc: "2.0", id: message.id, result: { configOptions: configOptions(message.params.value) } })
+    } else if (message.method === "session/load") {
+      if (mode === "no-load" || mode === "resume") {
+        write({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "method not found" } })
+      } else {
+        sendText("loaded")
+        write({ jsonrpc: "2.0", id: message.id, result: { sessionId: "external-1", models: { currentModelId: "gemini-4-neon-high" }, modes: { currentModeId: "default" }, configOptions: configOptions() } })
+      }
+    } else if (message.method === "session/resume") {
+      if (mode === "resume") {
+        sendText("resumed")
+        write({ jsonrpc: "2.0", id: message.id, result: { sessionId: "external-1", models: { currentModelId: "gemini-4-neon-high" }, modes: { currentModeId: "default" }, configOptions: configOptions() } })
+      } else {
+        write({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "method not found" } })
+      }
     } else if (message.method === "session/prompt") {
       promptId = message.id
       if (mode === "permission") {
@@ -210,7 +224,6 @@ describe("AntigravityClient permission and cancel", () => {
       expect.arrayContaining([expect.objectContaining({ id: "model", currentValue: "gemini-3.8-flash" })]),
     )
 
-    process.env.FAKE_ACP_MODE = "cancel"
     await client.prompt(session.id, "count")
     await waitFor(async () => {
       const parts = allParts(await client!.getMessages(session.id))
@@ -225,5 +238,59 @@ describe("AntigravityClient permission and cancel", () => {
     expect(error).toBeInstanceOf(RuntimeError)
     expect((error as RuntimeError).status).toBe(409)
     await client.abort(session.id)
+  })
+
+  test("loadSession restores history, config, and can prompt again", async () => {
+    process.env.FAKE_ACP_MODE = "load"
+    client = new AntigravityClient(dir)
+    const session = await client.loadSession("internal-load", {
+      runtimeSessionId: "external-1",
+      cwd: dir,
+    })
+    expect(session.runtimeSessionId).toBe("external-1")
+
+    const parts = allParts(await client.getMessages("internal-load"))
+    expect(parts.some((part) => part.content === "loaded")).toBe(true)
+    const config = await client.getSessionConfig("internal-load")
+    expect(config.configOptions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "model", currentValue: "gemini-4-neon" })]),
+    )
+
+    await client.prompt("internal-load", "again")
+    await waitIdle(client, "internal-load")
+    const after = allParts(await client.getMessages("internal-load"))
+    expect(after.some((part) => part.content === "ok")).toBe(true)
+  })
+
+  test("loadSession falls back to session/resume", async () => {
+    process.env.FAKE_ACP_MODE = "resume"
+    client = new AntigravityClient(dir)
+    const session = await client.loadSession("internal-resume", {
+      runtimeSessionId: "external-1",
+      cwd: dir,
+    })
+    expect(session.runtimeSessionId).toBe("external-1")
+    const parts = allParts(await client.getMessages("internal-resume"))
+    expect(parts.some((part) => part.content === "resumed")).toBe(true)
+  })
+
+  test("loadSession rejects with 409 when load and resume both fail", async () => {
+    process.env.FAKE_ACP_MODE = "no-load"
+    client = new AntigravityClient(dir)
+    let error: unknown
+    try {
+      await client.loadSession("internal-missing", { runtimeSessionId: "external-1", cwd: dir })
+    } catch (err) {
+      error = err
+    }
+    expect(error).toBeInstanceOf(RuntimeError)
+    expect((error as RuntimeError).status).toBe(409)
+  })
+
+  test("deleteSession is idempotent", async () => {
+    client = new AntigravityClient(dir)
+    const session = await client.createSession({ title: "close" })
+    await client.deleteSession(session.id)
+    await client.deleteSession(session.id)
   })
 })

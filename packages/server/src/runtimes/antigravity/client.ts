@@ -1,4 +1,4 @@
-import type { CreateSessionOpts, RuntimeClient } from "../../core/runtime-client"
+import type { CreateSessionOpts, LoadSessionOpts, RuntimeClient } from "../../core/runtime-client"
 import {
   type Agent,
   type Message,
@@ -24,6 +24,7 @@ import {
   createSessionState,
   finishPermission,
   type PermissionOption,
+  resetForReplay,
   startPermission,
   updateToSseBlocks,
 } from "./event-adapter"
@@ -32,6 +33,7 @@ const RUNTIME_ID = "antigravity"
 const MAX_EVENT_BUFFER = 1000
 const INITIALIZE_TIMEOUT_MS = 30_000
 const SESSION_NEW_TIMEOUT_MS = 60_000
+const SESSION_LOAD_TIMEOUT_MS = 60_000
 const CANCEL_SETTLE_MS = 2_000
 
 type PendingPermission = {
@@ -61,6 +63,7 @@ type SessionState = {
   updatedAt: number
   cwd: string
   process?: AcpProcess
+  generation: number
   status: "idle" | "busy" | "error"
   adapter: AntigravitySessionState
   configOptions: unknown[]
@@ -94,49 +97,35 @@ export class AntigravityClient implements RuntimeClient {
   async createSession(opts: CreateSessionOpts): Promise<Session> {
     const id = crypto.randomUUID()
     const cwd = opts.cwd ?? this.directory
-    const process = new AcpProcess({
+    const now = Date.now()
+    const adapter = createSessionState(id)
+    const state: SessionState = {
+      id,
+      externalId: "",
+      title: opts.title,
+      createdAt: now,
+      updatedAt: now,
       cwd,
-      onNotification: (method, params) => this.handleNotification(id, method, params),
-      onRequest: (method, params, requestId) => this.handleRequest(id, requestId, method, params),
-      onExit: (code) => this.handleProcessExit(id, code),
-    })
+      generation: 1,
+      status: "idle",
+      adapter,
+      configOptions: [],
+    }
+    const process = this.createAcpProcess(state, 1, cwd)
+    state.process = process
 
     try {
-      await process.start()
-      await process.request(
-        "initialize",
-        {
-          protocolVersion: 1,
-          clientCapabilities: {
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false,
-          },
-          clientInfo: { name: "fourth-spark", version: APP_VERSION },
-        },
-        INITIALIZE_TIMEOUT_MS,
-      )
+      await this.initializeProcess(process)
       const result = await process.request("session/new", { cwd, mcpServers: [] }, SESSION_NEW_TIMEOUT_MS)
       const externalId = readSessionId(result)
       if (!externalId) {
         throw new RuntimeError(RUNTIME_ID, "Antigravity ACP did not return a session id", 500, JSON.stringify(result))
       }
-
-      const now = Date.now()
-      const adapter = createSessionState(id)
-      const state: SessionState = {
-        id,
-        externalId,
-        title: opts.title,
-        createdAt: now,
-        updatedAt: now,
-        cwd,
-        process,
-        status: "idle",
-        adapter,
-        configOptions: isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : [],
-        models: isRecord(result) ? result.models : undefined,
-        modes: isRecord(result) ? result.modes : undefined,
-      }
+      state.externalId = externalId
+      state.updatedAt = Date.now()
+      state.configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
+      state.models = isRecord(result) ? result.models : undefined
+      state.modes = isRecord(result) ? result.modes : undefined
       this.sessions.set(id, state)
       applySessionConfig(adapter, result)
       return this.toSession(state)
@@ -158,6 +147,41 @@ export class AntigravityClient implements RuntimeClient {
     }
   }
 
+  async loadSession(sessionId: string, opts: LoadSessionOpts): Promise<Session> {
+    const existing = this.sessions.get(sessionId)
+    if (existing?.process?.alive) return this.toSession(existing)
+    const externalId = opts.runtimeSessionId ?? existing?.externalId
+    if (!externalId) {
+      throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no runtime session id`, 404, "")
+    }
+    const cwd = opts.cwd ?? existing?.cwd ?? this.directory
+    let state = existing
+    let created = false
+    if (!state) {
+      created = true
+      state = {
+        id: sessionId,
+        externalId,
+        title: undefined,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        cwd,
+        generation: 0,
+        status: "idle",
+        adapter: createSessionState(sessionId),
+        configOptions: [],
+      }
+      this.sessions.set(sessionId, state)
+    }
+    try {
+      await this.restoreSession(state, externalId, cwd)
+      return this.toSession(state)
+    } catch (err) {
+      if (created) this.sessions.delete(sessionId)
+      throw err
+    }
+  }
+
   async getSession(sessionId: string): Promise<Session> {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} not found`, 404, "")
@@ -174,7 +198,9 @@ export class AntigravityClient implements RuntimeClient {
         await state.process.request("session/close", { sessionId: state.externalId }, 5_000)
       } catch {}
     }
+    state.generation += 1
     state.process?.close()
+    state.process = undefined
     if (this.activeSessionId === sessionId) this.activeSessionId = undefined
     this.sessions.delete(sessionId)
   }
@@ -187,6 +213,9 @@ export class AntigravityClient implements RuntimeClient {
   async prompt(sessionId: string, content: string, _opts?: PromptOpts): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
+    if (!state.process?.alive) {
+      await this.restoreSession(state)
+    }
     if (!state.process?.alive) {
       throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no running ACP process`, 409, "")
     }
@@ -206,10 +235,12 @@ export class AntigravityClient implements RuntimeClient {
     this.emitBlocks(beginTurn(state.adapter, content))
     this.emit("session.status", { sessionID: sessionId, status: { type: "busy" } })
 
-    state.process
+    const generation = state.generation
+    const process = state.process
+    process
       .request("session/prompt", { sessionId: state.externalId, prompt: [{ type: "text", text: content }] }, 0)
-      .then((result) => this.finishTurn(state, result))
-      .catch((err) => this.failTurn(state, err))
+      .then((result) => this.finishTurn(state, result, generation))
+      .catch((err) => this.failTurn(state, err, generation))
   }
 
   async abort(sessionId: string): Promise<void> {
@@ -230,9 +261,10 @@ export class AntigravityClient implements RuntimeClient {
       state.process = undefined
     }
     if (state.cancelTimer) clearTimeout(state.cancelTimer)
+    const generation = state.generation
     state.cancelTimer = setTimeout(() => {
       state.cancelTimer = undefined
-      if (state.status !== "busy") return
+      if (state.generation !== generation || state.status !== "busy") return
       process.kill()
       state.process = undefined
       state.status = "idle"
@@ -385,9 +417,111 @@ export class AntigravityClient implements RuntimeClient {
     }
   }
 
-  private handleNotification(sessionId: string, method: string, params: unknown): void {
+  private createAcpProcess(state: SessionState, generation: number, cwd: string): AcpProcess {
+    return new AcpProcess({
+      cwd,
+      onNotification: (method, params) => this.handleNotification(state.id, generation, method, params),
+      onRequest: (method, params, requestId) => this.handleRequest(state.id, generation, requestId, method, params),
+      onExit: (code) => this.handleProcessExit(state.id, generation, code),
+    })
+  }
+
+  private async initializeProcess(process: AcpProcess): Promise<void> {
+    await process.start()
+    await process.request(
+      "initialize",
+      {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+        },
+        clientInfo: { name: "fourth-spark", version: APP_VERSION },
+      },
+      INITIALIZE_TIMEOUT_MS,
+    )
+  }
+
+  private async restoreSession(state: SessionState, runtimeSessionId?: string, cwd?: string): Promise<void> {
+    const externalId = runtimeSessionId ?? state.externalId
+    if (!externalId) {
+      throw new RuntimeError(RUNTIME_ID, `Session ${state.id} has no runtime session id`, 404, "")
+    }
+    const targetCwd = cwd ?? state.cwd
+    this.clearCancelTimer(state)
+    this.cancelPendingPermissions(state.id)
+    state.generation += 1
+    const generation = state.generation
+    if (state.process) {
+      state.process.close()
+      state.process = undefined
+    }
+    state.externalId = externalId
+    state.cwd = targetCwd
+    state.status = "idle"
+    resetForReplay(state.adapter)
+    state.configOptions = []
+    state.models = undefined
+    state.modes = undefined
+
+    const process = this.createAcpProcess(state, generation, targetCwd)
+    state.process = process
+    try {
+      await this.initializeProcess(process)
+      let result: unknown
+      try {
+        result = await process.request(
+          "session/load",
+          { sessionId: externalId, cwd: targetCwd, mcpServers: [] },
+          SESSION_LOAD_TIMEOUT_MS,
+        )
+      } catch (loadErr) {
+        try {
+          result = await process.request(
+            "session/resume",
+            { sessionId: externalId, cwd: targetCwd, mcpServers: [] },
+            SESSION_LOAD_TIMEOUT_MS,
+          )
+        } catch {
+          throw loadErr
+        }
+      }
+      if (state.generation !== generation) {
+        throw new Error("Session generation changed while loading")
+      }
+      state.status = "idle"
+      state.updatedAt = Date.now()
+      state.configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
+      state.models = isRecord(result) ? result.models : undefined
+      state.modes = isRecord(result) ? result.modes : undefined
+      const title = isRecord(result) && typeof result.title === "string" ? result.title : undefined
+      if (title) state.title = title
+      this.emitBlocks(applySessionConfig(state.adapter, result))
+    } catch (err) {
+      if (state.generation === generation) {
+        process.kill()
+        state.process = undefined
+        state.status = "idle"
+      }
+      if (err instanceof AcpError && err.message.startsWith("Failed to start Antigravity CLI")) {
+        throw new RuntimeError(RUNTIME_ID, err.message, 503, "")
+      }
+      if (err instanceof AcpError && /authentication required/i.test(err.message)) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          "Antigravity CLI is not signed in. Sign in with the official `agy` CLI and retry.",
+          401,
+          err.message,
+        )
+      }
+      if (err instanceof RuntimeError) throw err
+      throw new RuntimeError(RUNTIME_ID, `Failed to restore Antigravity session: ${errorMessage(err)}`, 409, "")
+    }
+  }
+
+  private handleNotification(sessionId: string, generation: number, method: string, params: unknown): void {
     const state = this.sessions.get(sessionId)
-    if (!state) return
+    if (!state || state.generation !== generation) return
 
     if (method === "session/update") {
       const payload = isRecord(params) ? params : {}
@@ -406,10 +540,16 @@ export class AntigravityClient implements RuntimeClient {
     this.emit("session.update", { sessionID: sessionId, method, params })
   }
 
-  private handleRequest(sessionId: string, requestId: JsonRpcId, method: string, params: unknown): unknown {
+  private handleRequest(
+    sessionId: string,
+    generation: number,
+    requestId: JsonRpcId,
+    method: string,
+    params: unknown,
+  ): unknown {
     if (method !== "session/request_permission") return undefined
     const state = this.sessions.get(sessionId)
-    if (!state) return { outcome: { outcome: "cancelled" } }
+    if (!state || state.generation !== generation) return { outcome: { outcome: "cancelled" } }
     const record = isRecord(params) ? params : {}
     const options = readPermissionOptions(record.options)
     const toolCall = isRecord(record.toolCall) ? record.toolCall : undefined
@@ -436,9 +576,9 @@ export class AntigravityClient implements RuntimeClient {
     })
   }
 
-  private handleProcessExit(sessionId: string, code: number | null): void {
+  private handleProcessExit(sessionId: string, generation: number, code: number | null): void {
     const state = this.sessions.get(sessionId)
-    if (!state) return
+    if (!state || state.generation !== generation) return
     this.cancelPendingPermissions(sessionId)
     this.clearCancelTimer(state)
     state.process = undefined
@@ -451,7 +591,8 @@ export class AntigravityClient implements RuntimeClient {
     })
   }
 
-  private finishTurn(state: SessionState, result: unknown): void {
+  private finishTurn(state: SessionState, result: unknown, generation: number): void {
+    if (state.generation !== generation) return
     this.clearCancelTimer(state)
     this.cancelPendingPermissions(state.id)
     state.status = "idle"
@@ -460,7 +601,8 @@ export class AntigravityClient implements RuntimeClient {
     this.emitBlocks(adapterFinishTurn(state.adapter, result))
   }
 
-  private failTurn(state: SessionState, err: unknown): void {
+  private failTurn(state: SessionState, err: unknown, generation: number): void {
+    if (state.generation !== generation) return
     this.clearCancelTimer(state)
     this.cancelPendingPermissions(state.id)
     state.status = "idle"

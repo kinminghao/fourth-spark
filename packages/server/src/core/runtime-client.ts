@@ -22,6 +22,11 @@ export type CreateSessionOpts = {
   cwd?: string
 }
 
+export type LoadSessionOpts = {
+  runtimeSessionId?: string
+  cwd?: string
+}
+
 export interface RuntimeClient {
   readonly directory: string
   /** False for human-driven-only runtimes that must never receive automatic
@@ -31,6 +36,7 @@ export interface RuntimeClient {
 
   listSessions(): Promise<Session[]>
   createSession(opts: CreateSessionOpts): Promise<Session>
+  loadSession?(sessionId: string, opts: LoadSessionOpts): Promise<Session>
   getSession(sessionId: string): Promise<Session>
   deleteSession(sessionId: string): Promise<void>
   getMessages(sessionId: string): Promise<Message[]>
