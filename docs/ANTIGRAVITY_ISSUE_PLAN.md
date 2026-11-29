@@ -192,6 +192,8 @@
 
 **Issue**：#712。
 
+**实现**：PR #704 `9480de0`（事件映射/DB 持久化/幂等 replay 测试）+ `548a775`（避免 create 阶段过早 emit session.updated）。309 unit + 11 integration pass；cost 仍落 DB 默认 0，待 A9/A10 处理。
+
 ## A8 `[P3][server] Permission、Model/Mode、Cancel 与 Worktree cwd`
 
 **背景**：ACP 交互能力尚未接入；取消需要只影响目标 Session。
