@@ -268,13 +268,11 @@
 
 **Issue**：#715。
 
-## P0 前置（非代码 Issue）
+**实现**：PR #704 `2b7c906`（`loadSession` + resume fallback、DB runtimeSessionId/cwd 懒恢复、generation 守卫、pending permission deny、close 幂等）+ 321 unit / 14 integration pass。ACP `session/list` 的 cwd 过滤与应用无关，仍未验证。
 
-用户通过官方 CLI 登录后，最小规模验证：
+## P0 前置（已完成）
 
-- `initialize`、`session/new`、`prompt`、`session/update`、`permission`、model/mode、cancel、`session/load`、Worktree cwd。
-- 不做 MCP、不做额外 System Prompt、不做多 Session 并发。
-- 未完成前，A4 及之后涉及 ACP 的验收只能标记 `BLOCKED`。
+P0 已于 2026-11-29 完成（macOS，agy 1.5.19）：`initialize`、`session/new`、prompt、`session/update`、permission、model/mode、cancel、`session/load`、list、close、usage 已实测；结果见 [ANTIGRAVITY_ACP_P0.md](ANTIGRAVITY_ACP_P0.md)。未做 MCP、额外 System Prompt、多 Session 并发。
 
 ## 变更记录
 
