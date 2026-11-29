@@ -17,7 +17,7 @@ import ReactMarkdown from "react-markdown"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import remarkGfm from "remark-gfm"
 import { useVoiceInput } from "../hooks/use-voice-input"
-import type { Message as ApiMessage, ModelInfo, Session } from "../lib/api-client"
+import type { Message as ApiMessage, ModelInfo, RuntimeCapabilities, Session } from "../lib/api-client"
 import { listModels } from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { orchestrator } from "../lib/session-orchestrator"
@@ -110,7 +110,13 @@ function ContextInfo({
 const MAX_NEW_HEIGHT_PX = 144
 const STICK_TO_BOTTOM_THRESHOLD_PX = 64
 
-function NewSessionInput({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
+function NewSessionInput({
+  onToggleSidebar,
+  capabilities,
+}: {
+  onToggleSidebar?: () => void
+  capabilities?: RuntimeCapabilities
+}) {
   const [draft, setDraft] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [customAgentId, setCustomAgentId] = useState("")
@@ -132,13 +138,14 @@ function NewSessionInput({ onToggleSidebar }: { onToggleSidebar?: () => void }) 
   const [searchParams, setSearchParams] = useSearchParams()
 
   useEffect(() => {
-    if (visibleAgents.length > 0 && !customAgentId) {
+    if (capabilities?.customAgents && visibleAgents.length > 0 && !customAgentId) {
       setCustomAgentId(visibleAgents[0].id)
     }
-  }, [visibleAgents, customAgentId])
+    if (!capabilities?.customAgents && customAgentId) setCustomAgentId("")
+  }, [visibleAgents, customAgentId, capabilities?.customAgents])
 
   useEffect(() => {
-    if (!activeRepoId) {
+    if (!activeRepoId || !capabilities?.models) {
       setModels([])
       return
     }
@@ -153,7 +160,7 @@ function NewSessionInput({ onToggleSidebar }: { onToggleSidebar?: () => void }) 
     return () => {
       cancelled = true
     }
-  }, [activeRepoId])
+  }, [activeRepoId, capabilities?.models])
 
   const imagesAllowed = models.length === 0 || models.some((m) => m.supportsImage !== false)
   const {
@@ -235,7 +242,7 @@ function NewSessionInput({ onToggleSidebar }: { onToggleSidebar?: () => void }) 
         undefined,
         selectedVariant || undefined,
         issueId || undefined,
-        customAgentId || undefined,
+        capabilities?.customAgents ? customAgentId || undefined : undefined,
         promptFiles.length > 0 ? promptFiles : undefined,
       )
       if (session) {
@@ -249,7 +256,7 @@ function NewSessionInput({ onToggleSidebar }: { onToggleSidebar?: () => void }) 
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (event.key === "Tab" && visibleAgents.length > 1) {
+    if (capabilities?.customAgents && event.key === "Tab" && visibleAgents.length > 1) {
       event.preventDefault()
       const currentIdx = visibleAgents.findIndex((a) => a.id === customAgentId)
       const nextIdx = event.shiftKey
@@ -274,11 +281,11 @@ function NewSessionInput({ onToggleSidebar }: { onToggleSidebar?: () => void }) 
         undefined,
         selectedVariant || undefined,
         issueId || undefined,
-        customAgentId || undefined,
+        capabilities?.customAgents ? customAgentId || undefined : undefined,
       )
       return undefined
     },
-    [activeRepoId, createSession, issueId, customAgentId, selectedVariant],
+    [activeRepoId, createSession, issueId, customAgentId, selectedVariant, capabilities?.customAgents],
   )
 
   const voice = useVoiceInput(handleVoiceSubmit)
@@ -328,7 +335,7 @@ function NewSessionInput({ onToggleSidebar }: { onToggleSidebar?: () => void }) 
             wrapperClassName="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-line bg-surface/95 backdrop-blur-sm"
           />
 
-          {visibleAgents.length > 0 && (
+          {capabilities?.customAgents && visibleAgents.length > 0 && (
             <>
               <div className="flex items-center gap-1.5 overflow-x-auto px-4 pt-3 pb-1 scrollbar-none">
                 {visibleAgents.map((a) => {
@@ -595,10 +602,12 @@ export function RunView({
   onToggleSidebar,
   onToggleRightPanel,
   rightPanelOpen,
+  capabilities,
 }: {
   onToggleSidebar?: () => void
   onToggleRightPanel?: () => void
   rightPanelOpen?: boolean
+  capabilities?: RuntimeCapabilities
 }) {
   const navigate = useNavigate()
   const repoName = useRepoStore(selectActiveRepoName)
@@ -633,8 +642,7 @@ export function RunView({
   const abortSession = useSessionStore((state) => state.abortSession)
   const revertToMessage = useSessionStore((state) => state.revertToMessage)
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
-  const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId))
-  const canRevert = activeRepo?.runtimeType !== "claude-code"
+  const canRevert = capabilities?.revert === true
   const [revertingId, setRevertingId] = useState<string | null>(null)
   const [headerExpanded, setHeaderExpanded] = useState(false)
   const linkedIssue = useIssueStore((state) =>
@@ -706,7 +714,7 @@ export function RunView({
 
   if (!activeSessionId) {
     if (matchingParentId) return <IssueMatchView onToggleSidebar={onToggleSidebar} />
-    return <NewSessionInput onToggleSidebar={onToggleSidebar} />
+    return <NewSessionInput onToggleSidebar={onToggleSidebar} capabilities={capabilities} />
   }
 
   const busy = status === "busy"
@@ -987,7 +995,9 @@ export function RunView({
                 </Fragment>
               ))
             )}
-            {todos.length > 0 && <TodoProgressCompact todos={[...todos]} onClick={onToggleRightPanel} />}
+            {capabilities?.todo && todos.length > 0 && (
+              <TodoProgressCompact todos={[...todos]} onClick={onToggleRightPanel} />
+            )}
           </div>
         </div>
 
@@ -1023,7 +1033,7 @@ export function RunView({
         </div>
       )}
 
-      <InputBar />
+      <InputBar capabilities={capabilities} />
     </div>
   )
 }

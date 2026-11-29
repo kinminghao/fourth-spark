@@ -2,8 +2,8 @@ import clsx from "clsx"
 import { ArrowUp } from "lucide-react"
 import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useVoiceInput } from "../hooks/use-voice-input"
-import type { ModelInfo } from "../lib/api-client"
-import { getSettings, listModels } from "../lib/api-client"
+import type { ModelInfo, RuntimeCapabilities, SessionConfig } from "../lib/api-client"
+import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
 import { classifyPart, isQuestionPending } from "../lib/message-parts"
 import { useDraftStore } from "../stores/draft-store"
 import { useRepoStore } from "../stores/repo-store"
@@ -30,7 +30,64 @@ function useHasPendingQuestion(): boolean {
   })
 }
 
-export function InputBar() {
+interface ConfigChoice {
+  value: string
+  label: string
+}
+
+interface ConfigControl {
+  id: string
+  configId: string | null
+  label: string
+  value: string
+  options: ConfigChoice[]
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+}
+
+function getChoices(value: unknown): ConfigChoice[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    if (typeof item === "string") return [{ value: item, label: item }]
+    const entry = record(item)
+    if (!entry) return []
+    const choiceValue = entry.value ?? entry.id
+    const label = entry.label ?? entry.name
+    return typeof choiceValue === "string" && typeof label === "string" ? [{ value: choiceValue, label }] : []
+  })
+}
+
+function getConfigControls(config: SessionConfig): ConfigControl[] {
+  return config.configOptions.flatMap((option, index) => {
+    const entry = record(option)
+    if (!entry) return []
+    const rawId = entry.configId ?? entry.id ?? entry.key
+    const label = entry.label ?? entry.name ?? rawId
+    if (typeof label !== "string") return []
+    const configId = typeof rawId === "string" && rawId.trim() ? rawId : null
+    const options = getChoices(entry.options)
+    const name = String(entry.name ?? entry.id ?? "").toLowerCase()
+    const fallback = name.includes("model")
+      ? getChoices(config.models)
+      : name.includes("mode")
+        ? getChoices(config.modes)
+        : []
+    const current = entry.currentValue ?? entry.value ?? entry.selected
+    return [
+      {
+        id: configId ?? String(index),
+        configId,
+        label,
+        value: typeof current === "string" ? current : "",
+        options: options.length ? options : fallback,
+      },
+    ]
+  })
+}
+
+export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities }) {
   const [value, setValue] = useState("")
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
   const [quickInputs, setQuickInputs] = useState<Array<{ label: string; text: string; autoSend?: boolean }>>([])
@@ -38,6 +95,14 @@ export function InputBar() {
 
   const activeSessionId = useSessionStore((state) => state.activeSessionId)
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
+  const activeSession = useSessionStore((state) =>
+    state.sessions.find((session) => session.id === state.activeSessionId),
+  )
+  const isAntigravitySession = activeSession?.runtimeType === "antigravity"
+  const [sessionConfig, setLoadedSessionConfig] = useState<SessionConfig | null>(null)
+  const [configError, setConfigError] = useState<string | null>(null)
+  const [configLoading, setConfigLoading] = useState(false)
+  const [configSaving, setConfigSaving] = useState(false)
   const selectedModel = useSessionStore((state) => {
     const id = state.activeSessionId
     return id ? (state.sessionModels[id] ?? "") : ""
@@ -56,6 +121,49 @@ export function InputBar() {
   const setDraft = useDraftStore((s) => s.setDraft)
   const clearDraft = useDraftStore((s) => s.clearDraft)
   const hasPendingQuestion = useHasPendingQuestion()
+
+  const loadConfig = useCallback(async () => {
+    if (!activeRepoId || !activeSessionId || !isAntigravitySession || !capabilities?.models) {
+      setLoadedSessionConfig(null)
+      return
+    }
+    setConfigLoading(true)
+    try {
+      setLoadedSessionConfig(await getSessionConfig(activeRepoId, activeSessionId))
+      setConfigError(null)
+    } catch (error) {
+      setLoadedSessionConfig(null)
+      setConfigError(error instanceof Error ? error.message : "加载会话配置失败")
+    } finally {
+      setConfigLoading(false)
+    }
+  }, [activeRepoId, activeSessionId, isAntigravitySession, capabilities?.models])
+
+  useEffect(() => {
+    void loadConfig()
+  }, [loadConfig])
+
+  const configControls = sessionConfig ? getConfigControls(sessionConfig) : []
+  const saveConfig = async (configId: string, nextValue: string) => {
+    if (!activeRepoId || !activeSessionId) return
+    setConfigSaving(true)
+    setConfigError(null)
+    try {
+      await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
+      await loadConfig()
+    } catch (error) {
+      const message =
+        error instanceof ApiError && error.status === 409
+          ? "当前运行正在处理，请稍后重试；配置已重新加载。"
+          : error instanceof Error
+            ? error.message
+            : "更新会话配置失败"
+      await loadConfig()
+      setConfigError(message)
+    } finally {
+      setConfigSaving(false)
+    }
+  }
 
   const handleVoiceSubmit = useCallback(
     async (text: string) => {
@@ -76,6 +184,10 @@ export function InputBar() {
     let cancelled = false
     void (async () => {
       try {
+        if (!capabilities?.models || isAntigravitySession) {
+          setPinnedModels([])
+          return
+        }
         const [settings, models] = await Promise.all([getSettings(), listModels(activeRepoId)])
         if (cancelled) return
         const raw = settings.pinned_models
@@ -89,7 +201,7 @@ export function InputBar() {
     return () => {
       cancelled = true
     }
-  }, [activeRepoId])
+  }, [activeRepoId, capabilities?.models, isAntigravitySession])
 
   useEffect(() => {
     let cancelled = false
@@ -314,23 +426,65 @@ export function InputBar() {
         </button>
       </div>
 
+      {isAntigravitySession && capabilities?.models && (
+        <div className="mx-auto mt-2 flex max-w-4xl min-w-0 flex-wrap items-center gap-2">
+          {configLoading && <span className="text-[11px] text-fg-5">正在读取模型与模式…</span>}
+          {configControls.map((control) => (
+            <div key={control.id} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-fg-5">
+              <span className="shrink-0">{control.label}</span>
+              {control.options.length > 0 && control.configId ? (
+                <select
+                  aria-label={control.label}
+                  value={control.value}
+                  disabled={configSaving || configLoading}
+                  onChange={(event) => {
+                    if (control.configId) void saveConfig(control.configId, event.target.value)
+                  }}
+                  className="min-w-0 max-w-full rounded border border-line bg-surface px-2 py-0.5 text-fg-3 disabled:opacity-50"
+                >
+                  {control.value && !control.options.some((option) => option.value === control.value) && (
+                    <option value={control.value}>{control.value}</option>
+                  )}
+                  {control.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="max-w-48 truncate rounded bg-surface px-2 py-0.5 text-fg-3">
+                  {control.value || "当前值不可用"}
+                </span>
+              )}
+            </div>
+          ))}
+          {configError && (
+            <span role="alert" className="basis-full text-[11px] text-red-500">
+              {configError}
+            </span>
+          )}
+        </div>
+      )}
+
       {voice.stt.phase === "idle" ? (
         <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-5">
           {voice.stt.error && <span className="font-mono text-[10px] text-red-400">{voice.stt.error}</span>}
           <span className="font-mono text-[10px] text-fg-6">⏎ to run · shift+⏎ for newline</span>
           <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
-            <select
-              value={selectedVariant}
-              onChange={(e) => {
-                if (activeSessionId) setSessionVariant(activeSessionId, e.target.value)
-              }}
-              className="w-16 min-w-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
-            >
-              <option value="">默认</option>
-              <option value="max">max</option>
-              <option value="high">high</option>
-            </select>
-            {pinnedModels.length > 0 && (
+            {!isAntigravitySession && (
+              <select
+                value={selectedVariant}
+                onChange={(e) => {
+                  if (activeSessionId) setSessionVariant(activeSessionId, e.target.value)
+                }}
+                className="w-16 min-w-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+              >
+                <option value="">默认</option>
+                <option value="max">max</option>
+                <option value="high">high</option>
+              </select>
+            )}
+            {capabilities?.models && !isAntigravitySession && pinnedModels.length > 0 && (
               <select
                 value={selectedModel}
                 onChange={(e) => {

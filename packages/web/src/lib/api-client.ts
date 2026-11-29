@@ -11,6 +11,33 @@ import { getApiBaseUrl } from "./config"
 
 export type SessionStatusValue = "idle" | "busy" | "retry"
 
+export interface RuntimeCapabilities {
+  todo: boolean
+  revert: boolean
+  subSessions: boolean
+  models: boolean
+  mcp: boolean
+  customAgents: boolean
+  multiSession: boolean
+  questions: boolean
+  permission: boolean
+  systemPrompt: boolean
+  automation: boolean
+  instructionFile: boolean
+}
+
+export interface RuntimeInfo {
+  id: string
+  name: string
+  capabilities: RuntimeCapabilities
+}
+
+export interface SessionConfig {
+  configOptions: unknown[]
+  models?: unknown
+  modes?: unknown
+}
+
 export interface Repo {
   id: string
   name: string
@@ -22,6 +49,7 @@ export interface Repo {
   branch: string | null
   worktreeEnabled: boolean
   runtimeType?: string
+  capabilities: RuntimeCapabilities
   createdAt: number
   updatedAt: number
 }
@@ -272,6 +300,10 @@ export async function listRepos(): Promise<Repo[]> {
   return unwrapList<Repo>(await apiFetch<unknown>("/api/repos"), "repos")
 }
 
+export async function listRuntimes(): Promise<{ runtimes: RuntimeInfo[]; defaultRuntime: string }> {
+  return apiFetch<{ runtimes: RuntimeInfo[]; defaultRuntime: string }>("/api/runtimes")
+}
+
 export async function createRepo(name: string, gitUrl: string, localPath: string, runtimeType?: string): Promise<Repo> {
   return apiFetch<Repo>("/api/repos", {
     method: "POST",
@@ -414,6 +446,25 @@ export async function switchRuntime(repoId: string, runtimeType: string): Promis
     method: "PATCH",
     body: JSON.stringify({ runtimeType }),
   })
+}
+
+export async function getSessionConfig(repoId: string, sessionId: string): Promise<SessionConfig> {
+  return apiFetch<SessionConfig>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/config`)
+}
+
+export async function setSessionConfig(
+  repoId: string,
+  sessionId: string,
+  configId: string,
+  value: string,
+): Promise<{ ok: true; result: unknown }> {
+  return apiFetch<{ ok: true; result: unknown }>(
+    `${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/actions/config`,
+    {
+      method: "POST",
+      body: JSON.stringify({ configId, value }),
+    },
+  )
 }
 
 // ---------------------------------------------------------------------------
