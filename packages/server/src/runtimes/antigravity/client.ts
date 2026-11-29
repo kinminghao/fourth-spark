@@ -300,7 +300,8 @@ export class AntigravityClient implements RuntimeClient {
   private handleRequest(sessionId: string, method: string, params: unknown): unknown {
     if (method === "session/request_permission") {
       this.emit("session.permission", { sessionID: sessionId, permission: params })
-      return { outcome: { outcome: "cancelled" } }
+      const optionId = denyOptionId(params)
+      return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } }
     }
     return undefined
   }
@@ -385,6 +386,21 @@ function readStopReason(result: unknown): string | undefined {
   if (!isRecord(result)) return undefined
   const value = result.stopReason ?? result.stop_reason
   return typeof value === "string" ? value : undefined
+}
+
+function denyOptionId(params: unknown): string | undefined {
+  if (!isRecord(params)) return undefined
+  const options = Array.isArray(params.options) ? params.options : []
+  const option = options.find((item) => {
+    if (!isRecord(item)) return false
+    const kind = String(item.kind ?? "")
+    const id = String(item.optionId ?? item.id ?? "")
+    return kind.includes("reject") || kind.includes("deny") || id.includes("deny")
+  })
+  if (!isRecord(option)) return undefined
+  if (typeof option.optionId === "string") return option.optionId
+  if (typeof option.id === "string") return option.id
+  return undefined
 }
 
 function mapStopReason(reason: string | undefined): TurnOutcome {

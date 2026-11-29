@@ -8,6 +8,8 @@ type PendingRequest = {
   timer?: ReturnType<typeof setTimeout>
 }
 
+export type JsonRpcId = string | number
+
 export type AcpNotificationHandler = (method: string, params: unknown) => void
 export type AcpRequestHandler = (method: string, params: unknown) => unknown | Promise<unknown>
 
@@ -36,7 +38,7 @@ const MAX_STDERR_LINES = 20
 
 export class AcpProcess {
   private proc: Subprocess<"pipe", "pipe", "pipe"> | undefined
-  private readonly pending = new Map<number, PendingRequest>()
+  private readonly pending = new Map<JsonRpcId, PendingRequest>()
   private nextId = 1
   private closed = false
   private stopping = false
@@ -134,7 +136,7 @@ export class AcpProcess {
     }
   }
 
-  private respond(id: number, result: unknown): void {
+  private respond(id: JsonRpcId, result: unknown): void {
     try {
       this.send({ jsonrpc: "2.0", id, result })
     } catch (err) {
@@ -142,7 +144,7 @@ export class AcpProcess {
     }
   }
 
-  private respondError(id: number, code: number, message: string): void {
+  private respondError(id: JsonRpcId, code: number, message: string): void {
     try {
       this.send({ jsonrpc: "2.0", id, error: { code, message } })
     } catch (err) {
@@ -203,7 +205,7 @@ export class AcpProcess {
       return
     }
 
-    const id = typeof message.id === "number" ? message.id : undefined
+    const id = isJsonRpcId(message.id) ? message.id : undefined
     const method = typeof message.method === "string" ? message.method : undefined
 
     if (id !== undefined && (message.result !== undefined || message.error !== undefined)) {
@@ -236,7 +238,7 @@ export class AcpProcess {
     }
   }
 
-  private async handleServerRequest(id: number, method: string, params: unknown): Promise<void> {
+  private async handleServerRequest(id: JsonRpcId, method: string, params: unknown): Promise<void> {
     try {
       const result = await this.options.onRequest?.(method, params)
       if (result === undefined) {
@@ -263,6 +265,10 @@ export class AcpProcess {
       this.pending.delete(id)
     }
   }
+}
+
+function isJsonRpcId(value: unknown): value is JsonRpcId {
+  return typeof value === "string" || typeof value === "number"
 }
 
 function errorMessage(err: unknown): string {
