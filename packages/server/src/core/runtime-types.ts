@@ -17,11 +17,24 @@ export type Session = {
 }
 
 export type MessagePart = {
+  id?: string
   type: string
   content?: string
+  text?: string
   toolName?: string
+  tool?: string
+  callID?: string
   input?: unknown
   output?: unknown
+  state?: {
+    status?: string
+    input?: unknown
+    output?: unknown
+    title?: string
+    error?: string
+    metadata?: Record<string, unknown>
+    time?: { start?: number; end?: number }
+  }
   // url must be a data: URL — OpenCode's validateMedia rejects anything else
   mime?: string
   url?: string
@@ -74,6 +87,17 @@ export type ProviderListResponse = {
 }
 
 export type SessionStatus = { type: "idle" | "busy" | "retry" }
+
+export type TurnOutcome = "completed" | "truncated" | "cancelled" | "failed" | "permission_denied" | "unknown"
+
+export type TurnUsage = {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+  total?: number
+}
 
 export type PendingQuestion = {
   id: string

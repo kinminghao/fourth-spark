@@ -13,16 +13,21 @@ import {
 import { APP_VERSION } from "../../lib/config"
 import { logger } from "../../middleware/logger"
 import { AcpError, AcpProcess } from "./acp-process"
+import {
+  type AntigravitySessionState,
+  failTurn as adapterFailTurn,
+  finishTurn as adapterFinishTurn,
+  getMessages as adapterMessages,
+  applySessionConfig,
+  beginTurn,
+  createSessionState,
+  updateToSseBlocks,
+} from "./event-adapter"
 
-// P1 only wires initialize/session/new/prompt framing. Event mapping,
-// permission UI, model/mode, cancel, and session/load stay BLOCKED until the
-// authenticated ACP spike is completed.
 const RUNTIME_ID = "antigravity"
 const MAX_EVENT_BUFFER = 1000
 const INITIALIZE_TIMEOUT_MS = 30_000
 const SESSION_NEW_TIMEOUT_MS = 60_000
-
-type TurnOutcome = "completed" | "truncated" | "cancelled" | "failed" | "permission_denied" | "unknown"
 
 type SessionState = {
   id: string
@@ -33,8 +38,7 @@ type SessionState = {
   cwd: string
   process?: AcpProcess
   status: "idle" | "busy" | "error"
-  messages: Message[]
-  assistantMessageId?: string
+  adapter: AntigravitySessionState
 }
 
 export class AntigravityClient implements RuntimeClient {
@@ -88,6 +92,7 @@ export class AntigravityClient implements RuntimeClient {
       }
 
       const now = Date.now()
+      const adapter = createSessionState(id)
       const state: SessionState = {
         id,
         externalId,
@@ -97,9 +102,10 @@ export class AntigravityClient implements RuntimeClient {
         cwd,
         process,
         status: "idle",
-        messages: [],
+        adapter,
       }
       this.sessions.set(id, state)
+      this.emitBlocks(applySessionConfig(adapter, result))
       return this.toSession(state)
     } catch (err) {
       process.kill()
@@ -139,7 +145,8 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   async getMessages(sessionId: string): Promise<Message[]> {
-    return this.sessions.get(sessionId)?.messages ?? []
+    const state = this.sessions.get(sessionId)
+    return state ? adapterMessages(state.adapter) : []
   }
 
   async prompt(sessionId: string, content: string, _opts?: PromptOpts): Promise<void> {
@@ -156,16 +163,9 @@ export class AntigravityClient implements RuntimeClient {
     }
 
     this.activeSessionId = sessionId
-    const messageId = `msg_${crypto.randomUUID()}`
-    state.messages.push({ id: messageId, role: "user", parts: [{ type: "text", content }] })
-    state.assistantMessageId = undefined
     state.status = "busy"
     state.updatedAt = Date.now()
-
-    this.emit("message.updated", {
-      sessionID: sessionId,
-      info: { id: messageId, role: "user", providerID: RUNTIME_ID },
-    })
+    this.emitBlocks(beginTurn(state.adapter, content))
     this.emit("session.status", { sessionID: sessionId, status: { type: "busy" } })
 
     state.process
@@ -283,9 +283,8 @@ export class AntigravityClient implements RuntimeClient {
       const payload = isRecord(params) ? params : {}
       const update = payload.update
       if (isRecord(update) && typeof update.sessionUpdate === "string") {
-        this.applyUpdate(state, update)
+        this.emitBlocks(updateToSseBlocks(state.adapter, update))
       }
-      this.emit("session.update", { sessionID: sessionId, update })
       return
     }
 
@@ -315,41 +314,15 @@ export class AntigravityClient implements RuntimeClient {
     if (this.activeSessionId === sessionId) this.activeSessionId = undefined
     this.emit("session.error", {
       sessionID: sessionId,
-      error: `Antigravity ACP process exited (code ${code ?? "unknown"})`,
+      message: `Antigravity ACP process exited (code ${code ?? "unknown"})`,
     })
-    this.emit("session.status", { sessionID: sessionId, status: { type: "idle" } })
-  }
-
-  private applyUpdate(state: SessionState, update: Record<string, unknown>): void {
-    const kind = update.sessionUpdate
-    if (kind !== "agent_message_chunk" && kind !== "agent_thought_chunk") return
-    const content = isRecord(update.content) ? update.content : undefined
-    const text = typeof content?.text === "string" ? content.text : undefined
-    if (!text) return
-
-    if (!state.assistantMessageId) {
-      const messageId = `msg_${crypto.randomUUID()}`
-      state.assistantMessageId = messageId
-      state.messages.push({
-        id: messageId,
-        role: "assistant",
-        parts: [{ type: kind === "agent_thought_chunk" ? "thinking" : "text", content: "" }],
-      })
-    }
-    const message = state.messages.find((item) => item.id === state.assistantMessageId)
-    const part = message?.parts?.[0]
-    if (part) part.content = `${part.content ?? ""}${text}`
-    state.updatedAt = Date.now()
   }
 
   private finishTurn(state: SessionState, result: unknown): void {
     state.status = "idle"
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
-    const stopReason = readStopReason(result)
-    const outcome = mapStopReason(stopReason)
-    this.emit("session.status", { sessionID: state.id, status: { type: "idle" } })
-    this.emit("session.idle", { sessionID: state.id, outcome, stopReason })
+    this.emitBlocks(adapterFinishTurn(state.adapter, result))
   }
 
   private failTurn(state: SessionState, err: unknown): void {
@@ -357,12 +330,18 @@ export class AntigravityClient implements RuntimeClient {
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
     logger.warn({ err, sessionId: state.id }, "Antigravity prompt failed")
-    this.emit("session.error", { sessionID: state.id, error: errorMessage(err) })
-    this.emit("session.status", { sessionID: state.id, status: { type: "idle" } })
+    this.emitBlocks(adapterFailTurn(state.adapter, errorMessage(err)))
   }
 
   private emit(type: string, properties: Record<string, unknown>): void {
-    const block = `event: ${type}\ndata: ${JSON.stringify({ type, properties })}\n\n`
+    this.emitBlock(`event: ${type}\ndata: ${JSON.stringify({ type, properties })}\n\n`)
+  }
+
+  private emitBlocks(blocks: string[]): void {
+    for (const block of blocks) this.emitBlock(block)
+  }
+
+  private emitBlock(block: string): void {
     this.eventBuffer.push(block)
     if (this.eventBuffer.length > MAX_EVENT_BUFFER) {
       this.eventBuffer.splice(0, this.eventBuffer.length - MAX_EVENT_BUFFER)
@@ -382,12 +361,6 @@ function readSessionId(result: unknown): string | undefined {
   return undefined
 }
 
-function readStopReason(result: unknown): string | undefined {
-  if (!isRecord(result)) return undefined
-  const value = result.stopReason ?? result.stop_reason
-  return typeof value === "string" ? value : undefined
-}
-
 function denyOptionId(params: unknown): string | undefined {
   if (!isRecord(params)) return undefined
   const options = Array.isArray(params.options) ? params.options : []
@@ -401,21 +374,6 @@ function denyOptionId(params: unknown): string | undefined {
   if (typeof option.optionId === "string") return option.optionId
   if (typeof option.id === "string") return option.id
   return undefined
-}
-
-function mapStopReason(reason: string | undefined): TurnOutcome {
-  switch (reason) {
-    case "end_turn":
-      return "completed"
-    case "max_tokens":
-      return "truncated"
-    case "cancelled":
-      return "cancelled"
-    case "refusal":
-      return "permission_denied"
-    default:
-      return "unknown"
-  }
 }
 
 function errorMessage(err: unknown): string {

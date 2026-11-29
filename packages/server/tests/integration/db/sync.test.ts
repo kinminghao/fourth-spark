@@ -4,6 +4,13 @@ import { eq } from "drizzle-orm"
 import { db } from "../../../src/db/index"
 import { messages, parts, sessions, todos } from "../../../src/db/schema"
 import { syncMessagesList, syncSessionsList, syncSseEvent } from "../../../src/db/sync"
+import {
+  beginTurn,
+  createSessionState,
+  finishTurn,
+  resetForReplay,
+  updateToSseBlocks,
+} from "../../../src/runtimes/antigravity/event-adapter"
 import { truncateAll } from "../../helpers/db"
 
 beforeAll(() => {
@@ -152,5 +159,76 @@ describe("syncSseEvent", () => {
 
   test("ignores unparseable JSON", async () => {
     await syncSseEvent("ses-1", "session.updated", "not json{")
+  })
+})
+
+function parseSseBlock(block: string): { event: string; data: string } {
+  return {
+    event: /^event: (.+)$/m.exec(block)?.[1] ?? "",
+    data: /^data: (.+)$/m.exec(block)?.[1] ?? "{}",
+  }
+}
+
+async function applySseBlocks(sessionId: string, blocks: string[]): Promise<void> {
+  for (const block of blocks) {
+    const { event, data } = parseSseBlock(block)
+    await syncSseEvent(sessionId, event, data)
+  }
+}
+
+describe("Antigravity event adapter persistence", () => {
+  test("persists a text turn and stays idempotent on replay", async () => {
+    const state = createSessionState("ses-agy")
+    const turn = [
+      ...beginTurn(state, "Reply with exactly: ok"),
+      ...updateToSseBlocks(state, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "ok" },
+      }),
+      ...finishTurn(state, {
+        stopReason: "end_turn",
+        usage: { inputTokens: 10, outputTokens: 2, thoughtTokens: 1 },
+      }),
+    ]
+    await applySseBlocks("ses-agy", turn)
+
+    const firstMessages = await db.select().from(messages).where(eq(messages.sessionId, "ses-agy"))
+    expect(firstMessages.map((row) => row.role).sort()).toEqual(["assistant", "user"])
+    const firstParts = await db.select().from(parts).where(eq(parts.sessionId, "ses-agy"))
+    expect(firstParts).toHaveLength(2)
+    const assistant = firstMessages.find((row) => row.role === "assistant")
+    expect(assistant).toBeDefined()
+    expect(
+      firstParts.some(
+        (row) => row.messageId === assistant?.id && (row.data as Record<string, unknown>).content === "ok",
+      ),
+    ).toBe(true)
+
+    const [session] = await db.select().from(sessions).where(eq(sessions.id, "ses-agy"))
+    expect(session.tokensInput).toBe(10)
+    expect(session.tokensOutput).toBe(2)
+    expect(session.tokensReasoning).toBe(1)
+
+    resetForReplay(state)
+    const replay = [
+      ...updateToSseBlocks(state, {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "Reply with exactly: ok" },
+      }),
+      ...updateToSseBlocks(state, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "ok" },
+      }),
+      ...finishTurn(state, {
+        stopReason: "end_turn",
+        usage: { inputTokens: 10, outputTokens: 2, thoughtTokens: 1 },
+      }),
+    ]
+    await applySseBlocks("ses-agy", replay)
+
+    const replayMessages = await db.select().from(messages).where(eq(messages.sessionId, "ses-agy"))
+    expect(replayMessages).toHaveLength(2)
+    const replayParts = await db.select().from(parts).where(eq(parts.sessionId, "ses-agy"))
+    expect(replayParts).toHaveLength(2)
   })
 })
