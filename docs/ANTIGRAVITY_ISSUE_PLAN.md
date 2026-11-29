@@ -218,6 +218,8 @@
 
 **Issue**：#713。
 
+**实现**：PR #704 `22455a1`（permission → Question part、reply/reject/timeout、cancel notification + kill 兜底、config GET/POST、busy 409）；314 unit + 11 integration pass。UI/OpenAPI 留待 A9。
+
 ## A9 `[P3][web] Capability 驱动的 Runtime UI`
 
 **背景**：前端存在 Runtime 类型与功能硬编码；Antigravity 不支持的能力必须隐藏，且不能伪造数据。
