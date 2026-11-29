@@ -105,7 +105,7 @@ export class AntigravityClient implements RuntimeClient {
         adapter,
       }
       this.sessions.set(id, state)
-      this.emitBlocks(applySessionConfig(adapter, result))
+      applySessionConfig(adapter, result)
       return this.toSession(state)
     } catch (err) {
       process.kill()
