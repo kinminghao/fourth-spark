@@ -7,9 +7,11 @@ import { RunView } from "../components/RunView"
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
 import { useSwipeDrawer } from "../hooks/use-swipe-drawer"
-import type { Session, Todo } from "../lib/api-client"
+import type { RuntimeInfo, Session, Todo } from "../lib/api-client"
+import * as api from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS, SCROLL_DELAY_MS } from "../lib/constants"
 import { countCompletedTodos, normalizeTodoStatus } from "../lib/message-parts"
+import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { useDraftStore } from "../stores/draft-store"
 import { useIssueStore } from "../stores/issue-store"
 import { useLayoutStore } from "../stores/layout-store"
@@ -761,6 +763,25 @@ export function RunPage() {
 
   const isXl = useIsXl()
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const activeSessionRuntime = useSessionStore(
+    (s) => s.sessions.find((session) => session.id === s.activeSessionId)?.runtimeType,
+  )
+  const activeRepo = useRepoStore((s) => s.repos.find((repo) => repo.id === s.activeRepoId))
+  const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .listRuntimes()
+      .then(({ runtimes: available }) => {
+        if (!cancelled) setRuntimes(available)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const capabilities = resolveCapabilities(activeSessionRuntime, activeRepo, runtimes)
   const preview = usePreviewTabs(activeSessionId)
   const sessionPanelCollapsed = useLayoutStore((s) => s.sessionPanelCollapsed)
   const toggleSessionPanel = useLayoutStore((s) => s.toggleSessionPanel)
@@ -844,6 +865,7 @@ export function RunPage() {
           messages={messages}
           sessionLinks={sessionLinks}
           sessionId={activeSessionId}
+          capabilities={capabilities}
           onScrollToMessage={(id) => {
             setRightOpen(false)
             setTimeout(() => scrollToMessage(id), SCROLL_DELAY_MS)
@@ -904,6 +926,7 @@ export function RunPage() {
             onToggleSidebar={() => setLeftOpen((v) => !v)}
             onToggleRightPanel={toggleRightPanel}
             rightPanelOpen={desktopSidePanelVisible}
+            capabilities={capabilities}
           />
         </div>
         {preview.activeIdx !== null && preview.tabs[preview.activeIdx] && (
@@ -921,6 +944,7 @@ export function RunPage() {
             messages={messages}
             sessionLinks={sessionLinks}
             sessionId={activeSessionId}
+            capabilities={capabilities}
             onScrollToMessage={scrollToMessage}
             onPreviewFile={preview.open}
           />

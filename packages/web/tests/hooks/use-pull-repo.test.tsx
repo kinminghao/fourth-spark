@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { act, type ReactElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 
@@ -9,7 +9,10 @@ class MockApiError extends Error {}
 const mockPullRepo = mock(() => Promise.resolve({}))
 const mockListRepos = mock(() => Promise.resolve([]))
 
+const actualApi = await import("../../src/lib/api-client")
+
 mock.module("../../src/lib/api-client", () => ({
+  ...actualApi,
   ApiError: MockApiError,
   pullRepo: mockPullRepo,
   listRepos: mockListRepos,
@@ -126,4 +129,8 @@ describe("usePullRepo", () => {
     expect(button.disabled).toBe(false)
     expect(button.textContent).toBe("拉取")
   })
+})
+
+afterAll(() => {
+  mock.restore()
 })

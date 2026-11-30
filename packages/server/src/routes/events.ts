@@ -5,6 +5,7 @@ import { db } from "../db/index"
 import { sessions as sessionsTable, workspaces } from "../db/schema"
 import { syncSseEvent } from "../db/sync"
 import { runtimeManager } from "../lib/process-manager"
+import { getSessionClient } from "../lib/session-runtime"
 import { logger } from "../middleware/logger"
 
 export const events = new Hono()
@@ -94,13 +95,16 @@ async function forwardBlockGlobal(block: string, stream: SSEStreamingApi): Promi
 }
 
 // GET /api/repos/:repoId/sessions/:id/events — session-scoped SSE proxy.
-events.get("/:id/events", (c) => {
+events.get("/:id/events", async (c) => {
   const repoId = c.req.param("repoId")
   const sessionId = c.req.param("id")
-  const repoClient = runtimeManager.requireClient(repoId)
+  const sessionClient = await getSessionClient(repoId, sessionId)
+  if (!sessionClient) {
+    return c.json({ error: "Session runtime is not running" }, 503)
+  }
 
   return streamSSE(c, async (stream) => {
-    let client = repoClient
+    let client = sessionClient
     try {
       const [row] = await db
         .select({ workspaceId: sessionsTable.workspaceId })
@@ -111,7 +115,7 @@ events.get("/:id/events", (c) => {
           .select({ localPath: workspaces.localPath })
           .from(workspaces)
           .where(eq(workspaces.id, row.workspaceId))
-        if (ws) client = repoClient.withDirectory(ws.localPath)
+        if (ws) client = sessionClient.withDirectory(ws.localPath)
       }
     } catch {
       // fallback to repo client

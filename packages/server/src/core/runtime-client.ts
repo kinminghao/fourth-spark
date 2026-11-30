@@ -10,16 +10,33 @@ import type {
   PromptOpts,
   ProviderListResponse,
   Session,
+  SessionConfig,
   SessionStatus,
   Todo,
 } from "./runtime-types"
 
+export type CreateSessionOpts = {
+  agent?: string
+  title?: string
+  /** Working directory for runtimes that bind cwd at session creation. */
+  cwd?: string
+}
+
+export type LoadSessionOpts = {
+  runtimeSessionId?: string
+  cwd?: string
+}
+
 export interface RuntimeClient {
   readonly directory: string
+  /** False for human-driven-only runtimes that must never receive automatic
+   *  continuation, retry, account-switching, or memory-extraction prompts. */
+  readonly automationAllowed?: boolean
   withDirectory(directory: string): RuntimeClient
 
   listSessions(): Promise<Session[]>
-  createSession(opts: { agent?: string; title?: string }): Promise<Session>
+  createSession(opts: CreateSessionOpts): Promise<Session>
+  loadSession?(sessionId: string, opts: LoadSessionOpts): Promise<Session>
   getSession(sessionId: string): Promise<Session>
   deleteSession(sessionId: string): Promise<void>
   getMessages(sessionId: string): Promise<Message[]>
@@ -33,5 +50,7 @@ export interface RuntimeClient {
   rejectQuestion(requestID: string): Promise<void>
   listAgents(): Promise<Agent[]>
   getProviders(): Promise<ProviderListResponse>
+  getSessionConfig?(sessionId: string): Promise<SessionConfig>
+  setConfigOption?(sessionId: string, configId: string, value: string): Promise<unknown>
   revert(sessionId: string, messageID: string, partID?: string): Promise<Session>
 }

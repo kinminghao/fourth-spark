@@ -22,6 +22,12 @@ export async function listSessionsFromDB(directory: string) {
   return rows.map(sessionRowToApi)
 }
 
+export async function listRepoSessionsFromDB(repoId: string) {
+  const rows = await db.select().from(sessions).where(eq(sessions.repoId, repoId)).orderBy(desc(sessions.timeUpdated))
+
+  return rows.map(sessionRowToApi)
+}
+
 export async function getSessionFromDB(sessionId: string) {
   const [row] = await db.select().from(sessions).where(eq(sessions.id, sessionId))
   if (!row) return null
@@ -168,6 +174,8 @@ function sessionRowToApi(row: SessionRow) {
     agent: row.agent ?? undefined,
     model: row.model ?? undefined,
     directory: row.directory ?? undefined,
+    runtimeType: row.runtimeType,
+    runtimeSessionId: row.runtimeSessionId ?? undefined,
     cost: row.cost,
     tokens: {
       input: row.tokensInput,

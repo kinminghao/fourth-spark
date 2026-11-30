@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process"
 import { chmodSync, existsSync, realpathSync, renameSync, unlinkSync } from "node:fs"
+import type { IncomingMessage } from "node:http"
 import { dirname, join } from "node:path"
 import { APP_VERSION } from "../lib/config"
 
@@ -179,13 +180,14 @@ function downloadFile(url: string, dest: string): Promise<void> {
     const follow = (href: string) => {
       const mod = href.startsWith("https") ? require("node:https") : require("node:http")
       mod
-        .get(href, { headers: { "User-Agent": "fourth-spark-upgrade" } }, (res: any) => {
-          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        .get(href, { headers: { "User-Agent": "fourth-spark-upgrade" } }, (res: IncomingMessage) => {
+          const status = res.statusCode ?? 0
+          if (status >= 300 && status < 400 && res.headers.location) {
             follow(res.headers.location)
             return
           }
-          if (res.statusCode !== 200) {
-            reject(new Error(`HTTP ${res.statusCode}`))
+          if (status !== 200) {
+            reject(new Error(`HTTP ${status}`))
             return
           }
           const { createWriteStream } = require("node:fs")

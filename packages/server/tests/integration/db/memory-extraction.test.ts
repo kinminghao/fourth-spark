@@ -4,10 +4,10 @@ import { eq } from "drizzle-orm"
 import { db } from "../../../src/db/index"
 import { agentMemories, customAgents, sessions } from "../../../src/db/schema"
 import {
+  claimExtractionAttempt,
   EXTRACTION_CLAIM_LEASE_MS,
   EXTRACTION_MAX_ATTEMPTS,
   EXTRACTION_RETRY_BACKOFF_MS,
-  claimExtractionAttempt,
   listExtractableSessions,
   processExtractionOutput,
   settleExtractionFailure,

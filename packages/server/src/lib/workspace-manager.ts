@@ -76,8 +76,10 @@ export const workspaceManager = {
       throw new Error(`Failed to create worktree: ${msg}`)
     }
 
-    const { instructionFileName } = await import("../routes/agents-md")
-    symlinkInstructionFileIfMissing(repoLocalPath, localPath, instructionFileName(runtimeType))
+    const { instructionFileName, instructionSymlinkEnabled } = await import("../routes/agents-md")
+    if (instructionSymlinkEnabled(runtimeType)) {
+      symlinkInstructionFileIfMissing(repoLocalPath, localPath, instructionFileName(runtimeType))
+    }
 
     const now = Date.now()
     const [row] = await db

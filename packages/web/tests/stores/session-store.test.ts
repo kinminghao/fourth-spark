@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
 
 // Mock api-client
 const mockListSessions = mock(() => Promise.resolve({ items: [], total: 0 }))
@@ -18,7 +18,10 @@ const mockAddSessionLink = mock(() => Promise.resolve())
 const mockRemoveSessionLink = mock(() => Promise.resolve())
 const mockRevertSession = mock(() => Promise.resolve())
 
+const actualApi = await import("../../src/lib/api-client")
+
 mock.module("../../src/lib/api-client", () => ({
+  ...actualApi,
   listSessions: mockListSessions,
   createSession: mockCreateSession,
   getSessionSnapshot: mockGetSessionSnapshot,
@@ -240,4 +243,8 @@ describe("session-store — appendMessagePartDelta", () => {
     expect(parts[0].id).toBe("p-new")
     expect(parts[0].text).toBe("start")
   })
+})
+
+afterAll(() => {
+  mock.restore()
 })

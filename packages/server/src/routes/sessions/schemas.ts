@@ -45,6 +45,11 @@ export const SessionRevertBody = z.object({
   partID: z.string().optional(),
 })
 
+export const SessionConfigBody = z.object({
+  configId: z.string().min(1),
+  value: z.string().min(1),
+})
+
 export const QuestionReplyBody = z.object({
   answers: z.array(z.array(z.string())),
 })

@@ -34,6 +34,7 @@ import { modelRoutes } from "./routes/models"
 import { globalFragments, repoFragments } from "./routes/prompt-fragments"
 import { pullRoutes } from "./routes/pulls"
 import { repoRoutes } from "./routes/repos"
+import { runtimeRoutes } from "./routes/runtimes"
 import { sessions } from "./routes/sessions"
 import { settingsRoutes } from "./routes/settings"
 import { tagRoutes } from "./routes/tags"
@@ -75,6 +76,7 @@ app.get(
 // Global routes
 // ---------------------------------------------------------------------------
 app.route("/api/repos", repoRoutes)
+app.route("/api/runtimes", runtimeRoutes)
 app.route("/api/fs", fsRoutes)
 app.route("/api/settings", settingsRoutes)
 app.route("/api/git-hosts", gitHostRoutes)

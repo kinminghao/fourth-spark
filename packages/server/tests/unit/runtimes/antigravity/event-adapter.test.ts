@@ -1,0 +1,278 @@
+import { describe, expect, test } from "bun:test"
+import {
+  applySessionConfig,
+  beginTurn,
+  createSessionState,
+  finishTurn,
+  getMessages,
+  resetForReplay,
+  updateToSseBlocks,
+} from "../../../../src/runtimes/antigravity/event-adapter"
+
+type ParsedBlock = { event: string; data: Record<string, unknown> }
+
+function parseBlocks(blocks: string[]): ParsedBlock[] {
+  return blocks.map((block) => {
+    const event = /^event: (.+)$/m.exec(block)?.[1] ?? ""
+    const raw = /^data: (.+)$/m.exec(block)?.[1] ?? "{}"
+    return { event, data: JSON.parse(raw) as Record<string, unknown> }
+  })
+}
+
+function props(block: ParsedBlock): Record<string, unknown> {
+  return (block.data.properties ?? {}) as Record<string, unknown>
+}
+
+const SESSION_ID = "d0fff5aa-baf1-44ff-a404-26af3c8f1a1d"
+const SHORT = SESSION_ID.slice(0, 8)
+
+describe("Antigravity event adapter", () => {
+  test("maps user turn and text chunks to stable message/part ids", () => {
+    const state = createSessionState(SESSION_ID)
+    const turn = parseBlocks(beginTurn(state, "Reply with exactly: ok"))
+    expect(turn.map((block) => block.event)).toEqual(["message.updated", "message.part.updated"])
+    expect(props(turn[0]).id).toBe(`antigravity-user-${SHORT}-1`)
+    expect(props(turn[1]).part).toMatchObject({
+      id: `antigravity-user-${SHORT}-1-text`,
+      type: "text",
+      content: "Reply with exactly: ok",
+    })
+
+    const stream = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "ok" },
+      }),
+    )
+    const events = stream.map((block) => block.event)
+    expect(events).toContain("message.updated")
+    expect(events).toContain("message.part.updated")
+    expect(events).toContain("message.part.delta")
+    const assistant = stream.find((block) => block.event === "message.updated")
+    expect(props(assistant!).id).toBe(`antigravity-assistant-${SHORT}-1`)
+    const delta = stream.find((block) => block.event === "message.part.delta")
+    expect(props(delta!)).toMatchObject({
+      messageID: `antigravity-assistant-${SHORT}-1`,
+      partID: `antigravity-${SHORT}-1-text`,
+      field: "text",
+      delta: "ok",
+    })
+
+    const messages = getMessages(state)
+    expect(messages).toHaveLength(2)
+    expect(messages[1].role).toBe("assistant")
+    expect(messages[1].parts?.[0]).toMatchObject({ type: "text", content: "ok" })
+  })
+
+  test("maps thinking before text", () => {
+    const state = createSessionState(SESSION_ID)
+    beginTurn(state, "think")
+    updateToSseBlocks(state, {
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "reasoning" },
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "answer" },
+    })
+
+    const assistant = getMessages(state)[1]
+    expect(assistant.parts).toHaveLength(2)
+    expect(assistant.parts?.[0]).toMatchObject({ type: "thinking", content: "reasoning" })
+    expect(assistant.parts?.[1]).toMatchObject({ type: "text", content: "answer" })
+  })
+
+  test("maps tool_call and tool_call_update with a stable part id", () => {
+    const state = createSessionState(SESSION_ID)
+    beginTurn(state, "run pwd")
+
+    const first = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_157639733440362673",
+        name: "run_command",
+        rawInput: { CommandLine: "pwd" },
+        status: "pending",
+        kind: "execute",
+        title: "pwd",
+      }),
+    )
+    const firstPart = first.find((block) => block.event === "message.part.updated")
+    const part = props(firstPart!).part as Record<string, unknown>
+    expect(part).toMatchObject({
+      type: "tool-invocation",
+      toolName: "run_command",
+      input: { CommandLine: "pwd" },
+    })
+    expect((part.state as Record<string, unknown>).status).toBe("pending")
+
+    const second = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_157639733440362673",
+        name: "run_command",
+        status: "completed",
+        rawOutput: { exit_code: 0, output: "/tmp/test\n" },
+      }),
+    )
+    const secondPart = second.find((block) => block.event === "message.part.updated")
+    const updated = props(secondPart!).part as Record<string, unknown>
+    expect(updated.id).toBe(part.id)
+    expect(updated.output).toEqual({ exit_code: 0, output: "/tmp/test\n" })
+    expect((updated.state as Record<string, unknown>).status).toBe("completed")
+  })
+
+  test("maps denied permission to a tool failure and permission_denied outcome", () => {
+    const state = createSessionState(SESSION_ID)
+    beginTurn(state, "write file")
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_denied",
+      name: "write_file",
+      status: "failed",
+      rawOutput: 'permission check failed for write_file "should-not-exist.txt": user denied permission',
+    })
+
+    const blocks = parseBlocks(finishTurn(state, { stopReason: "end_turn" }))
+    const idle = blocks.find((block) => block.event === "session.idle")
+    expect(props(idle!)).toMatchObject({ outcome: "permission_denied", stopReason: "end_turn" })
+  })
+
+  test("maps usage, model and mode config updates", () => {
+    const state = createSessionState(SESSION_ID)
+    const config = parseBlocks(
+      applySessionConfig(state, {
+        sessionId: SESSION_ID,
+        models: { currentModelId: "gemini-4-neon-high" },
+        modes: { currentModeId: "default" },
+        configOptions: [
+          { id: "model", currentValue: "gemini-4-neon", type: "select" },
+          { id: "thought_level", currentValue: "high", type: "select" },
+          { id: "mode", currentValue: "default", type: "select" },
+        ],
+      }),
+    )
+    const configUpdate = config.find((block) => block.event === "session.updated")
+    expect(props(configUpdate!).model).toEqual({
+      providerID: "antigravity",
+      modelID: "gemini-4-neon",
+      variant: "high",
+    })
+
+    const changed = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "config_option_update",
+        configOptions: [
+          { id: "model", currentValue: "gemini-3.8-flash", optionCount: 11 },
+          { id: "thought_level", currentValue: "medium", optionCount: 3 },
+        ],
+      }),
+    )
+    const changedUpdate = changed.find((block) => block.event === "session.updated")
+    expect(props(changedUpdate!).model).toEqual({
+      providerID: "antigravity",
+      modelID: "gemini-3.8-flash",
+      variant: "medium",
+    })
+
+    const modeBlocks = updateToSseBlocks(state, {
+      sessionUpdate: "current_mode_update",
+      currentModeId: "plan",
+    })
+    expect(modeBlocks).toEqual([])
+    expect(state.mode).toBe("plan")
+
+    const usageBlocks = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "usage_update",
+        usage: {
+          inputTokens: 13316,
+          outputTokens: 27,
+          thoughtTokens: 25,
+          totalTokens: 13343,
+        },
+      }),
+    )
+    const usageUpdate = usageBlocks.find((block) => block.event === "session.updated")
+    expect(props(usageUpdate!).tokens).toEqual({
+      input: 13316,
+      output: 27,
+      reasoning: 25,
+      cache: { read: 0, write: 0 },
+    })
+    expect(props(usageUpdate!)).not.toHaveProperty("cost")
+  })
+
+  test("emits completed/cancelled/truncated outcomes", () => {
+    const state = createSessionState(SESSION_ID)
+    beginTurn(state, "x")
+    const completed = parseBlocks(finishTurn(state, { stopReason: "end_turn" }))
+    expect(props(completed.find((block) => block.event === "session.idle")!)).toMatchObject({
+      outcome: "completed",
+    })
+
+    resetForReplay(state)
+    beginTurn(state, "y")
+    const cancelled = parseBlocks(finishTurn(state, { stopReason: "cancelled" }))
+    expect(props(cancelled.find((block) => block.event === "session.idle")!)).toMatchObject({
+      outcome: "cancelled",
+    })
+
+    resetForReplay(state)
+    beginTurn(state, "z")
+    const truncated = parseBlocks(finishTurn(state, { stopReason: "max_tokens" }))
+    expect(props(truncated.find((block) => block.event === "session.idle")!)).toMatchObject({
+      outcome: "truncated",
+    })
+  })
+
+  test("replays load chunks idempotently after reset", () => {
+    const state = createSessionState(SESSION_ID)
+    updateToSseBlocks(state, {
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "Reply with exactly: ok" },
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "ok" },
+    })
+    finishTurn(state, { stopReason: "end_turn" })
+    const first = getMessages(state).map((message) => message.id)
+    expect(first).toEqual([`antigravity-user-${SHORT}-1`, `antigravity-assistant-${SHORT}-1`])
+
+    resetForReplay(state)
+    updateToSseBlocks(state, {
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "Reply with exactly: ok" },
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "ok" },
+    })
+    finishTurn(state, { stopReason: "end_turn" })
+    const second = getMessages(state).map((message) => message.id)
+    expect(second).toEqual(first)
+    expect(getMessages(state)).toHaveLength(2)
+  })
+
+  test("maps session_info_update and ignores unknown/available_commands updates", () => {
+    const state = createSessionState(SESSION_ID)
+    const info = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "session_info_update",
+        title: "Counting From 1 To 500",
+        updatedAt: "2026-11-29T10:23:42Z",
+      }),
+    )
+    const updated = info.find((block) => block.event === "session.updated")
+    expect(props(updated!)).toMatchObject({ id: SESSION_ID, title: "Counting From 1 To 500" })
+
+    expect(
+      updateToSseBlocks(state, {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [],
+      }),
+    ).toEqual([])
+    expect(updateToSseBlocks(state, { sessionUpdate: "unknown" })).toEqual([])
+  })
+})

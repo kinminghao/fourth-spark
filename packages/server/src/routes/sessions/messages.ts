@@ -6,15 +6,16 @@ import { getMessagesFromDB, getMessagesPaginated } from "../../db/query"
 import { sessions as sessionsTable } from "../../db/schema"
 import { syncMessagesList } from "../../db/sync"
 import { DEFAULT_VARIANT } from "../../lib/config"
-import { runtimeManager } from "../../lib/process-manager"
 import { sessionMonitor } from "../../lib/session-monitor"
+import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "../../lib/session-runtime"
 import { parseBody } from "../../lib/validation"
 import { logger } from "../../middleware/logger"
-import { QuestionReplyBody, SessionPromptBody, SessionRevertBody, validateFiles } from "./schemas"
+import { QuestionReplyBody, SessionConfigBody, SessionPromptBody, SessionRevertBody, validateFiles } from "./schemas"
 
 export function registerMessageRoutes(app: Hono): void {
   app.post("/:id/actions/prompt", async (c) => {
-    const client = runtimeManager.requireClient(c.req.param("repoId"))
+    const sessionId = c.req.param("id")
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
     const [body, err] = await parseBody(c, SessionPromptBody)
     if (err) return err
 
@@ -28,13 +29,22 @@ export function registerMessageRoutes(app: Hono): void {
     if (body.content.length === 0 && files.length === 0) {
       return c.json({ error: "Body must include a non-empty 'content' string or at least one file" }, 400)
     }
-    const sessionId = c.req.param("id")
-    await client.prompt(sessionId, body.content, {
-      agent: body.agent,
-      model: body.model,
-      variant: body.variant ?? DEFAULT_VARIANT,
-      files,
-    })
+    const runtimeType = await getSessionRuntimeType(sessionId)
+    if (runtimeType === "antigravity" && files.length > 0) {
+      return c.json({ error: "Attachments are not supported by the Antigravity runtime" }, 400)
+    }
+    await client.prompt(
+      sessionId,
+      body.content,
+      runtimeType === "antigravity"
+        ? {}
+        : {
+            agent: body.agent,
+            model: body.model,
+            variant: body.variant ?? DEFAULT_VARIANT,
+            files,
+          },
+    )
     // Auto-clear completedAt when sending a new message to a completed session
     await db
       .update(sessionsTable)
@@ -44,16 +54,38 @@ export function registerMessageRoutes(app: Hono): void {
   })
 
   app.post("/:id/actions/revert", async (c) => {
-    const client = runtimeManager.requireClient(c.req.param("repoId"))
+    const sessionId = c.req.param("id")
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
     const [body, err] = await parseBody(c, SessionRevertBody)
     if (err) return err
-    const session = await client.revert(c.req.param("id"), body.messageID, body.partID)
+    const session = await client.revert(sessionId, body.messageID, body.partID)
     return c.json(session)
+  })
+
+  app.get("/:id/config", async (c) => {
+    const sessionId = c.req.param("id")
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    if (!client.getSessionConfig) {
+      return c.json({ error: "Session config is not supported by this runtime" }, 501)
+    }
+    return c.json(await client.getSessionConfig(sessionId))
+  })
+
+  app.post("/:id/actions/config", async (c) => {
+    const sessionId = c.req.param("id")
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    if (!client.setConfigOption) {
+      return c.json({ error: "Session config is not supported by this runtime" }, 501)
+    }
+    const [body, err] = await parseBody(c, SessionConfigBody)
+    if (err) return err
+    const result = await client.setConfigOption(sessionId, body.configId, body.value)
+    return c.json({ ok: true, result })
   })
 
   app.post("/:id/actions/abort", async (c) => {
     const sessionId = c.req.param("id")
-    const client = runtimeManager.requireClient(c.req.param("repoId"))
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
     sessionMonitor.markAborted(sessionId)
     await client.abort(sessionId)
     return c.json({ ok: true })
@@ -61,7 +93,7 @@ export function registerMessageRoutes(app: Hono): void {
 
   app.post("/:id/questions/reply", async (c) => {
     const sessionId = c.req.param("id")
-    const client = runtimeManager.requireClient(c.req.param("repoId"))
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
     const [body, err] = await parseBody(c, QuestionReplyBody)
     if (err) return err
     const pending = await client.listQuestions()
@@ -75,7 +107,7 @@ export function registerMessageRoutes(app: Hono): void {
 
   app.post("/:id/questions/reject", async (c) => {
     const sessionId = c.req.param("id")
-    const client = runtimeManager.requireClient(c.req.param("repoId"))
+    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
     const pending = await client.listQuestions()
     const match = pending.find((q) => q.sessionID === sessionId)
     if (!match) {
@@ -91,7 +123,7 @@ export function registerMessageRoutes(app: Hono): void {
     const limit = Math.min(Math.max(Number(c.req.query("limit")) || 0, 0), 100)
     const before = c.req.query("before") || undefined
 
-    const client = runtimeManager.getClient(repoId)
+    const client = await getSessionClient(repoId, id)
     if (client) {
       try {
         const allMsgs = await client.getMessages(id)

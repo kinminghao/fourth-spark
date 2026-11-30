@@ -1,0 +1,37 @@
+import { describe, expect, test } from "bun:test"
+import { capabilitiesFor, type RUNTIME_INFO } from "../../../src/core/runtime-capabilities"
+import { runtimeRoutes } from "../../../src/routes/runtimes"
+
+describe("runtime capabilities", () => {
+  test("returns the Antigravity capability profile", () => {
+    expect(capabilitiesFor("antigravity")).toMatchObject({
+      todo: false,
+      revert: false,
+      subSessions: false,
+      models: true,
+      mcp: false,
+      customAgents: false,
+      multiSession: false,
+      questions: true,
+      permission: true,
+      systemPrompt: false,
+      automation: false,
+      instructionFile: false,
+    })
+  })
+
+  test("keeps the existing runtime defaults", () => {
+    expect(capabilitiesFor("opencode")).toMatchObject({ revert: true, automation: true, mcp: true })
+    expect(capabilitiesFor("claude-code")).toMatchObject({ revert: false, automation: true, mcp: true })
+    expect(capabilitiesFor(undefined).revert).toBe(true)
+    expect(capabilitiesFor("unknown").automation).toBe(true)
+  })
+
+  test("exposes the runtime catalog over HTTP", async () => {
+    const response = await runtimeRoutes.request("/")
+    const body = (await response.json()) as { runtimes: typeof RUNTIME_INFO; defaultRuntime: string }
+    expect(response.status).toBe(200)
+    expect(body.defaultRuntime).toBe("opencode")
+    expect(body.runtimes.map((runtime) => runtime.id)).toEqual(["opencode", "claude-code", "antigravity"])
+  })
+})

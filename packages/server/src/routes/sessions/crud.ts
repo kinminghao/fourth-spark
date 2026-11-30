@@ -1,13 +1,13 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
 import type { Hono } from "hono"
-import type { PromptFile, SessionStatus } from "../../core/runtime-types"
+import type { PromptFile, Session, SessionStatus } from "../../core/runtime-types"
 import { db } from "../../db/index"
 import {
   getRepoDirectory,
   getSessionFromDB,
   getSessionLinksFromDB,
   getTodosFromDB,
-  listSessionsFromDB,
+  listRepoSessionsFromDB,
 } from "../../db/query"
 import {
   agentMemories,
@@ -25,6 +25,7 @@ import { resolveAgent } from "../../lib/agent-validator"
 import { DEFAULT_VARIANT } from "../../lib/config"
 import { paginatedResponse, parsePagination } from "../../lib/pagination"
 import { runtimeManager } from "../../lib/process-manager"
+import { getSessionClient } from "../../lib/session-runtime"
 import { parseBody } from "../../lib/validation"
 import { workspaceManager } from "../../lib/workspace-manager"
 import { logger } from "../../middleware/logger"
@@ -41,6 +42,8 @@ export function registerCrudRoutes(app: Hono): void {
     if (!repo) {
       return c.json({ error: "Repo not found" }, 404)
     }
+    const runtimeType = repo.runtimeType ?? "opencode"
+    const isAntigravity = runtimeType === "antigravity"
 
     const [body, err] = await parseBody(c, CreateSessionBody)
     if (err) return err
@@ -61,9 +64,20 @@ export function registerCrudRoutes(app: Hono): void {
         400,
       )
     }
+    if (isAntigravity) {
+      if (body.customAgentId) {
+        return c.json({ error: "Custom agents are not supported by the Antigravity runtime" }, 400)
+      }
+      if (hasFiles) {
+        return c.json({ error: "Attachments are not supported by the Antigravity runtime" }, 400)
+      }
+      if (!message) {
+        return c.json({ error: "A non-empty message is required for the Antigravity runtime" }, 400)
+      }
+    }
 
-    let agent = body.agent
-    let model = body.model
+    let agent = isAntigravity ? undefined : body.agent
+    let model = isAntigravity ? undefined : body.model
     let systemPrompt: string | undefined
     let systemPromptPosition = -1
     let customAgentId: string | null = null
@@ -112,28 +126,40 @@ export function registerCrudRoutes(app: Hono): void {
         )
       }
     }
-    if (body.issueId) {
+    if (body.issueId && !isAntigravity) {
       const context = await buildIssueContext(body.issueId)
       if (context) parts.push(context)
     }
     if (message) parts.push(message)
 
-    const client = runtimeManager.requireClient(repoId)
-    agent = await resolveAgent(client, agent)
+    const client = runtimeManager.requireClient(repoId, runtimeType)
+    if (!isAntigravity) {
+      agent = await resolveAgent(client, agent)
+    }
 
     let workspaceId: string | null = null
+    let cwd = repo.localPath
 
     if (repo.worktreeEnabled) {
       const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, repo.runtimeType)
       workspaceId = workspace.id
-      parts.unshift(
-        `[WORKSPACE]\nYour working directory for this session is: ${workspace.localPath}\nYou are on branch: ${workspace.branch} (this is a temporary branch name).\nAll file operations (read, write, edit, grep, glob) must use this directory as the base path.\nWhen committing, work within this directory.\nWhen creating a pull request, you MUST use a descriptive semantic branch name for the head parameter (e.g. "feature/add-auth", "fix/login-bug"), NOT the current temporary branch name "${workspace.branch}". The system will automatically rename the branch for you.\n[/WORKSPACE]`,
-      )
+      cwd = workspace.localPath
+      if (!isAntigravity) {
+        parts.unshift(
+          `[WORKSPACE]\nYour working directory for this session is: ${workspace.localPath}\nYou are on branch: ${workspace.branch} (this is a temporary branch name).\nAll file operations (read, write, edit, grep, glob) must use this directory as the base path.\nWhen committing, work within this directory.\nWhen creating a pull request, you MUST use a descriptive semantic branch name for the head parameter (e.g. "feature/add-auth", "fix/login-bug"), NOT the current temporary branch name "${workspace.branch}". The system will automatically rename the branch for you.\n[/WORKSPACE]`,
+        )
+      }
     }
 
     const prompt = parts.join("\n\n---\n\n")
 
-    const session = await client.createSession({ agent, title: body.title })
+    let session: Session
+    try {
+      session = await client.createSession({ agent, title: body.title, cwd })
+    } catch (e) {
+      if (workspaceId) await workspaceManager.remove(workspaceId).catch(() => {})
+      throw e
+    }
 
     const now = Date.now()
     await db
@@ -146,6 +172,9 @@ export function registerCrudRoutes(app: Hono): void {
         issueId: body.issueId ?? null,
         customAgentId,
         agent: agent ?? null,
+        directory: cwd,
+        runtimeType,
+        runtimeSessionId: session.runtimeSessionId ?? session.id,
         timeCreated: now,
         timeUpdated: now,
       })
@@ -154,7 +183,11 @@ export function registerCrudRoutes(app: Hono): void {
         set: { repoId, workspaceId, issueId: body.issueId ?? null, customAgentId, timeUpdated: now },
       })
     try {
-      await client.prompt(session.id, prompt, { agent, model, variant: body.variant ?? DEFAULT_VARIANT, files })
+      await client.prompt(
+        session.id,
+        prompt,
+        isAntigravity ? {} : { agent, model, variant: body.variant ?? DEFAULT_VARIANT, files },
+      )
     } catch (e) {
       logger.error({ err: e, sessionId: session.id, agent, model }, "prompt failed after session creation, cleaning up")
       await client
@@ -184,12 +217,24 @@ export function registerCrudRoutes(app: Hono): void {
       )
     }
 
-    return c.json({ ...session, agent, issueId: body.issueId ?? null, customAgentId, workspaceId }, 201)
+    return c.json(
+      {
+        ...session,
+        agent,
+        issueId: body.issueId ?? null,
+        customAgentId,
+        workspaceId,
+        runtimeType,
+        runtimeSessionId: session.runtimeSessionId ?? session.id,
+      },
+      201,
+    )
   })
 
   app.get("/", async (c) => {
     const repoId = c.req.param("repoId")
-    const directory = await getRepoDirectory(repoId!)
+    if (!repoId) return c.json({ error: "Missing repoId" }, 400)
+    const directory = await getRepoDirectory(repoId)
     const pg = parsePagination({ limit: c.req.query("limit"), offset: c.req.query("offset") })
     if (!directory) return c.json(paginatedResponse([], 0, pg))
 
@@ -215,6 +260,8 @@ export function registerCrudRoutes(app: Hono): void {
                   parentId: sessionsTable.parentId,
                   completedAt: sessionsTable.completedAt,
                   pinnedAt: sessionsTable.pinnedAt,
+                  runtimeType: sessionsTable.runtimeType,
+                  runtimeSessionId: sessionsTable.runtimeSessionId,
                 })
                 .from(sessionsTable)
                 .where(inArray(sessionsTable.id, ids))
@@ -234,6 +281,8 @@ export function registerCrudRoutes(app: Hono): void {
               ...(row?.parentId && !s.parentID ? { parentID: row.parentId } : {}),
               ...(row?.completedAt ? { completedAt: row.completedAt } : {}),
               ...(row?.pinnedAt ? { pinnedAt: row.pinnedAt } : {}),
+              runtimeType: row?.runtimeType ?? "opencode",
+              runtimeSessionId: row?.runtimeSessionId ?? s.id,
             }
           })
       } catch (err) {
@@ -241,7 +290,7 @@ export function registerCrudRoutes(app: Hono): void {
       }
     }
 
-    const dbSessions = await listSessionsFromDB(directory)
+    const dbSessions = await listRepoSessionsFromDB(repoId)
     const dbOnly = liveIds
       ? dbSessions.filter((s) => !liveIds?.has(s.id) && !s.title?.startsWith("[internal]"))
       : dbSessions.filter((s) => !s.title?.startsWith("[internal]"))
@@ -318,7 +367,7 @@ export function registerCrudRoutes(app: Hono): void {
     const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
 
-    const client = runtimeManager.getClient(repoId)
+    const client = await getSessionClient(repoId, sessionId)
 
     const liveSessionPromise = client ? client.getSession(sessionId).catch(() => null) : Promise.resolve(null)
     const statusPromise = client
@@ -345,6 +394,8 @@ export function registerCrudRoutes(app: Hono): void {
                 cost: dbSession.cost,
                 tokens: dbSession.tokens,
                 model: dbSession.model,
+                runtimeType: dbSession.runtimeType,
+                runtimeSessionId: dbSession.runtimeSessionId ?? undefined,
                 ...(dbSession.title ? { title: dbSession.title } : {}),
               }
             : {}),
@@ -357,27 +408,33 @@ export function registerCrudRoutes(app: Hono): void {
 
   app.get("/status", async (c) => {
     const repoId = c.req.param("repoId")
-    const client = runtimeManager.getClient(repoId)
-    if (client) {
+    const clients = repoId ? runtimeManager.listClients(repoId) : []
+    const merged: Record<string, SessionStatus> = {}
+    for (const client of clients) {
       try {
-        return c.json(await client.getSessionStatus())
-      } catch {
-        return c.json({})
-      }
+        Object.assign(merged, await client.getSessionStatus())
+      } catch {}
     }
-    return c.json({})
+    return c.json(merged)
   })
 
   app.get("/:id", async (c) => {
     const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const client = runtimeManager.getClient(repoId)
+    const client = await getSessionClient(repoId, sessionId)
     if (client) {
       try {
         const live = await client.getSession(sessionId)
         const dbSession = await getSessionFromDB(sessionId)
         if (dbSession) {
-          return c.json({ ...live, cost: dbSession.cost, tokens: dbSession.tokens, model: dbSession.model })
+          return c.json({
+            ...live,
+            cost: dbSession.cost,
+            tokens: dbSession.tokens,
+            model: dbSession.model,
+            runtimeType: dbSession.runtimeType,
+            runtimeSessionId: dbSession.runtimeSessionId ?? undefined,
+          })
         }
         return c.json(live)
       } catch (err) {
@@ -392,7 +449,7 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id/todos", async (c) => {
     const repoId = c.req.param("repoId")
     const id = c.req.param("id")
-    const client = runtimeManager.getClient(repoId)
+    const client = await getSessionClient(repoId, id)
     if (client) {
       try {
         return c.json(await client.getTodos(id))
@@ -467,7 +524,7 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id/status", async (c) => {
     const repoId = c.req.param("repoId")
     const id = c.req.param("id")
-    const client = runtimeManager.getClient(repoId)
+    const client = await getSessionClient(repoId, id)
     if (client) {
       try {
         const all = await client.getSessionStatus()

@@ -226,6 +226,24 @@ export function RepoListContent() {
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [knownHosts, setKnownHosts] = useState<Set<string> | null>(null)
+  const [runtimes, setRuntimes] = useState<api.RuntimeInfo[]>([])
+  const [runtimeError, setRuntimeError] = useState<string | null>(null)
+  const [switchingRuntimeId, setSwitchingRuntimeId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .listRuntimes()
+      .then(({ runtimes: available }) => {
+        if (!cancelled) setRuntimes(available)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setRuntimeError(error instanceof Error ? error.message : "运行时列表加载失败")
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     api
@@ -394,6 +412,11 @@ export function RepoListContent() {
                 )}
 
                 <div className="mt-3 flex items-center gap-2">
+                  <span className="min-w-0 truncate font-mono text-[11px] text-fg-5">
+                    {runtimes.find((runtime) => runtime.id === repo.runtimeType)?.name ??
+                      repo.runtimeType ??
+                      "OpenCode"}
+                  </span>
                   <button
                     type="button"
                     onClick={() => void pull(repo.id)}
@@ -448,21 +471,40 @@ export function RepoListContent() {
                         data-guide={repoIdx === 0 ? "repo-overflow-dropdown" : undefined}
                         className="absolute right-0 top-full z-20 mt-1 min-w-[160px] overflow-hidden rounded-lg border border-line bg-elevated shadow-lg"
                       >
-                        <button
-                          type="button"
-                          className={clsx(
-                            "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-base/60",
-                            repo.runtimeType === "claude-code" ? "text-orange-500" : "text-sky-500",
-                          )}
-                          onClick={async () => {
-                            setMenuOpenId(null)
-                            const next = repo.runtimeType === "claude-code" ? "opencode" : "claude-code"
-                            await api.switchRuntime(repo.id, next)
-                            loadRepos()
-                          }}
-                        >
-                          {repo.runtimeType === "claude-code" ? "Claude → OpenCode" : "OpenCode → Claude"}
-                        </button>
+                        <div className="border-b border-line px-3 py-2">
+                          <p className="mb-1.5 text-[10px] font-medium text-fg-5">运行时</p>
+                          {runtimes.map((runtime) => (
+                            <button
+                              key={runtime.id}
+                              type="button"
+                              disabled={switchingRuntimeId === repo.id || runtime.id === repo.runtimeType}
+                              className={clsx(
+                                "flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-base/60 disabled:opacity-50",
+                                runtime.id === repo.runtimeType ? "text-fg-2" : "text-fg-4",
+                              )}
+                              onClick={async () => {
+                                setRuntimeError(null)
+                                setSwitchingRuntimeId(repo.id)
+                                try {
+                                  await api.switchRuntime(repo.id, runtime.id)
+                                  await loadRepos()
+                                  setMenuOpenId(null)
+                                } catch (error) {
+                                  setRuntimeError(error instanceof api.ApiError ? error.message : "运行时切换失败")
+                                } finally {
+                                  setSwitchingRuntimeId(null)
+                                }
+                              }}
+                            >
+                              <span className="truncate">{runtime.name}</span>
+                              {runtime.id === repo.runtimeType && <Check className="h-3 w-3 shrink-0" />}
+                              {switchingRuntimeId === repo.id && runtime.id !== repo.runtimeType && (
+                                <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                              )}
+                            </button>
+                          ))}
+                          {runtimeError && <p className="mt-1 text-[10px] text-red-500">{runtimeError}</p>}
+                        </div>
                         <button
                           type="button"
                           className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-3 transition-colors hover:bg-base/60"

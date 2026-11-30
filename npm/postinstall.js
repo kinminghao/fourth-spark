@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 const { execSync } = require("node:child_process")
-const { createWriteStream, mkdirSync, chmodSync, existsSync, unlinkSync } = require("node:fs")
+const { createWriteStream, chmodSync, existsSync, unlinkSync } = require("node:fs")
 const { join } = require("node:path")
 
 const REPO = "kinminghao/fourth-spark"

@@ -1,7 +1,7 @@
 import { AlertTriangle, ChevronDown, FolderSearch, GitBranch, Loader2, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { cloneRepo, listGitHosts, resolveRepo } from "../lib/api-client"
+import { cloneRepo, listGitHosts, listRuntimes, type RuntimeInfo, resolveRepo } from "../lib/api-client"
 import { DEBOUNCE_MS, DEBOUNCE_SLOW_MS } from "../lib/constants"
 import { extractHostFromGitUrl } from "../lib/git-url"
 import { useRepoStore } from "../stores/repo-store"
@@ -18,11 +18,34 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
   const [cloneTargetDir, setCloneTargetDir] = useState("")
   const [showCloneDirPicker, setShowCloneDirPicker] = useState(false)
   const [runtimeType, setRuntimeType] = useState("opencode")
+  const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
+  const [runtimesLoading, setRuntimesLoading] = useState(true)
+  const [runtimesError, setRuntimesError] = useState<string | null>(null)
   const [resolving, setResolving] = useState(false)
   const [cloning, setCloning] = useState(false)
   const [error, setError] = useState("")
   const [hostWarning, setHostWarning] = useState<string | null>(null)
   const addRepo = useRepoStore((s) => s.addRepo)
+
+  useEffect(() => {
+    let cancelled = false
+    void listRuntimes()
+      .then((result) => {
+        if (cancelled) return
+        setRuntimes(result.runtimes)
+        setRuntimeType(result.defaultRuntime)
+        setRuntimesError(null)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setRuntimesError(err instanceof Error ? err.message : "运行时列表加载失败")
+      })
+      .finally(() => {
+        if (!cancelled) setRuntimesLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const canSubmit = name.trim() !== "" && gitUrl.trim() !== "" && localPath.trim() !== "" && !resolving && !cloning
 
@@ -319,29 +342,38 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
           )}
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-fg-3">运行时</label>
-            <div className="flex gap-2">
-              {[
-                { value: "opencode", label: "OpenCode" },
-                { value: "claude-code", label: "Claude Code" },
-              ].map((opt) => (
+            <span className="text-xs font-medium text-fg-3">运行时</span>
+            <div className="flex flex-wrap gap-2">
+              {runtimes.map((opt) => (
                 <button
-                  key={opt.value}
+                  key={opt.id}
                   type="button"
-                  onClick={() => setRuntimeType(opt.value)}
+                  aria-pressed={runtimeType === opt.id}
+                  onClick={() => setRuntimeType(opt.id)}
                   className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                    runtimeType === opt.value
+                    runtimeType === opt.id
                       ? "border-blue-500 bg-blue-500/10 text-blue-600"
                       : "border-line bg-base text-fg-4 hover:bg-elevated hover:text-fg-2"
                   }`}
                 >
-                  {opt.label}
+                  {opt.name}
                 </button>
               ))}
             </div>
-            <span className="text-[11px] text-fg-5">
-              {runtimeType === "claude-code" ? "需要本地安装 Claude Code CLI" : "需要本地安装 OpenCode CLI"}
+            <span className="text-[11px] text-fg-5" aria-live="polite">
+              {runtimesLoading
+                ? "正在加载运行时…"
+                : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "antigravity"
+                  ? "需要本地安装 Antigravity CLI (agy) 并完成登录"
+                  : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "claude-code"
+                    ? "需要本地安装 Claude Code CLI"
+                    : "需要本地安装 OpenCode CLI"}
             </span>
+            {runtimesError && (
+              <span className="text-[11px] text-amber-600">
+                运行时列表暂不可用，仍可使用默认 OpenCode。{runtimesError}
+              </span>
+            )}
           </div>
 
           {error && <p className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-500">{error}</p>}
