@@ -6,7 +6,10 @@ const mockListRepos = mock(() => Promise.resolve([]))
 const mockCreateRepo = mock(() => Promise.resolve({ id: "new-1", name: "new-repo" }))
 const mockDeleteRepo = mock(() => Promise.resolve())
 
+const actualApi = await import("../../src/lib/api-client")
+
 mock.module("../../src/lib/api-client", () => ({
+  ...actualApi,
   listRepos: mockListRepos,
   createRepo: mockCreateRepo,
   deleteRepo: mockDeleteRepo,

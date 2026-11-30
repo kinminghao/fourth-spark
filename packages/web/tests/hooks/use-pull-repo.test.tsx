@@ -9,7 +9,10 @@ class MockApiError extends Error {}
 const mockPullRepo = mock(() => Promise.resolve({}))
 const mockListRepos = mock(() => Promise.resolve([]))
 
+const actualApi = await import("../../src/lib/api-client")
+
 mock.module("../../src/lib/api-client", () => ({
+  ...actualApi,
   ApiError: MockApiError,
   pullRepo: mockPullRepo,
   listRepos: mockListRepos,
