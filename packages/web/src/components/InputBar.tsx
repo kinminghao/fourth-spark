@@ -4,7 +4,7 @@ import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, us
 import { useVoiceInput } from "../hooks/use-voice-input"
 import type { ModelInfo, RuntimeCapabilities, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
-import { classifyPart, isQuestionPending } from "../lib/message-parts"
+import { classifyPart, getQuestions, isQuestionPending } from "../lib/message-parts"
 import { useDraftStore } from "../stores/draft-store"
 import { useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, useSessionStore } from "../stores/session-store"
@@ -24,6 +24,24 @@ function useHasPendingQuestion(): boolean {
       if (!parts) continue
       for (const part of parts) {
         if (classifyPart(part) === "tool" && isQuestionPending(part)) return true
+      }
+    }
+    return false
+  })
+}
+
+function useHasPendingPermission(): boolean {
+  return useSessionStore((state) => {
+    const id = state.activeSessionId
+    if (!id) return false
+    const msgs = state.messages[id] ?? EMPTY_MESSAGES
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const parts = msgs[i].parts
+      if (!parts) continue
+      for (const part of parts) {
+        if (classifyPart(part) !== "tool" || !isQuestionPending(part)) continue
+        const questions = getQuestions(part)
+        if (questions?.some((question) => question.header === "Permission")) return true
       }
     }
     return false
@@ -121,6 +139,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   const setDraft = useDraftStore((s) => s.setDraft)
   const clearDraft = useDraftStore((s) => s.clearDraft)
   const hasPendingQuestion = useHasPendingQuestion()
+  const hasPendingPermission = useHasPendingPermission()
 
   const loadConfig = useCallback(async () => {
     if (!activeRepoId || !activeSessionId || !isAntigravitySession || !capabilities?.models) {
@@ -300,7 +319,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const submit = async () => {
     const content = expandFoldedTexts(value.trim())
-    if (disabled || (!content && attachments.length === 0)) {
+    if (disabled || hasPendingPermission || (!content && attachments.length === 0)) {
       return
     }
     const ok = await sendMessage(
@@ -327,11 +346,13 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const placeholder = !activeSessionId
     ? "select or start a run"
-    : hasPendingQuestion
-      ? "输入回复，或点击上方选项…"
-      : busy
-        ? "输入消息将排队等待处理…"
-        : "enter a command…"
+    : hasPendingPermission
+      ? "请在上方 Permission 中选择允许或拒绝"
+      : hasPendingQuestion
+        ? "输入回复，或点击上方选项…"
+        : busy
+          ? "输入消息将排队等待处理…"
+          : "enter a command…"
 
   const promptColor = !activeSessionId
     ? "text-fg-6"
@@ -418,7 +439,11 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
         <button
           type="button"
           onClick={submit}
-          disabled={disabled || (value.trim().length === 0 && attachments.length === 0 && foldedTexts.length === 0)}
+          disabled={
+            disabled ||
+            hasPendingPermission ||
+            (value.trim().length === 0 && attachments.length === 0 && foldedTexts.length === 0)
+          }
           aria-label="Send message"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-600 text-white transition-colors duration-150 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-fg-6/30 disabled:text-fg-5"
         >

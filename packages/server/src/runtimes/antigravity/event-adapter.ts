@@ -321,8 +321,11 @@ function partDeltaBlock(state: AntigravitySessionState, messageID: string, part:
 export type PermissionOption = {
   optionId: string
   name?: string
+  description?: string
   kind?: string
 }
+
+export type PermissionResolution = "user" | "timeout" | "aborted" | "deleted" | "restored" | "process_exit"
 
 export function startPermission(
   state: AntigravitySessionState,
@@ -361,7 +364,8 @@ export function startPermission(
     part.input = input
     part.callID = requestId
     part.toolName = "question"
-    part.state = { ...(part.state ?? {}), status: "pending", input }
+    part.output = undefined
+    part.state = { status: "pending", input }
   }
   blocks.push(partUpdatedBlock(state, assistant.message.id, part))
   return { blocks, messageId: assistant.message.id, partId: part.id ?? "", question }
@@ -371,6 +375,7 @@ export function finishPermission(
   state: AntigravitySessionState,
   requestId: string,
   outcome: Record<string, unknown>,
+  resolution: PermissionResolution = "user",
 ): string[] {
   const part = state.parts.get(`permission:${requestId}`)
   if (!part || !state.assistantMessageId) return []
@@ -379,6 +384,7 @@ export function finishPermission(
     ...(part.state ?? {}),
     status: error ? "error" : "completed",
     output: outcome,
+    resolution,
     ...(error ? { error } : {}),
   }
   part.output = outcome
@@ -402,7 +408,8 @@ function buildPermissionQuestion(
     options: options.map((option) => ({
       id: option.optionId,
       label: option.name ?? option.optionId,
-      ...(option.kind ? { description: option.kind, kind: option.kind } : {}),
+      ...(option.description ? { description: option.description } : {}),
+      ...(option.kind ? { kind: option.kind } : {}),
     })),
     multiple: false,
   }
