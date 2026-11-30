@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
 
 // Mock api-client
 const mockListSessions = mock(() => Promise.resolve({ items: [], total: 0 }))
@@ -240,4 +240,8 @@ describe("session-store — appendMessagePartDelta", () => {
     expect(parts[0].id).toBe("p-new")
     expect(parts[0].text).toBe("start")
   })
+})
+
+afterAll(() => {
+  mock.restore()
 })

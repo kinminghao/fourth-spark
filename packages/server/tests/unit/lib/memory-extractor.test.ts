@@ -4,9 +4,9 @@ import {
   EXTRACTION_MAX_ATTEMPTS,
   EXTRACTION_RETRY_BACKOFF_MS,
   type ExtractionCandidate,
-  MAX_CONSOLIDATION_CONTENT_LENGTH,
   isExtractionDue,
   isStaleBacklog,
+  MAX_CONSOLIDATION_CONTENT_LENGTH,
   normalizeCategory,
   parseExtractionOutput,
   parseExtractionResult,
@@ -256,7 +256,8 @@ describe("parseExtractionOutput", () => {
   })
 
   test("fenced json block parses", () => {
-    const text = '```json\n[{"action":"add","content":"Uses bun test runner","category":"general","importance":0.5}]\n```'
+    const text =
+      '```json\n[{"action":"add","content":"Uses bun test runner","category":"general","importance":0.5}]\n```'
     const output = parseExtractionOutput(text)
     expect(output.kind).toBe("parsed")
     if (output.kind === "parsed") {

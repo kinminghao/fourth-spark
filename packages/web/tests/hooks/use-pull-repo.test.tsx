@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { act, type ReactElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 
@@ -126,4 +126,8 @@ describe("usePullRepo", () => {
     expect(button.disabled).toBe(false)
     expect(button.textContent).toBe("拉取")
   })
+})
+
+afterAll(() => {
+  mock.restore()
 })

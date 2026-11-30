@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import type { Repo } from "../../src/lib/api-client"
 
 // Mock api-client before importing the store
 const mockListRepos = mock(() => Promise.resolve([]))
@@ -51,7 +52,7 @@ describe("repo-store", () => {
   })
 
   test("loadRepos sets loading state", async () => {
-    let resolveRepos: (v: any) => void
+    let resolveRepos: (v: Repo[]) => void
     mockListRepos.mockImplementation(
       () =>
         new Promise((r) => {
@@ -154,4 +155,8 @@ describe("repo-store", () => {
     useRepoStore.getState().updateRepoBranch("r1", "feature/test")
     expect(useRepoStore.getState().repos[0].branch).toBe("feature/test")
   })
+})
+
+afterAll(() => {
+  mock.restore()
 })
