@@ -109,9 +109,11 @@ export function countCompletedTodos(todos: readonly Todo[]): number {
   return todos.filter((todo) => normalizeTodoStatus(todo.status) === "completed").length
 }
 
-interface QuestionOption {
+export interface QuestionOption {
+  id?: string
   label: string
   description?: string
+  kind?: string
 }
 
 export interface QuestionData {
@@ -119,6 +121,15 @@ export interface QuestionData {
   header?: string
   options: QuestionOption[]
   multiple?: boolean
+}
+
+export type PermissionResolutionStatus = "allowed" | "denied" | "timeout" | "cancelled" | "expired" | "error" | "ended"
+
+export interface PermissionResolution {
+  status: PermissionResolutionStatus
+  label: string
+  optionId?: string
+  optionLabel?: string
 }
 
 export function isQuestionTool(part: MessagePart): boolean {
@@ -140,6 +151,60 @@ export function isQuestionPending(part: MessagePart): boolean {
   if (!isQuestionTool(part)) return false
   const status = getToolStatus(part)
   return status === "pending" || status === "running"
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null
+}
+
+export function getPermissionResolution(part: MessagePart): PermissionResolution | null {
+  const questions = getQuestions(part)
+  if (!questions?.some((question) => question.header === "Permission")) return null
+
+  const status = getToolStatus(part)
+  if (status === "pending" || status === "running") return null
+  if (status === "error" || part.state?.error) {
+    return { status: "error", label: "失败" }
+  }
+
+  const outcome = asRecord(asRecord(getToolOutput(part))?.outcome)
+  const result = typeof outcome?.outcome === "string" ? outcome.outcome : undefined
+  if (result === "cancelled" || result === "canceled") {
+    return { status: "cancelled", label: "已取消" }
+  }
+
+  const optionId = typeof outcome?.optionId === "string" ? outcome.optionId : undefined
+  const option = optionId ? questions[0]?.options.find((item) => item.id === optionId) : undefined
+  const optionLabel = option?.label ?? optionId
+  const reason = part.state?.resolution
+
+  if (reason === "timeout") {
+    return {
+      status: "timeout",
+      label: `已超时（自动拒绝${optionLabel ? `：${optionLabel}` : ""}）`,
+      optionId,
+      optionLabel,
+    }
+  }
+  if (reason === "aborted") return { status: "cancelled", label: "已取消" }
+  if (reason === "deleted") return { status: "expired", label: "会话已删除" }
+  if (reason === "restored") return { status: "expired", label: "会话已重启，权限请求已失效" }
+  if (reason === "process_exit") return { status: "expired", label: "会话进程已退出" }
+
+  if (result === "selected") {
+    const kind = option?.kind ?? ""
+    const denied = kind.includes("reject") || kind.includes("deny")
+    const allowed = kind.includes("allow")
+    const prefix = denied ? "已拒绝" : allowed ? "已允许" : "已回复"
+    return {
+      status: denied ? "denied" : allowed ? "allowed" : "ended",
+      label: optionLabel ? `${prefix}：${optionLabel}` : prefix,
+      optionId,
+      optionLabel,
+    }
+  }
+
+  return { status: "ended", label: "已结束" }
 }
 
 const SESSION_ID_RE = /\bses_[a-zA-Z0-9]+/

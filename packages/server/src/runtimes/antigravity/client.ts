@@ -24,6 +24,7 @@ import {
   createSessionState,
   finishPermission,
   type PermissionOption,
+  type PermissionResolution,
   resetForReplay,
   startPermission,
   updateToSseBlocks,
@@ -35,6 +36,7 @@ const INITIALIZE_TIMEOUT_MS = 30_000
 const SESSION_NEW_TIMEOUT_MS = 60_000
 const SESSION_LOAD_TIMEOUT_MS = 60_000
 const CANCEL_SETTLE_MS = 2_000
+const INTERACTIVE_PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
 
 type PendingPermission = {
   key: string
@@ -191,7 +193,7 @@ export class AntigravityClient implements RuntimeClient {
   async deleteSession(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) return
-    this.cancelPendingPermissions(sessionId)
+    this.cancelPendingPermissions(sessionId, "deleted")
     this.clearCancelTimer(state)
     if (state.process?.alive) {
       try {
@@ -222,6 +224,14 @@ export class AntigravityClient implements RuntimeClient {
     if (state.status === "busy") {
       throw new RuntimeError(RUNTIME_ID, "Antigravity session is already running a turn", 409, "")
     }
+    if (this.hasPendingPermissions(sessionId)) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        "Antigravity session has a pending permission request; answer or dismiss it first",
+        409,
+        "",
+      )
+    }
     if (this.activeSessionId && this.activeSessionId !== sessionId) {
       throw new RuntimeError(RUNTIME_ID, "Another Antigravity session is already running a turn", 409, "")
     }
@@ -246,7 +256,7 @@ export class AntigravityClient implements RuntimeClient {
   async abort(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) return
-    this.cancelPendingPermissions(sessionId)
+    this.cancelPendingPermissions(sessionId, "aborted")
     const process = state.process
     if (!process?.alive) {
       state.status = "idle"
@@ -398,8 +408,12 @@ export class AntigravityClient implements RuntimeClient {
       this.clearCancelTimer(state)
       state.process?.kill()
     }
-    for (const pending of this.pendingPermissions.values()) {
+    for (const [key, pending] of this.pendingPermissions) {
       clearTimeout(pending.timer)
+      const state = this.sessions.get(pending.sessionId)
+      if (state) {
+        this.emitBlocks(finishPermission(state.adapter, key, denyPermissionResult(pending.options), "process_exit"))
+      }
       pending.resolve(denyPermissionResult(pending.options))
     }
     this.pendingPermissions.clear()
@@ -449,7 +463,7 @@ export class AntigravityClient implements RuntimeClient {
     }
     const targetCwd = cwd ?? state.cwd
     this.clearCancelTimer(state)
-    this.cancelPendingPermissions(state.id)
+    this.cancelPendingPermissions(state.id, "restored")
     state.generation += 1
     const generation = state.generation
     if (state.process) {
@@ -558,7 +572,7 @@ export class AntigravityClient implements RuntimeClient {
     this.emitBlocks(started.blocks)
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        this.resolvePermission(key, denyPermissionResult(options))
+        this.resolvePermission(key, denyPermissionResult(options), "timeout")
       }, permissionTimeoutMs())
       this.pendingPermissions.set(key, {
         key,
@@ -579,7 +593,7 @@ export class AntigravityClient implements RuntimeClient {
   private handleProcessExit(sessionId: string, generation: number, code: number | null): void {
     const state = this.sessions.get(sessionId)
     if (!state || state.generation !== generation) return
-    this.cancelPendingPermissions(sessionId)
+    this.cancelPendingPermissions(sessionId, "process_exit")
     this.clearCancelTimer(state)
     state.process = undefined
     state.status = "idle"
@@ -594,7 +608,6 @@ export class AntigravityClient implements RuntimeClient {
   private finishTurn(state: SessionState, result: unknown, generation: number): void {
     if (state.generation !== generation) return
     this.clearCancelTimer(state)
-    this.cancelPendingPermissions(state.id)
     state.status = "idle"
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
@@ -604,7 +617,6 @@ export class AntigravityClient implements RuntimeClient {
   private failTurn(state: SessionState, err: unknown, generation: number): void {
     if (state.generation !== generation) return
     this.clearCancelTimer(state)
-    this.cancelPendingPermissions(state.id)
     state.status = "idle"
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
@@ -612,21 +624,32 @@ export class AntigravityClient implements RuntimeClient {
     this.emitBlocks(adapterFailTurn(state.adapter, errorMessage(err)))
   }
 
-  private resolvePermission(key: string, result: Record<string, unknown>): void {
+  private resolvePermission(
+    key: string,
+    result: Record<string, unknown>,
+    resolution: PermissionResolution = "user",
+  ): void {
     const pending = this.pendingPermissions.get(key)
     if (!pending) return
     clearTimeout(pending.timer)
     this.pendingPermissions.delete(key)
     const state = this.sessions.get(pending.sessionId)
-    if (state) this.emitBlocks(finishPermission(state.adapter, key, result))
+    if (state) this.emitBlocks(finishPermission(state.adapter, key, result, resolution))
     pending.resolve(result)
   }
 
-  private cancelPendingPermissions(sessionId: string): void {
+  private cancelPendingPermissions(sessionId: string, resolution: PermissionResolution = "aborted"): void {
     for (const [key, pending] of this.pendingPermissions) {
       if (pending.sessionId !== sessionId) continue
-      this.resolvePermission(key, denyPermissionResult(pending.options))
+      this.resolvePermission(key, denyPermissionResult(pending.options), resolution)
     }
+  }
+
+  private hasPendingPermissions(sessionId: string): boolean {
+    for (const pending of this.pendingPermissions.values()) {
+      if (pending.sessionId === sessionId) return true
+    }
+    return false
   }
 
   private clearCancelTimer(state: SessionState): void {
@@ -665,7 +688,7 @@ function readSessionId(result: unknown): string | undefined {
 
 function permissionTimeoutMs(): number {
   const value = Number(process.env.FOURTH_SPARK_AGY_PERMISSION_TIMEOUT_MS)
-  return Number.isFinite(value) && value > 0 ? value : 60_000
+  return Number.isFinite(value) && value > 0 ? value : INTERACTIVE_PERMISSION_TIMEOUT_MS
 }
 
 function permissionKey(sessionId: string, requestId: string): string {
@@ -679,7 +702,12 @@ function readPermissionOptions(value: unknown): PermissionOption[] {
     if (!isRecord(item)) continue
     const optionId = asString(item.optionId) ?? asString(item.id)
     if (!optionId) continue
-    options.push({ optionId, name: asString(item.name), kind: asString(item.kind) })
+    options.push({
+      optionId,
+      name: asString(item.name),
+      description: asString(item.description),
+      kind: asString(item.kind),
+    })
   }
   return options
 }

@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, inArray, lt, or } from "drizzle-orm"
+import { deriveSessionTitle } from "../lib/session-title"
 import { db } from "./index"
 import { issues, messages, parts, pullRequests, repos, sessionLinks, sessions, todos } from "./schema"
 
@@ -32,6 +33,43 @@ export async function getSessionFromDB(sessionId: string) {
   const [row] = await db.select().from(sessions).where(eq(sessions.id, sessionId))
   if (!row) return null
   return sessionRowToApi(row)
+}
+
+export async function getFirstUserMessageTitles(sessionIds: readonly string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(sessionIds.filter(Boolean))]
+  if (ids.length === 0) return new Map()
+
+  const rows = await db
+    .select({
+      sessionId: messages.sessionId,
+      data: parts.data,
+    })
+    .from(messages)
+    .innerJoin(parts, eq(parts.messageId, messages.id))
+    .where(and(inArray(messages.sessionId, ids), eq(messages.role, "user"), eq(parts.type, "text")))
+    .orderBy(asc(messages.timeCreated), asc(parts.timeCreated))
+
+  const titles = new Map<string, string>()
+  for (const row of rows) {
+    if (titles.has(row.sessionId)) continue
+    const data = row.data as Record<string, unknown> | null
+    const content = typeof data?.content === "string" ? data.content : typeof data?.text === "string" ? data.text : ""
+    const title = deriveSessionTitle(content)
+    if (title) titles.set(row.sessionId, title)
+  }
+  return titles
+}
+
+export async function fillDerivedSessionTitles<T extends { id: string; title?: string }>(items: T[]): Promise<void> {
+  const untitled = items.filter((item) => !item.title?.trim()).map((item) => item.id)
+  if (untitled.length === 0) return
+  const titles = await getFirstUserMessageTitles(untitled)
+  for (const item of items) {
+    if (!item.title?.trim()) {
+      const title = titles.get(item.id)
+      if (title) item.title = title
+    }
+  }
 }
 
 export async function getMessagesFromDB(sessionId: string) {

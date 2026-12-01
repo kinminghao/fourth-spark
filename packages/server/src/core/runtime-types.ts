@@ -32,6 +32,7 @@ export type MessagePart = {
     output?: unknown
     title?: string
     error?: string
+    resolution?: string
     metadata?: Record<string, unknown>
     time?: { start?: number; end?: number }
   }

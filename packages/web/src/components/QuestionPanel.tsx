@@ -1,8 +1,8 @@
 import clsx from "clsx"
 import { Check, MessageCircleQuestion, Send, X } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { MessagePart } from "../lib/api-client"
-import { getQuestions, getToolStatus, type QuestionData } from "../lib/message-parts"
+import { getPermissionResolution, getQuestions, getToolStatus, type QuestionData } from "../lib/message-parts"
 import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
@@ -139,6 +139,14 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
   const [resolved, setResolved] = useState<"answered" | "dismissed" | null>(null)
   const [selections, setSelections] = useState<Record<number, string[]>>({})
   const [customTexts, setCustomTexts] = useState<Record<number, string>>({})
+  const isPermission = questions?.some((question) => question.header === "Permission") ?? false
+  const persistedResolution = isPermission ? getPermissionResolution(part) : null
+  const persistedStatus = persistedResolution?.status ?? null
+
+  useEffect(() => {
+    if (!persistedStatus || !activeSessionId) return
+    useToastStore.getState().removeToast(`question-${activeSessionId}`)
+  }, [persistedStatus, activeSessionId])
 
   if (!questions || questions.length === 0) return null
 
@@ -230,7 +238,13 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
   }
 
   const active = pending && !resolved
-  const isPermission = questions.some((question) => question.header === "Permission")
+  const resolvedLabel =
+    persistedResolution?.label ?? (resolved === "answered" ? "已回复" : resolved === "dismissed" ? "已取消" : null)
+  const statusLabel = active
+    ? isPermission
+      ? "Permission · 等待回复"
+      : "等待回复"
+    : (resolvedLabel ?? (isPermission ? "Permission" : "Question"))
 
   return (
     <div
@@ -241,9 +255,7 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
     >
       <div className="flex items-center gap-2 px-3 py-1.5 font-mono text-xs">
         <MessageCircleQuestion className={clsx("h-3.5 w-3.5 shrink-0", active ? "text-blue-400" : "text-fg-4")} />
-        <span className={clsx("font-medium", active ? "text-blue-300" : "text-fg-3")}>
-          {resolved === "answered" ? "已回复" : resolved === "dismissed" ? "已取消" : active ? "等待回复" : "Question"}
-        </span>
+        <span className={clsx("font-medium", active ? "text-blue-300" : "text-fg-3")}>{statusLabel}</span>
         {!isSingle && active && (
           <span className="text-fg-5">
             ({answeredCount}/{questions.length})

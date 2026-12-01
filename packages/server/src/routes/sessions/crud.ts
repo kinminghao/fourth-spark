@@ -3,6 +3,8 @@ import type { Hono } from "hono"
 import type { PromptFile, Session, SessionStatus } from "../../core/runtime-types"
 import { db } from "../../db/index"
 import {
+  fillDerivedSessionTitles,
+  getFirstUserMessageTitles,
   getRepoDirectory,
   getSessionFromDB,
   getSessionLinksFromDB,
@@ -26,6 +28,7 @@ import { DEFAULT_VARIANT } from "../../lib/config"
 import { paginatedResponse, parsePagination } from "../../lib/pagination"
 import { runtimeManager } from "../../lib/process-manager"
 import { getSessionClient } from "../../lib/session-runtime"
+import { deriveSessionTitle } from "../../lib/session-title"
 import { parseBody } from "../../lib/validation"
 import { workspaceManager } from "../../lib/workspace-manager"
 import { logger } from "../../middleware/logger"
@@ -82,6 +85,9 @@ export function registerCrudRoutes(app: Hono): void {
     let systemPromptPosition = -1
     let customAgentId: string | null = null
     let memoryEnabled = false
+
+    const requestedTitle = body.title?.trim() ?? ""
+    const initialTitle = requestedTitle || (isAntigravity ? deriveSessionTitle(message) : "") || undefined
 
     if (body.customAgentId) {
       const [ca] = await db.select().from(customAgents).where(eq(customAgents.id, body.customAgentId))
@@ -155,7 +161,7 @@ export function registerCrudRoutes(app: Hono): void {
 
     let session: Session
     try {
-      session = await client.createSession({ agent, title: body.title, cwd })
+      session = await client.createSession({ agent, title: initialTitle, cwd })
     } catch (e) {
       if (workspaceId) await workspaceManager.remove(workspaceId).catch(() => {})
       throw e
@@ -166,7 +172,7 @@ export function registerCrudRoutes(app: Hono): void {
       .insert(sessionsTable)
       .values({
         id: session.id,
-        title: body.title ?? "",
+        title: requestedTitle,
         repoId,
         workspaceId,
         issueId: body.issueId ?? null,
@@ -296,6 +302,7 @@ export function registerCrudRoutes(app: Hono): void {
       : dbSessions.filter((s) => !s.title?.startsWith("[internal]"))
 
     const merged = [...(liveResult ?? []), ...dbOnly]
+    await fillDerivedSessionTitles(merged as Array<{ id: string; title?: string }>)
     merged.sort((a, b) => {
       const pa = typeof a.pinnedAt === "number" ? a.pinnedAt : undefined
       const pb = typeof b.pinnedAt === "number" ? b.pinnedAt : undefined
@@ -401,9 +408,14 @@ export function registerCrudRoutes(app: Hono): void {
             : {}),
         }
       : dbSession
+    let sessionWithTitle = session
+    if (session && !session.title?.trim()) {
+      const title = (await getFirstUserMessageTitles([sessionId])).get(sessionId)
+      if (title) sessionWithTitle = { ...session, title }
+    }
     const todos = liveTodos ?? (await getTodosFromDB(sessionId))
 
-    return c.json({ session, todos, status, links })
+    return c.json({ session: sessionWithTitle, todos, status, links })
   })
 
   app.get("/status", async (c) => {
@@ -426,9 +438,12 @@ export function registerCrudRoutes(app: Hono): void {
       try {
         const live = await client.getSession(sessionId)
         const dbSession = await getSessionFromDB(sessionId)
+        let title = dbSession?.title?.trim() || live.title?.trim()
+        if (!title) title = (await getFirstUserMessageTitles([sessionId])).get(sessionId)
         if (dbSession) {
           return c.json({
             ...live,
+            ...(title ? { title } : {}),
             cost: dbSession.cost,
             tokens: dbSession.tokens,
             model: dbSession.model,
@@ -436,7 +451,7 @@ export function registerCrudRoutes(app: Hono): void {
             runtimeSessionId: dbSession.runtimeSessionId ?? undefined,
           })
         }
-        return c.json(live)
+        return c.json(title ? { ...live, title } : live)
       } catch (err) {
         logger.warn({ err, repoId }, "opencode unavailable for getSession, falling back to DB")
       }

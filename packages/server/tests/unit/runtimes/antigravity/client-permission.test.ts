@@ -13,6 +13,7 @@ let promptId
 let cancelTimer
 const write = (message) => process.stdout.write(JSON.stringify(message) + "\n")
 const sendText = (text) => write({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "external-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } })
+const sendPermission = () => write({ jsonrpc: "2.0", id: "perm-1", method: "session/request_permission", params: { sessionId: "external-1", toolCall: { toolCallId: "call-1", name: "run_command", title: "pwd" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } })
 const configOptions = (model) => [
   { id: "model", currentValue: model ?? "gemini-4-neon", type: "select" },
   { id: "thought_level", currentValue: "high", type: "select" },
@@ -50,7 +51,21 @@ for await (const chunk of Bun.stdin.stream()) {
     } else if (message.method === "session/prompt") {
       promptId = message.id
       if (mode === "permission") {
-        write({ jsonrpc: "2.0", id: "perm-1", method: "session/request_permission", params: { sessionId: "external-1", toolCall: { toolCallId: "call-1", name: "run_command", title: "pwd" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } })
+        sendPermission()
+      } else if (mode === "permission-end") {
+        sendPermission()
+        setTimeout(() => {
+          if (promptId === undefined) return
+          write({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } })
+          promptId = undefined
+        }, 30)
+      } else if (mode === "permission-error") {
+        sendPermission()
+        setTimeout(() => {
+          if (promptId === undefined) return
+          write({ jsonrpc: "2.0", id: promptId, error: { code: -32000, message: "prompt failed while waiting for permission" } })
+          promptId = undefined
+        }, 30)
       } else if (mode === "cancel") {
         sendText("working")
         cancelTimer = setTimeout(() => {
@@ -155,7 +170,52 @@ describe("AntigravityClient permission and cancel", () => {
     expect(parts.some((part) => part.content === "allowed")).toBe(true)
     const question = parts.find((part) => part.toolName === "question")
     expect(question?.state?.status).toBe("completed")
+    expect(question?.state?.resolution).toBe("user")
     expect(question?.output).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+  })
+
+  test("prompt completion keeps a pending permission answerable", async () => {
+    process.env.FAKE_ACP_MODE = "permission-end"
+    client = new AntigravityClient(dir)
+    const session = await client.createSession({ title: "pending" })
+    await client.prompt(session.id, "run pwd")
+    await waitIdle(client, session.id)
+
+    const pending = await client.listQuestions()
+    expect(pending).toHaveLength(1)
+    const question = allParts(await client.getMessages(session.id)).find((part) => part.toolName === "question")
+    expect(question?.state?.status).toBe("pending")
+
+    await expect(client.prompt(session.id, "another turn")).rejects.toMatchObject({ status: 409 })
+
+    await client.replyQuestion(pending[0].id, [["Allow"]])
+    const resolved = await waitFor(async () => {
+      const part = allParts(await client!.getMessages(session.id)).find((item) => item.toolName === "question")
+      return part?.state?.status === "completed" ? part : undefined
+    })
+    expect(resolved.state?.resolution).toBe("user")
+    expect(resolved.output).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+  })
+
+  test("prompt failure keeps a pending permission answerable", async () => {
+    process.env.FAKE_ACP_MODE = "permission-error"
+    client = new AntigravityClient(dir)
+    const session = await client.createSession({ title: "failed" })
+    await client.prompt(session.id, "run pwd")
+    await waitIdle(client, session.id)
+
+    const pending = await client.listQuestions()
+    expect(pending).toHaveLength(1)
+    const question = allParts(await client.getMessages(session.id)).find((part) => part.toolName === "question")
+    expect(question?.state?.status).toBe("pending")
+
+    await client.rejectQuestion(pending[0].id)
+    const resolved = await waitFor(async () => {
+      const part = allParts(await client!.getMessages(session.id)).find((item) => item.toolName === "question")
+      return part?.state?.status === "completed" ? part : undefined
+    })
+    expect(resolved.state?.resolution).toBe("user")
+    expect(resolved.output).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
   })
 
   test("reject selects the deny option", async () => {
@@ -174,6 +234,7 @@ describe("AntigravityClient permission and cancel", () => {
     const parts = allParts(await client.getMessages(session.id))
     expect(parts.some((part) => part.content === "denied")).toBe(true)
     const question = parts.find((part) => part.toolName === "question")
+    expect(question?.state?.resolution).toBe("user")
     expect(question?.output).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
   })
 
@@ -189,6 +250,7 @@ describe("AntigravityClient permission and cancel", () => {
     expect(parts.some((part) => part.content === "denied")).toBe(true)
     const question = parts.find((part) => part.toolName === "question")
     expect(question?.state?.status).toBe("completed")
+    expect(question?.state?.resolution).toBe("timeout")
     expect(question?.output).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
   })
 

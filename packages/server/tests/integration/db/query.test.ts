@@ -2,6 +2,8 @@ import { beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { execSync } from "node:child_process"
 import { db } from "../../../src/db/index"
 import {
+  fillDerivedSessionTitles,
+  getFirstUserMessageTitles,
   getMessageCount,
   getMessagesFromDB,
   getMessagesPaginated,
@@ -127,6 +129,37 @@ describe("getSessionFromDB", () => {
 
   test("returns null for non-existent session", async () => {
     expect(await getSessionFromDB("nope")).toBeNull()
+  })
+})
+
+describe("derived session titles", () => {
+  test("returns the first user text per session", async () => {
+    await seedSession("ses-title", "/dir-title")
+    await seedMessage("msg-user-1", "ses-title", "user", now)
+    await seedPart("part-user-1", "msg-user-1", "ses-title", "text", { content: "  first\n\n message  " }, now)
+    await seedMessage("msg-assistant-1", "ses-title", "assistant", now + 1)
+    await seedPart("part-assistant-1", "msg-assistant-1", "ses-title", "text", { content: "ignored" }, now + 1)
+    await seedMessage("msg-user-2", "ses-title", "user", now + 2)
+    await seedPart("part-user-2", "msg-user-2", "ses-title", "text", { content: "second message" }, now + 2)
+
+    const titles = await getFirstUserMessageTitles(["ses-title", "missing"])
+    expect(titles.get("ses-title")).toBe("first message")
+    expect(titles.has("missing")).toBe(false)
+  })
+
+  test("fills only sessions without a title", async () => {
+    await seedSession("ses-empty", "/dir-empty")
+    await seedMessage("msg-empty", "ses-empty", "user", now)
+    await seedPart("part-empty", "msg-empty", "ses-empty", "text", { content: "derived title" }, now)
+
+    const items = [
+      { id: "ses-empty", title: "" },
+      { id: "ses-manual", title: "Manual title" },
+    ]
+    await fillDerivedSessionTitles(items)
+
+    expect(items[0].title).toBe("derived title")
+    expect(items[1].title).toBe("Manual title")
   })
 })
 
