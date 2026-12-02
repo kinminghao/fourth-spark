@@ -173,17 +173,19 @@ function readSseEvents(res: Response, collected: Array<{ event: string; data: Re
 describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", () => {
   test("FIX-05: concurrent loadSession deduplicates into a single ACP process spawn", async () => {
     process.env.FAKE_ACP_MODE = "slow-load"
-    client = new AntigravityClient(dir)
+    const agy = new AntigravityClient(dir)
+    client = agy
     const [a, b, c] = await Promise.all([
-      client.loadSession("ses-dedup", { runtimeSessionId: "ext-dedup", cwd: dir }),
-      client.loadSession("ses-dedup", { runtimeSessionId: "ext-dedup", cwd: dir }),
-      client.loadSession("ses-dedup", { runtimeSessionId: "ext-dedup", cwd: dir }),
+      agy.loadSession("ses-dedup", { runtimeSessionId: "ext-dedup", cwd: dir }),
+      agy.loadSession("ses-dedup", { runtimeSessionId: "ext-dedup", cwd: dir }),
+      agy.loadSession("ses-dedup", { runtimeSessionId: "ext-dedup", cwd: dir }),
     ])
     expect(a.id).toBe("ses-dedup")
     expect(b.id).toBe("ses-dedup")
     expect(c.id).toBe("ses-dedup")
-    expect(client.liveProcessCount).toBe(1)
-    const spawns = readFileSync(process.env.FAKE_SPAWN_LOG!, "utf-8").trim().split("\n")
+    expect(agy.liveProcessCount).toBe(1)
+    const spawnLogPath = process.env.FAKE_SPAWN_LOG ?? ""
+    const spawns = readFileSync(spawnLogPath, "utf-8").trim().split("\n")
     expect(spawns).toHaveLength(1)
   })
 
@@ -194,99 +196,104 @@ describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", (
     })
     let shouldHoldPersist = false
 
-    client = new AntigravityClient(dir, {
+    const agy = new AntigravityClient(dir, {
       maxLiveProcesses: 2,
       idleTtlMs: 80,
       onSseBlock: async () => {
         if (shouldHoldPersist) await blockPersist
       },
     })
+    client = agy
 
     // Create 2 idle sessions
-    const s1 = await client.createSession({ title: "s1", cwd: dir })
-    const s2 = await client.createSession({ title: "s2", cwd: dir })
-    expect(client.liveProcessCount).toBe(2)
+    const s1 = await agy.createSession({ title: "s1", cwd: dir })
+    const s2 = await agy.createSession({ title: "s2", cwd: dir })
+    expect(agy.liveProcessCount).toBe(2)
 
     // Creating a 3rd session evicts oldest idle process (s1) to stay within maxLiveProcesses=2
-    const s3 = await client.createSession({ title: "s3", cwd: dir })
-    expect(client.liveProcessCount).toBe(2)
-    expect(client.hasLoadedSession(s1.id)).toBe(false)
-    expect(client.hasLoadedSession(s2.id)).toBe(true)
-    expect(client.hasLoadedSession(s3.id)).toBe(true)
+    const s3 = await agy.createSession({ title: "s3", cwd: dir })
+    expect(agy.liveProcessCount).toBe(2)
+    expect(agy.hasLoadedSession(s1.id)).toBe(false)
+    expect(agy.hasLoadedSession(s2.id)).toBe(true)
+    expect(agy.hasLoadedSession(s3.id)).toBe(true)
 
     // Hold persistence on s3 so it cannot be reaped while persist is pending
     shouldHoldPersist = true
-    await client.prompt(s3.id, "persist hold")
-    await waitFor(async () => ((await client!.getSessionStatus())[s3.id]?.type === "idle" ? true : undefined))
+    await agy.prompt(s3.id, "persist hold")
+    await waitFor(async () => ((await agy.getSessionStatus())[s3.id]?.type === "idle" ? true : undefined))
 
     // Wait past idleTtlMs: s2 is idle & evictable, s3 has unfinished persistence and MUST NOT be reaped
-    const reaped = await client.reapIdleSessions(Date.now() + 200)
+    const reaped = await agy.reapIdleSessions(Date.now() + 200)
     expect(reaped).toContain(s2.id)
     expect(reaped).not.toContain(s3.id)
-    expect(client.hasLoadedSession(s3.id)).toBe(true)
+    expect(agy.hasLoadedSession(s3.id)).toBe(true)
 
     // Once persistence finishes, s3 becomes evictable and transparently restores on next prompt
     shouldHoldPersist = false
     releasePersist?.()
-    await client.flushPersistence(s3.id)
-    const reapedAfter = await client.reapIdleSessions(Date.now() + 500)
+    await agy.flushPersistence(s3.id)
+    const reapedAfter = await agy.reapIdleSessions(Date.now() + 500)
     expect(reapedAfter).toContain(s3.id)
-    expect(client.liveProcessCount).toBe(0)
+    expect(agy.liveProcessCount).toBe(0)
 
-    await client.prompt(s3.id, "after reap")
-    await waitFor(async () => ((await client!.getSessionStatus())[s3.id]?.type === "idle" ? true : undefined))
-    expect(client.liveProcessCount).toBe(1)
+    await agy.prompt(s3.id, "after reap")
+    await waitFor(async () => ((await agy.getSessionStatus())[s3.id]?.type === "idle" ? true : undefined))
+    expect(agy.liveProcessCount).toBe(1)
   })
 
   test("FIX-05: idle reaper refuses to evict sessions with pending permissions", async () => {
     process.env.FAKE_ACP_MODE = "multi-permission"
-    client = new AntigravityClient(dir, { idleTtlMs: 50 })
-    const s = await client.createSession({ title: "perm-protect", cwd: dir })
-    await client.prompt(s.id, "ask")
-    await waitFor(async () => ((await client!.listQuestions()).length === 2 ? true : undefined))
+    const agy = new AntigravityClient(dir, { idleTtlMs: 50 })
+    client = agy
+    const s = await agy.createSession({ title: "perm-protect", cwd: dir })
+    await agy.prompt(s.id, "ask")
+    await waitFor(async () => ((await agy.listQuestions()).length === 2 ? true : undefined))
 
-    const reaped = await client.reapIdleSessions(Date.now() + 10_000)
+    const reaped = await agy.reapIdleSessions(Date.now() + 10_000)
     expect(reaped).toEqual([])
-    expect(client.liveProcessCount).toBe(1)
+    expect(agy.liveProcessCount).toBe(1)
   })
 
   test("FIX-06: process crash emits exactly one session.error and preserves error status without retrying prompt", async () => {
     process.env.FAKE_ACP_MODE = "crash-on-prompt"
-    client = new AntigravityClient(dir)
+    const agy = new AntigravityClient(dir)
+    client = agy
     const events: Array<{ event: string; data: Record<string, unknown> }> = []
     const ac = new AbortController()
-    readSseEvents(await client.eventStream(ac.signal), events)
+    readSseEvents(await agy.eventStream(ac.signal), events)
 
-    const s = await client.createSession({ title: "crash", cwd: dir })
-    await client.prompt(s.id, "trigger crash")
+    const s = await agy.createSession({ title: "crash", cwd: dir })
+    await agy.prompt(s.id, "trigger crash")
 
-    await waitFor(async () => ((await client!.getSessionStatus())[s.id]?.type === "error" ? true : undefined))
+    await waitFor(async () => ((await agy.getSessionStatus())[s.id]?.type === "error" ? true : undefined))
     await new Promise((r) => setTimeout(r, 120))
     ac.abort()
 
     const errorEvents = events.filter((e) => e.event === "session.error")
     expect(errorEvents).toHaveLength(1)
-    const status = (await client.getSessionStatus())[s.id]
+    const status = (await agy.getSessionStatus())[s.id]
     expect(status?.type).toBe("error")
     expect(status?.outcome).toBe("failed")
     expect(status?.reason).toContain("exited")
     // Verify no automatic respawn / prompt retry happened
-    expect(client.liveProcessCount).toBe(0)
+    expect(agy.liveProcessCount).toBe(0)
   })
 
   test("FIX-06: cancel timeout force-kills entire POSIX process group and reports interrupted outcome", async () => {
     process.env.FAKE_ACP_MODE = "hang-cancel-with-child"
-    client = new AntigravityClient(dir)
+    const agy = new AntigravityClient(dir)
+    client = agy
     const events: Array<{ event: string; data: Record<string, unknown> }> = []
     const ac = new AbortController()
-    readSseEvents(await client.eventStream(ac.signal), events)
+    readSseEvents(await agy.eventStream(ac.signal), events)
 
-    const s = await client.createSession({ title: "hang-cancel", cwd: dir })
-    await client.prompt(s.id, "spawn child")
+    const s = await agy.createSession({ title: "hang-cancel", cwd: dir })
+    await agy.prompt(s.id, "spawn child")
 
+    const childPidPath = process.env.FAKE_CHILD_PID_FILE ?? ""
     const childPid = await waitFor(() => {
       try {
-        const raw = readFileSync(process.env.FAKE_CHILD_PID_FILE!, "utf-8").trim()
+        const raw = readFileSync(childPidPath, "utf-8").trim()
         const parsed = Number(raw)
         return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
       } catch {
@@ -294,12 +301,12 @@ describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", (
       }
     })
 
-    await client.abort(s.id)
+    await agy.abort(s.id)
     const idleEvent = await waitFor(() => events.find((e) => e.event === "session.idle"), 5_000)
     ac.abort()
 
     expect((idleEvent.data.properties as Record<string, unknown>).outcome).toBe("interrupted")
-    const status = (await client.getSessionStatus())[s.id]
+    const status = (await agy.getSessionStatus())[s.id]
     expect(status?.type).toBe("idle")
     expect(status?.outcome).toBe("interrupted")
 
@@ -316,39 +323,65 @@ describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", (
 
   test("FIX-07: concurrent permission requests resolve independently by exact requestId and reject duplicates/late replies", async () => {
     process.env.FAKE_ACP_MODE = "multi-permission"
-    client = new AntigravityClient(dir)
-    const s = await client.createSession({ title: "multi-perm", cwd: dir })
-    await client.prompt(s.id, "two perms")
+    const agy = new AntigravityClient(dir)
+    client = agy
+    const s = await agy.createSession({ title: "multi-perm", cwd: dir })
+    await agy.prompt(s.id, "two perms")
 
     const pending = await waitFor(async () => {
-      const list = await client!.listQuestions()
+      const list = await agy.listQuestions()
       return list.length === 2 ? list : undefined
     })
 
     const permA = pending.find((q) => q.requestId === "perm-a")
     const permB = pending.find((q) => q.requestId === "perm-b")
-    expect(permA).toBeDefined()
-    expect(permB).toBeDefined()
+    if (!permA || !permB) throw new Error("expected perm-a and perm-b")
 
     // Answer second request (perm-b) first — must NOT resolve perm-a!
-    await client.replyQuestion(permB!.id, [["Deny B"]])
-    const remaining = await client.listQuestions()
+    await agy.replyQuestion(permB.id, [["Deny B"]])
+    const remaining = await agy.listQuestions()
     expect(remaining).toHaveLength(1)
     expect(remaining[0].requestId).toBe("perm-a")
 
     // Duplicate reply to perm-b rejects with 409 and leaves perm-a untouched
-    await expect(client.replyQuestion(permB!.id, [["Allow B"]])).rejects.toMatchObject({ status: 409 })
-    expect((await client.listQuestions())[0].requestId).toBe("perm-a")
+    await expect(agy.replyQuestion(permB.id, [["Allow B"]])).rejects.toMatchObject({ status: 409 })
+    expect((await agy.listQuestions())[0].requestId).toBe("perm-a")
 
     // Now answer perm-a
-    await client.replyQuestion(permA!.id, [["Allow A"]])
-    await waitFor(async () => ((await client!.getSessionStatus())[s.id]?.type === "idle" ? true : undefined))
+    await agy.replyQuestion(permA.id, [["Allow A"]])
+    await waitFor(async () => ((await agy.getSessionStatus())[s.id]?.type === "idle" ? true : undefined))
 
-    const msgs = await client.getMessages(s.id)
+    const msgs = await agy.getMessages(s.id)
     const textParts = msgs.flatMap((m) => m.parts ?? []).filter((p) => p.type === "text")
     expect(textParts.some((p) => p.content === "a=allow-a,b=deny-b")).toBe(true)
 
     // Late reply after completion rejects with 409
-    await expect(client.rejectQuestion(permA!.id)).rejects.toMatchObject({ status: 409 })
+    await expect(agy.rejectQuestion(permA.id)).rejects.toMatchObject({ status: 409 })
+  })
+
+  test("Phase 4 guard: keeps repo-level turn serialization enabled while isolating session cwd and cancel", async () => {
+    process.env.FAKE_ACP_MODE = "hold-busy"
+    const dirA = mkdtempSync(join(tmpdir(), "antigravity-wt-a-"))
+    const dirB = mkdtempSync(join(tmpdir(), "antigravity-wt-b-"))
+    try {
+      const agy = new AntigravityClient(dir)
+      client = agy
+      const sA = await agy.createSession({ title: "A", cwd: dirA })
+      const sB = await agy.createSession({ title: "B", cwd: dirB })
+      expect(sA.directory).toBe(dirA)
+      expect(sB.directory).toBe(dirB)
+
+      await agy.prompt(sA.id, "busy on A")
+      // Repo-level serialization guard remains active until real agy concurrency is verified
+      await expect(agy.prompt(sB.id, "try B while A busy")).rejects.toMatchObject({ status: 409 })
+
+      // Aborting A must not kill B's live process
+      await agy.abort(sA.id)
+      await waitFor(async () => ((await agy.getSessionStatus())[sA.id]?.type === "idle" ? true : undefined), 5_000)
+      expect(agy.hasLoadedSession(sB.id)).toBe(true)
+    } finally {
+      rmSync(dirA, { recursive: true, force: true })
+      rmSync(dirB, { recursive: true, force: true })
+    }
   })
 })
