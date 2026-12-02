@@ -1,6 +1,7 @@
-import type { CreateSessionOpts, LoadSessionOpts, RuntimeClient } from "../../core/runtime-client"
+import type { CreateSessionOpts, LoadSessionOpts, RuntimeClient, SessionConfigTarget } from "../../core/runtime-client"
 import {
   type Agent,
+  type ConfigRestoreWarning,
   type Message,
   type PendingQuestion,
   type PromptOpts,
@@ -44,14 +45,17 @@ const PERSISTABLE_SSE_EVENTS = new Set(["session.updated", "message.updated", "m
 
 export type AntigravitySseSink = (sessionId: string, eventType: string, raw: string) => Promise<void> | void
 export type AntigravityMessageLoader = (sessionId: string) => Promise<Message[]>
+export type AntigravityConfigLoader = (sessionId: string) => Promise<SessionConfigTarget | null>
 
 const DEFAULT_MAX_LIVE_PROCESSES = 8
 const IDLE_REAP_INTERVAL_MIN_MS = 1_000
 const IDLE_REAP_INTERVAL_MAX_MS = 30_000
+const CONFIG_RESTORE_ORDER: ReadonlyArray<keyof SessionConfigTarget> = ["model", "thought_level", "mode"]
 
 export type AntigravityClientOptions = {
   onSseBlock?: AntigravitySseSink
   loadMessages?: AntigravityMessageLoader
+  loadSessionConfig?: AntigravityConfigLoader
   /** Maximum number of live ACP subprocesses per repo client (default: 8). */
   maxLiveProcesses?: number
   /** Idle TTL in ms before closing idle ACP processes. Disabled (0) by default
@@ -108,6 +112,8 @@ type SessionState = {
   configOptions: unknown[]
   models?: unknown
   modes?: unknown
+  desiredConfig?: SessionConfigTarget
+  configRestoreWarnings?: ConfigRestoreWarning[]
   cancelTimer?: ReturnType<typeof setTimeout>
   configSwitching?: boolean
   persistChain: Promise<void>
@@ -310,7 +316,7 @@ export class AntigravityClient implements RuntimeClient {
       this.sessions.set(sessionId, state)
     }
     try {
-      await this.restoreSessionDeduplicated(state, externalId, cwd)
+      await this.restoreSessionDeduplicated(state, externalId, cwd, opts.desiredConfig)
       return this.toSession(state)
     } catch (err) {
       if (created) this.sessions.delete(sessionId)
@@ -538,7 +544,12 @@ export class AntigravityClient implements RuntimeClient {
   async getSessionConfig(sessionId: string): Promise<SessionConfig> {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
-    return { configOptions: state.configOptions, models: state.models, modes: state.modes }
+    return {
+      configOptions: state.configOptions,
+      models: state.models,
+      modes: state.modes,
+      ...(state.configRestoreWarnings?.length ? { configRestoreWarnings: state.configRestoreWarnings } : {}),
+    }
   }
 
   async setConfigOption(sessionId: string, configId: string, value: string): Promise<unknown> {
@@ -557,11 +568,21 @@ export class AntigravityClient implements RuntimeClient {
         { sessionId: state.externalId, configId, value },
         30_000,
       )
-      if (isRecord(result) && Array.isArray(result.configOptions)) {
-        state.configOptions = result.configOptions
-        this.rememberConfig(state)
-        this.emitBlocks(applySessionConfig(state.adapter, { configOptions: result.configOptions }), state)
+      this.applyConfigOptionResult(state, configId, value, result)
+      this.recordDesiredConfig(state, configId, value)
+      if (state.configRestoreWarnings?.length) {
+        const remaining = state.configRestoreWarnings.filter((w) => w.configId !== configId)
+        state.configRestoreWarnings = remaining.length > 0 ? remaining : undefined
       }
+      this.rememberConfig(state)
+      this.emitBlocks(
+        applySessionConfig(state.adapter, {
+          configOptions: state.configOptions,
+          models: state.models,
+          modes: state.modes,
+        }),
+        state,
+      )
       return result
     } finally {
       state.configSwitching = false
@@ -659,10 +680,15 @@ export class AntigravityClient implements RuntimeClient {
     }
   }
 
-  private restoreSessionDeduplicated(state: SessionState, runtimeSessionId?: string, cwd?: string): Promise<void> {
+  private restoreSessionDeduplicated(
+    state: SessionState,
+    runtimeSessionId?: string,
+    cwd?: string,
+    desiredConfig?: SessionConfigTarget,
+  ): Promise<void> {
     const existing = this.restoringPromises.get(state.id)
     if (existing) return existing
-    const promise = this.restoreSession(state, runtimeSessionId, cwd).finally(() => {
+    const promise = this.restoreSession(state, runtimeSessionId, cwd, desiredConfig).finally(() => {
       this.restoringPromises.delete(state.id)
     })
     this.restoringPromises.set(state.id, promise)
@@ -675,6 +701,7 @@ export class AntigravityClient implements RuntimeClient {
           providerID: RUNTIME_ID,
           modelID: state.adapter.modelId,
           ...(state.adapter.thoughtLevel ? { variant: state.adapter.thoughtLevel } : {}),
+          ...(state.adapter.mode ? { mode: state.adapter.mode } : {}),
         }
       : undefined
     return {
@@ -685,6 +712,7 @@ export class AntigravityClient implements RuntimeClient {
       updatedAt: new Date(state.updatedAt).toISOString(),
       time: { created: state.createdAt, updated: state.updatedAt },
       ...(model ? { model } : {}),
+      ...(state.adapter.mode ? { mode: state.adapter.mode } : {}),
       runtimeSessionId: state.externalId,
     }
   }
@@ -714,7 +742,12 @@ export class AntigravityClient implements RuntimeClient {
     )
   }
 
-  private async restoreSession(state: SessionState, runtimeSessionId?: string, cwd?: string): Promise<void> {
+  private async restoreSession(
+    state: SessionState,
+    runtimeSessionId?: string,
+    cwd?: string,
+    explicitDesiredConfig?: SessionConfigTarget,
+  ): Promise<void> {
     const externalId = runtimeSessionId ?? state.externalId
     if (!externalId) {
       throw new RuntimeError(RUNTIME_ID, `Session ${state.id} has no runtime session id`, 404, "")
@@ -724,6 +757,17 @@ export class AntigravityClient implements RuntimeClient {
     this.cancelPendingPermissions(state.id, "restored")
     state.restoring = true
     await this.ensureProcessCapacity(state.id)
+
+    let persistedConfig: SessionConfigTarget | null = null
+    if (this.options.loadSessionConfig) {
+      try {
+        persistedConfig = await this.options.loadSessionConfig(state.id)
+      } catch (err) {
+        logger.warn({ err, sessionId: state.id }, "failed to load persisted Antigravity config before restore")
+      }
+    }
+    const desiredConfig = mergeConfigTargets(persistedConfig, state.desiredConfig, explicitDesiredConfig)
+    if (desiredConfig) state.desiredConfig = desiredConfig
 
     // Preserve display history BEFORE starting ACP restore so failed, empty, or
     // partial replays can never erase or overwrite persisted turns.
@@ -815,10 +859,26 @@ export class AntigravityClient implements RuntimeClient {
       state.configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
       state.models = isRecord(result) ? result.models : undefined
       state.modes = isRecord(result) ? result.modes : undefined
+      const restoreWarnings = await this.reconcileRestoredConfig(state, process, externalId, generation, desiredConfig)
+      if (state.generation !== generation) {
+        throw new Error("Session generation changed while restoring config")
+      }
+      state.configRestoreWarnings = restoreWarnings.length > 0 ? restoreWarnings : undefined
       this.rememberConfig(state)
       const title = isRecord(result) && typeof result.title === "string" ? result.title : undefined
       if (title) state.title = title
-      this.emitBlocks(applySessionConfig(state.adapter, result), state)
+      this.emitBlocks(
+        applySessionConfig(state.adapter, {
+          configOptions: state.configOptions,
+          models: state.models,
+          modes: state.modes,
+        }),
+        state,
+      )
+      if (restoreWarnings.length > 0) {
+        logger.warn({ sessionId: state.id, warnings: restoreWarnings }, "Antigravity session config partially restored")
+        this.emit("session.config.warning", { sessionID: state.id, warnings: restoreWarnings })
+      }
     } catch (err) {
       if (state.generation === generation) {
         state.replayingAdapter = undefined
@@ -1021,6 +1081,98 @@ export class AntigravityClient implements RuntimeClient {
     }
   }
 
+  private applyConfigOptionResult(state: SessionState, configId: string, value: string, result: unknown): void {
+    if (isRecord(result) && Array.isArray(result.configOptions)) {
+      state.configOptions = mergeConfigOptionList(state.configOptions, result.configOptions)
+    } else if (state.configOptions.length > 0) {
+      state.configOptions = state.configOptions.map((item) =>
+        isRecord(item) && asString(item.id) === configId ? { ...item, currentValue: value } : item,
+      )
+    }
+    if (isRecord(result) && isRecord(result.models)) {
+      state.models = result.models
+    } else if (configId === "model" && isRecord(state.models)) {
+      state.models = { ...state.models, currentModelId: value }
+    }
+    if (isRecord(result) && isRecord(result.modes)) {
+      state.modes = result.modes
+    } else if (configId === "mode" && isRecord(state.modes)) {
+      state.modes = { ...state.modes, currentModeId: value }
+    }
+  }
+
+  private recordDesiredConfig(state: SessionState, configId: string, value: string): void {
+    if (configId !== "model" && configId !== "thought_level" && configId !== "mode") return
+    state.desiredConfig = { ...(state.desiredConfig ?? {}), [configId]: value }
+  }
+
+  private async reconcileRestoredConfig(
+    state: SessionState,
+    process: AcpProcess,
+    externalId: string,
+    generation: number,
+    desired: SessionConfigTarget | undefined,
+  ): Promise<ConfigRestoreWarning[]> {
+    if (!desired) return []
+    const warnings: ConfigRestoreWarning[] = []
+    for (const configId of CONFIG_RESTORE_ORDER) {
+      const desiredVal = desired[configId]
+      if (!desiredVal) continue
+      if (state.generation !== generation) return warnings
+
+      const option = findConfigOption(state.configOptions, configId)
+      const actualBefore = readActualConfigValue(state, configId)
+      if (actualBefore === desiredVal) continue
+
+      if (!option) {
+        warnings.push({
+          configId,
+          desired: desiredVal,
+          ...(actualBefore ? { actual: actualBefore } : {}),
+          reason: "ACP session does not expose this config option",
+        })
+        continue
+      }
+
+      if (Array.isArray(option.options) && option.options.length > 0 && !hasOptionValue(option.options, desiredVal)) {
+        warnings.push({
+          configId,
+          desired: desiredVal,
+          ...(actualBefore ? { actual: actualBefore } : {}),
+          reason: "Requested option value is not available in restored session",
+        })
+        continue
+      }
+
+      try {
+        const setRes = await process.request(
+          "session/set_config_option",
+          { sessionId: externalId, configId, value: desiredVal },
+          30_000,
+        )
+        if (state.generation !== generation) return warnings
+        this.applyConfigOptionResult(state, configId, desiredVal, setRes)
+        const actualAfter = readActualConfigValue(state, configId)
+        if (actualAfter !== desiredVal) {
+          warnings.push({
+            configId,
+            desired: desiredVal,
+            ...(actualAfter ? { actual: actualAfter } : {}),
+            reason: "ACP kept a different value after set_config_option",
+          })
+        }
+      } catch (err) {
+        warnings.push({
+          configId,
+          desired: desiredVal,
+          ...(actualBefore ? { actual: actualBefore } : {}),
+          reason: errorMessage(err),
+        })
+      }
+    }
+    return warnings
+  }
+
   private rememberConfig(state: SessionState): void {
     if (state.configOptions.length === 0 && !state.models && !state.modes) return
     this.cachedConfig = {
@@ -1034,6 +1186,12 @@ export class AntigravityClient implements RuntimeClient {
     const kind = asString(update.sessionUpdate)
     if (kind === "config_option_update" && Array.isArray(update.configOptions)) {
       state.configOptions = mergeConfigOptionList(state.configOptions, update.configOptions)
+      for (const item of update.configOptions) {
+        if (!isRecord(item)) continue
+        const id = asString(item.id)
+        const val = asString(item.currentValue)
+        if (id && val) this.recordDesiredConfig(state, id, val)
+      }
       this.rememberConfig(state)
     } else if (kind === "current_mode_update") {
       const modeId = asString(update.currentModeId)
@@ -1042,6 +1200,7 @@ export class AntigravityClient implements RuntimeClient {
       state.configOptions = state.configOptions.map((item) =>
         isRecord(item) && asString(item.id) === "mode" ? { ...item, currentValue: modeId } : item,
       )
+      this.recordDesiredConfig(state, "mode", modeId)
       this.rememberConfig(state)
     }
   }
@@ -1168,4 +1327,44 @@ function mergeConfigOptionList(existing: unknown[], incoming: unknown[]): unknow
     }
     return prev ? { ...prev, ...item } : item
   })
+}
+
+function mergeConfigTargets(
+  ...targets: Array<SessionConfigTarget | null | undefined>
+): SessionConfigTarget | undefined {
+  const merged: SessionConfigTarget = {}
+  for (const t of targets) {
+    if (!t) continue
+    if (t.model) merged.model = t.model
+    if (t.thought_level) merged.thought_level = t.thought_level
+    if (t.mode) merged.mode = t.mode
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined
+}
+
+function findConfigOption(options: unknown[], configId: string): Record<string, unknown> | undefined {
+  for (const item of options) {
+    if (isRecord(item) && asString(item.id) === configId) return item
+  }
+  return undefined
+}
+
+function readActualConfigValue(state: SessionState, configId: keyof SessionConfigTarget): string | undefined {
+  const opt = findConfigOption(state.configOptions, configId)
+  const optVal = opt ? asString(opt.currentValue) : undefined
+  if (optVal) return optVal
+  if (configId === "model" && isRecord(state.models)) return asString(state.models.currentModelId)
+  if (configId === "mode" && isRecord(state.modes)) return asString(state.modes.currentModeId)
+  return undefined
+}
+
+function hasOptionValue(options: unknown[], target: string): boolean {
+  for (const item of options) {
+    if (typeof item === "string" && item === target) return true
+    if (isRecord(item)) {
+      const val = asString(item.value) ?? asString(item.id)
+      if (val === target) return true
+    }
+  }
+  return false
 }

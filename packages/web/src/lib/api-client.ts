@@ -46,10 +46,18 @@ export interface RuntimeInfo {
   capabilities: RuntimeCapabilities
 }
 
+export interface ConfigRestoreWarning {
+  configId: string
+  desired: string
+  actual?: string
+  reason: string
+}
+
 export interface SessionConfig {
   configOptions: unknown[]
   models?: unknown
   modes?: unknown
+  configRestoreWarnings?: ConfigRestoreWarning[]
 }
 
 export interface Repo {

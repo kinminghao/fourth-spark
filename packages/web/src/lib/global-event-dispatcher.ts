@@ -68,6 +68,7 @@ export class GlobalEventDispatcher {
       "session.idle",
       "session.error",
       "session.updated",
+      "session.config.warning",
     ]
     for (const name of knownEvents) {
       source.addEventListener(name, (event) => {

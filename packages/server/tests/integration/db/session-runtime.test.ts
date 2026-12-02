@@ -174,4 +174,24 @@ describe("session runtime lazy load", () => {
     expect(await getSessionClient("repo-test", "sess-test", { load: false })).toBeNull()
     expect(sharedClient.loadCalls).toEqual([])
   })
+
+  test("FIX-12: passes persisted model, variant (thought_level), and mode as desiredConfig into loadSession", async () => {
+    await testDb
+      .update(sessions)
+      .set({ model: { providerID: "antigravity", modelID: "model-x", variant: "low", mode: "plan" } })
+      .where(eq(sessions.id, "sess-test"))
+
+    const client = await getSessionClient("repo-test", "sess-test")
+    expect(client).toBe(sharedClient)
+    expect(sharedClient.loadCalls).toEqual([
+      {
+        sessionId: "sess-test",
+        opts: {
+          runtimeSessionId: "external-1",
+          cwd: "/tmp/worktree",
+          desiredConfig: { model: "model-x", thought_level: "low", mode: "plan" },
+        },
+      },
+    ])
+  })
 })

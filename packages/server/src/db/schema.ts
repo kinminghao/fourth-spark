@@ -161,7 +161,7 @@ export const sessions = pgTable(
     customAgentId: text("custom_agent_id").references(() => customAgents.id, { onDelete: "set null" }),
     title: text("title").notNull().default(""),
     agent: text("agent"),
-    model: jsonb("model").$type<{ providerID?: string; modelID?: string; variant?: string }>(),
+    model: jsonb("model").$type<{ providerID?: string; modelID?: string; variant?: string; mode?: string }>(),
     directory: text("directory"),
     runtimeType: text("runtime_type").notNull().default("opencode"),
     runtimeSessionId: text("runtime_session_id"),

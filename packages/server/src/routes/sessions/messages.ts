@@ -102,9 +102,19 @@ export function registerMessageRoutes(app: Hono): void {
         options: [],
       })
     }
+    const persistedMode = dbSession.mode ?? dbSession.model?.mode
+    if (persistedMode) {
+      persistedOptions.push({
+        id: "mode",
+        name: "Mode",
+        currentValue: persistedMode,
+        options: [],
+      })
+    }
     return c.json({
       configOptions: persistedOptions,
       models: dbSession.model?.modelID ? { currentModelId: dbSession.model.modelID } : undefined,
+      modes: persistedMode ? { currentModeId: persistedMode } : undefined,
       loaded: false,
     })
   })

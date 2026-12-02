@@ -178,6 +178,7 @@ export function registerCrudRoutes(app: Hono): void {
         issueId: body.issueId ?? null,
         customAgentId,
         agent: agent ?? null,
+        model: session.model ?? null,
         directory: cwd,
         runtimeType,
         runtimeSessionId: session.runtimeSessionId ?? session.id,

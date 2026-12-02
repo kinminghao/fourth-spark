@@ -125,6 +125,7 @@ describe("Phase 1: FIX-01/02/03 persistence, metadata & restore protection", () 
       providerID: "antigravity",
       modelID: "gemini-4-neon",
       variant: "high",
+      mode: "default",
     })
 
     const listed = await client.listSessions()

@@ -94,8 +94,16 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     }
     setConfigLoading(true)
     try {
-      setLoadedSessionConfig(await getSessionConfig(activeRepoId, activeSessionId))
-      setConfigError(null)
+      const cfg = await getSessionConfig(activeRepoId, activeSessionId)
+      setLoadedSessionConfig(cfg)
+      if (cfg.configRestoreWarnings && cfg.configRestoreWarnings.length > 0) {
+        const summary = cfg.configRestoreWarnings
+          .map((w) => `${w.configId}(期望 ${w.desired}${w.actual ? `，当前 ${w.actual}` : ""})`)
+          .join("、")
+        setConfigError(`会话恢复后部分配置未能自动还原：${summary}`)
+      } else {
+        setConfigError(null)
+      }
     } catch (error) {
       setLoadedSessionConfig(null)
       setConfigError(error instanceof Error ? error.message : "加载会话配置失败")

@@ -211,6 +211,7 @@ function sessionRowToApi(row: SessionRow) {
     issueId: row.issueId ?? undefined,
     agent: row.agent ?? undefined,
     model: row.model ?? undefined,
+    mode: row.model?.mode ?? undefined,
     directory: row.directory ?? undefined,
     runtimeType: row.runtimeType,
     runtimeSessionId: row.runtimeSessionId ?? undefined,

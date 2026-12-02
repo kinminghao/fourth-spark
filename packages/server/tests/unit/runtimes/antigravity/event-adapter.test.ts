@@ -165,6 +165,7 @@ describe("Antigravity event adapter", () => {
       providerID: "antigravity",
       modelID: "gemini-4-neon",
       variant: "high",
+      mode: "default",
     })
 
     const changed = parseBlocks(
@@ -181,6 +182,7 @@ describe("Antigravity event adapter", () => {
       providerID: "antigravity",
       modelID: "gemini-3.8-flash",
       variant: "medium",
+      mode: "default",
     })
 
     const modeBlocks = parseBlocks(

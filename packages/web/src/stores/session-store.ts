@@ -251,6 +251,10 @@ interface SessionState {
   setSessionStatus: (sessionId: string, status: string, reason?: string, outcome?: string) => void
   bulkSetStatuses: (statuses: Record<string, string | { type: string; outcome?: string; reason?: string }>) => void
   updateSessionInfo: (info: Partial<Session> & { id: string }) => void
+  notifyConfigWarning: (
+    sessionId: string,
+    warnings: Array<{ configId: string; desired: string; actual?: string; reason: string }>,
+  ) => void
   renameSession: (repoId: string, id: string, title: string) => Promise<void>
   revertToMessage: (repoId: string, sessionId: string, messageID: string) => Promise<boolean>
 }
@@ -727,6 +731,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // New session (e.g. child session spawned by task tool) — add it
       return { sessions: [info as Session, ...state.sessions] }
     })
+  },
+
+  notifyConfigWarning: (sessionId, warnings) => {
+    if (warnings.length === 0) return
+    const session = get().sessions.find((s) => s.id === sessionId)
+    const label = session?.title || sessionId.slice(-8)
+    const detail = warnings
+      .map((w) => `${w.configId}(期望 ${w.desired}${w.actual ? `，当前 ${w.actual}` : ""})`)
+      .join("、")
+    notify(`${label} — 部分配置未恢复：${detail}`, "warning", sessionId)
   },
 
   setSessionStatus: (sessionId, status, reason?, outcome?) => {

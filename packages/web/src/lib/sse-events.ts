@@ -15,6 +15,10 @@ interface SseDispatchTarget {
   updateTodos: (sessionId: string, todos: Todo[]) => void
   setSessionStatus: (sessionId: string, status: string, reason?: string, outcome?: string) => void
   updateSessionInfo: (info: Partial<Session> & { id: string }) => void
+  notifyConfigWarning?: (
+    sessionId: string,
+    warnings: Array<{ configId: string; desired: string; actual?: string; reason: string }>,
+  ) => void
 }
 
 export function parseEventData(raw: unknown): unknown {
@@ -261,6 +265,25 @@ export function dispatchSseEvent(name: string, data: unknown, sessionId: string,
       const reason = extractErrorReason(data)
       const outcome = extractOutcome(data) ?? "failed"
       target.setSessionStatus(sessionId, "error", reason ?? undefined, outcome)
+      break
+    }
+    case "session.config.warning": {
+      const props = asRecord(getProps(data))
+      const rawWarnings = Array.isArray(props?.warnings) ? props.warnings : []
+      const warnings = rawWarnings
+        .map((item) => asRecord(item))
+        .filter((item): item is Record<string, unknown> =>
+          Boolean(item && typeof item.configId === "string" && typeof item.desired === "string"),
+        )
+        .map((item) => ({
+          configId: item.configId as string,
+          desired: item.desired as string,
+          ...(typeof item.actual === "string" ? { actual: item.actual } : {}),
+          reason: typeof item.reason === "string" ? item.reason : "unknown",
+        }))
+      if (warnings.length > 0) {
+        target.notifyConfigWarning?.(sessionId, warnings)
+      }
       break
     }
     default:

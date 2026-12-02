@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm"
-import type { RuntimeClient } from "../core/runtime-client"
+import type { RuntimeClient, SessionConfigTarget } from "../core/runtime-client"
 import { RuntimeError } from "../core/runtime-types"
 import { db } from "../db/index"
 import { repos, sessions as sessionsTable, workspaces } from "../db/schema"
@@ -9,6 +9,7 @@ type SessionRuntimeMeta = {
   runtimeType?: string
   runtimeSessionId?: string
   cwd?: string
+  desiredConfig?: SessionConfigTarget
 }
 
 async function getSessionRuntimeMeta(sessionId: string, repoLocalPath: string): Promise<SessionRuntimeMeta> {
@@ -18,6 +19,7 @@ async function getSessionRuntimeMeta(sessionId: string, repoLocalPath: string): 
       runtimeSessionId: sessionsTable.runtimeSessionId,
       directory: sessionsTable.directory,
       workspaceId: sessionsTable.workspaceId,
+      model: sessionsTable.model,
     })
     .from(sessionsTable)
     .where(eq(sessionsTable.id, sessionId))
@@ -31,10 +33,15 @@ async function getSessionRuntimeMeta(sessionId: string, repoLocalPath: string): 
       .where(eq(workspaces.id, row.workspaceId))
     cwd = workspace?.localPath ?? undefined
   }
+  const desiredConfig: SessionConfigTarget = {}
+  if (row.model?.modelID) desiredConfig.model = row.model.modelID
+  if (row.model?.variant) desiredConfig.thought_level = row.model.variant
+  if (row.model?.mode) desiredConfig.mode = row.model.mode
   return {
     runtimeType: row.runtimeType ?? undefined,
     runtimeSessionId: row.runtimeSessionId ?? undefined,
     cwd: cwd ?? repoLocalPath,
+    ...(Object.keys(desiredConfig).length > 0 ? { desiredConfig } : {}),
   }
 }
 
@@ -95,6 +102,7 @@ export async function getSessionClient(
       await client.loadSession(sessionId, {
         runtimeSessionId: meta.runtimeSessionId,
         cwd: meta.cwd,
+        ...(meta.desiredConfig ? { desiredConfig: meta.desiredConfig } : {}),
       })
       return client
     } catch {

@@ -22,9 +22,16 @@ export type CreateSessionOpts = {
   cwd?: string
 }
 
+export type SessionConfigTarget = {
+  model?: string
+  thought_level?: string
+  mode?: string
+}
+
 export type LoadSessionOpts = {
   runtimeSessionId?: string
   cwd?: string
+  desiredConfig?: SessionConfigTarget
 }
 
 export interface RuntimeClient {

@@ -14,7 +14,8 @@ export type Session = {
   createdAt?: string
   updatedAt?: string
   time?: { created: number; updated: number }
-  model?: { providerID?: string; modelID?: string; variant?: string }
+  model?: { providerID?: string; modelID?: string; variant?: string; mode?: string }
+  mode?: string
   /** Runtime-assigned session id when it differs from the internal id. */
   runtimeSessionId?: string
 }
@@ -114,10 +115,18 @@ export type TurnUsage = {
   total?: number
 }
 
+export type ConfigRestoreWarning = {
+  configId: string
+  desired: string
+  actual?: string
+  reason: string
+}
+
 export type SessionConfig = {
   configOptions: unknown[]
   models?: unknown
   modes?: unknown
+  configRestoreWarnings?: ConfigRestoreWarning[]
 }
 
 export type PendingQuestion = {

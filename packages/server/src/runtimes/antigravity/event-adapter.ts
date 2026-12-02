@@ -837,12 +837,13 @@ function sessionStatusBlock(state: AntigravitySessionState, status: "idle" | "bu
 
 function modelInfo(
   state: AntigravitySessionState,
-): { providerID: string; modelID: string; variant?: string } | undefined {
+): { providerID: string; modelID: string; variant?: string; mode?: string } | undefined {
   if (!state.modelId) return undefined
   return {
     providerID: RUNTIME_ID,
     modelID: state.modelId,
     ...(state.thoughtLevel ? { variant: state.thoughtLevel } : {}),
+    ...(state.mode ? { mode: state.mode } : {}),
   }
 }
 

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import type { RuntimeProvider } from "../../core/runtime-provider"
-import { getMessagesFromDB } from "../../db/query"
+import { getMessagesFromDB, getSessionFromDB } from "../../db/query"
 import { syncSseEvent } from "../../db/sync"
 import { AntigravityClient } from "./client"
 import { noopCredentialWriter } from "./credential"
@@ -21,6 +21,16 @@ export function createAntigravityProvider(): RuntimeProvider {
         new AntigravityClient(localPath, {
           onSseBlock: (sessionId, eventType, raw) => syncSseEvent(sessionId, eventType, raw),
           loadMessages: (sessionId) => getMessagesFromDB(sessionId),
+          loadSessionConfig: async (sessionId) => {
+            const row = await getSessionFromDB(sessionId)
+            if (!row) return null
+            const target: { model?: string; thought_level?: string; mode?: string } = {}
+            if (row.model?.modelID) target.model = row.model.modelID
+            if (row.model?.variant) target.thought_level = row.model.variant
+            const mode = row.mode ?? row.model?.mode
+            if (mode) target.mode = mode
+            return Object.keys(target).length > 0 ? target : null
+          },
         }),
       )
     },

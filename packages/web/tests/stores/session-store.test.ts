@@ -449,6 +449,20 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
       ;(globalThis as unknown as { EventSource: unknown }).EventSource = origEventSource
     }
   })
+
+  test("FIX-12: notifyConfigWarning surfaces explicit warning toast without silent success", () => {
+    useSessionStore.setState({
+      sessions: [{ id: "ses-1", title: "Restored Task" }] as any,
+    })
+    useSessionStore
+      .getState()
+      .notifyConfigWarning("ses-1", [{ configId: "thought_level", desired: "low", actual: "high", reason: "rejected" }])
+    expect(mockNotify).toHaveBeenCalledWith(
+      "Restored Task — 部分配置未恢复：thought_level(期望 low，当前 high)",
+      "warning",
+      "ses-1",
+    )
+  })
 })
 
 afterAll(() => {
