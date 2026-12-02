@@ -139,6 +139,11 @@ describe("Antigravity event adapter", () => {
     const blocks = parseBlocks(finishTurn(state, { stopReason: "end_turn" }))
     const idle = blocks.find((block) => block.event === "session.idle")
     expect(props(idle!)).toMatchObject({ outcome: "permission_denied", stopReason: "end_turn" })
+
+    // Explicit cancel stopReason must take precedence over permissionDenied (e.g. abort during permission wait)
+    const cancelBlocks = parseBlocks(finishTurn(state, { stopReason: "cancelled" }))
+    const cancelIdle = cancelBlocks.find((block) => block.event === "session.idle")
+    expect(props(cancelIdle!)).toMatchObject({ outcome: "cancelled", stopReason: "cancelled" })
   })
 
   test("maps usage, model and mode config updates", () => {

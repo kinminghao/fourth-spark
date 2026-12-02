@@ -976,7 +976,7 @@ export class AntigravityClient implements RuntimeClient {
   private cancelPendingPermissions(sessionId: string, resolution: PermissionResolution = "aborted"): void {
     for (const [key, pending] of this.pendingPermissions) {
       if (pending.sessionId !== sessionId) continue
-      this.resolvePermission(key, denyPermissionResult(pending.options), resolution)
+      this.resolvePermission(key, { outcome: { outcome: "cancelled" } }, resolution)
     }
   }
 

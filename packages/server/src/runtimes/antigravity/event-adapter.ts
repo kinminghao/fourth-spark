@@ -505,7 +505,9 @@ export function finishTurn(state: AntigravitySessionState, result: unknown): str
     blocks.push(sessionUpdatedBlock(state, usage))
   }
   const stopReason = readStopReason(result)
-  const outcome: TurnOutcome = state.permissionDenied ? "permission_denied" : mapStopReason(stopReason)
+  const mappedOutcome = mapStopReason(stopReason)
+  const outcome: TurnOutcome =
+    mappedOutcome === "cancelled" ? "cancelled" : state.permissionDenied ? "permission_denied" : mappedOutcome
   blocks.push(sessionStatusBlock(state, "idle", outcome))
   blocks.push(buildSseBlock("session.idle", { sessionID: state.sessionId, outcome, stopReason }))
   return blocks
