@@ -17,12 +17,33 @@ describe("runtime capabilities", () => {
       systemPrompt: false,
       automation: false,
       instructionFile: false,
+      attachments: false,
+      queueing: false,
+      sessionConfig: true,
+      costTracking: false,
+      issueContext: false,
     })
   })
 
   test("keeps the existing runtime defaults", () => {
-    expect(capabilitiesFor("opencode")).toMatchObject({ revert: true, automation: true, mcp: true })
-    expect(capabilitiesFor("claude-code")).toMatchObject({ revert: false, automation: true, mcp: true })
+    expect(capabilitiesFor("opencode")).toMatchObject({
+      revert: true,
+      automation: true,
+      mcp: true,
+      attachments: true,
+      queueing: true,
+      sessionConfig: false,
+      costTracking: true,
+    })
+    expect(capabilitiesFor("claude-code")).toMatchObject({
+      revert: false,
+      automation: true,
+      mcp: true,
+      attachments: true,
+      queueing: true,
+      sessionConfig: false,
+      costTracking: true,
+    })
     expect(capabilitiesFor(undefined).revert).toBe(true)
     expect(capabilitiesFor("unknown").automation).toBe(true)
   })

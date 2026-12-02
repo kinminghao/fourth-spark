@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { MessagePart } from "../../src/lib/api-client"
-import { getPermissionResolution } from "../../src/lib/message-parts"
+import { classifyPart, getPermissionResolution } from "../../src/lib/message-parts"
 
 const questions = [
   {
@@ -109,5 +109,10 @@ describe("getPermissionResolution", () => {
       status: "ended",
       label: "已结束",
     })
+  })
+
+  test("FIX-11: classifies tool-invocation as tool even when toolName is absent", () => {
+    expect(classifyPart({ id: "t1", type: "tool-invocation" })).toBe("tool")
+    expect(classifyPart({ id: "t2", type: "tool_invocation" })).toBe("tool")
   })
 })

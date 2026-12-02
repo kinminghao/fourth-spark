@@ -89,6 +89,8 @@ interface SessionState {
   messagesMeta: Record<string, MessagesMeta>
   todos: Record<string, Todo[]>
   sessionStatuses: Record<string, string>
+  sessionOutcomes: Record<string, string>
+  stoppingSessions: Record<string, boolean>
   errorReasons: Record<string, string>
   queuedMessageIds: Record<string, string[]>
   sessionLinks: Record<string, SessionLinks>
@@ -117,6 +119,7 @@ interface SessionState {
     issueId?: string,
     customAgentId?: string,
     files?: PromptFile[],
+    configOptions?: Array<{ configId: string; value: string }>,
   ) => Promise<Session | null>
   setActiveSession: (repoId: string, id: string) => Promise<void>
   refreshSessionData: (repoId: string, id: string) => Promise<void>
@@ -138,8 +141,8 @@ interface SessionState {
   updateMessagePart: (sessionId: string, messageId: string, part: MessagePart) => void
   appendMessagePartDelta: (sessionId: string, messageId: string, partId: string, delta: string) => void
   updateTodos: (sessionId: string, todos: Todo[]) => void
-  setSessionStatus: (sessionId: string, status: string, reason?: string) => void
-  bulkSetStatuses: (statuses: Record<string, string>) => void
+  setSessionStatus: (sessionId: string, status: string, reason?: string, outcome?: string) => void
+  bulkSetStatuses: (statuses: Record<string, string | { type: string; outcome?: string; reason?: string }>) => void
   updateSessionInfo: (info: Partial<Session> & { id: string }) => void
   renameSession: (repoId: string, id: string, title: string) => Promise<void>
   revertToMessage: (repoId: string, sessionId: string, messageID: string) => Promise<boolean>
@@ -152,6 +155,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   messagesMeta: {},
   todos: {},
   sessionStatuses: {},
+  sessionOutcomes: {},
+  stoppingSessions: {},
   errorReasons: {},
   queuedMessageIds: {},
   sessionLinks: {},
@@ -224,10 +229,20 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  createSession: async (repoId, message, agent, model, variant, issueId, customAgentId, files) => {
+  createSession: async (repoId, message, agent, model, variant, issueId, customAgentId, files, configOptions) => {
     set({ sendError: null })
     try {
-      const session = await api.createSession(repoId, message, agent, model, variant, issueId, customAgentId, files)
+      const session = await api.createSession(
+        repoId,
+        message,
+        agent,
+        model,
+        variant,
+        issueId,
+        customAgentId,
+        files,
+        configOptions,
+      )
       set((state) => ({
         sessions: [session, ...state.sessions.filter((s) => s.id !== session.id)],
         activeSessionId: session.id,
@@ -420,12 +435,24 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   abortSession: async (repoId) => {
     const sessionId = get().activeSessionId
     if (!sessionId) return
+    // Mark as stopping without prematurely transitioning to idle — wait for
+    // the runtime's cancel/interrupted event to settle status and outcome.
+    set((state) => ({
+      stoppingSessions: { ...state.stoppingSessions, [sessionId]: true },
+    }))
     try {
       await api.abortSession(repoId, sessionId)
+      const latest = await api.getSessionStatus(repoId, sessionId).catch(() => null)
+      const latestObj = latest as { type?: string; outcome?: string; reason?: string } | null
+      if (latestObj && latestObj.type && latestObj.type !== "busy") {
+        get().setSessionStatus(sessionId, latestObj.type, latestObj.reason, latestObj.outcome ?? "cancelled")
+      }
     } catch {
-      // Ignore abort failures.
+      set((state) => {
+        const { [sessionId]: _, ...rest } = state.stoppingSessions
+        return { stoppingSessions: rest }
+      })
     }
-    get().setSessionStatus(sessionId, "idle")
   },
 
   clearSessions: () => {
@@ -438,6 +465,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       messagesMeta: {},
       todos: {},
       sessionStatuses: {},
+      sessionOutcomes: {},
+      stoppingSessions: {},
       errorReasons: {},
       queuedMessageIds: {},
       sessionLinks: {},
@@ -559,6 +588,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           sessions: state.sessions.map((s) => {
             if (s.id !== info.id) return s
             const merged = { ...s, ...info }
+            if (info.tokens && s.tokens) {
+              merged.tokens = {
+                input: info.tokens.input || s.tokens.input,
+                output: info.tokens.output || s.tokens.output,
+                reasoning: info.tokens.reasoning || s.tokens.reasoning,
+                cache: {
+                  read: info.tokens.cache?.read || s.tokens.cache?.read || 0,
+                  write: info.tokens.cache?.write || s.tokens.cache?.write || 0,
+                },
+              }
+            }
             if (_manualTitles.has(info.id) && s.title) {
               merged.title = s.title
             }
@@ -571,15 +611,31 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     })
   },
 
-  setSessionStatus: (sessionId, status, reason?) => {
+  setSessionStatus: (sessionId, status, reason?, outcome?) => {
     const prev: string | undefined = get().sessionStatuses[sessionId]
-    if (prev !== status) {
+    const prevOutcome: string | undefined = get().sessionOutcomes[sessionId]
+    if (
+      prev !== status ||
+      (status === "idle" && outcome && outcome !== prevOutcome && prev !== undefined && prev !== "idle")
+    ) {
       const session = get().sessions.find((s) => s.id === sessionId)
       const label = session?.title || sessionId.slice(-8)
       if (status === "idle" && prev !== undefined && prev !== "idle") {
         removeNotification(questionToastId(sessionId))
-        notify(`${label} — 完成`, "success", sessionId)
-      } else if (status === "busy" && (prev === undefined || prev === "idle")) {
+        if (outcome === "cancelled") {
+          notify(`${label} — 已取消`, "info", sessionId)
+        } else if (outcome === "interrupted") {
+          notify(`${label} — 已强制中断`, "warning", sessionId)
+        } else if (outcome === "truncated") {
+          notify(`${label} — 输出已截断`, "warning", sessionId)
+        } else if (outcome === "permission_denied") {
+          notify(`${label} — 权限被拒绝`, "warning", sessionId)
+        } else if (outcome === "failed") {
+          notify(reason ? `${label} — 错误: ${reason}` : `${label} — 执行失败`, "error", sessionId)
+        } else {
+          notify(`${label} — 完成`, "success", sessionId)
+        }
+      } else if (status === "busy" && (prev === undefined || prev === "idle" || prev === "error")) {
         notify(`${label} — 开始运行`, "info", sessionId)
       } else if (status === "retry") {
         notify(`${label} — 进入重试`, "warning", sessionId)
@@ -597,15 +653,52 @@ export const useSessionStore = create<SessionState>((set, get) => ({
               return rest
             })()
           : state.errorReasons
+
+      let sessionOutcomes = state.sessionOutcomes
+      if (status === "busy") {
+        const { [sessionId]: _, ...rest } = state.sessionOutcomes
+        sessionOutcomes = rest
+      } else if (outcome) {
+        sessionOutcomes = { ...state.sessionOutcomes, [sessionId]: outcome }
+      } else if (status === "error") {
+        sessionOutcomes = { ...state.sessionOutcomes, [sessionId]: "failed" }
+      }
+
+      let stoppingSessions = state.stoppingSessions
+      if (status !== "busy" && state.stoppingSessions[sessionId]) {
+        const { [sessionId]: _, ...rest } = state.stoppingSessions
+        stoppingSessions = rest
+      }
+
       return {
         sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
+        sessionOutcomes,
+        stoppingSessions,
         errorReasons,
       }
     })
   },
 
   bulkSetStatuses: (statuses) => {
-    set({ sessionStatuses: { ...get().sessionStatuses, ...statuses } })
+    set((state) => {
+      const nextStatuses = { ...state.sessionStatuses }
+      const nextOutcomes = { ...state.sessionOutcomes }
+      const nextErrors = { ...state.errorReasons }
+      for (const [id, value] of Object.entries(statuses)) {
+        if (typeof value === "string") {
+          nextStatuses[id] = value
+        } else {
+          nextStatuses[id] = value.type
+          if (value.outcome) nextOutcomes[id] = value.outcome
+          if (value.reason) nextErrors[id] = value.reason
+        }
+      }
+      return {
+        sessionStatuses: nextStatuses,
+        sessionOutcomes: nextOutcomes,
+        errorReasons: nextErrors,
+      }
+    })
   },
 
   renameSession: async (repoId, id, title) => {

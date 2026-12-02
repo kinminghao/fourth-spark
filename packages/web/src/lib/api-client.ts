@@ -9,7 +9,16 @@
 
 import { getApiBaseUrl } from "./config"
 
-export type SessionStatusValue = "idle" | "busy" | "retry"
+export type SessionStatusValue = "idle" | "busy" | "retry" | "error"
+
+export type TurnOutcome =
+  | "completed"
+  | "truncated"
+  | "cancelled"
+  | "interrupted"
+  | "failed"
+  | "permission_denied"
+  | "unknown"
 
 export interface RuntimeCapabilities {
   todo: boolean
@@ -24,6 +33,11 @@ export interface RuntimeCapabilities {
   systemPrompt: boolean
   automation: boolean
   instructionFile: boolean
+  attachments?: boolean
+  queueing?: boolean
+  sessionConfig?: boolean
+  costTracking?: boolean
+  issueContext?: boolean
 }
 
 export interface RuntimeInfo {
@@ -74,6 +88,7 @@ export interface Session {
   cost?: number
   tokens?: SessionTokens
   model?: { providerID?: string; modelID?: string; variant?: string }
+  mode?: string
   completedAt?: number
   pinnedAt?: number
   revert?: { messageID: string }
@@ -449,6 +464,10 @@ export async function switchRuntime(repoId: string, runtimeType: string): Promis
   })
 }
 
+export async function getDefaultSessionConfig(repoId: string): Promise<SessionConfig & { available?: boolean }> {
+  return apiFetch<SessionConfig & { available?: boolean }>(`${repoBase(repoId)}/sessions/config-defaults`)
+}
+
 export async function getSessionConfig(repoId: string, sessionId: string): Promise<SessionConfig> {
   return apiFetch<SessionConfig>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/config`)
 }
@@ -495,10 +514,11 @@ export async function createSession(
   issueId?: string,
   customAgentId?: string,
   files?: PromptFile[],
+  configOptions?: Array<{ configId: string; value: string }>,
 ): Promise<Session> {
   return apiFetch<Session>(`${repoBase(repoId)}/sessions`, {
     method: "POST",
-    body: JSON.stringify({ message, agent, model, variant, issueId, customAgentId, files }),
+    body: JSON.stringify({ message, agent, model, variant, issueId, customAgentId, files, configOptions }),
   })
 }
 

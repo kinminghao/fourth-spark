@@ -8,6 +8,8 @@ export type AntigravitySessionState = {
   sessionId: string
   sessionShort: string
   turnIndex: number
+  segmentSeq: number
+  activeSegment: { type: "text" | "thinking"; key: string } | null
   activeUserMessageId: string | null
   assistantMessageId: string | null
   messages: Map<string, Message>
@@ -26,6 +28,8 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
     sessionId,
     sessionShort: sessionId.slice(0, 8),
     turnIndex: continueFrom?.turnIndex ?? 0,
+    segmentSeq: 0,
+    activeSegment: null,
     activeUserMessageId: null,
     assistantMessageId: null,
     messages: new Map(),
@@ -38,6 +42,8 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
 
 export function resetForReplay(state: AntigravitySessionState): void {
   state.turnIndex = 0
+  state.segmentSeq = 0
+  state.activeSegment = null
   state.activeUserMessageId = null
   state.assistantMessageId = null
   state.messages.clear()
@@ -73,6 +79,8 @@ export function hydrateMessages(state: AntigravitySessionState, existing: readon
   state.parts.clear()
   state.toolPartIds.clear()
   state.lastFlush.clear()
+  state.segmentSeq = 0
+  state.activeSegment = null
   state.activeUserMessageId = null
   state.assistantMessageId = null
   state.permissionDenied = false
@@ -121,6 +129,8 @@ export function applySessionConfig(state: AntigravitySessionState, result: unkno
 
 export function beginTurn(state: AntigravitySessionState, userText: string): string[] {
   state.turnIndex += 1
+  state.segmentSeq = 0
+  state.activeSegment = null
   state.assistantMessageId = null
   state.parts.clear()
   state.toolPartIds.clear()
@@ -157,11 +167,11 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
   switch (kind) {
     case "agent_message_chunk": {
       const text = extractText(update)
-      return text ? appendText(state, "text", "text", text) : []
+      return text ? appendText(state, "text", text) : []
     }
     case "agent_thought_chunk": {
       const text = extractText(update)
-      return text ? appendText(state, "thinking", "thinking", text) : []
+      return text ? appendText(state, "thinking", text) : []
     }
     case "tool_call":
     case "tool_call_update":
@@ -176,8 +186,9 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
     }
     case "current_mode_update": {
       const mode = asString(update.currentModeId)
-      if (mode) state.mode = mode
-      return []
+      if (!mode) return []
+      state.mode = mode
+      return [sessionUpdatedBlock(state)]
     }
     case "user_message_chunk": {
       const text = extractText(update) ?? ""
@@ -210,9 +221,20 @@ export function failTurn(state: AntigravitySessionState, message: string): strin
   return blocks
 }
 
-function appendText(state: AntigravitySessionState, key: string, type: "text" | "thinking", text: string): string[] {
+function appendText(state: AntigravitySessionState, type: "text" | "thinking", text: string): string[] {
   const assistant = ensureAssistant(state)
   const blocks = [...assistant.blocks]
+  let key: string
+  if (state.activeSegment?.type === type) {
+    key = state.activeSegment.key
+  } else {
+    state.segmentSeq += 1
+    // Preserve stable legacy key ("text" / "thinking") for the first segment of
+    // each type in a turn, and allocate sequential keys for later segments
+    // separated by tool calls or type switches so chronological order is intact.
+    key = state.parts.has(type) ? `${type}-${state.segmentSeq}` : type
+    state.activeSegment = { type, key }
+  }
   const ensured = ensurePart(state, assistant.message, key, type)
   blocks.push(...ensured.blocks)
   const part = ensured.part
@@ -225,6 +247,7 @@ function appendText(state: AntigravitySessionState, key: string, type: "text" | 
 function applyToolUpdate(state: AntigravitySessionState, update: Record<string, unknown>): string[] {
   const assistant = ensureAssistant(state)
   const blocks = [...assistant.blocks]
+  state.activeSegment = null
   const toolCallId = asString(update.toolCallId) ?? asString(update.tool_call_id) ?? asString(update.id) ?? "tool"
   const key = `tool:${toolCallId}`
   let part = state.parts.get(key)
@@ -237,13 +260,17 @@ function applyToolUpdate(state: AntigravitySessionState, update: Record<string, 
   }
 
   const name = asString(update.name) ?? asString(update.toolName)
-  if (name) part.toolName = name
+  const title = asString(update.title)
+  if (name) {
+    part.toolName = name
+  } else if (!part.toolName) {
+    part.toolName = title ?? "tool"
+  }
   const input = update.rawInput ?? update.args ?? update.input
   if (input !== undefined) part.input = input
   const output = update.rawOutput ?? update.output
   if (output !== undefined) part.output = output
   const status = asString(update.status)
-  const title = asString(update.title)
   if (status || input !== undefined || output !== undefined || title) {
     part.state = {
       ...(part.state ?? {}),
@@ -410,6 +437,7 @@ export function startPermission(
 } {
   const assistant = ensureAssistant(state)
   const blocks = [...assistant.blocks]
+  state.activeSegment = null
   const key = `permission:${requestId}`
   const question = buildPermissionQuestion(toolCall, options)
   const input = { questions: [question] }
@@ -497,6 +525,7 @@ function sessionUpdatedBlock(state: AntigravitySessionState, usage?: TurnUsage):
   }
   const model = modelInfo(state)
   if (model) props.model = model
+  if (state.mode) props.mode = state.mode
   return buildSseBlock("session.updated", props)
 }
 

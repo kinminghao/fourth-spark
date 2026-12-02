@@ -11,6 +11,7 @@ const mockSendMessage = mock(() => Promise.resolve())
 const mockReplyQuestion = mock(() => Promise.resolve())
 const mockRejectQuestion = mock(() => Promise.resolve())
 const mockAbortSession = mock(() => Promise.resolve())
+const mockGetSessionStatus = mock(() => Promise.resolve({ type: "busy" }))
 const mockRenameSession = mock(() => Promise.resolve())
 const mockUpdateSessionPinned = mock(() => Promise.resolve())
 const mockUpdateSessionCompleted = mock(() => Promise.resolve())
@@ -32,6 +33,7 @@ mock.module("../../src/lib/api-client", () => ({
   replyQuestion: mockReplyQuestion,
   rejectQuestion: mockRejectQuestion,
   abortSession: mockAbortSession,
+  getSessionStatus: mockGetSessionStatus,
   renameSession: mockRenameSession,
   updateSessionPinned: mockUpdateSessionPinned,
   updateSessionCompleted: mockUpdateSessionCompleted,
@@ -47,8 +49,9 @@ mock.module("../../src/lib/message-parts", () => ({
 }))
 
 // Mock notifications
+const mockNotify = mock()
 mock.module("../../src/stores/notifications", () => ({
-  notify: mock(),
+  notify: mockNotify,
   removeNotification: mock(),
 }))
 
@@ -62,6 +65,8 @@ function resetStore() {
     messagesMeta: {},
     todos: {},
     sessionStatuses: {},
+    sessionOutcomes: {},
+    stoppingSessions: {},
     errorReasons: {},
     queuedMessageIds: {},
     sessionLinks: {},
@@ -242,6 +247,54 @@ describe("session-store — appendMessagePartDelta", () => {
     expect(parts).toHaveLength(1)
     expect(parts[0].id).toBe("p-new")
     expect(parts[0].text).toBe("start")
+  })
+})
+
+describe("FIX-10: turn outcome, stopping state, and error status preservation", () => {
+  beforeEach(() => {
+    resetStore()
+    mockNotify.mockClear()
+    mockAbortSession.mockClear()
+    mockGetSessionStatus.mockClear()
+    mockGetSessionStatus.mockImplementation(() => Promise.resolve({ type: "busy" }))
+  })
+
+  test("abortSession marks stopping without immediately forcing idle while backend is still busy", async () => {
+    useSessionStore.setState({
+      activeSessionId: "ses-1",
+      sessionStatuses: { "ses-1": "busy" },
+    })
+    await useSessionStore.getState().abortSession("repo-1")
+    const s = useSessionStore.getState()
+    expect(s.sessionStatuses["ses-1"]).toBe("busy")
+    expect(s.stoppingSessions["ses-1"]).toBe(true)
+  })
+
+  test("cancelled and interrupted outcomes do not display normal completion toast", () => {
+    useSessionStore.setState({
+      sessions: [{ id: "ses-1", title: "Task" }] as any,
+      sessionStatuses: { "ses-1": "busy" },
+    })
+    useSessionStore.getState().setSessionStatus("ses-1", "idle", undefined, "cancelled")
+    expect(useSessionStore.getState().sessionOutcomes["ses-1"]).toBe("cancelled")
+    expect(mockNotify).toHaveBeenCalledWith("Task — 已取消", "info", "ses-1")
+
+    mockNotify.mockClear()
+    useSessionStore.getState().setSessionStatus("ses-1", "busy")
+    mockNotify.mockClear()
+    useSessionStore.getState().setSessionStatus("ses-1", "idle", "force killed", "interrupted")
+    expect(useSessionStore.getState().sessionOutcomes["ses-1"]).toBe("interrupted")
+    expect(mockNotify).toHaveBeenCalledWith("Task — 已强制中断", "warning", "ses-1")
+  })
+
+  test("bulkSetStatuses preserves error status, outcome, and reason", () => {
+    useSessionStore.getState().bulkSetStatuses({
+      "ses-1": { type: "error", outcome: "failed", reason: "ACP process exited (code 1)" },
+    })
+    const s = useSessionStore.getState()
+    expect(s.sessionStatuses["ses-1"]).toBe("error")
+    expect(s.sessionOutcomes["ses-1"]).toBe("failed")
+    expect(s.errorReasons["ses-1"]).toBe("ACP process exited (code 1)")
   })
 })
 

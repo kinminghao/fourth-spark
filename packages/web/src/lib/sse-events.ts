@@ -13,7 +13,7 @@ interface SseDispatchTarget {
   updateMessagePart: (sessionId: string, messageId: string, part: MessagePart) => void
   appendMessagePartDelta: (sessionId: string, messageId: string, partId: string, delta: string) => void
   updateTodos: (sessionId: string, todos: Todo[]) => void
-  setSessionStatus: (sessionId: string, status: string, reason?: string) => void
+  setSessionStatus: (sessionId: string, status: string, reason?: string, outcome?: string) => void
   updateSessionInfo: (info: Partial<Session> & { id: string }) => void
 }
 
@@ -70,7 +70,7 @@ function extractMessage(data: unknown): Message | null {
   return null
 }
 
-function extractPart(data: unknown): { messageId?: string; part?: MessagePart } {
+export function extractPart(data: unknown): { messageId?: string; part?: MessagePart } {
   const props = asRecord(getProps(data))
   if (!props) {
     return {}
@@ -157,7 +157,20 @@ function extractSessionInfo(data: unknown): (Partial<Session> & { id: string }) 
     }
   }
 
+  if (typeof props.mode === "string") {
+    info.mode = props.mode
+  }
+
   return info
+}
+
+function extractOutcome(data: unknown): string | undefined {
+  const props = asRecord(getProps(data))
+  if (!props) return undefined
+  if (typeof props.outcome === "string") return props.outcome
+  const statusObj = asRecord(props.status)
+  if (typeof statusObj?.outcome === "string") return statusObj.outcome
+  return undefined
 }
 
 function extractErrorReason(data: unknown): string | null {
@@ -232,17 +245,22 @@ export function dispatchSseEvent(name: string, data: unknown, sessionId: string,
     case "session.status": {
       const status = extractStatus(data)
       if (status) {
-        target.setSessionStatus(sessionId, status)
+        const outcome = extractOutcome(data)
+        const reason = extractErrorReason(data)
+        target.setSessionStatus(sessionId, status, reason ?? undefined, outcome)
       }
       break
     }
     case "session.idle": {
-      target.setSessionStatus(sessionId, "idle")
+      const outcome = extractOutcome(data)
+      const reason = extractErrorReason(data)
+      target.setSessionStatus(sessionId, "idle", reason ?? undefined, outcome)
       break
     }
     case "session.error": {
       const reason = extractErrorReason(data)
-      target.setSessionStatus(sessionId, "error", reason ?? undefined)
+      const outcome = extractOutcome(data) ?? "failed"
+      target.setSessionStatus(sessionId, "error", reason ?? undefined, outcome)
       break
     }
     default:

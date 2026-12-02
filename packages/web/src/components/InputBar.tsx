@@ -5,6 +5,7 @@ import { useVoiceInput } from "../hooks/use-voice-input"
 import type { ModelInfo, RuntimeCapabilities, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
 import { classifyPart, getQuestions, isQuestionPending } from "../lib/message-parts"
+import { getConfigControls } from "../lib/session-config"
 import { useDraftStore } from "../stores/draft-store"
 import { useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, useSessionStore } from "../stores/session-store"
@@ -48,63 +49,6 @@ function useHasPendingPermission(): boolean {
   })
 }
 
-interface ConfigChoice {
-  value: string
-  label: string
-}
-
-interface ConfigControl {
-  id: string
-  configId: string | null
-  label: string
-  value: string
-  options: ConfigChoice[]
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
-}
-
-function getChoices(value: unknown): ConfigChoice[] {
-  if (!Array.isArray(value)) return []
-  return value.flatMap((item) => {
-    if (typeof item === "string") return [{ value: item, label: item }]
-    const entry = record(item)
-    if (!entry) return []
-    const choiceValue = entry.value ?? entry.id
-    const label = entry.label ?? entry.name
-    return typeof choiceValue === "string" && typeof label === "string" ? [{ value: choiceValue, label }] : []
-  })
-}
-
-function getConfigControls(config: SessionConfig): ConfigControl[] {
-  return config.configOptions.flatMap((option, index) => {
-    const entry = record(option)
-    if (!entry) return []
-    const rawId = entry.configId ?? entry.id ?? entry.key
-    const label = entry.label ?? entry.name ?? rawId
-    if (typeof label !== "string") return []
-    const configId = typeof rawId === "string" && rawId.trim() ? rawId : null
-    const options = getChoices(entry.options)
-    const name = String(entry.name ?? entry.id ?? "").toLowerCase()
-    const fallback = name.includes("model")
-      ? getChoices(config.models)
-      : name.includes("mode")
-        ? getChoices(config.modes)
-        : []
-    const current = entry.currentValue ?? entry.value ?? entry.selected
-    return [
-      {
-        id: configId ?? String(index),
-        configId,
-        label,
-        value: typeof current === "string" ? current : "",
-        options: options.length ? options : fallback,
-      },
-    ]
-  })
-}
-
 export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities }) {
   const [value, setValue] = useState("")
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
@@ -116,7 +60,9 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   const activeSession = useSessionStore((state) =>
     state.sessions.find((session) => session.id === state.activeSessionId),
   )
-  const isAntigravitySession = activeSession?.runtimeType === "antigravity"
+  const usesSessionConfig = capabilities?.sessionConfig ?? activeSession?.runtimeType === "antigravity"
+  const attachmentsSupported = capabilities?.attachments !== false
+  const queueingSupported = capabilities?.queueing !== false
   const [sessionConfig, setLoadedSessionConfig] = useState<SessionConfig | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [configLoading, setConfigLoading] = useState(false)
@@ -142,7 +88,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   const hasPendingPermission = useHasPendingPermission()
 
   const loadConfig = useCallback(async () => {
-    if (!activeRepoId || !activeSessionId || !isAntigravitySession || !capabilities?.models) {
+    if (!activeRepoId || !activeSessionId || !usesSessionConfig || !capabilities?.models) {
       setLoadedSessionConfig(null)
       return
     }
@@ -156,11 +102,43 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     } finally {
       setConfigLoading(false)
     }
-  }, [activeRepoId, activeSessionId, isAntigravitySession, capabilities?.models])
+  }, [activeRepoId, activeSessionId, usesSessionConfig, capabilities?.models])
 
   useEffect(() => {
     void loadConfig()
   }, [loadConfig])
+
+  // Keep sessionConfig controls synchronized when SSE delivers server-side
+  // model, thought_level, or mode updates (e.g. current_mode_update).
+  const liveModelId = activeSession?.model?.modelID
+  const liveVariant = activeSession?.model?.variant
+  const liveMode = activeSession?.mode
+  useEffect(() => {
+    if (!usesSessionConfig) return
+    setLoadedSessionConfig((prev) => {
+      if (!prev) return prev
+      let changed = false
+      const nextOptions = prev.configOptions.map((item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item
+        const entry = item as Record<string, unknown>
+        const id = typeof entry.id === "string" ? entry.id : ""
+        if (id === "model" && liveModelId && entry.currentValue !== liveModelId) {
+          changed = true
+          return { ...entry, currentValue: liveModelId }
+        }
+        if (id === "thought_level" && liveVariant && entry.currentValue !== liveVariant) {
+          changed = true
+          return { ...entry, currentValue: liveVariant }
+        }
+        if (id === "mode" && liveMode && entry.currentValue !== liveMode) {
+          changed = true
+          return { ...entry, currentValue: liveMode }
+        }
+        return item
+      })
+      return changed ? { ...prev, configOptions: nextOptions } : prev
+    })
+  }, [usesSessionConfig, liveModelId, liveVariant, liveMode])
 
   const configControls = sessionConfig ? getConfigControls(sessionConfig) : []
   const saveConfig = async (configId: string, nextValue: string) => {
@@ -203,7 +181,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     let cancelled = false
     void (async () => {
       try {
-        if (!capabilities?.models || isAntigravitySession) {
+        if (!capabilities?.models || usesSessionConfig) {
           setPinnedModels([])
           return
         }
@@ -220,7 +198,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     return () => {
       cancelled = true
     }
-  }, [activeRepoId, capabilities?.models, isAntigravitySession])
+  }, [activeRepoId, capabilities?.models, usesSessionConfig])
 
   useEffect(() => {
     let cancelled = false
@@ -249,6 +227,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const busy = status === "busy" && !hasPendingQuestion
   const disabled = !activeSessionId
+  const busyBlocked = busy && !queueingSupported
 
   useLayoutEffect(() => {
     const element = textareaRef.current
@@ -260,7 +239,8 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   }, [value])
 
   // Unknown model (default / unpinned) stays permissive; only a hard false blocks
-  const imagesAllowed = pinnedModels.find((m) => m.id === selectedModel)?.supportsImage !== false
+  const imagesAllowed =
+    attachmentsSupported && pinnedModels.find((m) => m.id === selectedModel)?.supportsImage !== false
   const {
     attachments,
     foldedTexts,
@@ -283,7 +263,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(event.clipboardData.files)
-    if (files.length > 0) {
+    if (files.length > 0 && attachmentsSupported) {
       imageOnPaste(event)
       return
     }
@@ -319,7 +299,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const submit = async () => {
     const content = expandFoldedTexts(value.trim())
-    if (disabled || hasPendingPermission || (!content && attachments.length === 0)) {
+    if (disabled || busyBlocked || hasPendingPermission || (!content && attachments.length === 0)) {
       return
     }
     const ok = await sendMessage(
@@ -327,7 +307,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
       content,
       selectedModel || undefined,
       selectedVariant || undefined,
-      promptFiles.length > 0 ? promptFiles : undefined,
+      attachmentsSupported && promptFiles.length > 0 ? promptFiles : undefined,
     )
     if (ok) {
       setValue("")
@@ -351,7 +331,9 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
       : hasPendingQuestion
         ? "输入回复，或点击上方选项…"
         : busy
-          ? "输入消息将排队等待处理…"
+          ? queueingSupported
+            ? "输入消息将排队等待处理…"
+            : "当前任务正在运行，请等待完成或点击停止…"
           : "enter a command…"
 
   const promptColor = !activeSessionId
@@ -389,7 +371,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
             <button
               key={i}
               type="button"
-              disabled={disabled}
+              disabled={disabled || (qi.autoSend && (busyBlocked || hasPendingPermission))}
               onClick={() => {
                 if (qi.autoSend) {
                   if (activeRepoId)
@@ -429,7 +411,9 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
           placeholder={placeholder}
           className="flex-1 resize-none bg-transparent font-mono text-sm leading-6 text-fg placeholder:text-fg-6 focus:outline-none disabled:cursor-not-allowed"
         />
-        <AttachButton onFiles={(files) => void addFiles(files)} disabled={disabled} allowed={imagesAllowed} />
+        {attachmentsSupported && (
+          <AttachButton onFiles={(files) => void addFiles(files)} disabled={disabled} allowed={imagesAllowed} />
+        )}
         <VoiceButton
           isListening={voice.stt.isListening}
           disabled={disabled}
@@ -441,6 +425,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
           onClick={submit}
           disabled={
             disabled ||
+            busyBlocked ||
             hasPendingPermission ||
             (value.trim().length === 0 && attachments.length === 0 && foldedTexts.length === 0)
           }
@@ -451,7 +436,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
         </button>
       </div>
 
-      {isAntigravitySession && capabilities?.models && (
+      {usesSessionConfig && capabilities?.models && (
         <div className="mx-auto mt-2 flex max-w-4xl min-w-0 flex-wrap items-center gap-2">
           {configLoading && <span className="text-[11px] text-fg-5">正在读取模型与模式…</span>}
           {configControls.map((control) => (
@@ -496,7 +481,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
           {voice.stt.error && <span className="font-mono text-[10px] text-red-400">{voice.stt.error}</span>}
           <span className="font-mono text-[10px] text-fg-6">⏎ to run · shift+⏎ for newline</span>
           <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
-            {!isAntigravitySession && (
+            {!usesSessionConfig && (
               <select
                 value={selectedVariant}
                 onChange={(e) => {
@@ -509,7 +494,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
                 <option value="high">high</option>
               </select>
             )}
-            {capabilities?.models && !isAntigravitySession && pinnedModels.length > 0 && (
+            {capabilities?.models && !usesSessionConfig && pinnedModels.length > 0 && (
               <select
                 value={selectedModel}
                 onChange={(e) => {

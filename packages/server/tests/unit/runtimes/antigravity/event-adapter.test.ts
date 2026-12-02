@@ -177,11 +177,15 @@ describe("Antigravity event adapter", () => {
       variant: "medium",
     })
 
-    const modeBlocks = updateToSseBlocks(state, {
-      sessionUpdate: "current_mode_update",
-      currentModeId: "plan",
-    })
-    expect(modeBlocks).toEqual([])
+    const modeBlocks = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "current_mode_update",
+        currentModeId: "plan",
+      }),
+    )
+    expect(modeBlocks).toHaveLength(1)
+    expect(modeBlocks[0].event).toBe("session.updated")
+    expect(props(modeBlocks[0]).mode).toBe("plan")
     expect(state.mode).toBe("plan")
 
     const usageBlocks = parseBlocks(
@@ -327,5 +331,60 @@ describe("Antigravity event adapter", () => {
 
     beginTurn(state, "q3")
     expect(getMessages(state).map((m) => m.id)).toContain(`antigravity-user-${SHORT}-3`)
+  })
+
+  test("FIX-08: preserves chronological order for interleaved thinking, tool calls, and text segments", () => {
+    const state = createSessionState(SESSION_ID)
+    beginTurn(state, "inspect and edit")
+
+    updateToSseBlocks(state, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "first thought" } })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_1",
+      name: "read_file",
+      status: "pending",
+      rawInput: { path: "a.ts" },
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_1",
+      status: "completed",
+      rawOutput: "file contents",
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "second thought" },
+    })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "first text" } })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_2",
+      title: "run tests",
+      status: "running",
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_2",
+      name: "run_command",
+      status: "completed",
+      rawOutput: "ok",
+    })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "final text" } })
+
+    const assistant = getMessages(state)[1]
+    const summary = (assistant.parts ?? []).map((p) => ({
+      type: p.type,
+      content: p.content,
+      toolName: p.toolName,
+      status: p.state?.status,
+    }))
+    expect(summary).toEqual([
+      { type: "thinking", content: "first thought", toolName: undefined, status: undefined },
+      { type: "tool-invocation", content: undefined, toolName: "read_file", status: "completed" },
+      { type: "thinking", content: "second thought", toolName: undefined, status: undefined },
+      { type: "text", content: "first text", toolName: undefined, status: undefined },
+      { type: "tool-invocation", content: undefined, toolName: "run_command", status: "completed" },
+      { type: "text", content: "final text", toolName: undefined, status: undefined },
+    ])
   })
 })

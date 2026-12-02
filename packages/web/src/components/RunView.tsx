@@ -17,9 +17,10 @@ import ReactMarkdown from "react-markdown"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import remarkGfm from "remark-gfm"
 import { useVoiceInput } from "../hooks/use-voice-input"
-import type { Message as ApiMessage, ModelInfo, RuntimeCapabilities, Session } from "../lib/api-client"
-import { listModels } from "../lib/api-client"
+import type { Message as ApiMessage, ModelInfo, RuntimeCapabilities, Session, SessionConfig } from "../lib/api-client"
+import { getDefaultSessionConfig, listModels } from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
+import { getConfigControls } from "../lib/session-config"
 import { orchestrator } from "../lib/session-orchestrator"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
@@ -35,11 +36,58 @@ import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
 const STATUS_META: Record<string, { glyph: string; label: string; color: string; spin: boolean }> = {
   idle: { glyph: "●", label: "ready", color: "text-emerald-400", spin: false },
   busy: { glyph: "◌", label: "running", color: "text-amber-400", spin: true },
+  stopping: { glyph: "◌", label: "stopping", color: "text-amber-400", spin: true },
   retry: { glyph: "◌", label: "retrying", color: "text-amber-400", spin: true },
   error: { glyph: "✗", label: "error", color: "text-red-400", spin: false },
 }
 
-function StatusBadge({ status, reason }: { status: string | undefined; reason?: string }) {
+const OUTCOME_META: Record<string, { glyph: string; label: string; color: string }> = {
+  cancelled: { glyph: "■", label: "cancelled", color: "text-fg-4" },
+  interrupted: { glyph: "!", label: "interrupted", color: "text-amber-400" },
+  truncated: { glyph: "…", label: "truncated", color: "text-amber-400" },
+  permission_denied: { glyph: "⊘", label: "denied", color: "text-amber-400" },
+}
+
+function StatusBadge({
+  status,
+  outcome,
+  stopping,
+  reason,
+}: {
+  status: string | undefined
+  outcome?: string
+  stopping?: boolean
+  reason?: string
+}) {
+  if (status === "busy" && stopping) {
+    const meta = STATUS_META.stopping
+    return (
+      <span
+        className={clsx(
+          "flex items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs",
+          meta.color,
+        )}
+      >
+        <span className="leading-none fs-spin">{meta.glyph}</span>
+        <span>{meta.label}</span>
+      </span>
+    )
+  }
+  if ((status ?? "idle") === "idle" && outcome && OUTCOME_META[outcome]) {
+    const meta = OUTCOME_META[outcome]
+    return (
+      <span
+        className={clsx(
+          "flex items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs",
+          meta.color,
+        )}
+        title={reason}
+      >
+        <span className="leading-none">{meta.glyph}</span>
+        <span>{meta.label}</span>
+      </span>
+    )
+  }
   const meta = STATUS_META[status ?? "idle"] ?? STATUS_META.idle
   return (
     <span
@@ -72,14 +120,22 @@ function ContextInfo({
   session,
   messages,
   contextLimit,
+  costTracking,
 }: {
   session: Session | null
   messages: readonly ApiMessage[]
   contextLimit: number
+  costTracking?: boolean
 }) {
-  const lastTokens = getLastAssistantTokens(messages)
+  const sessionTokens =
+    session?.tokens && (session.tokens.input > 0 || session.tokens.output > 0 || (session.tokens.cache?.read ?? 0) > 0)
+      ? session.tokens
+      : null
+  const lastTokens = getLastAssistantTokens(messages) ?? sessionTokens
+  const showCost =
+    costTracking !== false && typeof session?.cost === "number" && (session.cost > 0 || lastTokens !== null)
   const cost = session?.cost ?? 0
-  if (!lastTokens && !cost) return null
+  if (!lastTokens && !showCost) return null
 
   const contextLength = lastTokens
     ? lastTokens.input + (lastTokens.cache?.read ?? 0) + (lastTokens.cache?.write ?? 0)
@@ -99,10 +155,10 @@ function ContextInfo({
           <span className={percentColor} title={`上下文占比 (${formatTokens(contextLimit)} 窗口)`}>
             {percentage}%
           </span>
-          <span className="text-fg-6">·</span>
+          {showCost && <span className="text-fg-6">·</span>}
         </>
       )}
-      <span title="会话累计费用">{formatCost(cost)}</span>
+      {showCost && <span title="会话累计费用">{formatCost(cost)}</span>}
     </div>
   )
 }
@@ -124,6 +180,10 @@ function NewSessionInput({
   const [issueId, setIssueId] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [models, setModels] = useState<ModelInfo[]>([])
+  const [defaultConfig, setDefaultConfig] = useState<SessionConfig | null>(null)
+  const [configOverrides, setConfigOverrides] = useState<Record<string, string>>({})
+  const usesSessionConfig = capabilities?.sessionConfig === true
+  const attachmentsSupported = capabilities?.attachments !== false
   const createSession = useSessionStore((state) => state.createSession)
   const sendError = useSessionStore((state) => state.sendError)
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
@@ -145,7 +205,7 @@ function NewSessionInput({
   }, [visibleAgents, customAgentId, capabilities?.customAgents])
 
   useEffect(() => {
-    if (!activeRepoId || !capabilities?.models) {
+    if (!activeRepoId || !capabilities?.models || usesSessionConfig) {
       setModels([])
       return
     }
@@ -160,9 +220,32 @@ function NewSessionInput({
     return () => {
       cancelled = true
     }
-  }, [activeRepoId, capabilities?.models])
+  }, [activeRepoId, capabilities?.models, usesSessionConfig])
 
-  const imagesAllowed = models.length === 0 || models.some((m) => m.supportsImage !== false)
+  useEffect(() => {
+    if (!activeRepoId || !usesSessionConfig) {
+      setDefaultConfig(null)
+      setConfigOverrides({})
+      return
+    }
+    let cancelled = false
+    void getDefaultSessionConfig(activeRepoId)
+      .then((cfg) => {
+        if (cancelled) return
+        setDefaultConfig(cfg.configOptions.length > 0 ? cfg : null)
+        setConfigOverrides({})
+      })
+      .catch(() => {
+        if (!cancelled) setDefaultConfig(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeRepoId, usesSessionConfig])
+
+  const defaultConfigControls = defaultConfig ? getConfigControls(defaultConfig) : []
+
+  const imagesAllowed = attachmentsSupported && (models.length === 0 || models.some((m) => m.supportsImage !== false))
   const {
     attachments,
     foldedTexts,
@@ -204,7 +287,7 @@ function NewSessionInput({
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(event.clipboardData.files)
-    if (files.length > 0) {
+    if (files.length > 0 && attachmentsSupported) {
       imageOnPaste(event)
       return
     }
@@ -235,15 +318,21 @@ function NewSessionInput({
     if (!activeRepoId || (!text && !hasContext && attachments.length === 0)) return
     setSubmitting(true)
     try {
+      const initialConfigOptions = usesSessionConfig
+        ? Object.entries(configOverrides)
+            .filter(([, v]) => v.length > 0)
+            .map(([configId, value]) => ({ configId, value }))
+        : undefined
       const session = await createSession(
         activeRepoId!,
         text,
         undefined,
         undefined,
-        selectedVariant || undefined,
+        usesSessionConfig ? undefined : selectedVariant || undefined,
         issueId || undefined,
         capabilities?.customAgents ? customAgentId || undefined : undefined,
-        promptFiles.length > 0 ? promptFiles : undefined,
+        attachmentsSupported && promptFiles.length > 0 ? promptFiles : undefined,
+        initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
       )
       if (session) {
         setDraft("")
@@ -392,7 +481,9 @@ function NewSessionInput({
               }
               className="flex-1 resize-none bg-transparent font-mono text-sm leading-6 text-fg placeholder:text-fg-6 focus:outline-none disabled:cursor-not-allowed"
             />
-            <AttachButton onFiles={(files) => void addFiles(files)} disabled={!activeRepoId} allowed />
+            {attachmentsSupported && (
+              <AttachButton onFiles={(files) => void addFiles(files)} disabled={!activeRepoId} allowed />
+            )}
             <VoiceButton
               isListening={voice.stt.isListening}
               disabled={!activeRepoId}
@@ -431,18 +522,54 @@ function NewSessionInput({
                 </button>
               </>
             )}
-            <div className="ml-auto flex items-center gap-1.5">
-              <span className="font-mono text-[11px] text-fg-5">variant</span>
-              <select
-                value={selectedVariant}
-                onChange={(e) => setSelectedVariant(e.target.value)}
-                className="rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
-              >
-                <option value="">默认</option>
-                <option value="max">max</option>
-                <option value="high">high</option>
-              </select>
-            </div>
+            {usesSessionConfig ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {defaultConfigControls.length > 0 ? (
+                  defaultConfigControls.map((control) => (
+                    <div key={control.id} className="flex items-center gap-1.5 text-[11px] text-fg-5">
+                      <span>{control.label}</span>
+                      {control.options.length > 0 && control.configId ? (
+                        <select
+                          aria-label={control.label}
+                          value={configOverrides[control.configId] ?? control.value}
+                          onChange={(e) => {
+                            if (control.configId) {
+                              setConfigOverrides((prev) => ({ ...prev, [control.configId!]: e.target.value }))
+                            }
+                          }}
+                          className="rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                        >
+                          {control.options.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="rounded bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4">
+                          {control.value}
+                        </span>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <span className="font-mono text-[11px] text-fg-5">启动会话后可在输入框下方切换模型与模式</span>
+                )}
+              </div>
+            ) : (
+              <div className="ml-auto flex items-center gap-1.5">
+                <span className="font-mono text-[11px] text-fg-5">variant</span>
+                <select
+                  value={selectedVariant}
+                  onChange={(e) => setSelectedVariant(e.target.value)}
+                  className="rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                >
+                  <option value="">默认</option>
+                  <option value="max">max</option>
+                  <option value="high">high</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
@@ -633,6 +760,14 @@ export function RunView({
     const id = state.activeSessionId
     return id ? state.errorReasons[id] : undefined
   })
+  const outcome = useSessionStore((state) => {
+    const id = state.activeSessionId
+    return id ? state.sessionOutcomes[id] : undefined
+  })
+  const stopping = useSessionStore((state) => {
+    const id = state.activeSessionId
+    return id ? Boolean(state.stoppingSessions[id]) : false
+  })
   const messagesMeta = useSessionStore((state) => {
     const id = state.activeSessionId
     return id ? state.messagesMeta[id] : undefined
@@ -794,11 +929,16 @@ export function RunView({
               )}
               <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">Status</span>
-                <StatusBadge status={status} reason={errorReason} />
+                <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">Context</span>
-                <ContextInfo session={session} messages={messages} contextLimit={contextLimit} />
+                <ContextInfo
+                  session={session}
+                  messages={messages}
+                  contextLimit={contextLimit}
+                  costTracking={capabilities?.costTracking}
+                />
               </div>
               {linkedIssue && (
                 <div className="flex items-center gap-2">
@@ -826,12 +966,13 @@ export function RunView({
               {stoppable && (
                 <button
                   type="button"
-                  aria-label={retrying ? "停止重试" : "停止运行"}
+                  disabled={stopping}
+                  aria-label={stopping ? "正在停止" : retrying ? "停止重试" : "停止运行"}
                   onClick={() => activeRepoId && void abortSession(activeRepoId)}
-                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400"
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
                 >
                   <Square className="h-3 w-3 fill-current" />
-                  {retrying ? "stop retry" : "stop"}
+                  {stopping ? "stopping…" : retrying ? "stop retry" : "stop"}
                 </button>
               )}
             </div>
@@ -857,7 +998,12 @@ export function RunView({
           )}
           <h2 className="truncate text-sm font-medium text-fg">{session?.title?.trim() || "untitled run"}</h2>
           {session?.agent && <p className="truncate font-mono text-xs text-fg-4">{session.agent}</p>}
-          <ContextInfo session={session} messages={messages} contextLimit={contextLimit} />
+          <ContextInfo
+            session={session}
+            messages={messages}
+            contextLimit={contextLimit}
+            costTracking={capabilities?.costTracking}
+          />
         </div>
         {linkedIssue && (
           <button
@@ -879,7 +1025,7 @@ export function RunView({
             <span className="hidden max-w-[120px] truncate sm:inline">{linkedIssue.title}</span>
           </button>
         )}
-        <StatusBadge status={status} reason={errorReason} />
+        <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
         {onToggleRightPanel && (
           <button
             type="button"
@@ -898,12 +1044,13 @@ export function RunView({
         {stoppable && (
           <button
             type="button"
-            aria-label={retrying ? "停止重试" : "停止运行"}
+            disabled={stopping}
+            aria-label={stopping ? "正在停止" : retrying ? "停止重试" : "停止运行"}
             onClick={() => activeRepoId && void abortSession(activeRepoId)}
-            className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400"
+            className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
           >
             <Square className="h-3 w-3 fill-current" />
-            {retrying ? "stop retry" : "stop"}
+            {stopping ? "stopping…" : retrying ? "stop retry" : "stop"}
           </button>
         )}
       </header>

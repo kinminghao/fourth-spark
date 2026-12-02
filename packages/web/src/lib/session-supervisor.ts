@@ -49,14 +49,19 @@ export class SessionSupervisor {
     void api
       .getAllSessionStatuses(repoId)
       .then((statuses) => {
-        const mapped: Record<string, string> = {}
+        const mapped: Record<string, { type: string; outcome?: string; reason?: string }> = {}
         for (const [id, s] of Object.entries(statuses)) {
-          mapped[id] = s.type ?? "idle"
+          const entry = s as { type?: string; outcome?: string; reason?: string }
+          mapped[id] = {
+            type: entry.type ?? "idle",
+            ...(entry.outcome ? { outcome: entry.outcome } : {}),
+            ...(entry.reason ? { reason: entry.reason } : {}),
+          }
         }
         useSessionStore.getState().bulkSetStatuses(mapped)
 
         for (const [id, status] of Object.entries(mapped)) {
-          if (status === "busy" || status === "retry") {
+          if (status.type === "busy" || status.type === "retry") {
             this.callbacks.ensureWorker(id)
           }
         }

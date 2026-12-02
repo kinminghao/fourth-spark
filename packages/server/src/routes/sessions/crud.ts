@@ -189,6 +189,11 @@ export function registerCrudRoutes(app: Hono): void {
         set: { repoId, workspaceId, issueId: body.issueId ?? null, customAgentId, timeUpdated: now },
       })
     try {
+      if (body.configOptions && body.configOptions.length > 0 && client.setConfigOption) {
+        for (const opt of body.configOptions) {
+          await client.setConfigOption(session.id, opt.configId, opt.value)
+        }
+      }
       await client.prompt(
         session.id,
         prompt,
@@ -427,6 +432,16 @@ export function registerCrudRoutes(app: Hono): void {
     const todos = liveTodos ?? (await getTodosFromDB(sessionId))
 
     return c.json({ session: sessionWithTitle, todos, status, links })
+  })
+
+  app.get("/config-defaults", (c) => {
+    const repoId = c.req.param("repoId")
+    const client = runtimeManager.getClient(repoId)
+    const defaults = client?.getDefaultConfig?.()
+    if (!defaults) {
+      return c.json({ configOptions: [], available: false })
+    }
+    return c.json({ ...defaults, available: true })
   })
 
   app.get("/status", async (c) => {

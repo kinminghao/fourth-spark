@@ -13,6 +13,14 @@ export const CreateSessionBody = z.object({
   title: z.string().optional(),
   issueId: z.string().optional(),
   customAgentId: z.string().optional(),
+  configOptions: z
+    .array(
+      z.object({
+        configId: z.string().min(1),
+        value: z.string().min(1),
+      }),
+    )
+    .optional(),
   files: z
     .array(
       z.object({

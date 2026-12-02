@@ -120,6 +120,7 @@ export class AntigravityClient implements RuntimeClient {
   private readonly listeners = new Set<(block: string) => void>()
   private activeSessionId: string | undefined
   private idleReapTimer?: ReturnType<typeof setInterval>
+  private cachedConfig: SessionConfig | null = null
 
   constructor(directory: string, options: AntigravityClientOptions = {}) {
     this.directory = directory
@@ -236,6 +237,7 @@ export class AntigravityClient implements RuntimeClient {
       state.configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
       state.models = isRecord(result) ? result.models : undefined
       state.modes = isRecord(result) ? result.modes : undefined
+      this.rememberConfig(state)
       this.sessions.set(id, state)
       applySessionConfig(adapter, result)
       return this.toSession(state)
@@ -519,6 +521,10 @@ export class AntigravityClient implements RuntimeClient {
     this.resolvePermission(requestID, denyPermissionResult(pending.options))
   }
 
+  getDefaultConfig(): SessionConfig | null {
+    return this.cachedConfig
+  }
+
   async getSessionConfig(sessionId: string): Promise<SessionConfig> {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
@@ -543,6 +549,7 @@ export class AntigravityClient implements RuntimeClient {
       )
       if (isRecord(result) && Array.isArray(result.configOptions)) {
         state.configOptions = result.configOptions
+        this.rememberConfig(state)
         this.emitBlocks(applySessionConfig(state.adapter, { configOptions: result.configOptions }), state)
       }
       return result
@@ -801,6 +808,7 @@ export class AntigravityClient implements RuntimeClient {
       state.configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
       state.models = isRecord(result) ? result.models : undefined
       state.modes = isRecord(result) ? result.modes : undefined
+      this.rememberConfig(state)
       const title = isRecord(result) && typeof result.title === "string" ? result.title : undefined
       if (title) state.title = title
       this.emitBlocks(applySessionConfig(state.adapter, result), state)
@@ -843,6 +851,7 @@ export class AntigravityClient implements RuntimeClient {
           updateToSseBlocks(state.replayingAdapter, update)
           return
         }
+        this.syncSessionConfigFromUpdate(state, update)
         this.emitBlocks(updateToSseBlocks(state.adapter, update), state)
       }
       return
@@ -1005,6 +1014,31 @@ export class AntigravityClient implements RuntimeClient {
     }
   }
 
+  private rememberConfig(state: SessionState): void {
+    if (state.configOptions.length === 0 && !state.models && !state.modes) return
+    this.cachedConfig = {
+      configOptions: state.configOptions,
+      models: state.models,
+      modes: state.modes,
+    }
+  }
+
+  private syncSessionConfigFromUpdate(state: SessionState, update: Record<string, unknown>): void {
+    const kind = asString(update.sessionUpdate)
+    if (kind === "config_option_update" && Array.isArray(update.configOptions)) {
+      state.configOptions = mergeConfigOptionList(state.configOptions, update.configOptions)
+      this.rememberConfig(state)
+    } else if (kind === "current_mode_update") {
+      const modeId = asString(update.currentModeId)
+      if (!modeId) return
+      state.modes = isRecord(state.modes) ? { ...state.modes, currentModeId: modeId } : { currentModeId: modeId }
+      state.configOptions = state.configOptions.map((item) =>
+        isRecord(item) && asString(item.id) === "mode" ? { ...item, currentValue: modeId } : item,
+      )
+      this.rememberConfig(state)
+    }
+  }
+
   private enqueuePersist(state: SessionState, block: string): void {
     const sink = this.options.onSseBlock
     if (!sink) return
@@ -1110,4 +1144,21 @@ function readOutcomeFromBlocks(blocks: readonly string[]): TurnOutcome | undefin
     } catch {}
   }
   return undefined
+}
+
+function mergeConfigOptionList(existing: unknown[], incoming: unknown[]): unknown[] {
+  const existingById = new Map<string, Record<string, unknown>>()
+  for (const item of existing) {
+    if (isRecord(item) && typeof item.id === "string") existingById.set(item.id, item)
+  }
+  return incoming.map((item) => {
+    if (!isRecord(item) || typeof item.id !== "string") return item
+    const prev = existingById.get(item.id)
+    // Preserve previous option choices when a partial config_option_update only
+    // carries `{ id, currentValue, optionCount }`.
+    if (prev && !Array.isArray(item.options) && Array.isArray(prev.options)) {
+      return { ...prev, ...item, options: prev.options }
+    }
+    return prev ? { ...prev, ...item } : item
+  })
 }
