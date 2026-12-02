@@ -167,7 +167,7 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
     if (isSingle) {
       setResolved("answered")
       clearToast()
-      if (activeRepoId) void replyQuestion(activeRepoId, [[label]])
+      if (activeRepoId) void replyQuestion(activeRepoId, [[label]], part.callID)
       return
     }
 
@@ -209,7 +209,7 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
     if (resolved || !text) return
     setResolved("answered")
     clearToast()
-    if (activeRepoId) void replyQuestion(activeRepoId, [[text]])
+    if (activeRepoId) void replyQuestion(activeRepoId, [[text]], part.callID)
   }
 
   const answeredCount = questions.filter(
@@ -227,14 +227,14 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
       if (custom) return [custom]
       return selections[i] ?? []
     })
-    if (activeRepoId) void replyQuestion(activeRepoId, answers)
+    if (activeRepoId) void replyQuestion(activeRepoId, answers, part.callID)
   }
 
   const handleDismiss = () => {
     if (resolved) return
     setResolved("dismissed")
     clearToast()
-    if (activeRepoId) void rejectQuestion(activeRepoId)
+    if (activeRepoId) void rejectQuestion(activeRepoId, part.callID)
   }
 
   const active = pending && !resolved

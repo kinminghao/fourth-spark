@@ -2,7 +2,7 @@ import { and, eq, isNotNull } from "drizzle-orm"
 import type { Hono } from "hono"
 import type { PromptFile } from "../../core/runtime-types"
 import { db } from "../../db/index"
-import { getMessagesFromDB, getMessagesPaginated } from "../../db/query"
+import { getMessagesFromDB, getMessagesPaginated, getSessionFromDB } from "../../db/query"
 import { sessions as sessionsTable } from "../../db/schema"
 import { syncMessagesList } from "../../db/sync"
 import { DEFAULT_VARIANT } from "../../lib/config"
@@ -10,7 +10,14 @@ import { sessionMonitor } from "../../lib/session-monitor"
 import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "../../lib/session-runtime"
 import { parseBody } from "../../lib/validation"
 import { logger } from "../../middleware/logger"
-import { QuestionReplyBody, SessionConfigBody, SessionPromptBody, SessionRevertBody, validateFiles } from "./schemas"
+import {
+  QuestionRejectBody,
+  QuestionReplyBody,
+  SessionConfigBody,
+  SessionPromptBody,
+  SessionRevertBody,
+  validateFiles,
+} from "./schemas"
 
 export function registerMessageRoutes(app: Hono): void {
   app.post("/:id/actions/prompt", async (c) => {
@@ -63,12 +70,43 @@ export function registerMessageRoutes(app: Hono): void {
   })
 
   app.get("/:id/config", async (c) => {
+    const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
-    if (!client.getSessionConfig) {
+    // Read-only config lookup must not spawn an unloaded per-session process.
+    const client = await getSessionClient(repoId, sessionId, { load: false })
+    if (client) {
+      if (!client.getSessionConfig) {
+        return c.json({ error: "Session config is not supported by this runtime" }, 501)
+      }
+      return c.json(await client.getSessionConfig(sessionId))
+    }
+    const dbSession = await getSessionFromDB(sessionId)
+    if (!dbSession) return c.json({ error: "Session not found" }, 404)
+    if (dbSession.runtimeType !== "antigravity") {
       return c.json({ error: "Session config is not supported by this runtime" }, 501)
     }
-    return c.json(await client.getSessionConfig(sessionId))
+    const persistedOptions: Array<{ id: string; name: string; currentValue: string; options: unknown[] }> = []
+    if (dbSession.model?.modelID) {
+      persistedOptions.push({
+        id: "model",
+        name: "Model",
+        currentValue: dbSession.model.modelID,
+        options: [],
+      })
+    }
+    if (dbSession.model?.variant) {
+      persistedOptions.push({
+        id: "thought_level",
+        name: "Thinking",
+        currentValue: dbSession.model.variant,
+        options: [],
+      })
+    }
+    return c.json({
+      configOptions: persistedOptions,
+      models: dbSession.model?.modelID ? { currentModelId: dbSession.model.modelID } : undefined,
+      loaded: false,
+    })
   })
 
   app.post("/:id/actions/config", async (c) => {
@@ -85,20 +123,38 @@ export function registerMessageRoutes(app: Hono): void {
 
   app.post("/:id/actions/abort", async (c) => {
     const sessionId = c.req.param("id")
-    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
     sessionMonitor.markAborted(sessionId)
+    // Never start an unloaded process just to abort an execution that isn't running.
+    const client = await getSessionClient(c.req.param("repoId"), sessionId, { load: false })
+    if (!client) {
+      return c.json({ ok: true })
+    }
     await client.abort(sessionId)
     return c.json({ ok: true })
   })
 
   app.post("/:id/questions/reply", async (c) => {
     const sessionId = c.req.param("id")
-    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
     const [body, err] = await parseBody(c, QuestionReplyBody)
     if (err) return err
+    // Never spawn an unloaded process to answer a permission that cannot exist.
+    const client = await getSessionClient(c.req.param("repoId"), sessionId, { load: false })
+    if (!client) {
+      return c.json({ error: "No pending question for this session" }, 404)
+    }
     const pending = await client.listQuestions()
-    const match = pending.find((q) => q.sessionID === sessionId)
+    const sessionPending = pending.filter((q) => q.sessionID === sessionId)
+    const match = body.requestId
+      ? sessionPending.find(
+          (q) => q.id === body.requestId || q.requestId === body.requestId || q.tool?.callID === body.requestId,
+        )
+      : sessionPending.length === 1
+        ? sessionPending[0]
+        : undefined
     if (!match) {
+      if (!body.requestId && sessionPending.length > 1) {
+        return c.json({ error: "Multiple pending requests exist; requestId is required" }, 409)
+      }
       return c.json({ error: "No pending question for this session" }, 404)
     }
     await client.replyQuestion(match.id, body.answers)
@@ -107,10 +163,32 @@ export function registerMessageRoutes(app: Hono): void {
 
   app.post("/:id/questions/reject", async (c) => {
     const sessionId = c.req.param("id")
-    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    let requestId: string | undefined
+    const rawBody = await c.req.text().catch(() => "")
+    if (rawBody.trim()) {
+      try {
+        const parsed = QuestionRejectBody.safeParse(JSON.parse(rawBody))
+        if (!parsed.success) return c.json({ error: "Invalid request body" }, 400)
+        requestId = parsed.data.requestId
+      } catch {
+        return c.json({ error: "Invalid JSON body" }, 400)
+      }
+    }
+    const client = await getSessionClient(c.req.param("repoId"), sessionId, { load: false })
+    if (!client) {
+      return c.json({ error: "No pending question for this session" }, 404)
+    }
     const pending = await client.listQuestions()
-    const match = pending.find((q) => q.sessionID === sessionId)
+    const sessionPending = pending.filter((q) => q.sessionID === sessionId)
+    const match = requestId
+      ? sessionPending.find((q) => q.id === requestId || q.requestId === requestId || q.tool?.callID === requestId)
+      : sessionPending.length === 1
+        ? sessionPending[0]
+        : undefined
     if (!match) {
+      if (!requestId && sessionPending.length > 1) {
+        return c.json({ error: "Multiple pending requests exist; requestId is required" }, 409)
+      }
       return c.json({ error: "No pending question for this session" }, 404)
     }
     await client.rejectQuestion(match.id)
@@ -123,7 +201,8 @@ export function registerMessageRoutes(app: Hono): void {
     const limit = Math.min(Math.max(Number(c.req.query("limit")) || 0, 0), 100)
     const before = c.req.query("before") || undefined
 
-    const client = await getSessionClient(repoId, id)
+    // Read-only history lookup must not spawn an unloaded per-session process.
+    const client = await getSessionClient(repoId, id, { load: false })
     if (client) {
       try {
         const allMsgs = await client.getMessages(id)

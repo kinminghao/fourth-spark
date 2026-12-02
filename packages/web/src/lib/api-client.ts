@@ -523,16 +523,22 @@ export async function abortSession(repoId: string, sessionId: string): Promise<v
   })
 }
 
-export async function replyQuestion(repoId: string, sessionId: string, answers: string[][]): Promise<void> {
+export async function replyQuestion(
+  repoId: string,
+  sessionId: string,
+  answers: string[][],
+  requestId?: string,
+): Promise<void> {
   await apiFetch<void>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/questions/reply`, {
     method: "POST",
-    body: JSON.stringify({ answers }),
+    body: JSON.stringify(requestId ? { answers, requestId } : { answers }),
   })
 }
 
-export async function rejectQuestion(repoId: string, sessionId: string): Promise<void> {
+export async function rejectQuestion(repoId: string, sessionId: string, requestId?: string): Promise<void> {
   await apiFetch<void>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/questions/reject`, {
     method: "POST",
+    ...(requestId ? { body: JSON.stringify({ requestId }) } : {}),
   })
 }
 

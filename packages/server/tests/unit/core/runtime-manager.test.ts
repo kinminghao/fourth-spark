@@ -124,4 +124,24 @@ describe("RuntimeManager multi-runtime routing", () => {
     expect(manager.getClient("repo-2", "alpha")).toBeNull()
     expect(manager.getClient("repo-2", "beta")).toBeNull()
   })
+
+  test("notifies onClientStarted when a second runtime starts lazily without disturbing existing runtimes", async () => {
+    const manager = createDefaultRuntimeManager()
+    const alphaClient = stubClient("/alpha")
+    const betaClient = stubClient("/beta")
+    manager.registerProvider(stubProvider("alpha", alphaClient))
+    manager.registerProvider(stubProvider("beta", betaClient))
+
+    const started: string[] = []
+    const unsubscribe = manager.onClientStarted?.((repoId, providerId) => {
+      started.push(`${repoId}:${providerId}`)
+    })
+
+    await manager.start("repo-3", "/tmp/repo", "alpha")
+    await manager.ensureRuntime("repo-3", "/tmp/repo", "beta")
+    unsubscribe?.()
+
+    expect(started).toEqual(["repo-3:alpha", "repo-3:beta"])
+    expect(manager.listClients("repo-3")).toEqual([alphaClient, betaClient])
+  })
 })

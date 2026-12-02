@@ -90,9 +90,20 @@ export type ProviderListResponse = {
   connected?: unknown
 }
 
-export type SessionStatus = { type: "idle" | "busy" | "retry" }
+export type SessionStatus = {
+  type: "idle" | "busy" | "retry" | "error"
+  outcome?: TurnOutcome
+  reason?: string
+}
 
-export type TurnOutcome = "completed" | "truncated" | "cancelled" | "failed" | "permission_denied" | "unknown"
+export type TurnOutcome =
+  | "completed"
+  | "truncated"
+  | "cancelled"
+  | "interrupted"
+  | "failed"
+  | "permission_denied"
+  | "unknown"
 
 export type TurnUsage = {
   input?: number

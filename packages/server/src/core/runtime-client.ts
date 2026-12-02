@@ -40,6 +40,10 @@ export interface RuntimeClient {
   listSessions(): Promise<Session[]>
   createSession(opts: CreateSessionOpts): Promise<Session>
   loadSession?(sessionId: string, opts: LoadSessionOpts): Promise<Session>
+  /** True when the session currently has live in-memory/process state. Used by
+   *  read-only routes to decide whether to query live runtime state or fall
+   *  back to persisted DB data without spawning a new process. */
+  hasLoadedSession?(sessionId: string): boolean
   getSession(sessionId: string): Promise<Session>
   deleteSession(sessionId: string): Promise<void>
   getMessages(sessionId: string): Promise<Message[]>

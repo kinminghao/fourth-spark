@@ -52,6 +52,11 @@ export const SessionConfigBody = z.object({
 
 export const QuestionReplyBody = z.object({
   answers: z.array(z.array(z.string())),
+  requestId: z.string().min(1).optional(),
+})
+
+export const QuestionRejectBody = z.object({
+  requestId: z.string().min(1).optional(),
 })
 
 export const UpdateSessionBody = z.object({

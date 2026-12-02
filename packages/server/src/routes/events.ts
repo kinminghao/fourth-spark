@@ -1,11 +1,12 @@
 import { eq } from "drizzle-orm"
 import { Hono } from "hono"
 import { type SSEStreamingApi, streamSSE } from "hono/streaming"
+import type { RuntimeClient } from "../core/runtime-client"
 import { db } from "../db/index"
 import { sessions as sessionsTable, workspaces } from "../db/schema"
 import { syncSseEvent } from "../db/sync"
 import { runtimeManager } from "../lib/process-manager"
-import { getSessionClient } from "../lib/session-runtime"
+import { getSessionRuntimeClientNoLoad } from "../lib/session-runtime"
 import { logger } from "../middleware/logger"
 
 export const events = new Hono()
@@ -103,7 +104,8 @@ async function forwardBlockGlobal(block: string, stream: SSEStreamingApi, should
 events.get("/:id/events", async (c) => {
   const repoId = c.req.param("repoId")
   const sessionId = c.req.param("id")
-  const sessionClient = await getSessionClient(repoId, sessionId)
+  // Never spawn an unloaded per-session process just to subscribe to events.
+  const sessionClient = await getSessionRuntimeClientNoLoad(repoId, sessionId)
   if (!sessionClient) {
     return c.json({ error: "Session runtime is not running" }, 503)
   }
@@ -186,68 +188,120 @@ events.get("/:id/events", async (c) => {
   })
 })
 
-// GET /api/repos/:repoId/events — global SSE proxy (all sessions, no filtering).
+// GET /api/repos/:repoId/events — global SSE proxy fanning in all active
+// runtimes for this repo without starting unrelated runtimes.
 globalEvents.get("/", (c) => {
   const repoId = c.req.param("repoId")
-  const client = runtimeManager.requireClient(repoId)
+  if (!repoId) return c.json({ error: "Missing repoId" }, 400)
+  const initialClients = runtimeManager.listClients(repoId)
+  if (initialClients.length === 0) {
+    return c.json({ error: `No runtime running for repo ${repoId}` }, 503)
+  }
 
   return streamSSE(c, async (stream) => {
     const controller = new AbortController()
     let closed = false
-    stream.onAbort(() => {
-      closed = true
-      controller.abort()
+    let writeChain: Promise<void> = Promise.resolve()
+    const attached = new Set<RuntimeClient>()
+    const activePumps = new Set<Promise<void>>()
+
+    const enqueueWrite = (fn: () => Promise<void>): Promise<void> => {
+      writeChain = writeChain.then(async () => {
+        if (closed) return
+        await fn()
+      })
+      return writeChain
+    }
+
+    const safeForwardGlobal = (block: string, shouldSync: boolean) =>
+      enqueueWrite(async () => {
+        await forwardBlockGlobal(block, stream, shouldSync)
+      })
+
+    const pumpClient = (client: RuntimeClient) => {
+      if (closed || attached.has(client)) return
+      attached.add(client)
+      const task = (async () => {
+        let upstream: Response
+        try {
+          upstream = await client.eventStream(controller.signal)
+        } catch (err) {
+          if (!closed) logger.error({ err, repoId }, "Global SSE proxy failed to connect to runtime")
+          return
+        }
+
+        const responseBody = upstream.body
+        if (!responseBody) return
+
+        const shouldSync = !client.selfPersistsEvents
+        const reader = responseBody.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ""
+        try {
+          while (!closed) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            let boundary = buffer.indexOf(SSE_DELIMITER)
+            while (boundary !== -1) {
+              const block = buffer.slice(0, boundary)
+              buffer = buffer.slice(boundary + SSE_DELIMITER.length)
+              await safeForwardGlobal(block, shouldSync)
+              boundary = buffer.indexOf(SSE_DELIMITER)
+            }
+          }
+          buffer += decoder.decode()
+          if (buffer.trim()) {
+            await safeForwardGlobal(buffer, shouldSync)
+          }
+        } catch (err) {
+          if (!closed) logger.error({ err, repoId }, "Global SSE proxy stream error")
+        } finally {
+          await reader.cancel().catch((err) => logger.debug({ err, repoId }, "Global SSE reader cancel failed"))
+        }
+      })()
+      activePumps.add(task)
+      void task.finally(() => activePumps.delete(task))
+    }
+
+    let resolveClosed: (() => void) | undefined
+    const closedPromise = new Promise<void>((resolve) => {
+      resolveClosed = resolve
     })
 
-    let upstream: Response
-    try {
-      upstream = await client.eventStream(controller.signal)
-    } catch (err) {
-      logger.error({ err, repoId }, "Global SSE proxy failed to connect to OpenCode")
-      await stream.writeSSE({ event: "error", data: JSON.stringify({ error: "OpenCode event stream unavailable" }) })
-      return
-    }
-
-    const responseBody = upstream.body
-    if (!responseBody) {
-      await stream.writeSSE({ event: "error", data: JSON.stringify({ error: "OpenCode event stream had no body" }) })
-      return
-    }
+    stream.onAbort(() => {
+      if (closed) return
+      closed = true
+      controller.abort()
+      resolveClosed?.()
+    })
 
     const heartbeat = setInterval(() => {
-      stream.writeSSE({ event: "ping", data: "" }).catch(() => {
-        closed = true
-        controller.abort()
+      void enqueueWrite(() => stream.writeSSE({ event: "ping", data: "" })).catch(() => {
+        if (!closed) {
+          closed = true
+          controller.abort()
+          resolveClosed?.()
+        }
       })
     }, HEARTBEAT_MS)
 
-    const shouldSync = !client.selfPersistsEvents
-    const reader = responseBody.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ""
+    const unsubscribe = runtimeManager.onClientStarted?.((startedRepoId, _providerId, startedClient) => {
+      if (startedRepoId === repoId) pumpClient(startedClient)
+    })
+
+    for (const client of initialClients) {
+      pumpClient(client)
+    }
+
     try {
-      while (!closed) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let boundary = buffer.indexOf(SSE_DELIMITER)
-        while (boundary !== -1) {
-          const block = buffer.slice(0, boundary)
-          buffer = buffer.slice(boundary + SSE_DELIMITER.length)
-          await forwardBlockGlobal(block, stream, shouldSync)
-          boundary = buffer.indexOf(SSE_DELIMITER)
-        }
-      }
-      buffer += decoder.decode()
-      if (buffer.trim()) {
-        await forwardBlockGlobal(buffer, stream, shouldSync)
-      }
-    } catch (err) {
-      if (!closed) logger.error({ err, repoId }, "Global SSE proxy stream error")
+      await closedPromise
+      await Promise.allSettled(Array.from(activePumps))
     } finally {
+      unsubscribe?.()
       clearInterval(heartbeat)
+      closed = true
       controller.abort()
-      await reader.cancel().catch((err) => logger.debug({ err, repoId }, "Global SSE reader cancel failed"))
     }
   })
 })

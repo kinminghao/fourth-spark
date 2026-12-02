@@ -362,11 +362,17 @@ repoRoutes.patch("/:id/runtime", async (c) => {
     return c.json({ runtimeType: body.runtimeType })
   }
 
-  const wasRunning = runtimeManager.isRunning(id)
-  if (wasRunning) await runtimeManager.stop(id)
+  const wasRunning = runtimeManager.isRunning(id) || repo.status === "active"
   await db.update(repos).set({ runtimeType: body.runtimeType, updatedAt: Date.now() }).where(eq(repos.id, id))
   if (wasRunning) {
-    await runtimeManager.start(id, repo.localPath, body.runtimeType)
+    try {
+      // Switch the repo's default runtime without tearing down previously
+      // active runtime instances so existing sessions keep running undisturbed.
+      await runtimeManager.start(id, repo.localPath, body.runtimeType)
+    } catch (err) {
+      await db.update(repos).set({ runtimeType: repo.runtimeType, updatedAt: Date.now() }).where(eq(repos.id, id))
+      throw err
+    }
   }
   return c.json({ runtimeType: body.runtimeType })
 })

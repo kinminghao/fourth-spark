@@ -37,6 +37,7 @@ export interface RuntimeManager {
   listClients(repoId: string): RuntimeClient[]
   isRunning(repoId: string, runtimeId?: string): boolean
   healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth>
+  onClientStarted?(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void
 
   getHeldAccountId(): string | undefined
   adoptHeldAccount(accountId: string): void
@@ -104,6 +105,7 @@ export function createDefaultRuntimeManager(): RuntimeManager {
   const providers = new Map<string, RuntimeProvider>()
   const runtimeClients = new Map<string, { providerId: string; client: RuntimeClient }>()
   const repoDefaultRuntime = new Map<string, string>()
+  const clientStartedListeners = new Set<(repoId: string, providerId: string, client: RuntimeClient) => void>()
   let defaultProviderId: string | undefined
   let activeLeaseKeeper: LeaseKeeper | undefined
 
@@ -189,6 +191,13 @@ export function createDefaultRuntimeManager(): RuntimeManager {
     runtimeClients.set(clientKey(repoId, providerId), { providerId, client })
     if (setDefault) repoDefaultRuntime.set(repoId, providerId)
     registerWithMonitor(repoId, providerId, provider, client)
+    for (const listener of clientStartedListeners) {
+      try {
+        listener(repoId, providerId, client)
+      } catch (err) {
+        logger.warn({ err, repoId, providerId }, "runtime clientStarted listener failed")
+      }
+    }
     return client
   }
 
@@ -272,6 +281,13 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       const provider = providerFor(repoId, runtimeId)
       if (!provider) return { reachable: false }
       return provider.healthCheck(repoId)
+    },
+
+    onClientStarted(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void {
+      clientStartedListeners.add(listener)
+      return () => {
+        clientStartedListeners.delete(listener)
+      }
     },
 
     async startAll(): Promise<void> {

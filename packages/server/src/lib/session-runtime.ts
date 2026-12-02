@@ -46,7 +46,18 @@ export async function getSessionRuntimeType(sessionId: string): Promise<string |
   return row?.runtimeType
 }
 
-export async function getSessionClient(repoId: string | undefined, sessionId: string): Promise<RuntimeClient | null> {
+export type GetSessionClientOptions = {
+  /** When false, never start an inactive runtime or invoke client.loadSession()
+   *  (prevents read-only requests and abort/permission checks from spawning
+   *  new per-session processes). Defaults to true. */
+  load?: boolean
+}
+
+export async function getSessionClient(
+  repoId: string | undefined,
+  sessionId: string,
+  options: GetSessionClientOptions = {},
+): Promise<RuntimeClient | null> {
   if (!repoId) return null
   const [repo] = await db
     .select({ localPath: repos.localPath, status: repos.status, runtimeType: repos.runtimeType })
@@ -58,11 +69,16 @@ export async function getSessionClient(repoId: string | undefined, sessionId: st
   const runtimeType = meta.runtimeType ?? repo.runtimeType ?? undefined
   const existing = runtimeManager.getClient(repoId, runtimeType)
   if (existing) {
-    try {
-      await existing.getSession(sessionId)
-      return existing
-    } catch {}
+    if (existing.hasLoadedSession) {
+      if (existing.hasLoadedSession(sessionId)) return existing
+    } else {
+      try {
+        await existing.getSession(sessionId)
+        return existing
+      } catch {}
+    }
   }
+  if (options.load === false) return null
   if (repo.status !== "active") return null
 
   let client = existing
@@ -86,6 +102,21 @@ export async function getSessionClient(repoId: string | undefined, sessionId: st
     }
   }
   return client
+}
+
+export async function getSessionRuntimeClientNoLoad(
+  repoId: string | undefined,
+  sessionId: string,
+): Promise<RuntimeClient | null> {
+  if (!repoId) return null
+  const [repo] = await db
+    .select({ localPath: repos.localPath, runtimeType: repos.runtimeType })
+    .from(repos)
+    .where(eq(repos.id, repoId))
+  if (!repo) return null
+  const meta = await getSessionRuntimeMeta(sessionId, repo.localPath)
+  const runtimeType = meta.runtimeType ?? repo.runtimeType ?? undefined
+  return runtimeManager.getClient(repoId, runtimeType)
 }
 
 export async function requireSessionClient(repoId: string | undefined, sessionId: string): Promise<RuntimeClient> {

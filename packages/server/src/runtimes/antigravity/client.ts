@@ -10,6 +10,7 @@ import {
   type SessionConfig,
   type SessionStatus,
   type Todo,
+  type TurnOutcome,
 } from "../../core/runtime-types"
 import { APP_VERSION } from "../../lib/config"
 import { logger } from "../../middleware/logger"
@@ -44,9 +45,19 @@ const PERSISTABLE_SSE_EVENTS = new Set(["session.updated", "message.updated", "m
 export type AntigravitySseSink = (sessionId: string, eventType: string, raw: string) => Promise<void> | void
 export type AntigravityMessageLoader = (sessionId: string) => Promise<Message[]>
 
+const DEFAULT_MAX_LIVE_PROCESSES = 8
+const IDLE_REAP_INTERVAL_MIN_MS = 1_000
+const IDLE_REAP_INTERVAL_MAX_MS = 30_000
+
 export type AntigravityClientOptions = {
   onSseBlock?: AntigravitySseSink
   loadMessages?: AntigravityMessageLoader
+  /** Maximum number of live ACP subprocesses per repo client (default: 8). */
+  maxLiveProcesses?: number
+  /** Idle TTL in ms before closing idle ACP processes. Disabled (0) by default
+   *  until session/load or session/resume context restoration is verified on
+   *  real agy; enable explicitly via option or FOURTH_SPARK_AGY_IDLE_TTL_MS. */
+  idleTtlMs?: number
 }
 
 type PendingPermission = {
@@ -74,10 +85,16 @@ type SessionState = {
   title?: string
   createdAt: number
   updatedAt: number
+  lastActivityAt: number
   cwd: string
   process?: AcpProcess
   generation: number
   status: "idle" | "busy" | "error"
+  lastOutcome?: TurnOutcome
+  lastError?: string
+  turnActive: boolean
+  turnErrorEmitted: boolean
+  restoring: boolean
   adapter: AntigravitySessionState
   replayingAdapter?: AntigravitySessionState
   restoreMethod?: "live" | "load" | "resume"
@@ -95,18 +112,58 @@ export class AntigravityClient implements RuntimeClient {
   readonly directory: string
   readonly automationAllowed = false
   private readonly options: AntigravityClientOptions
+  private readonly maxLiveProcesses: number
+  private readonly idleTtlMs: number
   private readonly sessions = new Map<string, SessionState>()
+  private readonly restoringPromises = new Map<string, Promise<void>>()
   private readonly pendingPermissions = new Map<string, PendingPermission>()
   private readonly listeners = new Set<(block: string) => void>()
   private activeSessionId: string | undefined
+  private idleReapTimer?: ReturnType<typeof setInterval>
 
   constructor(directory: string, options: AntigravityClientOptions = {}) {
     this.directory = directory
     this.options = options
+    this.maxLiveProcesses = resolvePositiveInt(
+      options.maxLiveProcesses,
+      process.env.FOURTH_SPARK_AGY_MAX_PROCESSES,
+      DEFAULT_MAX_LIVE_PROCESSES,
+    )
+    this.idleTtlMs = resolveNonNegInt(options.idleTtlMs, process.env.FOURTH_SPARK_AGY_IDLE_TTL_MS, 0)
+    if (this.idleTtlMs > 0) {
+      const intervalMs = Math.min(
+        Math.max(Math.floor(this.idleTtlMs / 2), IDLE_REAP_INTERVAL_MIN_MS),
+        IDLE_REAP_INTERVAL_MAX_MS,
+      )
+      this.idleReapTimer = setInterval(() => {
+        void this.reapIdleSessions()
+      }, intervalMs)
+      this.idleReapTimer.unref?.()
+    }
   }
 
   get selfPersistsEvents(): boolean {
     return Boolean(this.options.onSseBlock)
+  }
+
+  get liveProcessCount(): number {
+    let count = 0
+    for (const state of this.sessions.values()) {
+      if (state.process?.alive) count += 1
+    }
+    return count
+  }
+
+  hasLoadedSession(sessionId: string): boolean {
+    const state = this.sessions.get(sessionId)
+    if (!state) return false
+    return Boolean(
+      state.process?.alive ||
+        state.restoring ||
+        state.status === "busy" ||
+        state.status === "error" ||
+        this.hasPendingPermissions(sessionId),
+    )
   }
 
   async flushPersistence(sessionId?: string): Promise<void> {
@@ -115,6 +172,19 @@ export class AntigravityClient implements RuntimeClient {
       return
     }
     await Promise.all(Array.from(this.sessions.values(), (state) => state.persistChain))
+  }
+
+  async reapIdleSessions(now = Date.now()): Promise<string[]> {
+    if (this.idleTtlMs <= 0) return []
+    const reaped: string[] = []
+    for (const state of this.sessions.values()) {
+      if (!state.process?.alive) continue
+      if (!this.isEvictable(state)) continue
+      if (now - state.lastActivityAt < this.idleTtlMs) continue
+      await this.evictProcess(state)
+      reaped.push(state.id)
+    }
+    return reaped
   }
 
   withDirectory(_directory: string): RuntimeClient {
@@ -128,6 +198,7 @@ export class AntigravityClient implements RuntimeClient {
   async createSession(opts: CreateSessionOpts): Promise<Session> {
     const id = crypto.randomUUID()
     const cwd = opts.cwd ?? this.directory
+    await this.ensureProcessCapacity(id)
     const now = Date.now()
     const adapter = createSessionState(id)
     const state: SessionState = {
@@ -136,9 +207,13 @@ export class AntigravityClient implements RuntimeClient {
       title: opts.title,
       createdAt: now,
       updatedAt: now,
+      lastActivityAt: now,
       cwd,
       generation: 1,
       status: "idle",
+      turnActive: false,
+      turnErrorEmitted: false,
+      restoring: false,
       adapter,
       restoreMethod: "live",
       historySource: "live",
@@ -185,6 +260,13 @@ export class AntigravityClient implements RuntimeClient {
   async loadSession(sessionId: string, opts: LoadSessionOpts): Promise<Session> {
     const existing = this.sessions.get(sessionId)
     if (existing?.process?.alive) return this.toSession(existing)
+    const inflight = this.restoringPromises.get(sessionId)
+    if (inflight) {
+      await inflight
+      const loaded = this.sessions.get(sessionId)
+      if (!loaded) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} failed to load`, 409, "")
+      return this.toSession(loaded)
+    }
     const externalId = opts.runtimeSessionId ?? existing?.externalId
     if (!externalId) {
       throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no runtime session id`, 404, "")
@@ -194,15 +276,20 @@ export class AntigravityClient implements RuntimeClient {
     let created = false
     if (!state) {
       created = true
+      const now = Date.now()
       state = {
         id: sessionId,
         externalId,
         title: undefined,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
+        lastActivityAt: now,
         cwd,
         generation: 0,
         status: "idle",
+        turnActive: false,
+        turnErrorEmitted: false,
+        restoring: false,
         adapter: createSessionState(sessionId),
         configOptions: [],
         persistChain: Promise.resolve(),
@@ -211,7 +298,7 @@ export class AntigravityClient implements RuntimeClient {
       this.sessions.set(sessionId, state)
     }
     try {
-      await this.restoreSession(state, externalId, cwd)
+      await this.restoreSessionDeduplicated(state, externalId, cwd)
       return this.toSession(state)
     } catch (err) {
       if (created) this.sessions.delete(sessionId)
@@ -256,7 +343,7 @@ export class AntigravityClient implements RuntimeClient {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
     if (!state.process?.alive) {
-      await this.restoreSession(state)
+      await this.restoreSessionDeduplicated(state)
     }
     if (!state.process?.alive) {
       throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no running ACP process`, 409, "")
@@ -279,9 +366,15 @@ export class AntigravityClient implements RuntimeClient {
       throw new RuntimeError(RUNTIME_ID, "A config change is already in progress", 409, "")
     }
 
+    const now = Date.now()
     this.activeSessionId = sessionId
     state.status = "busy"
-    state.updatedAt = Date.now()
+    state.lastOutcome = undefined
+    state.lastError = undefined
+    state.turnActive = true
+    state.turnErrorEmitted = false
+    state.updatedAt = now
+    state.lastActivityAt = now
     this.emitBlocks(beginTurn(state.adapter, content), state)
     this.emit("session.status", { sessionID: sessionId, status: { type: "busy" } })
 
@@ -300,7 +393,9 @@ export class AntigravityClient implements RuntimeClient {
     const process = state.process
     if (!process?.alive) {
       state.status = "idle"
+      state.turnActive = false
       state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
       if (this.activeSessionId === sessionId) this.activeSessionId = undefined
       return
     }
@@ -315,12 +410,25 @@ export class AntigravityClient implements RuntimeClient {
     state.cancelTimer = setTimeout(() => {
       state.cancelTimer = undefined
       if (state.generation !== generation || state.status !== "busy") return
+      state.generation += 1
       process.kill()
       state.process = undefined
       state.status = "idle"
+      state.turnActive = false
+      state.lastOutcome = "interrupted"
+      state.lastError = "ACP process force-terminated after cancel timeout"
       state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
       if (this.activeSessionId === sessionId) this.activeSessionId = undefined
-      this.emit("session.idle", { sessionID: sessionId, outcome: "cancelled" })
+      this.emit("session.status", {
+        sessionID: sessionId,
+        status: { type: "idle", outcome: "interrupted", reason: state.lastError },
+      })
+      this.emit("session.idle", {
+        sessionID: sessionId,
+        outcome: "interrupted",
+        reason: state.lastError,
+      })
     }, CANCEL_SETTLE_MS)
   }
 
@@ -331,7 +439,21 @@ export class AntigravityClient implements RuntimeClient {
   async getSessionStatus(): Promise<Record<string, SessionStatus>> {
     const statuses: Record<string, SessionStatus> = {}
     for (const state of this.sessions.values()) {
-      statuses[state.id] = { type: state.status === "busy" ? "busy" : "idle" }
+      if (state.status === "busy") {
+        statuses[state.id] = { type: "busy" }
+      } else if (state.status === "error") {
+        statuses[state.id] = {
+          type: "error",
+          outcome: state.lastOutcome ?? "failed",
+          ...(state.lastError ? { reason: state.lastError } : {}),
+        }
+      } else {
+        statuses[state.id] = {
+          type: "idle",
+          ...(state.lastOutcome ? { outcome: state.lastOutcome } : {}),
+          ...(state.lastError ? { reason: state.lastError } : {}),
+        }
+      }
     }
     return statuses
   }
@@ -386,14 +508,14 @@ export class AntigravityClient implements RuntimeClient {
 
   async replyQuestion(requestID: string, answers: string[][]): Promise<void> {
     const pending = this.pendingPermissions.get(requestID)
-    if (!pending) throw new Error("No pending permission for this session")
+    if (!pending) throw new RuntimeError(RUNTIME_ID, "Permission request is no longer pending", 409, "")
     const answer = answers[0]?.[0]
     this.resolvePermission(requestID, selectPermissionResult(pending.options, answer))
   }
 
   async rejectQuestion(requestID: string): Promise<void> {
     const pending = this.pendingPermissions.get(requestID)
-    if (!pending) return
+    if (!pending) throw new RuntimeError(RUNTIME_ID, "Permission request is no longer pending", 409, "")
     this.resolvePermission(requestID, denyPermissionResult(pending.options))
   }
 
@@ -442,6 +564,10 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   killAllSync(): void {
+    if (this.idleReapTimer) {
+      clearInterval(this.idleReapTimer)
+      this.idleReapTimer = undefined
+    }
     for (const state of this.sessions.values()) {
       this.clearCancelTimer(state)
       state.process?.kill()
@@ -458,8 +584,64 @@ export class AntigravityClient implements RuntimeClient {
       pending.resolve(denyPermissionResult(pending.options))
     }
     this.pendingPermissions.clear()
+    this.restoringPromises.clear()
     this.activeSessionId = undefined
     this.sessions.clear()
+  }
+
+  private isEvictable(state: SessionState): boolean {
+    if (state.status === "busy") return false
+    if (state.restoring) return false
+    if (state.configSwitching) return false
+    if (state.pendingPersistCount > 0) return false
+    if (this.hasPendingPermissions(state.id)) return false
+    return true
+  }
+
+  private async evictProcess(state: SessionState): Promise<void> {
+    const proc = state.process
+    if (!proc) return
+    state.generation += 1
+    if (proc.alive) {
+      try {
+        await proc.request("session/close", { sessionId: state.externalId }, 2_000)
+      } catch {}
+    }
+    proc.close()
+    state.process = undefined
+  }
+
+  private async ensureProcessCapacity(excludeSessionId: string): Promise<void> {
+    while (this.liveProcessCount >= this.maxLiveProcesses) {
+      let oldest: SessionState | undefined
+      for (const candidate of this.sessions.values()) {
+        if (candidate.id === excludeSessionId) continue
+        if (!candidate.process?.alive) continue
+        if (!this.isEvictable(candidate)) continue
+        if (!oldest || candidate.lastActivityAt < oldest.lastActivityAt) {
+          oldest = candidate
+        }
+      }
+      if (!oldest) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          `Maximum concurrent Antigravity processes (${this.maxLiveProcesses}) reached`,
+          429,
+          "",
+        )
+      }
+      await this.evictProcess(oldest)
+    }
+  }
+
+  private restoreSessionDeduplicated(state: SessionState, runtimeSessionId?: string, cwd?: string): Promise<void> {
+    const existing = this.restoringPromises.get(state.id)
+    if (existing) return existing
+    const promise = this.restoreSession(state, runtimeSessionId, cwd).finally(() => {
+      this.restoringPromises.delete(state.id)
+    })
+    this.restoringPromises.set(state.id, promise)
+    return promise
   }
 
   private toSession(state: SessionState): Session {
@@ -515,6 +697,8 @@ export class AntigravityClient implements RuntimeClient {
     const targetCwd = cwd ?? state.cwd
     this.clearCancelTimer(state)
     this.cancelPendingPermissions(state.id, "restored")
+    state.restoring = true
+    await this.ensureProcessCapacity(state.id)
 
     // Preserve display history BEFORE starting ACP restore so failed, empty, or
     // partial replays can never erase or overwrite persisted turns.
@@ -611,7 +795,9 @@ export class AntigravityClient implements RuntimeClient {
       }
       state.restoreMethod = restoreMethod
       state.status = "idle"
+      state.lastError = undefined
       state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
       state.configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
       state.models = isRecord(result) ? result.models : undefined
       state.modes = isRecord(result) ? result.modes : undefined
@@ -638,6 +824,8 @@ export class AntigravityClient implements RuntimeClient {
       }
       if (err instanceof RuntimeError) throw err
       throw new RuntimeError(RUNTIME_ID, `Failed to restore Antigravity session: ${errorMessage(err)}`, 409, "")
+    } finally {
+      state.restoring = false
     }
   }
 
@@ -710,32 +898,49 @@ export class AntigravityClient implements RuntimeClient {
     this.cancelPendingPermissions(sessionId, "process_exit")
     this.clearCancelTimer(state)
     state.process = undefined
-    state.status = "idle"
+    const wasRestoring = state.restoring || Boolean(state.replayingAdapter)
+    const msg = `Antigravity ACP process exited (code ${code ?? "unknown"})`
     state.updatedAt = Date.now()
+    state.lastActivityAt = state.updatedAt
     if (this.activeSessionId === sessionId) this.activeSessionId = undefined
-    this.emit("session.error", {
-      sessionID: sessionId,
-      message: `Antigravity ACP process exited (code ${code ?? "unknown"})`,
-    })
+    if (wasRestoring) return
+    state.status = "error"
+    state.lastOutcome = "failed"
+    state.lastError = msg
+    state.turnActive = false
+    if (state.turnErrorEmitted) return
+    state.turnErrorEmitted = true
+    this.emitBlocks(adapterFailTurn(state.adapter, msg), state)
   }
 
   private finishTurn(state: SessionState, result: unknown, generation: number): void {
     if (state.generation !== generation) return
     this.clearCancelTimer(state)
     state.status = "idle"
+    state.turnActive = false
     state.updatedAt = Date.now()
+    state.lastActivityAt = state.updatedAt
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
-    this.emitBlocks(adapterFinishTurn(state.adapter, result), state)
+    const blocks = adapterFinishTurn(state.adapter, result)
+    state.lastOutcome = readOutcomeFromBlocks(blocks)
+    this.emitBlocks(blocks, state)
   }
 
   private failTurn(state: SessionState, err: unknown, generation: number): void {
     if (state.generation !== generation) return
     this.clearCancelTimer(state)
-    state.status = "idle"
+    const msg = errorMessage(err)
+    state.status = "error"
+    state.lastOutcome = "failed"
+    state.lastError = msg
+    state.turnActive = false
     state.updatedAt = Date.now()
+    state.lastActivityAt = state.updatedAt
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
+    if (state.turnErrorEmitted) return
+    state.turnErrorEmitted = true
     logger.warn({ err, sessionId: state.id }, "Antigravity prompt failed")
-    this.emitBlocks(adapterFailTurn(state.adapter, errorMessage(err)), state)
+    this.emitBlocks(adapterFailTurn(state.adapter, msg), state)
   }
 
   private resolvePermission(
@@ -881,4 +1086,28 @@ function asString(value: unknown): string | undefined {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+function resolvePositiveInt(option: number | undefined, envRaw: string | undefined, fallback: number): number {
+  if (typeof option === "number" && Number.isFinite(option) && option > 0) return Math.floor(option)
+  const parsed = Number(envRaw)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+}
+
+function resolveNonNegInt(option: number | undefined, envRaw: string | undefined, fallback: number): number {
+  if (typeof option === "number" && Number.isFinite(option) && option >= 0) return Math.floor(option)
+  const parsed = Number(envRaw)
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback
+}
+
+function readOutcomeFromBlocks(blocks: readonly string[]): TurnOutcome | undefined {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const parsed = parseSseBlock(blocks[i])
+    if (parsed?.eventType !== "session.idle") continue
+    try {
+      const data = JSON.parse(parsed.raw) as { properties?: { outcome?: unknown } }
+      if (typeof data.properties?.outcome === "string") return data.properties.outcome as TurnOutcome
+    } catch {}
+  }
+  return undefined
 }

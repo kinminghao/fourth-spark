@@ -244,36 +244,48 @@ export function registerCrudRoutes(app: Hono): void {
     const pg = parsePagination({ limit: c.req.query("limit"), offset: c.req.query("offset") })
     if (!directory) return c.json(paginatedResponse([], 0, pg))
 
-    const client = runtimeManager.getClient(repoId)
+    const clients = runtimeManager.listClients(repoId)
     let liveIds: Set<string> | undefined
     let liveResult: Array<Record<string, unknown>> | undefined
 
-    if (client) {
-      try {
-        const list = await client.listSessions()
-        syncSessionsList(list).catch((err) => {
-          logger.warn({ err, repoId }, "session list sync failed")
-        })
-        const ids = list.map((s) => s.id)
+    if (clients.length > 0) {
+      const combinedList: Session[] = []
+      const seenIds = new Set<string>()
+      for (const client of clients) {
+        try {
+          const list = await client.listSessions()
+          if (list.length > 0 && !client.selfPersistsEvents) {
+            syncSessionsList(list).catch((err) => {
+              logger.warn({ err, repoId }, "session list sync failed")
+            })
+          }
+          for (const item of list) {
+            if (seenIds.has(item.id)) continue
+            seenIds.add(item.id)
+            combinedList.push(item)
+          }
+        } catch (err) {
+          logger.warn({ err, repoId }, "runtime unavailable for listSessions, continuing")
+        }
+      }
+      if (combinedList.length > 0) {
+        const ids = combinedList.map((s) => s.id)
         liveIds = new Set(ids)
-        const dbRows =
-          ids.length > 0
-            ? await db
-                .select({
-                  id: sessionsTable.id,
-                  issueId: sessionsTable.issueId,
-                  title: sessionsTable.title,
-                  parentId: sessionsTable.parentId,
-                  completedAt: sessionsTable.completedAt,
-                  pinnedAt: sessionsTable.pinnedAt,
-                  runtimeType: sessionsTable.runtimeType,
-                  runtimeSessionId: sessionsTable.runtimeSessionId,
-                })
-                .from(sessionsTable)
-                .where(inArray(sessionsTable.id, ids))
-            : []
+        const dbRows = await db
+          .select({
+            id: sessionsTable.id,
+            issueId: sessionsTable.issueId,
+            title: sessionsTable.title,
+            parentId: sessionsTable.parentId,
+            completedAt: sessionsTable.completedAt,
+            pinnedAt: sessionsTable.pinnedAt,
+            runtimeType: sessionsTable.runtimeType,
+            runtimeSessionId: sessionsTable.runtimeSessionId,
+          })
+          .from(sessionsTable)
+          .where(inArray(sessionsTable.id, ids))
         const dbMap = new Map(dbRows.map((r) => [r.id, r]))
-        liveResult = list
+        liveResult = combinedList
           .filter((s) => {
             const row = dbMap.get(s.id)
             return !(row?.title?.startsWith("[internal]") || s.title?.startsWith("[internal]"))
@@ -291,8 +303,6 @@ export function registerCrudRoutes(app: Hono): void {
               runtimeSessionId: row?.runtimeSessionId ?? s.id,
             }
           })
-      } catch (err) {
-        logger.warn({ err, repoId }, "opencode unavailable for listSessions, falling back to DB")
       }
     }
 
@@ -374,7 +384,8 @@ export function registerCrudRoutes(app: Hono): void {
     const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
 
-    const client = await getSessionClient(repoId, sessionId)
+    // Read-only snapshot must never spawn an unloaded per-session process.
+    const client = await getSessionClient(repoId, sessionId, { load: false })
 
     const liveSessionPromise = client ? client.getSession(sessionId).catch(() => null) : Promise.resolve(null)
     const statusPromise = client
@@ -433,7 +444,7 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id", async (c) => {
     const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const client = await getSessionClient(repoId, sessionId)
+    const client = await getSessionClient(repoId, sessionId, { load: false })
     if (client) {
       try {
         const live = await client.getSession(sessionId)
@@ -464,7 +475,7 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id/todos", async (c) => {
     const repoId = c.req.param("repoId")
     const id = c.req.param("id")
-    const client = await getSessionClient(repoId, id)
+    const client = await getSessionClient(repoId, id, { load: false })
     if (client) {
       try {
         return c.json(await client.getTodos(id))
@@ -539,7 +550,7 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id/status", async (c) => {
     const repoId = c.req.param("repoId")
     const id = c.req.param("id")
-    const client = await getSessionClient(repoId, id)
+    const client = await getSessionClient(repoId, id, { load: false })
     if (client) {
       try {
         const all = await client.getSessionStatus()

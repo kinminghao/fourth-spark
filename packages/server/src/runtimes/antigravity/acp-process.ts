@@ -61,6 +61,10 @@ export class AcpProcess {
     return !this.closed && this.proc !== undefined
   }
 
+  get pid(): number | undefined {
+    return this.proc?.pid
+  }
+
   stderrTail(): string {
     return this.stderrLines.join("\n")
   }
@@ -75,6 +79,9 @@ export class AcpProcess {
         stdout: "pipe",
         stderr: "pipe",
         env: childEnv(),
+        // Spawn in its own POSIX process group so close()/kill() can terminate
+        // the entire process tree (including shell/tool subprocesses) cleanly.
+        detached: process.platform !== "win32",
       }) as Subprocess<"pipe", "pipe", "pipe">
     } catch (err) {
       throw new AcpError(-32000, `Failed to start Antigravity CLI (${this.binary}): ${errorMessage(err)}`)
@@ -115,9 +122,7 @@ export class AcpProcess {
     this.stopping = true
     this.closed = true
     this.rejectAll(new AcpError(-32000, "Antigravity ACP process closed"))
-    try {
-      this.proc?.kill()
-    } catch {}
+    this.signalProcessTree("SIGTERM")
   }
 
   kill(): void {
@@ -125,8 +130,22 @@ export class AcpProcess {
     this.stopping = true
     this.closed = true
     this.rejectAll(new AcpError(-32000, "Antigravity ACP process was terminated"))
+    this.signalProcessTree("SIGKILL")
+  }
+
+  private signalProcessTree(signal: "SIGTERM" | "SIGKILL"): void {
+    const proc = this.proc
+    if (!proc) return
+    if (process.platform !== "win32" && typeof proc.pid === "number" && proc.pid > 0) {
+      try {
+        process.kill(-proc.pid, signal)
+        return
+      } catch {
+        // Fallback to direct child signal if process group no longer exists
+      }
+    }
     try {
-      this.proc?.kill("SIGKILL")
+      proc.kill(signal)
     } catch {}
   }
 

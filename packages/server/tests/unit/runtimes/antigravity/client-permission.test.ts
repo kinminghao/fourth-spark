@@ -202,7 +202,10 @@ describe("AntigravityClient permission and cancel", () => {
     client = new AntigravityClient(dir)
     const session = await client.createSession({ title: "failed" })
     await client.prompt(session.id, "run pwd")
-    await waitIdle(client, session.id)
+    await waitFor(async () => {
+      const statuses = await client?.getSessionStatus()
+      return statuses?.[session.id]?.type === "error" ? true : undefined
+    })
 
     const pending = await client.listQuestions()
     expect(pending).toHaveLength(1)

@@ -198,7 +198,7 @@ export function finishTurn(state: AntigravitySessionState, result: unknown): str
   }
   const stopReason = readStopReason(result)
   const outcome: TurnOutcome = state.permissionDenied ? "permission_denied" : mapStopReason(stopReason)
-  blocks.push(sessionStatusBlock(state, "idle"))
+  blocks.push(sessionStatusBlock(state, "idle", outcome))
   blocks.push(buildSseBlock("session.idle", { sessionID: state.sessionId, outcome, stopReason }))
   return blocks
 }
@@ -206,7 +206,7 @@ export function finishTurn(state: AntigravitySessionState, result: unknown): str
 export function failTurn(state: AntigravitySessionState, message: string): string[] {
   const blocks: string[] = []
   flushParts(state, blocks)
-  blocks.push(buildSseBlock("session.error", { sessionID: state.sessionId, message }))
+  blocks.push(buildSseBlock("session.error", { sessionID: state.sessionId, message, outcome: "failed" }))
   return blocks
 }
 
@@ -500,8 +500,11 @@ function sessionUpdatedBlock(state: AntigravitySessionState, usage?: TurnUsage):
   return buildSseBlock("session.updated", props)
 }
 
-function sessionStatusBlock(state: AntigravitySessionState, status: "idle" | "busy"): string {
-  return buildSseBlock("session.status", { sessionID: state.sessionId, status: { type: status } })
+function sessionStatusBlock(state: AntigravitySessionState, status: "idle" | "busy", outcome?: TurnOutcome): string {
+  return buildSseBlock("session.status", {
+    sessionID: state.sessionId,
+    status: { type: status, ...(outcome ? { outcome } : {}) },
+  })
 }
 
 function modelInfo(

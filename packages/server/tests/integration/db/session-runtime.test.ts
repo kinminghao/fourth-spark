@@ -169,4 +169,9 @@ describe("session runtime lazy load", () => {
     expect(await getSessionClient("repo-test", "sess-test")).toBeNull()
     expect(sharedClient.loadCalls).toEqual([])
   })
+
+  test("FIX-05: read-only lookup ({ load: false }) never invokes loadSession for unloaded sessions", async () => {
+    expect(await getSessionClient("repo-test", "sess-test", { load: false })).toBeNull()
+    expect(sharedClient.loadCalls).toEqual([])
+  })
 })
