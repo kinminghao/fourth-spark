@@ -86,6 +86,10 @@ export class SessionWorker {
     void useSessionStore.getState().refreshSessionData(this.repoId, this.sessionId)
   }
 
+  flushNow(): void {
+    this.flush()
+  }
+
   stop(): void {
     this.alive = false
     this.flush()

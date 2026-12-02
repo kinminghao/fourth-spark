@@ -24,9 +24,9 @@ import {
   beginTurn,
   computeMaxTurnIndex,
   createSessionState,
-  extractTurnIndex,
   finishPermission,
   hydrateMessages,
+  mergeReplayedMessages,
   messageToSseBlocks,
   type PermissionOption,
   type PermissionResolution,
@@ -58,6 +58,12 @@ export type AntigravityClientOptions = {
    *  until session/load or session/resume context restoration is verified on
    *  real agy; enable explicitly via option or FOURTH_SPARK_AGY_IDLE_TTL_MS. */
   idleTtlMs?: number
+  /** Allow automatic LRU eviction of idle ACP processes when maxLiveProcesses
+   *  is reached. Disabled by default while idleTtlMs === 0 so existing session
+   *  processes are never silently terminated before real context restoration is
+   *  verified; enable explicitly via option, FOURTH_SPARK_AGY_ALLOW_LRU_EVICTION=1,
+   *  or by enabling idleTtlMs > 0. */
+  allowLruEviction?: boolean
 }
 
 type PendingPermission = {
@@ -114,6 +120,7 @@ export class AntigravityClient implements RuntimeClient {
   private readonly options: AntigravityClientOptions
   private readonly maxLiveProcesses: number
   private readonly idleTtlMs: number
+  private readonly allowLruEviction: boolean
   private readonly sessions = new Map<string, SessionState>()
   private readonly restoringPromises = new Map<string, Promise<void>>()
   private readonly pendingPermissions = new Map<string, PendingPermission>()
@@ -131,6 +138,8 @@ export class AntigravityClient implements RuntimeClient {
       DEFAULT_MAX_LIVE_PROCESSES,
     )
     this.idleTtlMs = resolveNonNegInt(options.idleTtlMs, process.env.FOURTH_SPARK_AGY_IDLE_TTL_MS, 0)
+    this.allowLruEviction =
+      options.allowLruEviction ?? (process.env.FOURTH_SPARK_AGY_ALLOW_LRU_EVICTION === "1" || this.idleTtlMs > 0)
     if (this.idleTtlMs > 0) {
       const intervalMs = Math.min(
         Math.max(Math.floor(this.idleTtlMs / 2), IDLE_REAP_INTERVAL_MIN_MS),
@@ -161,6 +170,7 @@ export class AntigravityClient implements RuntimeClient {
     return Boolean(
       state.process?.alive ||
         state.restoring ||
+        state.pendingPersistCount > 0 ||
         state.status === "busy" ||
         state.status === "error" ||
         this.hasPendingPermissions(sessionId),
@@ -620,6 +630,14 @@ export class AntigravityClient implements RuntimeClient {
 
   private async ensureProcessCapacity(excludeSessionId: string): Promise<void> {
     while (this.liveProcessCount >= this.maxLiveProcesses) {
+      if (!this.allowLruEviction) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          `Maximum live Antigravity processes (${this.maxLiveProcesses}) reached; close or delete an existing session before starting a new one`,
+          429,
+          "",
+        )
+      }
       let oldest: SessionState | undefined
       for (const candidate of this.sessions.values()) {
         if (candidate.id === excludeSessionId) continue
@@ -783,22 +801,11 @@ export class AntigravityClient implements RuntimeClient {
         state.historySource = replayedMessages.length > 0 ? "replayed" : "persisted"
         this.persistMessages(state, replayedMessages)
       } else {
-        hydrateMessages(state.adapter, baselineMessages)
-        const newlyAppended: Message[] = []
-        for (const msg of replayedMessages) {
-          if (state.adapter.messages.has(msg.id)) continue
-          const msgTurn = extractTurnIndex(msg.id)
-          if (msgTurn !== undefined && msgTurn <= baselineTurnIndex) continue
-          state.adapter.messages.set(msg.id, msg)
-          newlyAppended.push(msg)
-        }
-        state.adapter.turnIndex = Math.max(
-          baselineTurnIndex,
-          replayAdapter.turnIndex,
-          computeMaxTurnIndex(adapterMessages(state.adapter)),
-        )
-        state.historySource = newlyAppended.length > 0 ? "merged" : "persisted"
-        if (newlyAppended.length > 0) this.persistMessages(state, newlyAppended)
+        const merged = mergeReplayedMessages(state.adapter.sessionShort, baselineMessages, replayedMessages)
+        hydrateMessages(state.adapter, merged.messages)
+        state.adapter.turnIndex = Math.max(baselineTurnIndex, replayAdapter.turnIndex, merged.maxTurnIndex)
+        state.historySource = merged.changed.length > 0 ? "merged" : "persisted"
+        if (merged.changed.length > 0) this.persistMessages(state, merged.changed)
       }
       state.restoreMethod = restoreMethod
       state.status = "idle"

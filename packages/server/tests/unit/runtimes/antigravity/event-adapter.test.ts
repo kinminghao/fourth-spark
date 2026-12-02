@@ -7,6 +7,7 @@ import {
   finishTurn,
   getMessages,
   hydrateMessages,
+  mergeReplayedMessages,
   resetForReplay,
   updateToSseBlocks,
 } from "../../../../src/runtimes/antigravity/event-adapter"
@@ -386,5 +387,144 @@ describe("Antigravity event adapter", () => {
       { type: "tool-invocation", content: undefined, toolName: "run_command", status: "completed" },
       { type: "text", content: "final text", toolName: undefined, status: undefined },
     ])
+  })
+
+  test("CHECK-03: mergeReplayedMessages safely enriches partial last turn without overwriting or losing baseline history", () => {
+    const baseline = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "turn one" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-1-text`, type: "text", content: "complete answer one" }],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "turn two" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-2`,
+        role: "assistant",
+        parts: [
+          { id: `antigravity-${SHORT}-2-text`, type: "text", content: "partial" },
+          {
+            id: `antigravity-${SHORT}-2-tool-c1`,
+            type: "tool-invocation",
+            toolName: "read",
+            callID: "c1",
+            state: { status: "running" },
+          },
+        ],
+      },
+    ]
+
+    // Replay is compacted (starts at turn two numbered as turn 1) + enriches partial turn two + adds a new turn three
+    const replayed = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "turn two" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [
+          { id: `antigravity-${SHORT}-1-text`, type: "text", content: "partial + finished" },
+          {
+            id: `antigravity-${SHORT}-1-tool-c1`,
+            type: "tool-invocation",
+            toolName: "read",
+            callID: "c1",
+            output: "file ok",
+            state: { status: "completed", output: "file ok" },
+          },
+          { id: `antigravity-${SHORT}-1-text-2`, type: "text", content: "after tool" },
+        ],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "turn three" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-2`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-2-text`, type: "text", content: "answer three" }],
+      },
+    ]
+
+    const merged = mergeReplayedMessages(SHORT, baseline, replayed)
+    // Turn 1 preserved untouched, turn 2 enriched in-place, turn 3 appended at turn index 3 (no ID collision)
+    expect(merged.messages.map((m) => m.id)).toEqual([
+      `antigravity-user-${SHORT}-1`,
+      `antigravity-assistant-${SHORT}-1`,
+      `antigravity-user-${SHORT}-2`,
+      `antigravity-assistant-${SHORT}-2`,
+      `antigravity-user-${SHORT}-3`,
+      `antigravity-assistant-${SHORT}-3`,
+    ])
+    expect(merged.messages[1].parts?.[0]?.content).toBe("complete answer one")
+    expect(merged.messages[3].parts?.[0]?.content).toBe("partial + finished")
+    expect(merged.messages[3].parts?.[1]?.state?.status).toBe("completed")
+    expect(merged.messages[3].parts?.[2]?.content).toBe("after tool")
+    expect(merged.maxTurnIndex).toBe(3)
+    expect(merged.changed.map((m) => m.id)).toEqual([
+      `antigravity-assistant-${SHORT}-2`,
+      `antigravity-user-${SHORT}-3`,
+      `antigravity-assistant-${SHORT}-3`,
+    ])
+  })
+
+  test("CHECK-03: mergeReplayedMessages fills missing assistant for persisted last user turn and never shrinks valid text", () => {
+    const baseline = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "q1" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-1-text`, type: "text", content: "full original answer" }],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "q2" }],
+      },
+    ]
+    const replayed = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "q1" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-1-text`, type: "text", content: "full" }],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "q2" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-2`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-2-text`, type: "text", content: "recovered answer two" }],
+      },
+    ]
+
+    const merged = mergeReplayedMessages(SHORT, baseline, replayed)
+    expect(merged.messages).toHaveLength(4)
+    expect(merged.messages[1].parts?.[0]?.content).toBe("full original answer")
+    expect(merged.messages[3].id).toBe(`antigravity-assistant-${SHORT}-2`)
+    expect(merged.messages[3].parts?.[0]?.content).toBe("recovered answer two")
+    expect(merged.changed.map((m) => m.id)).toEqual([`antigravity-assistant-${SHORT}-2`])
   })
 })

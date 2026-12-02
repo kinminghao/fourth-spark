@@ -145,9 +145,15 @@ export function registerMessageRoutes(app: Hono): void {
     const pending = await client.listQuestions()
     const sessionPending = pending.filter((q) => q.sessionID === sessionId)
     const match = body.requestId
-      ? sessionPending.find(
+      ? (sessionPending.find(
           (q) => q.id === body.requestId || q.requestId === body.requestId || q.tool?.callID === body.requestId,
-        )
+        ) ??
+        (sessionPending.length === 1 &&
+        !sessionPending[0].requestId &&
+        !sessionPending[0].tool?.callID &&
+        sessionPending[0].kind !== "permission"
+          ? sessionPending[0]
+          : undefined))
       : sessionPending.length === 1
         ? sessionPending[0]
         : undefined
@@ -181,7 +187,13 @@ export function registerMessageRoutes(app: Hono): void {
     const pending = await client.listQuestions()
     const sessionPending = pending.filter((q) => q.sessionID === sessionId)
     const match = requestId
-      ? sessionPending.find((q) => q.id === requestId || q.requestId === requestId || q.tool?.callID === requestId)
+      ? (sessionPending.find((q) => q.id === requestId || q.requestId === requestId || q.tool?.callID === requestId) ??
+        (sessionPending.length === 1 &&
+        !sessionPending[0].requestId &&
+        !sessionPending[0].tool?.callID &&
+        sessionPending[0].kind !== "permission"
+          ? sessionPending[0]
+          : undefined))
       : sessionPending.length === 1
         ? sessionPending[0]
         : undefined

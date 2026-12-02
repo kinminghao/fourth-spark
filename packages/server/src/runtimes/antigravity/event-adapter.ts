@@ -103,6 +103,303 @@ export function messageToSseBlocks(state: AntigravitySessionState, message: Mess
   return blocks
 }
 
+type TurnGroup = {
+  turnIndex?: number
+  user?: Message
+  assistant?: Message
+}
+
+function cloneMessage(message: Message): Message {
+  return {
+    ...message,
+    parts: message.parts
+      ? message.parts.map((part) => ({ ...part, ...(part.state ? { state: { ...part.state } } : {}) }))
+      : [],
+  }
+}
+
+function normalizeUserText(message: Message | undefined): string | undefined {
+  if (!message) return undefined
+  const text = (message.parts ?? [])
+    .map((part) => part.content ?? part.text ?? "")
+    .join("")
+    .trim()
+  return text || undefined
+}
+
+function groupIntoTurns(messages: readonly Message[]): TurnGroup[] {
+  const turns: TurnGroup[] = []
+  let current: TurnGroup | null = null
+  for (const raw of messages) {
+    const msg = cloneMessage(raw)
+    const turnIndex = extractTurnIndex(msg.id)
+    if (msg.role === "user") {
+      current = { turnIndex, user: msg }
+      turns.push(current)
+    } else if (
+      current &&
+      !current.assistant &&
+      (turnIndex === undefined || current.turnIndex === undefined || turnIndex === current.turnIndex)
+    ) {
+      current.assistant = msg
+      if (current.turnIndex === undefined) current.turnIndex = turnIndex
+    } else {
+      current = { turnIndex, assistant: msg }
+      turns.push(current)
+    }
+  }
+  return turns
+}
+
+function partText(part: MessagePart): string {
+  return part.content ?? part.text ?? ""
+}
+
+function isTerminalToolStatus(status: string | undefined): boolean {
+  return status === "completed" || status === "failed" || status === "error"
+}
+
+function toolKey(part: MessagePart): string | undefined {
+  if (part.type !== "tool-invocation" && part.type !== "tool_invocation" && part.type !== "tool") return undefined
+  return part.callID ?? part.id
+}
+
+function rekeyPart(part: MessagePart, sessionShort: string, turnIndex: number, fallbackIdx: number): MessagePart {
+  const cloned: MessagePart = { ...part, ...(part.state ? { state: { ...part.state } } : {}) }
+  if (cloned.id) {
+    const replaced = cloned.id.replace(
+      new RegExp(`^antigravity-${sessionShort}-\\d+-`),
+      `antigravity-${sessionShort}-${turnIndex}-`,
+    )
+    cloned.id = replaced === cloned.id ? `antigravity-${sessionShort}-${turnIndex}-part-${fallbackIdx}` : replaced
+  } else {
+    cloned.id = `antigravity-${sessionShort}-${turnIndex}-part-${fallbackIdx}`
+  }
+  return cloned
+}
+
+function rekeyMessage(message: Message, sessionShort: string, turnIndex: number): Message {
+  const rolePrefix = message.role === "user" ? "user" : "assistant"
+  const id = `antigravity-${rolePrefix}-${sessionShort}-${turnIndex}`
+  const parts = (message.parts ?? []).map((part, idx) =>
+    message.role === "user" && idx === 0
+      ? { ...part, id: `${id}-text` }
+      : rekeyPart(part, sessionShort, turnIndex, idx + 1),
+  )
+  return { ...message, id, parts }
+}
+
+/**
+ * Conservatively enrich a baseline assistant message with parts from a matched
+ * replayed assistant message. Never deletes, shrinks, or overwrites existing
+ * valid history: only upgrades monotonic prefix extensions of text/thinking,
+ * progresses non-terminal tool invocations to terminal/output-bearing states,
+ * and appends additional parts that were not yet persisted.
+ */
+function mergeAssistantMessage(
+  baseline: Message,
+  replayed: Message,
+  sessionShort: string,
+  turnIndex: number,
+): { message: Message; changed: boolean } {
+  const baseParts = (baseline.parts ?? []).map((part) => ({
+    ...part,
+    ...(part.state ? { state: { ...part.state } } : {}),
+  }))
+  const replayParts = replayed.parts ?? []
+  if (replayParts.length === 0) return { message: baseline, changed: false }
+
+  let changed = false
+  const usedBaseIndices = new Set<number>()
+  const existingIds = new Set(baseParts.map((part) => part.id).filter(Boolean))
+
+  for (let rIdx = 0; rIdx < replayParts.length; rIdx++) {
+    const rp = replayParts[rIdx]
+    const rToolKey = toolKey(rp)
+    let matchIdx = -1
+
+    if (rp.id) {
+      matchIdx = baseParts.findIndex((bp, idx) => !usedBaseIndices.has(idx) && bp.id === rp.id)
+    }
+    if (matchIdx === -1 && rToolKey) {
+      matchIdx = baseParts.findIndex((bp, idx) => !usedBaseIndices.has(idx) && toolKey(bp) === rToolKey)
+    }
+    if (matchIdx === -1 && (rp.type === "text" || rp.type === "thinking")) {
+      const rText = partText(rp)
+      matchIdx = baseParts.findIndex((bp, idx) => {
+        if (usedBaseIndices.has(idx) || bp.type !== rp.type) return false
+        const bText = partText(bp)
+        return (
+          rText === bText ||
+          (bText.length > 0 && rText.startsWith(bText)) ||
+          (rText.length > 0 && bText.startsWith(rText))
+        )
+      })
+    }
+
+    if (matchIdx >= 0) {
+      usedBaseIndices.add(matchIdx)
+      const bp = baseParts[matchIdx]
+      if (bp.type === "text" || bp.type === "thinking") {
+        const bText = partText(bp)
+        const rText = partText(rp)
+        if (rText.length > bText.length && rText.startsWith(bText)) {
+          baseParts[matchIdx] =
+            bp.content !== undefined ? { ...bp, content: rText } : { ...bp, content: rText, text: undefined }
+          changed = true
+        }
+      } else if (rToolKey) {
+        const bStatus = bp.state?.status
+        const rStatus = rp.state?.status
+        const hasNewOutput = rp.output !== undefined && bp.output === undefined
+        const statusProgressed = !isTerminalToolStatus(bStatus) && isTerminalToolStatus(rStatus)
+        if (statusProgressed || hasNewOutput) {
+          baseParts[matchIdx] = {
+            ...bp,
+            ...(rp.toolName && !bp.toolName ? { toolName: rp.toolName } : {}),
+            ...(rp.input !== undefined && bp.input === undefined ? { input: rp.input } : {}),
+            ...(rp.output !== undefined ? { output: rp.output } : {}),
+            state: {
+              ...(bp.state ?? {}),
+              ...(rp.state ?? {}),
+            },
+          }
+          changed = true
+        }
+      }
+    } else {
+      let candidate = rekeyPart(rp, sessionShort, turnIndex, baseParts.length + 1)
+      let suffix = 1
+      while (candidate.id && existingIds.has(candidate.id)) {
+        candidate = { ...candidate, id: `${candidate.id}-r${suffix++}` }
+      }
+      if (candidate.id) existingIds.add(candidate.id)
+      baseParts.push(candidate)
+      changed = true
+    }
+  }
+
+  return changed ? { message: { ...baseline, parts: baseParts }, changed: true } : { message: baseline, changed: false }
+}
+
+/**
+ * Safely merge ACP replayed messages into persisted baseline history.
+ * Protects against empty replay, partial/compacted replay, partially persisted
+ * last turns in DB, and mismatched turn numbering between ACP and local DB.
+ */
+export function mergeReplayedMessages(
+  sessionShort: string,
+  baseline: readonly Message[],
+  replayed: readonly Message[],
+): { messages: Message[]; changed: Message[]; maxTurnIndex: number } {
+  const baseMax = computeMaxTurnIndex(baseline)
+  if (replayed.length === 0) {
+    return { messages: baseline.map(cloneMessage), changed: [], maxTurnIndex: baseMax }
+  }
+  if (baseline.length === 0) {
+    const cloned = replayed.map(cloneMessage)
+    return { messages: cloned, changed: cloned, maxTurnIndex: computeMaxTurnIndex(cloned) }
+  }
+
+  const baseTurns = groupIntoTurns(baseline)
+  const replayTurns = groupIntoTurns(replayed)
+  const changed: Message[] = []
+  let nextTurnIndex = Math.max(baseMax, baseTurns.length)
+  let baseCursor = 0
+  let lastMatchedBaseIdx = -1
+
+  // Map each replay turn to a baseline turn monotonically by normalized user
+  // text (or exact message ID for assistant-only turns).
+  const matchedReplayIndices = new Map<number, number>()
+  for (let rIdx = 0; rIdx < replayTurns.length; rIdx++) {
+    const rTurn = replayTurns[rIdx]
+    const rUserText = normalizeUserText(rTurn.user)
+    let foundIdx = -1
+    for (let bIdx = baseCursor; bIdx < baseTurns.length; bIdx++) {
+      const bTurn = baseTurns[bIdx]
+      const bUserText = normalizeUserText(bTurn.user)
+      if (rUserText && bUserText && rUserText === bUserText) {
+        foundIdx = bIdx
+        break
+      }
+      if (!rUserText && !bUserText && rTurn.assistant?.id && rTurn.assistant.id === bTurn.assistant?.id) {
+        foundIdx = bIdx
+        break
+      }
+    }
+    if (foundIdx >= 0) {
+      matchedReplayIndices.set(rIdx, foundIdx)
+      baseCursor = foundIdx + 1
+      lastMatchedBaseIdx = foundIdx
+    }
+  }
+
+  // Enrich matched turns conservatively (e.g. DB only persisted user message or
+  // partial assistant text/tool state before a crash).
+  for (const [rIdx, bIdx] of matchedReplayIndices.entries()) {
+    const bTurn = baseTurns[bIdx]
+    const rTurn = replayTurns[rIdx]
+    const effectiveTurnIndex = bTurn.turnIndex ?? bIdx + 1
+    if (!bTurn.assistant && rTurn.assistant) {
+      const filled = rekeyMessage(rTurn.assistant, sessionShort, effectiveTurnIndex)
+      bTurn.assistant = filled
+      changed.push(filled)
+    } else if (bTurn.assistant && rTurn.assistant) {
+      const merged = mergeAssistantMessage(bTurn.assistant, rTurn.assistant, sessionShort, effectiveTurnIndex)
+      if (merged.changed) {
+        bTurn.assistant = merged.message
+        changed.push(merged.message)
+      }
+    }
+  }
+
+  // Append genuinely unseen trailing replay turns (appearing after the last
+  // matched baseline turn, or when replay contains turns strictly beyond
+  // baseline that are not duplicates of any baseline user text).
+  const knownUserTexts = new Set(baseTurns.map((t) => normalizeUserText(t.user)).filter((v): v is string => Boolean(v)))
+  const knownMessageIds = new Set(baseline.map((m) => m.id))
+  const trailingStart = matchedReplayIndices.size > 0 ? Math.max(...matchedReplayIndices.keys()) + 1 : 0
+  const allowUnmatchedAppend =
+    matchedReplayIndices.size === 0
+      ? replayTurns.length > baseTurns.length
+      : lastMatchedBaseIdx === baseTurns.length - 1
+
+  if (allowUnmatchedAppend) {
+    const startIdx = matchedReplayIndices.size === 0 ? baseTurns.length : trailingStart
+    for (let rIdx = startIdx; rIdx < replayTurns.length; rIdx++) {
+      const rTurn = replayTurns[rIdx]
+      const rUserText = normalizeUserText(rTurn.user)
+      if (rUserText && knownUserTexts.has(rUserText)) continue
+      if (!rTurn.user && rTurn.assistant && knownMessageIds.has(rTurn.assistant.id)) continue
+      nextTurnIndex += 1
+      const appendedTurn: TurnGroup = { turnIndex: nextTurnIndex }
+      if (rTurn.user) {
+        appendedTurn.user = rekeyMessage(rTurn.user, sessionShort, nextTurnIndex)
+        changed.push(appendedTurn.user)
+        if (rUserText) knownUserTexts.add(rUserText)
+      }
+      if (rTurn.assistant) {
+        appendedTurn.assistant = rekeyMessage(rTurn.assistant, sessionShort, nextTurnIndex)
+        changed.push(appendedTurn.assistant)
+      }
+      if (appendedTurn.user || appendedTurn.assistant) {
+        baseTurns.push(appendedTurn)
+      }
+    }
+  }
+
+  const messages: Message[] = []
+  for (const turn of baseTurns) {
+    if (turn.user) messages.push(turn.user)
+    if (turn.assistant) messages.push(turn.assistant)
+  }
+  return {
+    messages,
+    changed,
+    maxTurnIndex: Math.max(nextTurnIndex, computeMaxTurnIndex(messages)),
+  }
+}
+
 export function getMessages(state: AntigravitySessionState): Message[] {
   return Array.from(state.messages.values())
 }

@@ -56,6 +56,113 @@ function partKey(part: MessagePart): string | undefined {
   return part.id ?? part.callID
 }
 
+function partText(part: MessagePart): string {
+  return part.content ?? part.text ?? ""
+}
+
+function isTerminalPartStatus(status: string | undefined): boolean {
+  return status === "completed" || status === "failed" || status === "error"
+}
+
+function mergeLiveMessage(snapshotMsg: Message, liveMsg: Message): Message {
+  const snapParts = snapshotMsg.parts ? snapshotMsg.parts.map((p) => ({ ...p })) : []
+  const liveParts = liveMsg.parts ?? []
+  if (liveParts.length === 0) return snapshotMsg
+
+  const snapIndexByKey = new Map<string, number>()
+  for (let i = 0; i < snapParts.length; i++) {
+    const key = partKey(snapParts[i])
+    if (key) snapIndexByKey.set(key, i)
+  }
+
+  for (const livePart of liveParts) {
+    const key = partKey(livePart)
+    const snapIdx = key ? snapIndexByKey.get(key) : undefined
+    if (snapIdx !== undefined) {
+      const snapPart = snapParts[snapIdx]
+      if (snapPart.type === "text" || snapPart.type === "thinking" || snapPart.type === "reasoning") {
+        const snapText = partText(snapPart)
+        const liveText = partText(livePart)
+        // Never regress a live streaming part to a shorter stale snapshot;
+        // if liveText is a strict extension of snapText, keep the live text.
+        if (liveText.length > snapText.length && liveText.startsWith(snapText)) {
+          snapParts[snapIdx] =
+            snapPart.content !== undefined ? { ...snapPart, content: liveText } : { ...snapPart, text: liveText }
+        }
+      } else {
+        const snapStatus = snapPart.state?.status
+        const liveStatus = livePart.state?.status
+        if (!isTerminalPartStatus(snapStatus) && isTerminalPartStatus(liveStatus)) {
+          snapParts[snapIdx] = {
+            ...snapPart,
+            ...livePart,
+            state: { ...(snapPart.state ?? {}), ...(livePart.state ?? {}) },
+          }
+        }
+      }
+    } else {
+      // Live part arrived via SSE after the snapshot was taken.
+      snapParts.push({ ...livePart })
+      if (key) snapIndexByKey.set(key, snapParts.length - 1)
+    }
+  }
+
+  return { ...snapshotMsg, parts: snapParts }
+}
+
+/**
+ * Reconcile a fetched server message snapshot with live in-memory SSE messages
+ * so events arriving during the fetch window are neither lost nor duplicated,
+ * and idle sessions converge cleanly to server/PostgreSQL truth.
+ */
+export function mergeSnapshotMessages(
+  current: readonly Message[],
+  snapshot: readonly Message[],
+  opts: { isBusy: boolean; revertMessageID?: string },
+): Message[] {
+  let effectiveSnap = [...snapshot]
+  if (opts.revertMessageID) {
+    const cutIdx = effectiveSnap.findIndex((m) => m.id === opts.revertMessageID)
+    if (cutIdx >= 0) effectiveSnap = effectiveSnap.slice(0, cutIdx + 1)
+    return effectiveSnap
+  }
+
+  if (current.length === 0) return effectiveSnap
+  if (effectiveSnap.length === 0) return opts.isBusy ? [...current] : effectiveSnap
+
+  const currentById = new Map<string, Message>()
+  for (const msg of current) currentById.set(msg.id, msg)
+
+  const snapIds = new Set(effectiveSnap.map((m) => m.id))
+  const merged = effectiveSnap.map((snapMsg) => {
+    const liveMsg = currentById.get(snapMsg.id)
+    if (!liveMsg || !opts.isBusy) return snapMsg
+    return mergeLiveMessage(snapMsg, liveMsg)
+  })
+
+  if (opts.isBusy) {
+    // Preserve live messages appended after the snapshot's last known message
+    // (e.g. a new assistant/user turn emitted via SSE while GET /messages was in-flight).
+    let lastSharedIdx = -1
+    for (let i = current.length - 1; i >= 0; i--) {
+      if (snapIds.has(current[i].id)) {
+        lastSharedIdx = i
+        break
+      }
+    }
+    const startIdx = lastSharedIdx >= 0 ? lastSharedIdx + 1 : 0
+    for (let i = startIdx; i < current.length; i++) {
+      const liveMsg = current[i]
+      if (!snapIds.has(liveMsg.id)) {
+        merged.push(liveMsg)
+        snapIds.add(liveMsg.id)
+      }
+    }
+  }
+
+  return merged
+}
+
 async function refreshSessionLinks(
   repoId: string,
   id: string,
@@ -282,7 +389,19 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const next: Partial<SessionState> = {}
       if (snap) {
         if (snap.status) {
-          next.sessionStatuses = { ...state.sessionStatuses, [id]: snap.status.type }
+          const statusObj = snap.status as { type: string; outcome?: string; reason?: string }
+          next.sessionStatuses = { ...state.sessionStatuses, [id]: statusObj.type }
+          if (statusObj.outcome) {
+            next.sessionOutcomes = { ...state.sessionOutcomes, [id]: statusObj.outcome }
+          } else if (statusObj.type === "error") {
+            next.sessionOutcomes = { ...state.sessionOutcomes, [id]: "failed" }
+          }
+          if (statusObj.reason) {
+            next.errorReasons = { ...state.errorReasons, [id]: statusObj.reason }
+          } else if (statusObj.type !== "error" && state.errorReasons[id]) {
+            const { [id]: _, ...rest } = state.errorReasons
+            next.errorReasons = rest
+          }
         }
         if (snap.todos) {
           next.todos = { ...state.todos, [id]: snap.todos }
@@ -295,19 +414,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         }
       }
       if (msgsResult.status === "fulfilled") {
-        let msgs = msgsResult.value.messages
-        if (revertMessageID) {
-          const cutIdx = msgs.findIndex((m) => m.id === revertMessageID)
-          if (cutIdx >= 0) msgs = msgs.slice(0, cutIdx + 1)
-        }
         const current = state.messages[id] ?? []
-        if (msgs.length >= current.length) {
-          next.messages = { ...state.messages, [id]: msgs }
-        }
+        const effectiveStatus = snap?.status?.type ?? state.sessionStatuses[id]
+        const isBusy = effectiveStatus === "busy" || effectiveStatus === "retry"
+        const merged = mergeSnapshotMessages(current, msgsResult.value.messages, {
+          isBusy,
+          revertMessageID,
+        })
+        next.messages = { ...state.messages, [id]: merged }
         next.messagesMeta = {
           ...state.messagesMeta,
           [id]: {
-            total: Math.max(msgsResult.value.total, current.length),
+            total: Math.max(msgsResult.value.total, merged.length),
             hasMore: msgsResult.value.hasMore,
             loading: false,
           },

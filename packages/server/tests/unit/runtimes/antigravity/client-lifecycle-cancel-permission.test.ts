@@ -189,7 +189,24 @@ describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", (
     expect(spawns).toHaveLength(1)
   })
 
-  test("FIX-05: process cap evicts oldest idle process and idle reaper protects busy/permission/persisting sessions", async () => {
+  test("CHECK-01: default idleTtlMs=0 forbids silent LRU eviction and returns 429 at process cap", async () => {
+    const agy = new AntigravityClient(dir, { maxLiveProcesses: 2 })
+    client = agy
+    const s1 = await agy.createSession({ title: "s1", cwd: dir })
+    const s2 = await agy.createSession({ title: "s2", cwd: dir })
+    expect(agy.liveProcessCount).toBe(2)
+
+    // Reaching maxLiveProcesses must fail loudly with 429 and MUST NOT silently kill s1 or s2
+    await expect(agy.createSession({ title: "s3", cwd: dir })).rejects.toMatchObject({
+      status: 429,
+    })
+    expect(agy.liveProcessCount).toBe(2)
+    expect(agy.hasLoadedSession(s1.id)).toBe(true)
+    expect(agy.hasLoadedSession(s2.id)).toBe(true)
+    expect(await agy.reapIdleSessions(Date.now() + 999_999)).toEqual([])
+  })
+
+  test("FIX-05: process cap evicts oldest idle process when auto-eviction is explicitly opted in and protects busy/permission/persisting sessions", async () => {
     let releasePersist: (() => void) | undefined
     const blockPersist = new Promise<void>((resolve) => {
       releasePersist = resolve

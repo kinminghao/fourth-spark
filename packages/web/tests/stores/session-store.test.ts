@@ -55,7 +55,8 @@ mock.module("../../src/stores/notifications", () => ({
   removeNotification: mock(),
 }))
 
-const { useSessionStore } = await import("../../src/stores/session-store")
+const { mergeSnapshotMessages, useSessionStore } = await import("../../src/stores/session-store")
+const { GlobalEventDispatcher } = await import("../../src/lib/global-event-dispatcher")
 
 function resetStore() {
   useSessionStore.setState({
@@ -295,6 +296,158 @@ describe("FIX-10: turn outcome, stopping state, and error status preservation", 
     expect(s.sessionStatuses["ses-1"]).toBe("error")
     expect(s.sessionOutcomes["ses-1"]).toBe("failed")
     expect(s.errorReasons["ses-1"]).toBe("ACP process exited (code 1)")
+  })
+})
+
+describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
+  beforeEach(() => {
+    resetStore()
+    mockNotify.mockClear()
+    mockGetSessionSnapshot.mockClear()
+    mockGetMessages.mockClear()
+  })
+
+  test("preserves live SSE text/tool parts and new turns that arrived while snapshot was in-flight", () => {
+    const current = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [
+          { id: "p-t1", type: "text", content: "Hello world!" },
+          { id: "p-tool1", type: "tool-invocation", toolName: "read", state: { status: "completed", output: "ok" } },
+        ],
+      },
+      { id: "m-u2", role: "user", parts: [{ id: "p-u2", type: "text", content: "follow-up" }] },
+    ]
+    const staleSnapshot = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [{ id: "p-t1", type: "text", content: "Hello" }],
+      },
+    ]
+
+    const merged = mergeSnapshotMessages(current, staleSnapshot, { isBusy: true })
+    expect(merged.map((m) => m.id)).toEqual(["m-u1", "m-a1", "m-u2"])
+    expect(merged[1].parts).toHaveLength(2)
+    expect(merged[1].parts?.[0]?.content).toBe("Hello world!")
+    expect(merged[1].parts?.[1]?.id).toBe("p-tool1")
+  })
+
+  test("fills missed messages and completed tool calls after SSE disconnect without doubling deltas", () => {
+    const beforeDisconnect = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [
+          { id: "p-t1", type: "text", content: "Hello" },
+          { id: "p-tool1", type: "tool-invocation", toolName: "bash", state: { status: "running" } },
+        ],
+      },
+    ]
+    const afterReconnectSnapshot = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [
+          { id: "p-t1", type: "text", content: "Hello world, done." },
+          {
+            id: "p-tool1",
+            type: "tool-invocation",
+            toolName: "bash",
+            output: "exit 0",
+            state: { status: "completed" },
+          },
+          { id: "p-t2", type: "text", content: "Summary." },
+        ],
+      },
+    ]
+
+    const mergedBusy = mergeSnapshotMessages(beforeDisconnect, afterReconnectSnapshot, { isBusy: true })
+    expect(mergedBusy[1].parts?.map((p) => p.id)).toEqual(["p-t1", "p-tool1", "p-t2"])
+    expect(mergedBusy[1].parts?.[0]?.content).toBe("Hello world, done.")
+    expect(mergedBusy[1].parts?.[1]?.state?.status).toBe("completed")
+
+    const mergedIdle = mergeSnapshotMessages(beforeDisconnect, afterReconnectSnapshot, { isBusy: false })
+    expect(mergedIdle).toEqual(afterReconnectSnapshot)
+  })
+
+  test("refreshSessionData propagates status outcome/reason without firing historical completion toasts", async () => {
+    mockGetSessionSnapshot.mockImplementation(() =>
+      Promise.resolve({
+        status: { type: "idle", outcome: "cancelled", reason: "user cancelled" },
+      }),
+    )
+    mockGetMessages.mockImplementation(() =>
+      Promise.resolve({
+        messages: [{ id: "m-1", role: "user", parts: [{ id: "p-1", type: "text", content: "hi" }] }],
+        total: 1,
+        hasMore: false,
+      }),
+    )
+
+    await useSessionStore.getState().refreshSessionData("repo-1", "ses-1")
+    const s = useSessionStore.getState()
+    expect(s.sessionStatuses["ses-1"]).toBe("idle")
+    expect(s.sessionOutcomes["ses-1"]).toBe("cancelled")
+    expect(s.errorReasons["ses-1"]).toBe("user cancelled")
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  test("GlobalEventDispatcher triggers onReconnect after disconnect/error but not on initial open", () => {
+    const instances: Array<{
+      onopen: (() => void) | null
+      onerror: (() => void) | null
+      readyState: number
+      addEventListener: () => void
+      close: () => void
+    }> = []
+    const origEventSource = globalThis.EventSource
+    class FakeEventSource {
+      static readonly CLOSED = 2
+      onopen: (() => void) | null = null
+      onmessage: ((e: MessageEvent) => void) | null = null
+      onerror: (() => void) | null = null
+      readyState = 1
+      constructor(_url: string) {
+        instances.push(this)
+      }
+      addEventListener() {}
+      close() {
+        this.readyState = 2
+      }
+    }
+    ;(globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource
+
+    try {
+      let reconnectCount = 0
+      const dispatcher = new GlobalEventDispatcher(
+        "repo-1",
+        () => {},
+        () => {
+          reconnectCount += 1
+        },
+      )
+      dispatcher.start()
+      expect(instances).toHaveLength(1)
+
+      // Initial open should NOT trigger reconnect resync
+      instances[0].onopen?.()
+      expect(reconnectCount).toBe(0)
+
+      // Native EventSource reconnect (error -> open on same instance) MUST trigger resync
+      instances[0].onerror?.()
+      instances[0].onopen?.()
+      expect(reconnectCount).toBe(1)
+
+      dispatcher.stop()
+    } finally {
+      ;(globalThis as unknown as { EventSource: unknown }).EventSource = origEventSource
+    }
   })
 })
 

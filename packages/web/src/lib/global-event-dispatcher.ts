@@ -11,13 +11,17 @@ export class GlobalEventDispatcher {
   private source: EventSource | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private attempts = 0
+  private hasOpened = false
+  private needsResync = false
   private disposed = false
   private repoId: string
   private onEvent: EventHandler
+  private onReconnect?: () => void
 
-  constructor(repoId: string, onEvent: EventHandler) {
+  constructor(repoId: string, onEvent: EventHandler, onReconnect?: () => void) {
     this.repoId = repoId
     this.onEvent = onEvent
+    this.onReconnect = onReconnect
   }
 
   start(): void {
@@ -42,6 +46,12 @@ export class GlobalEventDispatcher {
 
     source.onopen = () => {
       this.attempts = 0
+      const shouldResync = this.hasOpened || this.needsResync
+      this.hasOpened = true
+      this.needsResync = false
+      if (shouldResync) {
+        this.onReconnect?.()
+      }
     }
 
     source.onmessage = (event) => {
@@ -67,6 +77,7 @@ export class GlobalEventDispatcher {
 
     source.onerror = () => {
       if (this.disposed || !this.source) return
+      this.needsResync = true
       if (this.source.readyState === EventSource.CLOSED) {
         this.source.close()
         this.source = null
