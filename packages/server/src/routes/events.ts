@@ -156,6 +156,13 @@ events.get("/:id/events", async (c) => {
       })
     }, HEARTBEAT_MS)
 
+    // Flush SSE response headers immediately so EventSource.onopen fires on connect/reconnect
+    // even when the runtime has no buffered events to replay.
+    await stream.writeSSE({ event: "ping", data: "" }).catch(() => {
+      closed = true
+      controller.abort()
+    })
+
     const shouldSync = !client.selfPersistsEvents
     const childIds = new Set<string>()
     const reader = responseBody.getReader()
@@ -293,6 +300,14 @@ globalEvents.get("/", (c) => {
     for (const client of initialClients) {
       pumpClient(client)
     }
+
+    // Flush SSE response headers immediately so EventSource.onopen fires on connect/reconnect
+    // even when active runtimes (e.g. Antigravity) are currently idle.
+    await enqueueWrite(() => stream.writeSSE({ event: "ping", data: "" })).catch(() => {
+      closed = true
+      controller.abort()
+      resolveClosed?.()
+    })
 
     try {
       await closedPromise
