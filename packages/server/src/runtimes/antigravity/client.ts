@@ -21,22 +21,33 @@ import {
   getMessages as adapterMessages,
   applySessionConfig,
   beginTurn,
+  computeMaxTurnIndex,
   createSessionState,
+  extractTurnIndex,
   finishPermission,
+  hydrateMessages,
+  messageToSseBlocks,
   type PermissionOption,
   type PermissionResolution,
-  resetForReplay,
   startPermission,
   updateToSseBlocks,
 } from "./event-adapter"
 
 const RUNTIME_ID = "antigravity"
-const MAX_EVENT_BUFFER = 1000
 const INITIALIZE_TIMEOUT_MS = 30_000
 const SESSION_NEW_TIMEOUT_MS = 60_000
 const SESSION_LOAD_TIMEOUT_MS = 60_000
 const CANCEL_SETTLE_MS = 2_000
 const INTERACTIVE_PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
+const PERSISTABLE_SSE_EVENTS = new Set(["session.updated", "message.updated", "message.part.updated", "todo.updated"])
+
+export type AntigravitySseSink = (sessionId: string, eventType: string, raw: string) => Promise<void> | void
+export type AntigravityMessageLoader = (sessionId: string) => Promise<Message[]>
+
+export type AntigravityClientOptions = {
+  onSseBlock?: AntigravitySseSink
+  loadMessages?: AntigravityMessageLoader
+}
 
 type PendingPermission = {
   key: string
@@ -68,24 +79,42 @@ type SessionState = {
   generation: number
   status: "idle" | "busy" | "error"
   adapter: AntigravitySessionState
+  replayingAdapter?: AntigravitySessionState
+  restoreMethod?: "live" | "load" | "resume"
+  historySource?: "live" | "replayed" | "persisted" | "merged"
   configOptions: unknown[]
   models?: unknown
   modes?: unknown
   cancelTimer?: ReturnType<typeof setTimeout>
   configSwitching?: boolean
+  persistChain: Promise<void>
+  pendingPersistCount: number
 }
 
 export class AntigravityClient implements RuntimeClient {
   readonly directory: string
   readonly automationAllowed = false
+  private readonly options: AntigravityClientOptions
   private readonly sessions = new Map<string, SessionState>()
   private readonly pendingPermissions = new Map<string, PendingPermission>()
   private readonly listeners = new Set<(block: string) => void>()
-  private readonly eventBuffer: string[] = []
   private activeSessionId: string | undefined
 
-  constructor(directory: string) {
+  constructor(directory: string, options: AntigravityClientOptions = {}) {
     this.directory = directory
+    this.options = options
+  }
+
+  get selfPersistsEvents(): boolean {
+    return Boolean(this.options.onSseBlock)
+  }
+
+  async flushPersistence(sessionId?: string): Promise<void> {
+    if (sessionId) {
+      await this.sessions.get(sessionId)?.persistChain
+      return
+    }
+    await Promise.all(Array.from(this.sessions.values(), (state) => state.persistChain))
   }
 
   withDirectory(_directory: string): RuntimeClient {
@@ -111,7 +140,11 @@ export class AntigravityClient implements RuntimeClient {
       generation: 1,
       status: "idle",
       adapter,
+      restoreMethod: "live",
+      historySource: "live",
       configOptions: [],
+      persistChain: Promise.resolve(),
+      pendingPersistCount: 0,
     }
     const process = this.createAcpProcess(state, 1, cwd)
     state.process = process
@@ -172,6 +205,8 @@ export class AntigravityClient implements RuntimeClient {
         status: "idle",
         adapter: createSessionState(sessionId),
         configOptions: [],
+        persistChain: Promise.resolve(),
+        pendingPersistCount: 0,
       }
       this.sessions.set(sessionId, state)
     }
@@ -209,7 +244,12 @@ export class AntigravityClient implements RuntimeClient {
 
   async getMessages(sessionId: string): Promise<Message[]> {
     const state = this.sessions.get(sessionId)
-    return state ? adapterMessages(state.adapter) : []
+    const inMemory = state ? adapterMessages(state.adapter) : []
+    if (inMemory.length > 0) return inMemory
+    if (this.options.loadMessages) {
+      return this.options.loadMessages(sessionId)
+    }
+    return []
   }
 
   async prompt(sessionId: string, content: string, _opts?: PromptOpts): Promise<void> {
@@ -242,7 +282,7 @@ export class AntigravityClient implements RuntimeClient {
     this.activeSessionId = sessionId
     state.status = "busy"
     state.updatedAt = Date.now()
-    this.emitBlocks(beginTurn(state.adapter, content))
+    this.emitBlocks(beginTurn(state.adapter, content), state)
     this.emit("session.status", { sessionID: sessionId, status: { type: "busy" } })
 
     const generation = state.generation
@@ -299,7 +339,6 @@ export class AntigravityClient implements RuntimeClient {
   async eventStream(signal?: AbortSignal): Promise<Response> {
     const encoder = new TextEncoder()
     const listeners = this.listeners
-    const buffered = this.eventBuffer.slice()
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         let closed = false
@@ -311,7 +350,6 @@ export class AntigravityClient implements RuntimeClient {
             closed = true
           }
         }
-        for (const block of buffered) push(block)
         const listener = (block: string) => push(block)
         listeners.add(listener)
         const cleanup = () => {
@@ -383,7 +421,7 @@ export class AntigravityClient implements RuntimeClient {
       )
       if (isRecord(result) && Array.isArray(result.configOptions)) {
         state.configOptions = result.configOptions
-        this.emitBlocks(applySessionConfig(state.adapter, { configOptions: result.configOptions }))
+        this.emitBlocks(applySessionConfig(state.adapter, { configOptions: result.configOptions }), state)
       }
       return result
     } finally {
@@ -412,7 +450,10 @@ export class AntigravityClient implements RuntimeClient {
       clearTimeout(pending.timer)
       const state = this.sessions.get(pending.sessionId)
       if (state) {
-        this.emitBlocks(finishPermission(state.adapter, key, denyPermissionResult(pending.options), "process_exit"))
+        this.emitBlocks(
+          finishPermission(state.adapter, key, denyPermissionResult(pending.options), "process_exit"),
+          state,
+        )
       }
       pending.resolve(denyPermissionResult(pending.options))
     }
@@ -422,11 +463,21 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   private toSession(state: SessionState): Session {
+    const model = state.adapter.modelId
+      ? {
+          providerID: RUNTIME_ID,
+          modelID: state.adapter.modelId,
+          ...(state.adapter.thoughtLevel ? { variant: state.adapter.thoughtLevel } : {}),
+        }
+      : undefined
     return {
       id: state.id,
       title: state.title,
+      directory: state.cwd,
       createdAt: new Date(state.createdAt).toISOString(),
       updatedAt: new Date(state.updatedAt).toISOString(),
+      time: { created: state.createdAt, updated: state.updatedAt },
+      ...(model ? { model } : {}),
       runtimeSessionId: state.externalId,
     }
   }
@@ -464,6 +515,25 @@ export class AntigravityClient implements RuntimeClient {
     const targetCwd = cwd ?? state.cwd
     this.clearCancelTimer(state)
     this.cancelPendingPermissions(state.id, "restored")
+
+    // Preserve display history BEFORE starting ACP restore so failed, empty, or
+    // partial replays can never erase or overwrite persisted turns.
+    let baselineMessages = adapterMessages(state.adapter)
+    if (this.options.loadMessages) {
+      try {
+        const persisted = await this.options.loadMessages(state.id)
+        if (persisted.length > baselineMessages.length) {
+          baselineMessages = persisted
+        }
+      } catch (err) {
+        logger.warn({ err, sessionId: state.id }, "failed to load persisted Antigravity messages before restore")
+      }
+    }
+    const baselineTurnIndex = Math.max(state.adapter.turnIndex, computeMaxTurnIndex(baselineMessages))
+    if (baselineMessages.length > 0 && adapterMessages(state.adapter).length < baselineMessages.length) {
+      hydrateMessages(state.adapter, baselineMessages)
+    }
+
     state.generation += 1
     const generation = state.generation
     if (state.process) {
@@ -473,16 +543,18 @@ export class AntigravityClient implements RuntimeClient {
     state.externalId = externalId
     state.cwd = targetCwd
     state.status = "idle"
-    resetForReplay(state.adapter)
     state.configOptions = []
     state.models = undefined
     state.modes = undefined
 
     const process = this.createAcpProcess(state, generation, targetCwd)
     state.process = process
+    let replayAdapter = createSessionState(state.id)
+    state.replayingAdapter = replayAdapter
     try {
       await this.initializeProcess(process)
       let result: unknown
+      let restoreMethod: "load" | "resume" = "load"
       try {
         result = await process.request(
           "session/load",
@@ -490,12 +562,17 @@ export class AntigravityClient implements RuntimeClient {
           SESSION_LOAD_TIMEOUT_MS,
         )
       } catch (loadErr) {
+        // Discard any partial replay notifications received during a failed session/load
+        // before attempting session/resume.
+        replayAdapter = createSessionState(state.id)
+        if (state.generation === generation) state.replayingAdapter = replayAdapter
         try {
           result = await process.request(
             "session/resume",
             { sessionId: externalId, cwd: targetCwd, mcpServers: [] },
             SESSION_LOAD_TIMEOUT_MS,
           )
+          restoreMethod = "resume"
         } catch {
           throw loadErr
         }
@@ -503,6 +580,36 @@ export class AntigravityClient implements RuntimeClient {
       if (state.generation !== generation) {
         throw new Error("Session generation changed while loading")
       }
+      state.replayingAdapter = undefined
+      const replayedMessages = adapterMessages(replayAdapter)
+      if (baselineMessages.length === 0) {
+        hydrateMessages(state.adapter, replayedMessages)
+        state.adapter.turnIndex = Math.max(
+          baselineTurnIndex,
+          replayAdapter.turnIndex,
+          computeMaxTurnIndex(replayedMessages),
+        )
+        state.historySource = replayedMessages.length > 0 ? "replayed" : "persisted"
+        this.persistMessages(state, replayedMessages)
+      } else {
+        hydrateMessages(state.adapter, baselineMessages)
+        const newlyAppended: Message[] = []
+        for (const msg of replayedMessages) {
+          if (state.adapter.messages.has(msg.id)) continue
+          const msgTurn = extractTurnIndex(msg.id)
+          if (msgTurn !== undefined && msgTurn <= baselineTurnIndex) continue
+          state.adapter.messages.set(msg.id, msg)
+          newlyAppended.push(msg)
+        }
+        state.adapter.turnIndex = Math.max(
+          baselineTurnIndex,
+          replayAdapter.turnIndex,
+          computeMaxTurnIndex(adapterMessages(state.adapter)),
+        )
+        state.historySource = newlyAppended.length > 0 ? "merged" : "persisted"
+        if (newlyAppended.length > 0) this.persistMessages(state, newlyAppended)
+      }
+      state.restoreMethod = restoreMethod
       state.status = "idle"
       state.updatedAt = Date.now()
       state.configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
@@ -510,9 +617,10 @@ export class AntigravityClient implements RuntimeClient {
       state.modes = isRecord(result) ? result.modes : undefined
       const title = isRecord(result) && typeof result.title === "string" ? result.title : undefined
       if (title) state.title = title
-      this.emitBlocks(applySessionConfig(state.adapter, result))
+      this.emitBlocks(applySessionConfig(state.adapter, result), state)
     } catch (err) {
       if (state.generation === generation) {
+        state.replayingAdapter = undefined
         process.kill()
         state.process = undefined
         state.status = "idle"
@@ -541,7 +649,13 @@ export class AntigravityClient implements RuntimeClient {
       const payload = isRecord(params) ? params : {}
       const update = payload.update
       if (isRecord(update) && typeof update.sessionUpdate === "string") {
-        this.emitBlocks(updateToSseBlocks(state.adapter, update))
+        // During session/load or session/resume, collect replay updates in the
+        // isolated staging adapter without emitting live SSE or mutating DB.
+        if (state.replayingAdapter) {
+          updateToSseBlocks(state.replayingAdapter, update)
+          return
+        }
+        this.emitBlocks(updateToSseBlocks(state.adapter, update), state)
       }
       return
     }
@@ -569,7 +683,7 @@ export class AntigravityClient implements RuntimeClient {
     const toolCall = isRecord(record.toolCall) ? record.toolCall : undefined
     const key = permissionKey(sessionId, String(requestId))
     const started = startPermission(state.adapter, key, toolCall, options)
-    this.emitBlocks(started.blocks)
+    this.emitBlocks(started.blocks, state)
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.resolvePermission(key, denyPermissionResult(options), "timeout")
@@ -611,7 +725,7 @@ export class AntigravityClient implements RuntimeClient {
     state.status = "idle"
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
-    this.emitBlocks(adapterFinishTurn(state.adapter, result))
+    this.emitBlocks(adapterFinishTurn(state.adapter, result), state)
   }
 
   private failTurn(state: SessionState, err: unknown, generation: number): void {
@@ -621,7 +735,7 @@ export class AntigravityClient implements RuntimeClient {
     state.updatedAt = Date.now()
     if (this.activeSessionId === state.id) this.activeSessionId = undefined
     logger.warn({ err, sessionId: state.id }, "Antigravity prompt failed")
-    this.emitBlocks(adapterFailTurn(state.adapter, errorMessage(err)))
+    this.emitBlocks(adapterFailTurn(state.adapter, errorMessage(err)), state)
   }
 
   private resolvePermission(
@@ -634,7 +748,7 @@ export class AntigravityClient implements RuntimeClient {
     clearTimeout(pending.timer)
     this.pendingPermissions.delete(key)
     const state = this.sessions.get(pending.sessionId)
-    if (state) this.emitBlocks(finishPermission(state.adapter, key, result, resolution))
+    if (state) this.emitBlocks(finishPermission(state.adapter, key, result, resolution), state)
     pending.resolve(result)
   }
 
@@ -658,21 +772,56 @@ export class AntigravityClient implements RuntimeClient {
     state.cancelTimer = undefined
   }
 
-  private emit(type: string, properties: Record<string, unknown>): void {
-    this.emitBlock(`event: ${type}\ndata: ${JSON.stringify({ type, properties })}\n\n`)
+  private emit(type: string, properties: Record<string, unknown>, state?: SessionState): void {
+    this.emitBlock(`event: ${type}\ndata: ${JSON.stringify({ type, properties })}\n\n`, state)
   }
 
-  private emitBlocks(blocks: string[]): void {
-    for (const block of blocks) this.emitBlock(block)
+  private emitBlocks(blocks: string[], state?: SessionState): void {
+    for (const block of blocks) this.emitBlock(block, state)
   }
 
-  private emitBlock(block: string): void {
-    this.eventBuffer.push(block)
-    if (this.eventBuffer.length > MAX_EVENT_BUFFER) {
-      this.eventBuffer.splice(0, this.eventBuffer.length - MAX_EVENT_BUFFER)
+  private emitBlock(block: string, state?: SessionState): void {
+    if (state) this.enqueuePersist(state, block)
+    for (const listener of this.listeners) {
+      try {
+        listener(block)
+      } catch {
+        // consumer error must not disrupt other listeners or persistence
+      }
     }
-    for (const listener of this.listeners) listener(block)
   }
+
+  private persistMessages(state: SessionState, messages: readonly Message[]): void {
+    if (!this.options.onSseBlock) return
+    for (const message of messages) {
+      for (const block of messageToSseBlocks(state.adapter, message)) {
+        this.enqueuePersist(state, block)
+      }
+    }
+  }
+
+  private enqueuePersist(state: SessionState, block: string): void {
+    const sink = this.options.onSseBlock
+    if (!sink) return
+    const parsed = parseSseBlock(block)
+    if (!parsed || !PERSISTABLE_SSE_EVENTS.has(parsed.eventType)) return
+    state.pendingPersistCount += 1
+    state.persistChain = state.persistChain
+      .then(() => sink(state.id, parsed.eventType, parsed.raw))
+      .catch((err) => {
+        logger.warn({ err, sessionId: state.id, eventType: parsed.eventType }, "antigravity db sync failed")
+      })
+      .finally(() => {
+        state.pendingPersistCount = Math.max(0, state.pendingPersistCount - 1)
+      })
+  }
+}
+
+function parseSseBlock(block: string): { eventType: string; raw: string } | null {
+  const eventMatch = /^event: (.+)$/m.exec(block)
+  const dataMatch = /^data: (.+)$/m.exec(block)
+  if (!eventMatch || !dataMatch) return null
+  return { eventType: eventMatch[1].trim(), raw: dataMatch[1] }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

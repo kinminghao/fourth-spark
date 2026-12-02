@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process"
 import type { RuntimeProvider } from "../../core/runtime-provider"
+import { getMessagesFromDB } from "../../db/query"
+import { syncSseEvent } from "../../db/sync"
 import { AntigravityClient } from "./client"
 import { noopCredentialWriter } from "./credential"
 
@@ -14,7 +16,13 @@ export function createAntigravityProvider(): RuntimeProvider {
 
     async initialize(repoId: string, localPath: string): Promise<void> {
       ensureAgyAvailable()
-      clients.set(repoId, new AntigravityClient(localPath))
+      clients.set(
+        repoId,
+        new AntigravityClient(localPath, {
+          onSseBlock: (sessionId, eventType, raw) => syncSseEvent(sessionId, eventType, raw),
+          loadMessages: (sessionId) => getMessagesFromDB(sessionId),
+        }),
+      )
     },
 
     async teardown(repoId: string): Promise<void> {

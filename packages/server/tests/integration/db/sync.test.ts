@@ -231,4 +231,60 @@ describe("Antigravity event adapter persistence", () => {
     const replayParts = await db.select().from(parts).where(eq(parts.sessionId, "ses-agy"))
     expect(replayParts).toHaveLength(2)
   })
+
+  test("FIX-01: partial session.updated and syncSessionsList preserve model, directory, tokens, and cost", async () => {
+    await syncSessionsList([
+      {
+        id: "ses-meta",
+        title: "Meta Session",
+        directory: "/tmp/worktree-1",
+        model: { providerID: "antigravity", modelID: "gemini-4-neon", variant: "high" },
+        cost: 0.42,
+        tokens: { input: 500, output: 120, reasoning: 40, cache: { read: 100, write: 10 } },
+        time: { created: now, updated: now },
+      },
+    ])
+
+    // Model switch (no tokens / directory / cost)
+    await syncSseEvent(
+      "ses-meta",
+      "session.updated",
+      JSON.stringify({
+        properties: {
+          id: "ses-meta",
+          model: { providerID: "antigravity", modelID: "gemini-3.8-flash", variant: "medium" },
+        },
+      }),
+    )
+
+    // Repeated SessionSupervisor list polling (sparse payload without tokens / cost)
+    await syncSessionsList([
+      {
+        id: "ses-meta",
+        title: "Meta Session",
+        directory: "/tmp/worktree-1",
+        time: { created: now, updated: now + 500 },
+      },
+    ])
+
+    // Title-only session_info_update
+    await syncSseEvent(
+      "ses-meta",
+      "session.updated",
+      JSON.stringify({
+        properties: { id: "ses-meta", title: "Ignored Overwrite" },
+      }),
+    )
+
+    const [row] = await db.select().from(sessions).where(eq(sessions.id, "ses-meta"))
+    expect(row.directory).toBe("/tmp/worktree-1")
+    expect(row.model).toEqual({ providerID: "antigravity", modelID: "gemini-3.8-flash", variant: "medium" })
+    expect(row.cost).toBeCloseTo(0.42)
+    expect(row.tokensInput).toBe(500)
+    expect(row.tokensOutput).toBe(120)
+    expect(row.tokensReasoning).toBe(40)
+    expect(row.tokensCacheRead).toBe(100)
+    expect(row.tokensCacheWrite).toBe(10)
+    expect(row.title).toBe("Meta Session")
+  })
 })

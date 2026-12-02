@@ -127,7 +127,9 @@ export function registerMessageRoutes(app: Hono): void {
     if (client) {
       try {
         const allMsgs = await client.getMessages(id)
-        syncMessagesList(id, allMsgs).catch(() => {})
+        if (allMsgs.length > 0 && !client.selfPersistsEvents) {
+          syncMessagesList(id, allMsgs).catch(() => {})
+        }
 
         if (limit > 0) {
           let slice = allMsgs

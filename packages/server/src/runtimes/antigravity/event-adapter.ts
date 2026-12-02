@@ -8,6 +8,7 @@ export type AntigravitySessionState = {
   sessionId: string
   sessionShort: string
   turnIndex: number
+  activeUserMessageId: string | null
   assistantMessageId: string | null
   messages: Map<string, Message>
   parts: Map<string, MessagePart>
@@ -25,6 +26,7 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
     sessionId,
     sessionShort: sessionId.slice(0, 8),
     turnIndex: continueFrom?.turnIndex ?? 0,
+    activeUserMessageId: null,
     assistantMessageId: null,
     messages: new Map(),
     parts: new Map(),
@@ -36,6 +38,7 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
 
 export function resetForReplay(state: AntigravitySessionState): void {
   state.turnIndex = 0
+  state.activeUserMessageId = null
   state.assistantMessageId = null
   state.messages.clear()
   state.parts.clear()
@@ -43,6 +46,53 @@ export function resetForReplay(state: AntigravitySessionState): void {
   state.usage = undefined
   state.permissionDenied = false
   state.lastFlush.clear()
+}
+
+const TURN_ID_RE = /^antigravity-(?:user|assistant)-[^-]+-(\d+)$/
+
+export function extractTurnIndex(messageId: string): number | undefined {
+  const match = TURN_ID_RE.exec(messageId)
+  if (!match) return undefined
+  const parsed = Number(match[1])
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+export function computeMaxTurnIndex(messages: readonly Message[]): number {
+  let maxTurn = 0
+  let userCount = 0
+  for (const message of messages) {
+    if (message.role === "user") userCount += 1
+    const parsed = extractTurnIndex(message.id)
+    if (parsed !== undefined && parsed > maxTurn) maxTurn = parsed
+  }
+  return Math.max(maxTurn, userCount)
+}
+
+export function hydrateMessages(state: AntigravitySessionState, existing: readonly Message[]): void {
+  state.messages.clear()
+  state.parts.clear()
+  state.toolPartIds.clear()
+  state.lastFlush.clear()
+  state.activeUserMessageId = null
+  state.assistantMessageId = null
+  state.permissionDenied = false
+  for (const message of existing) {
+    state.messages.set(message.id, {
+      ...message,
+      parts: message.parts ? message.parts.map((part) => ({ ...part })) : [],
+    })
+  }
+  state.turnIndex = Math.max(state.turnIndex, computeMaxTurnIndex(existing))
+}
+
+export function messageToSseBlocks(state: AntigravitySessionState, message: Message): string[] {
+  const blocks: string[] = [messageUpdatedBlock(state, message)]
+  for (const part of message.parts ?? []) {
+    if (part.id && part.type) {
+      blocks.push(partUpdatedBlock(state, message.id, part))
+    }
+  }
+  return blocks
 }
 
 export function getMessages(state: AntigravitySessionState): Message[] {
@@ -79,6 +129,7 @@ export function beginTurn(state: AntigravitySessionState, userText: string): str
   state.lastFlush.clear()
 
   const messageId = `antigravity-user-${state.sessionShort}-${state.turnIndex}`
+  state.activeUserMessageId = messageId
   const part: MessagePart = {
     id: `${messageId}-text`,
     type: "text",
@@ -87,6 +138,18 @@ export function beginTurn(state: AntigravitySessionState, userText: string): str
   const message: Message = { id: messageId, role: "user", parts: [part] }
   state.messages.set(messageId, message)
   return [messageUpdatedBlock(state, message), partUpdatedBlock(state, messageId, part)]
+}
+
+function appendUserChunk(state: AntigravitySessionState, text: string): string[] {
+  if (state.activeUserMessageId && state.assistantMessageId === null) {
+    const existing = state.messages.get(state.activeUserMessageId)
+    const part = existing?.parts?.[0]
+    if (existing && part) {
+      part.content = `${part.content ?? ""}${text}`
+      return [partUpdatedBlock(state, existing.id, part)]
+    }
+  }
+  return beginTurn(state, text)
 }
 
 export function updateToSseBlocks(state: AntigravitySessionState, update: Record<string, unknown>): string[] {
@@ -118,7 +181,7 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
     }
     case "user_message_chunk": {
       const text = extractText(update) ?? ""
-      return beginTurn(state, text)
+      return appendUserChunk(state, text)
     }
     default:
       return []
@@ -239,10 +302,12 @@ function applyConfigOptions(state: AntigravitySessionState, options: unknown[]):
 }
 
 function ensureAssistant(state: AntigravitySessionState): { message: Message; blocks: string[] } {
+  state.activeUserMessageId = null
   if (state.assistantMessageId) {
     const existing = state.messages.get(state.assistantMessageId)
     if (existing) return { message: existing, blocks: [] }
   }
+  if (state.turnIndex === 0) state.turnIndex = 1
   const id = `antigravity-assistant-${state.sessionShort}-${state.turnIndex}`
   state.assistantMessageId = id
   const message: Message = { id, role: "assistant", parts: [] }
@@ -418,12 +483,17 @@ function buildPermissionQuestion(
 function sessionUpdatedBlock(state: AntigravitySessionState, usage?: TurnUsage): string {
   const props: Record<string, unknown> = { id: state.sessionId, sessionID: state.sessionId }
   if (usage) {
-    props.tokens = {
-      input: usage.input,
-      output: usage.output,
-      reasoning: usage.reasoning,
-      cache: { read: usage.cacheRead, write: usage.cacheWrite },
+    const tokens: Record<string, unknown> = {}
+    if (usage.input !== undefined) tokens.input = usage.input
+    if (usage.output !== undefined) tokens.output = usage.output
+    if (usage.reasoning !== undefined) tokens.reasoning = usage.reasoning
+    if (usage.cacheRead !== undefined || usage.cacheWrite !== undefined) {
+      const cache: Record<string, number> = {}
+      if (usage.cacheRead !== undefined) cache.read = usage.cacheRead
+      if (usage.cacheWrite !== undefined) cache.write = usage.cacheWrite
+      tokens.cache = cache
     }
+    if (Object.keys(tokens).length > 0) props.tokens = tokens
   }
   const model = modelInfo(state)
   if (model) props.model = model
@@ -465,11 +535,11 @@ function parseUsage(value: unknown): TurnUsage | undefined {
     return undefined
   }
   return {
-    input: input ?? 0,
-    output: output ?? 0,
-    reasoning: reasoning ?? 0,
-    cacheRead: cacheRead ?? 0,
-    cacheWrite: cacheWrite ?? 0,
+    ...(input !== undefined ? { input } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
     ...(total !== undefined ? { total } : {}),
   }
 }

@@ -57,32 +57,132 @@ function resolveType(eventName: string, data: R): string {
   return str(data.type, eventName)
 }
 
+function hasOwn(obj: R, key: string): boolean {
+  return Object.hasOwn(obj, key) && obj[key] !== undefined
+}
+
+function explicitNonNegNumber(v: unknown, max: number): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v)) return undefined
+  return Math.min(Math.max(0, v), max)
+}
+
+function explicitTimestamp(props: R): number | undefined {
+  const timeObj = asRecord(props.time)
+  if (timeObj && typeof timeObj.updated === "number" && Number.isFinite(timeObj.updated) && timeObj.updated >= 0) {
+    return timeObj.updated
+  }
+  if (typeof props.updatedAt === "number" && Number.isFinite(props.updatedAt) && props.updatedAt >= 0) {
+    return props.updatedAt
+  }
+  if (typeof props.updatedAt === "string" && props.updatedAt.trim()) {
+    const parsed = Date.parse(props.updatedAt)
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  }
+  return undefined
+}
+
+function explicitCreatedTimestamp(props: R, fallback: number): number {
+  const timeObj = asRecord(props.time)
+  if (timeObj && typeof timeObj.created === "number" && Number.isFinite(timeObj.created) && timeObj.created >= 0) {
+    return timeObj.created
+  }
+  if (typeof props.createdAt === "number" && Number.isFinite(props.createdAt) && props.createdAt >= 0) {
+    return props.createdAt
+  }
+  if (typeof props.createdAt === "string" && props.createdAt.trim()) {
+    const parsed = Date.parse(props.createdAt)
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  }
+  return fallback
+}
+
+function readTokenField(props: R, flatKey: string, nestedValue: unknown): number | undefined {
+  if (hasOwn(props, flatKey)) return explicitNonNegNumber(props[flatKey], MAX_TOKENS)
+  if (nestedValue !== undefined) return explicitNonNegNumber(nestedValue, MAX_TOKENS)
+  return undefined
+}
+
+export function buildSessionUpsert(props: R, now = Date.now()) {
+  const id = str(props.id)
+  const tokensObj = asRecord(props.tokens)
+  const cacheObj = asRecord(tokensObj?.cache)
+
+  const parentRaw = hasOwn(props, "parent_id")
+    ? props.parent_id
+    : hasOwn(props, "parentID")
+      ? props.parentID
+      : undefined
+  const agentRaw = hasOwn(props, "agent") ? props.agent : undefined
+  const modelRaw = hasOwn(props, "model") ? props.model : undefined
+  const directoryRaw = hasOwn(props, "directory") ? props.directory : undefined
+  const costVal = hasOwn(props, "cost") ? explicitNonNegNumber(props.cost, MAX_COST) : undefined
+  const tokensInputVal = readTokenField(props, "tokens_input", tokensObj?.input)
+  const tokensOutputVal = readTokenField(props, "tokens_output", tokensObj?.output)
+  const tokensReasoningVal = readTokenField(props, "tokens_reasoning", tokensObj?.reasoning)
+  const tokensCacheReadVal = readTokenField(props, "tokens_cache_read", cacheObj?.read)
+  const tokensCacheWriteVal = readTokenField(props, "tokens_cache_write", cacheObj?.write)
+  const explicitUpdated = explicitTimestamp(props)
+
+  const insertValues = {
+    id,
+    parentId: str(parentRaw) || null,
+    title: str(props.title) || str(props.name),
+    agent: str(agentRaw) || null,
+    model: asRecord(modelRaw),
+    directory: str(directoryRaw) || null,
+    cost: costVal ?? 0,
+    tokensInput: tokensInputVal ?? 0,
+    tokensOutput: tokensOutputVal ?? 0,
+    tokensReasoning: tokensReasoningVal ?? 0,
+    tokensCacheRead: tokensCacheReadVal ?? 0,
+    tokensCacheWrite: tokensCacheWriteVal ?? 0,
+    timeCreated: explicitCreatedTimestamp(props, now),
+    timeUpdated: explicitUpdated ?? now,
+  }
+
+  // Only include fields explicitly provided in `props` so partial updates
+  // (e.g. model/config updates or sparse session list items) never overwrite
+  // previously persisted metadata with null/0.
+  // Exclude `title` from updates — user-renamed titles (set via PATCH) must
+  // not be overwritten by runtime sync.
+  const updateSet: Record<string, unknown> = {}
+  if (hasOwn(props, "parent_id") || hasOwn(props, "parentID")) {
+    updateSet.parentId = parentRaw === null ? null : str(parentRaw) || null
+  }
+  if (hasOwn(props, "agent")) {
+    updateSet.agent = agentRaw === null ? null : str(agentRaw) || null
+  }
+  if (hasOwn(props, "model")) {
+    updateSet.model = modelRaw === null ? null : asRecord(modelRaw)
+  }
+  if (hasOwn(props, "directory")) {
+    updateSet.directory = directoryRaw === null ? null : str(directoryRaw) || null
+  }
+  if (costVal !== undefined) updateSet.cost = costVal
+  if (tokensInputVal !== undefined) updateSet.tokensInput = tokensInputVal
+  if (tokensOutputVal !== undefined) updateSet.tokensOutput = tokensOutputVal
+  if (tokensReasoningVal !== undefined) updateSet.tokensReasoning = tokensReasoningVal
+  if (tokensCacheReadVal !== undefined) updateSet.tokensCacheRead = tokensCacheReadVal
+  if (tokensCacheWriteVal !== undefined) updateSet.tokensCacheWrite = tokensCacheWriteVal
+
+  if (explicitUpdated !== undefined) {
+    updateSet.timeUpdated = explicitUpdated
+  } else if (Object.keys(updateSet).length > 0) {
+    updateSet.timeUpdated = now
+  }
+
+  return { insertValues, updateSet }
+}
+
 async function upsertSession(props: R): Promise<void> {
   const id = str(props.id)
   if (!id) return
-  const now = Date.now()
-  const values = {
-    id,
-    parentId: str(props.parent_id || props.parentID) || null,
-    title: str(props.title) || str(props.name),
-    agent: str(props.agent) || null,
-    model: asRecord(props.model),
-    directory: str(props.directory) || null,
-    cost: Math.min(num(props.cost), MAX_COST),
-    tokensInput: Math.min(num(props.tokens_input || (props.tokens as R)?.input), MAX_TOKENS),
-    tokensOutput: Math.min(num(props.tokens_output || (props.tokens as R)?.output), MAX_TOKENS),
-    tokensReasoning: Math.min(num(props.tokens_reasoning || (props.tokens as R)?.reasoning), MAX_TOKENS),
-    tokensCacheRead: Math.min(num(props.tokens_cache_read || ((props.tokens as R)?.cache as R)?.read), MAX_TOKENS),
-    tokensCacheWrite: Math.min(num(props.tokens_cache_write || ((props.tokens as R)?.cache as R)?.write), MAX_TOKENS),
-    timeCreated: num((props.time as R)?.created, now),
-    timeUpdated: num((props.time as R)?.updated, now),
+  const { insertValues, updateSet } = buildSessionUpsert(props)
+  if (Object.keys(updateSet).length === 0) {
+    await db.insert(sessions).values(insertValues).onConflictDoNothing({ target: sessions.id })
+    return
   }
-  // Exclude `title` from updates — user-renamed titles (set via PATCH) must
-  // not be overwritten by runtime sync.  Title is only written on INSERT
-  // (new session); the list endpoint falls back to the live title when the
-  // DB title is empty, so AI-generated titles still surface correctly.
-  const { id: _, timeCreated: __, title: _title, ...updateSet } = values
-  await db.insert(sessions).values(values).onConflictDoUpdate({ target: sessions.id, set: updateSet })
+  await db.insert(sessions).values(insertValues).onConflictDoUpdate({ target: sessions.id, set: updateSet })
 }
 
 async function upsertMessage(sessionId: string, props: R): Promise<void> {

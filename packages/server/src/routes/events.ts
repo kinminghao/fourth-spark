@@ -69,6 +69,7 @@ async function forwardBlock(
   sessionId: string,
   childIds: Set<string>,
   stream: SSEStreamingApi,
+  shouldSync: boolean,
 ): Promise<void> {
   const result = parseBlock(block)
   if (!result) return
@@ -78,19 +79,23 @@ async function forwardBlock(
   const resolvedType = parsed.type ?? eventName
   learnChildSession(resolvedType, parsed, sessionId, childIds)
   if (shouldForward({ ...parsed, type: resolvedType }, sessionId, childIds)) {
-    const syncId = parsed.properties?.sessionID ?? sessionId
-    syncSseEvent(syncId, resolvedType ?? "", dataStr).catch(() => {})
+    if (shouldSync) {
+      const syncId = parsed.properties?.sessionID ?? sessionId
+      syncSseEvent(syncId, resolvedType ?? "", dataStr).catch(() => {})
+    }
     await stream.writeSSE({ data: dataStr, event: resolvedType })
   }
 }
 
-async function forwardBlockGlobal(block: string, stream: SSEStreamingApi): Promise<void> {
+async function forwardBlockGlobal(block: string, stream: SSEStreamingApi, shouldSync: boolean): Promise<void> {
   const result = parseBlock(block)
   if (!result) return
   const { dataStr, parsed, eventName } = result
   const resolvedType = parsed.type ?? eventName
-  const sessionId = parsed.properties?.sessionID ?? parsed.properties?.id
-  if (sessionId) syncSseEvent(sessionId, resolvedType ?? "", dataStr).catch(() => {})
+  if (shouldSync) {
+    const sessionId = parsed.properties?.sessionID ?? parsed.properties?.id
+    if (sessionId) syncSseEvent(sessionId, resolvedType ?? "", dataStr).catch(() => {})
+  }
   await stream.writeSSE({ data: dataStr, event: resolvedType })
 }
 
@@ -149,6 +154,7 @@ events.get("/:id/events", async (c) => {
       })
     }, HEARTBEAT_MS)
 
+    const shouldSync = !client.selfPersistsEvents
     const childIds = new Set<string>()
     const reader = responseBody.getReader()
     const decoder = new TextDecoder()
@@ -162,13 +168,13 @@ events.get("/:id/events", async (c) => {
         while (boundary !== -1) {
           const block = buffer.slice(0, boundary)
           buffer = buffer.slice(boundary + SSE_DELIMITER.length)
-          await forwardBlock(block, sessionId, childIds, stream)
+          await forwardBlock(block, sessionId, childIds, stream, shouldSync)
           boundary = buffer.indexOf(SSE_DELIMITER)
         }
       }
       buffer += decoder.decode()
       if (buffer.trim()) {
-        await forwardBlock(buffer, sessionId, childIds, stream)
+        await forwardBlock(buffer, sessionId, childIds, stream, shouldSync)
       }
     } catch (err) {
       if (!closed) logger.error({ err, sessionId, repoId }, "SSE proxy stream error")
@@ -215,6 +221,7 @@ globalEvents.get("/", (c) => {
       })
     }, HEARTBEAT_MS)
 
+    const shouldSync = !client.selfPersistsEvents
     const reader = responseBody.getReader()
     const decoder = new TextDecoder()
     let buffer = ""
@@ -227,13 +234,13 @@ globalEvents.get("/", (c) => {
         while (boundary !== -1) {
           const block = buffer.slice(0, boundary)
           buffer = buffer.slice(boundary + SSE_DELIMITER.length)
-          await forwardBlockGlobal(block, stream)
+          await forwardBlockGlobal(block, stream, shouldSync)
           boundary = buffer.indexOf(SSE_DELIMITER)
         }
       }
       buffer += decoder.decode()
       if (buffer.trim()) {
-        await forwardBlockGlobal(buffer, stream)
+        await forwardBlockGlobal(buffer, stream, shouldSync)
       }
     } catch (err) {
       if (!closed) logger.error({ err, repoId }, "Global SSE proxy stream error")

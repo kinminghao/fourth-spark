@@ -10,8 +10,11 @@ export type Session = {
   id: string
   title?: string
   parentID?: string
+  directory?: string
   createdAt?: string
   updatedAt?: string
+  time?: { created: number; updated: number }
+  model?: { providerID?: string; modelID?: string; variant?: string }
   /** Runtime-assigned session id when it differs from the internal id. */
   runtimeSessionId?: string
 }
@@ -92,11 +95,11 @@ export type SessionStatus = { type: "idle" | "busy" | "retry" }
 export type TurnOutcome = "completed" | "truncated" | "cancelled" | "failed" | "permission_denied" | "unknown"
 
 export type TurnUsage = {
-  input: number
-  output: number
-  reasoning: number
-  cacheRead: number
-  cacheWrite: number
+  input?: number
+  output?: number
+  reasoning?: number
+  cacheRead?: number
+  cacheWrite?: number
   total?: number
 }
 

@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test"
 import {
   applySessionConfig,
   beginTurn,
+  computeMaxTurnIndex,
   createSessionState,
   finishTurn,
   getMessages,
+  hydrateMessages,
   resetForReplay,
   updateToSseBlocks,
 } from "../../../../src/runtimes/antigravity/event-adapter"
@@ -198,9 +200,23 @@ describe("Antigravity event adapter", () => {
       input: 13316,
       output: 27,
       reasoning: 25,
-      cache: { read: 0, write: 0 },
     })
     expect(props(usageUpdate!)).not.toHaveProperty("cost")
+
+    const explicitZeroBlocks = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "usage_update",
+        usage: {
+          inputTokens: 100,
+          cachedReadTokens: 0,
+        },
+      }),
+    )
+    const explicitZero = explicitZeroBlocks.find((block) => block.event === "session.updated")
+    expect(props(explicitZero!).tokens).toEqual({
+      input: 100,
+      cache: { read: 0 },
+    })
   })
 
   test("emits completed/cancelled/truncated outcomes", () => {
@@ -274,5 +290,42 @@ describe("Antigravity event adapter", () => {
       }),
     ).toEqual([])
     expect(updateToSseBlocks(state, { sessionUpdate: "unknown" })).toEqual([])
+  })
+
+  test("merges chunked user_message_chunk notifications into one user turn", () => {
+    const state = createSessionState(SESSION_ID)
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Hello " } })
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "world" } })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi!" } })
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Second " } })
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "turn" } })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } })
+
+    const messages = getMessages(state)
+    expect(messages).toHaveLength(4)
+    expect(messages.map((m) => m.id)).toEqual([
+      `antigravity-user-${SHORT}-1`,
+      `antigravity-assistant-${SHORT}-1`,
+      `antigravity-user-${SHORT}-2`,
+      `antigravity-assistant-${SHORT}-2`,
+    ])
+    expect(messages[0].parts?.[0]?.content).toBe("Hello world")
+    expect(messages[2].parts?.[0]?.content).toBe("Second turn")
+    expect(state.turnIndex).toBe(2)
+  })
+
+  test("hydrateMessages preserves persisted history and monotonic turnIndex", () => {
+    const state = createSessionState(SESSION_ID)
+    const persisted = [
+      { id: `antigravity-user-${SHORT}-1`, role: "user", parts: [{ id: "p1", type: "text", content: "q1" }] },
+      { id: `antigravity-assistant-${SHORT}-1`, role: "assistant", parts: [{ id: "p2", type: "text", content: "a1" }] },
+      { id: `antigravity-user-${SHORT}-2`, role: "user", parts: [{ id: "p3", type: "text", content: "q2" }] },
+    ]
+    hydrateMessages(state, persisted)
+    expect(state.turnIndex).toBe(2)
+    expect(computeMaxTurnIndex(persisted)).toBe(2)
+
+    beginTurn(state, "q3")
+    expect(getMessages(state).map((m) => m.id)).toContain(`antigravity-user-${SHORT}-3`)
   })
 })

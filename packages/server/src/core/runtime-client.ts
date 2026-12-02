@@ -32,6 +32,9 @@ export interface RuntimeClient {
   /** False for human-driven-only runtimes that must never receive automatic
    *  continuation, retry, account-switching, or memory-extraction prompts. */
   readonly automationAllowed?: boolean
+  /** True when the runtime persists its own SSE events directly on the server,
+   *  so SSE proxy routes skip redundant syncSseEvent calls. */
+  readonly selfPersistsEvents?: boolean
   withDirectory(directory: string): RuntimeClient
 
   listSessions(): Promise<Session[]>
