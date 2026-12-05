@@ -71,7 +71,7 @@ const ANTIGRAVITY: RuntimeCapabilities = {
   models: true,
   mcp: false,
   customAgents: false,
-  multiSession: false,
+  multiSession: true,
   questions: true,
   permission: true,
   systemPrompt: false,
