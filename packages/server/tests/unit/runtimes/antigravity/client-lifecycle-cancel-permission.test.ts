@@ -376,29 +376,49 @@ describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", (
     await expect(agy.rejectQuestion(permA.id)).rejects.toMatchObject({ status: 409 })
   })
 
-  test("Phase 4 guard: keeps repo-level turn serialization enabled while isolating session cwd and cancel", async () => {
+  test("Phase 4 concurrency: runs multiple sessions in parallel with session mutex, concurrent turn cap, and isolated cancel", async () => {
     process.env.FAKE_ACP_MODE = "hold-busy"
     const dirA = mkdtempSync(join(tmpdir(), "antigravity-wt-a-"))
     const dirB = mkdtempSync(join(tmpdir(), "antigravity-wt-b-"))
+    const dirC = mkdtempSync(join(tmpdir(), "antigravity-wt-c-"))
     try {
-      const agy = new AntigravityClient(dir)
+      const agy = new AntigravityClient(dir, { maxConcurrentTurns: 2 })
       client = agy
       const sA = await agy.createSession({ title: "A", cwd: dirA })
       const sB = await agy.createSession({ title: "B", cwd: dirB })
+      const sC = await agy.createSession({ title: "C", cwd: dirC })
       expect(sA.directory).toBe(dirA)
       expect(sB.directory).toBe(dirB)
 
+      // Session A and Session B execute concurrently in the same repo client
       await agy.prompt(sA.id, "busy on A")
-      // Repo-level serialization guard remains active until real agy concurrency is verified
-      await expect(agy.prompt(sB.id, "try B while A busy")).rejects.toMatchObject({ status: 409 })
+      await agy.prompt(sB.id, "busy on B")
+      expect(agy.activeTurnCount).toBe(2)
 
-      // Aborting A must not kill B's live process
+      // Session-level mutex still blocks a concurrent turn on the same session
+      await expect(agy.prompt(sA.id, "second prompt on busy A")).rejects.toMatchObject({ status: 409 })
+
+      // Per-repo concurrent turn cap rejects a 3rd simultaneous turn cleanly with 429
+      await expect(agy.prompt(sC.id, "exceed cap on C")).rejects.toMatchObject({ status: 429 })
+      expect(agy.activeTurnCount).toBe(2)
+
+      // Aborting A settles A cleanly without affecting B's running turn
       await agy.abort(sA.id)
       await waitFor(async () => ((await agy.getSessionStatus())[sA.id]?.type === "idle" ? true : undefined), 5_000)
-      expect(agy.hasLoadedSession(sB.id)).toBe(true)
+      const statuses = await agy.getSessionStatus()
+      expect(statuses[sB.id]?.type).toBe("busy")
+      expect(agy.activeTurnCount).toBe(1)
+
+      // Once A finishes, C can now start a turn within the cap
+      await agy.prompt(sC.id, "now within cap")
+      expect(agy.activeTurnCount).toBe(2)
+
+      await agy.abort(sB.id)
+      await agy.abort(sC.id)
     } finally {
       rmSync(dirA, { recursive: true, force: true })
       rmSync(dirB, { recursive: true, force: true })
+      rmSync(dirC, { recursive: true, force: true })
     }
   })
 })

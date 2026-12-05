@@ -48,6 +48,7 @@ export type AntigravityMessageLoader = (sessionId: string) => Promise<Message[]>
 export type AntigravityConfigLoader = (sessionId: string) => Promise<SessionConfigTarget | null>
 
 const DEFAULT_MAX_LIVE_PROCESSES = 8
+const DEFAULT_MAX_CONCURRENT_TURNS = 4
 const IDLE_REAP_INTERVAL_MIN_MS = 1_000
 const IDLE_REAP_INTERVAL_MAX_MS = 30_000
 const CONFIG_RESTORE_ORDER: ReadonlyArray<keyof SessionConfigTarget> = ["model", "thought_level", "mode"]
@@ -58,6 +59,8 @@ export type AntigravityClientOptions = {
   loadSessionConfig?: AntigravityConfigLoader
   /** Maximum number of live ACP subprocesses per repo client (default: 8). */
   maxLiveProcesses?: number
+  /** Maximum number of simultaneously executing turns per repo client (default: 4). */
+  maxConcurrentTurns?: number
   /** Idle TTL in ms before closing idle ACP processes. Disabled (0) by default
    *  until session/load or session/resume context restoration is verified on
    *  real agy; enable explicitly via option or FOURTH_SPARK_AGY_IDLE_TTL_MS. */
@@ -125,13 +128,13 @@ export class AntigravityClient implements RuntimeClient {
   readonly automationAllowed = false
   private readonly options: AntigravityClientOptions
   private readonly maxLiveProcesses: number
+  private readonly maxConcurrentTurns: number
   private readonly idleTtlMs: number
   private readonly allowLruEviction: boolean
   private readonly sessions = new Map<string, SessionState>()
   private readonly restoringPromises = new Map<string, Promise<void>>()
   private readonly pendingPermissions = new Map<string, PendingPermission>()
   private readonly listeners = new Set<(block: string) => void>()
-  private activeSessionId: string | undefined
   private idleReapTimer?: ReturnType<typeof setInterval>
   private cachedConfig: SessionConfig | null = null
 
@@ -142,6 +145,11 @@ export class AntigravityClient implements RuntimeClient {
       options.maxLiveProcesses,
       process.env.FOURTH_SPARK_AGY_MAX_PROCESSES,
       DEFAULT_MAX_LIVE_PROCESSES,
+    )
+    this.maxConcurrentTurns = resolvePositiveInt(
+      options.maxConcurrentTurns,
+      process.env.FOURTH_SPARK_AGY_MAX_CONCURRENT_TURNS,
+      DEFAULT_MAX_CONCURRENT_TURNS,
     )
     this.idleTtlMs = resolveNonNegInt(options.idleTtlMs, process.env.FOURTH_SPARK_AGY_IDLE_TTL_MS, 0)
     this.allowLruEviction =
@@ -166,6 +174,14 @@ export class AntigravityClient implements RuntimeClient {
     let count = 0
     for (const state of this.sessions.values()) {
       if (state.process?.alive) count += 1
+    }
+    return count
+  }
+
+  get activeTurnCount(): number {
+    let count = 0
+    for (const state of this.sessions.values()) {
+      if (state.status === "busy") count += 1
     }
     return count
   }
@@ -343,7 +359,6 @@ export class AntigravityClient implements RuntimeClient {
     state.generation += 1
     state.process?.close()
     state.process = undefined
-    if (this.activeSessionId === sessionId) this.activeSessionId = undefined
     this.sessions.delete(sessionId)
   }
 
@@ -377,15 +392,19 @@ export class AntigravityClient implements RuntimeClient {
         "",
       )
     }
-    if (this.activeSessionId && this.activeSessionId !== sessionId) {
-      throw new RuntimeError(RUNTIME_ID, "Another Antigravity session is already running a turn", 409, "")
+    if (this.activeTurnCount >= this.maxConcurrentTurns) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        `Maximum concurrent Antigravity turns (${this.maxConcurrentTurns}) reached; wait for an active session to finish`,
+        429,
+        "",
+      )
     }
     if (state.configSwitching) {
       throw new RuntimeError(RUNTIME_ID, "A config change is already in progress", 409, "")
     }
 
     const now = Date.now()
-    this.activeSessionId = sessionId
     state.status = "busy"
     state.lastOutcome = undefined
     state.lastError = undefined
@@ -414,7 +433,6 @@ export class AntigravityClient implements RuntimeClient {
       state.turnActive = false
       state.updatedAt = Date.now()
       state.lastActivityAt = state.updatedAt
-      if (this.activeSessionId === sessionId) this.activeSessionId = undefined
       return
     }
     try {
@@ -437,7 +455,6 @@ export class AntigravityClient implements RuntimeClient {
       state.lastError = "ACP process force-terminated after cancel timeout"
       state.updatedAt = Date.now()
       state.lastActivityAt = state.updatedAt
-      if (this.activeSessionId === sessionId) this.activeSessionId = undefined
       this.emit("session.status", {
         sessionID: sessionId,
         status: { type: "idle", outcome: "interrupted", reason: state.lastError },
@@ -558,7 +575,7 @@ export class AntigravityClient implements RuntimeClient {
     if (!state.process?.alive) {
       throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no running ACP process`, 409, "")
     }
-    if (this.activeSessionId === sessionId) {
+    if (state.status === "busy") {
       throw new RuntimeError(RUNTIME_ID, "Cannot change config while a turn is running", 409, "")
     }
     state.configSwitching = true
@@ -623,7 +640,6 @@ export class AntigravityClient implements RuntimeClient {
     }
     this.pendingPermissions.clear()
     this.restoringPromises.clear()
-    this.activeSessionId = undefined
     this.sessions.clear()
   }
 
@@ -978,7 +994,6 @@ export class AntigravityClient implements RuntimeClient {
     const msg = `Antigravity ACP process exited (code ${code ?? "unknown"})`
     state.updatedAt = Date.now()
     state.lastActivityAt = state.updatedAt
-    if (this.activeSessionId === sessionId) this.activeSessionId = undefined
     if (wasRestoring) return
     state.status = "error"
     state.lastOutcome = "failed"
@@ -996,7 +1011,6 @@ export class AntigravityClient implements RuntimeClient {
     state.turnActive = false
     state.updatedAt = Date.now()
     state.lastActivityAt = state.updatedAt
-    if (this.activeSessionId === state.id) this.activeSessionId = undefined
     const blocks = adapterFinishTurn(state.adapter, result)
     state.lastOutcome = readOutcomeFromBlocks(blocks)
     this.emitBlocks(blocks, state)
@@ -1012,7 +1026,6 @@ export class AntigravityClient implements RuntimeClient {
     state.turnActive = false
     state.updatedAt = Date.now()
     state.lastActivityAt = state.updatedAt
-    if (this.activeSessionId === state.id) this.activeSessionId = undefined
     if (state.turnErrorEmitted) return
     state.turnErrorEmitted = true
     logger.warn({ err, sessionId: state.id }, "Antigravity prompt failed")
