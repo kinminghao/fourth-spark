@@ -170,6 +170,14 @@ describe("session runtime lazy load", () => {
     expect(sharedClient.loadCalls).toEqual([])
   })
 
+  test("loads an unloaded session when its runtime is already running even if DB repo status is stale", async () => {
+    await testDb.update(repos).set({ status: "inactive" }).where(eq(repos.id, "repo-test"))
+    await runtimeManager.start("repo-test", "/tmp/repo", "test-session-runtime")
+    const client = await getSessionClient("repo-test", "sess-test")
+    expect(client).toBe(sharedClient)
+    expect(sharedClient.loadCalls).toHaveLength(1)
+  })
+
   test("FIX-05: read-only lookup ({ load: false }) never invokes loadSession for unloaded sessions", async () => {
     expect(await getSessionClient("repo-test", "sess-test", { load: false })).toBeNull()
     expect(sharedClient.loadCalls).toEqual([])

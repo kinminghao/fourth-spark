@@ -312,6 +312,9 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       for (const repo of allRepos) {
         try {
           await manager.start(repo.id, repo.localPath, repo.runtimeType ?? undefined)
+          if (repo.status !== "active") {
+            await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repo.id))
+          }
         } catch (err) {
           logger.error({ err, repoId: repo.id, localPath: repo.localPath }, "failed to start runtime for repo")
           await db.update(repos).set({ status: "error", updatedAt: Date.now() }).where(eq(repos.id, repo.id))

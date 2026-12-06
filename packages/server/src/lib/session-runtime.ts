@@ -86,7 +86,7 @@ export async function getSessionClient(
     }
   }
   if (options.load === false) return null
-  if (repo.status !== "active") return null
+  if (repo.status !== "active" && !existing) return null
 
   let client = existing
   if (!client) {
