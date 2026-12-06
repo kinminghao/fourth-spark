@@ -1360,8 +1360,45 @@ export interface UsageResult {
   accounts: AccountUsage[]
 }
 
+export interface AntigravityQuotaBucket {
+  id: string
+  name: string
+  window: string
+  remainingFraction: number
+  remainingPercent: number
+  usedPercent: number
+  resetTime?: string
+  description?: string
+}
+
+export interface AntigravityQuotaGroup {
+  name: string
+  description?: string
+  buckets: AntigravityQuotaBucket[]
+}
+
+export type AntigravityUsageErrorCode =
+  | "not_installed"
+  | "not_authenticated"
+  | "timeout"
+  | "command_failed"
+  | "parse_failed"
+
+export interface AntigravityUsageResult {
+  available: boolean
+  fetchedAt: number
+  description?: string
+  groups: AntigravityQuotaGroup[]
+  error?: string
+  errorCode?: AntigravityUsageErrorCode
+}
+
 export async function fetchUsage(provider?: string): Promise<UsageResult> {
   return apiFetch<UsageResult>(`/api/usage${provider ? `?provider=${encodeURIComponent(provider)}` : ""}`)
+}
+
+export async function fetchAntigravityUsage(options?: { refresh?: boolean }): Promise<AntigravityUsageResult> {
+  return apiFetch<AntigravityUsageResult>(`/api/usage/antigravity${options?.refresh ? "?refresh=1" : ""}`)
 }
 
 interface OAuthLoginHandle {

@@ -31,6 +31,7 @@ import {
 } from "lucide-react"
 import type { ReactNode } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { AntigravityUsageSection } from "../components/AntigravityUsageSection"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { SpeechSettingsSection } from "../components/SpeechSettingsSection"
 import type { AccountUsage, GitHost, ModelInfo, UsageResult, UsageWindow } from "../lib/api-client"
@@ -1798,6 +1799,7 @@ function AccountSection() {
       </div>
       {loaded && mode === "local" && <UsageSection />}
       {loaded && mode === "cloud" && <CloudPoolSection onStatusChange={handleStatusChange} />}
+      {loaded && <AntigravityUsageSection localOnly={isWorker} />}
       {loaded && <OpencodeGoSection localOnly={isWorker} />}
       {loaded && <OpenAiSection localOnly={isWorker} />}
     </div>
