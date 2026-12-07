@@ -25,6 +25,7 @@ import { useAsyncData } from "../hooks/use-async-data"
 import type { BaseAgentOption, CustomAgent, CustomAgentExport, ModelInfo, PromptFragment } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
+import { getConfigControls } from "../lib/session-config"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 
@@ -95,6 +96,24 @@ function SortableAgentCard({
                   系统
                 </span>
               )}
+              {agent.runtimeType && (
+                <span
+                  className={clsx(
+                    "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
+                    agent.runtimeType === "antigravity"
+                      ? "bg-emerald-500/10 text-emerald-400"
+                      : agent.runtimeType === "claude-code"
+                        ? "bg-purple-500/10 text-purple-400"
+                        : "bg-blue-500/10 text-blue-400",
+                  )}
+                >
+                  {agent.runtimeType === "antigravity"
+                    ? "Antigravity"
+                    : agent.runtimeType === "claude-code"
+                      ? "Claude"
+                      : "OpenCode"}
+                </span>
+              )}
               {agent.repoId && (
                 <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-400">
                   repo
@@ -102,7 +121,10 @@ function SortableAgentCard({
               )}
             </div>
             <p className="mt-0.5 text-[11px] text-fg-4">
-              <span className="font-mono">{agent.baseAgent}</span>
+              <span className="font-mono">
+                {agent.baseAgent || (agent.runtimeType === "antigravity" ? "default" : "")}
+              </span>
+              {agent.mode && <span className="ml-1.5 text-emerald-400/80">· {agent.mode}</span>}
               {agent.model && <span className="ml-1.5 text-fg-5">· {agent.model}</span>}
             </p>
             {agent.description && <p className="mt-1 text-xs text-fg-5 line-clamp-2">{agent.description}</p>}
@@ -149,9 +171,11 @@ function CustomAgentForm({
   onSave: (data: {
     name: string
     description?: string
-    baseAgent: string
+    runtimeType?: string | null
+    baseAgent?: string
     model?: string
     variant?: string
+    mode?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
     fragmentIds?: string[]
@@ -161,17 +185,43 @@ function CustomAgentForm({
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const [name, setName] = useState(initial?.name ?? "")
   const [description, setDescription] = useState(initial?.description ?? "")
+  const [runtimeType, setRuntimeType] = useState(initial?.runtimeType ?? "")
   const [baseAgent, setBaseAgent] = useState(initial?.baseAgent ?? "")
   const [model, setModel] = useState(initial?.model ?? "")
   const [variant, setVariant] = useState(initial?.variant ?? "")
+  const [mode, setMode] = useState(initial?.mode ?? "")
   const [systemPrompt, setSystemPrompt] = useState(initial?.systemPrompt ?? "")
   const [showPreview, setShowPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
+  const [agyModelChoices, setAgyModelChoices] = useState<Array<{ value: string; label: string }>>([])
+  const isAntigravity = runtimeType === "antigravity"
 
   useEffect(() => {
-    if (!baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
-  }, [baseAgent, baseAgents])
+    if (!isAntigravity && !baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
+  }, [isAntigravity, baseAgent, baseAgents])
+
+  useEffect(() => {
+    if (!activeRepoId || !isAntigravity) {
+      setAgyModelChoices([])
+      return
+    }
+    let cancelled = false
+    void api
+      .getDefaultSessionConfig(activeRepoId, "antigravity")
+      .then((cfg) => {
+        if (cancelled) return
+        const controls = getConfigControls(cfg)
+        const modelCtrl = controls.find((c) => c.configId === "model")
+        setAgyModelChoices(modelCtrl?.options ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setAgyModelChoices([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeRepoId, isAntigravity])
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -237,15 +287,18 @@ function CustomAgentForm({
     .join("\n\n---\n\n")
 
   const submit = async () => {
-    if (!name.trim() || !baseAgent) return
+    if (!name.trim()) return
+    if (!isAntigravity && !baseAgent) return
     setSaving(true)
     try {
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
-        baseAgent,
+        runtimeType: runtimeType || null,
+        baseAgent: isAntigravity ? baseAgent.trim() : baseAgent,
         model: model.trim() || undefined,
         variant: variant.trim() || undefined,
+        mode: isAntigravity ? mode.trim() || null : null,
         systemPrompt,
         systemPromptPosition: spPosition,
         fragmentIds: selectedIds,
@@ -266,8 +319,8 @@ function CustomAgentForm({
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-surface p-5">
-      <div className="flex gap-3">
-        <label className="flex-1">
+      <div className="flex flex-wrap gap-3">
+        <label className="min-w-44 flex-1">
           <span className="text-xs font-medium text-fg-3">名称</span>
           <input
             type="text"
@@ -278,19 +331,55 @@ function CustomAgentForm({
           />
         </label>
         <label className="w-36">
-          <span className="text-xs font-medium text-fg-3">Base Agent</span>
+          <span className="text-xs font-medium text-fg-3">执行引擎</span>
           <select
-            value={baseAgent}
-            onChange={(e) => setBaseAgent(e.target.value)}
+            value={runtimeType}
+            onChange={(e) => {
+              const next = e.target.value
+              setRuntimeType(next)
+              setModel("")
+              setVariant("")
+              if (next === "antigravity") {
+                setBaseAgent("")
+              } else if (!baseAgent && baseAgents.length > 0) {
+                setBaseAgent(baseAgents[0].name)
+              }
+            }}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
-            {baseAgentOptions.map((a) => (
-              <option key={a.name} value={a.name}>
-                {a.name}
-              </option>
-            ))}
+            <option value="">跟随仓库默认</option>
+            <option value="opencode">OpenCode</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="claude-code">Claude Code</option>
           </select>
         </label>
+        {isAntigravity ? (
+          <label className="w-36">
+            <span className="text-xs font-medium text-fg-3">AGY Agent（可选）</span>
+            <input
+              type="text"
+              value={baseAgent}
+              onChange={(e) => setBaseAgent(e.target.value)}
+              placeholder="默认主 Agent"
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+            />
+          </label>
+        ) : (
+          <label className="w-36">
+            <span className="text-xs font-medium text-fg-3">Base Agent</span>
+            <select
+              value={baseAgent}
+              onChange={(e) => setBaseAgent(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              {baseAgentOptions.map((a) => (
+                <option key={a.name} value={a.name}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <label className="block">
         <span className="text-xs font-medium text-fg-3">描述（可选）</span>
@@ -302,37 +391,83 @@ function CustomAgentForm({
           className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
         />
       </label>
-      <div className="flex gap-3">
-        <div className="flex-1">
+      <div className="flex flex-wrap gap-3">
+        <div className="min-w-44 flex-1">
           <span className="text-xs font-medium text-fg-3">模型（可选）</span>
-          <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
-          >
-            <option value="">默认模型</option>
-            {pinnedModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name || m.id}
-              </option>
-            ))}
-          </select>
-          {pinnedModels.length === 0 && (
-            <p className="mt-1 text-[11px] text-fg-5">在设置的「模型」中勾选常用模型后可选择。</p>
+          {isAntigravity ? (
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认模型</option>
+              {model && !agyModelChoices.some((m) => m.value === model) && <option value={model}>{model}</option>}
+              {agyModelChoices.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <>
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+              >
+                <option value="">默认模型</option>
+                {pinnedModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                  </option>
+                ))}
+              </select>
+              {pinnedModels.length === 0 && (
+                <p className="mt-1 text-[11px] text-fg-5">在设置的「模型」中勾选常用模型后可选择。</p>
+              )}
+            </>
           )}
         </div>
         <div className="w-28">
-          <span className="text-xs font-medium text-fg-3">Variant</span>
+          <span className="text-xs font-medium text-fg-3">{isAntigravity ? "Thinking" : "Variant"}</span>
           <select
             value={variant}
             onChange={(e) => setVariant(e.target.value)}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">默认</option>
-            <option value="max">max</option>
-            <option value="high">high</option>
+            {isAntigravity ? (
+              <>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+                <option value="max">max</option>
+              </>
+            ) : (
+              <>
+                <option value="max">max</option>
+                <option value="high">high</option>
+              </>
+            )}
           </select>
         </div>
+        {isAntigravity && (
+          <div className="w-32">
+            <span className="text-xs font-medium text-fg-3">默认模式</span>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认</option>
+              <option value="auto">auto</option>
+              <option value="plan">plan</option>
+              <option value="accept-edits">accept-edits</option>
+              <option value="default">default</option>
+            </select>
+          </div>
+        )}
       </div>
 
       <div>
@@ -889,9 +1024,12 @@ export function AgentsPage() {
 
   const handleCreateAgent = async (data: {
     name: string
-    baseAgent: string
+    description?: string
+    runtimeType?: string | null
+    baseAgent?: string
     model?: string
     variant?: string
+    mode?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
     fragmentIds?: string[]

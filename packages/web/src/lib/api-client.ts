@@ -69,6 +69,7 @@ export interface Repo {
   port: number | null
   status: string
   running: boolean
+  runningRuntimes?: string[]
   branch: string | null
   worktreeEnabled: boolean
   runtimeType?: string
@@ -209,9 +210,11 @@ export interface CustomAgent {
   id: string
   name: string
   description: string
+  runtimeType?: string | null
   baseAgent: string
   model: string | null
   variant: string | null
+  mode?: string | null
   systemPrompt: string
   systemPromptPosition: number
   isSystem: number
@@ -473,8 +476,12 @@ export async function switchRuntime(repoId: string, runtimeType: string): Promis
   })
 }
 
-export async function getDefaultSessionConfig(repoId: string): Promise<SessionConfig & { available?: boolean }> {
-  return apiFetch<SessionConfig & { available?: boolean }>(`${repoBase(repoId)}/sessions/config-defaults`)
+export async function getDefaultSessionConfig(
+  repoId: string,
+  runtimeType?: string,
+): Promise<SessionConfig & { available?: boolean }> {
+  const qs = runtimeType ? `?runtimeType=${encodeURIComponent(runtimeType)}` : ""
+  return apiFetch<SessionConfig & { available?: boolean }>(`${repoBase(repoId)}/sessions/config-defaults${qs}`)
 }
 
 export async function getSessionConfig(repoId: string, sessionId: string): Promise<SessionConfig> {
@@ -524,10 +531,21 @@ export async function createSession(
   customAgentId?: string,
   files?: PromptFile[],
   configOptions?: Array<{ configId: string; value: string }>,
+  runtimeType?: string,
 ): Promise<Session> {
   return apiFetch<Session>(`${repoBase(repoId)}/sessions`, {
     method: "POST",
-    body: JSON.stringify({ message, agent, model, variant, issueId, customAgentId, files, configOptions }),
+    body: JSON.stringify({
+      message,
+      runtimeType,
+      agent,
+      model,
+      variant,
+      issueId,
+      customAgentId,
+      files,
+      configOptions,
+    }),
   })
 }
 
@@ -731,9 +749,12 @@ export async function listGlobalCustomAgents(): Promise<CustomAgent[]> {
 
 export async function createGlobalCustomAgent(data: {
   name: string
-  baseAgent: string
+  description?: string
+  runtimeType?: string | null
+  baseAgent?: string
   model?: string
   variant?: string
+  mode?: string | null
   systemPrompt?: string
   systemPromptPosition?: number
   fragmentIds?: string[]
@@ -745,9 +766,12 @@ export async function updateCustomAgent(
   id: string,
   data: {
     name?: string
+    description?: string
+    runtimeType?: string | null
     baseAgent?: string
     model?: string | null
     variant?: string | null
+    mode?: string | null
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
@@ -768,7 +792,15 @@ export interface CustomAgentExport {
   version: number
   type: "fourth-spark-custom-agent"
   exportedAt: number
-  agent: { name: string; baseAgent: string; model: string | null; variant: string | null; systemPrompt: string }
+  agent: {
+    name: string
+    runtimeType?: string | null
+    baseAgent: string
+    model: string | null
+    variant: string | null
+    mode?: string | null
+    systemPrompt: string
+  }
   fragments: Array<{ name: string; content: string }>
 }
 
@@ -905,9 +937,12 @@ export async function createRepoCustomAgent(
   repoId: string,
   data: {
     name: string
-    baseAgent: string
+    description?: string
+    runtimeType?: string | null
+    baseAgent?: string
     model?: string
     variant?: string
+    mode?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
     fragmentIds?: string[]

@@ -15,6 +15,7 @@ import type {
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { agentAvatar, COPY_FEEDBACK_MS } from "../lib/constants"
+import { getConfigControls } from "../lib/session-config"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 
@@ -724,9 +725,11 @@ function ConfigSection({
   onSave: (data: {
     name: string
     description?: string
-    baseAgent: string
-    model?: string
-    variant?: string
+    runtimeType?: string | null
+    baseAgent?: string
+    model?: string | null
+    variant?: string | null
+    mode?: string | null
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
@@ -737,14 +740,40 @@ function ConfigSection({
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(agent.name)
   const [description, setDescription] = useState(agent.description ?? "")
+  const [runtimeType, setRuntimeType] = useState(agent.runtimeType ?? "")
   const [baseAgent, setBaseAgent] = useState(agent.baseAgent)
   const [model, setModel] = useState(agent.model ?? "")
   const [variant, setVariant] = useState(agent.variant ?? "")
+  const [mode, setMode] = useState(agent.mode ?? "")
   const [memoryModel, setMemoryModel] = useState(agent.memoryModel ?? "")
   const [systemPrompt, setSystemPrompt] = useState(agent.systemPrompt)
   const [showPreview, setShowPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
+  const [agyModelChoices, setAgyModelChoices] = useState<Array<{ value: string; label: string }>>([])
+  const isAntigravity = runtimeType === "antigravity"
+
+  useEffect(() => {
+    if (!activeRepoId || !isAntigravity) {
+      setAgyModelChoices([])
+      return
+    }
+    let cancelled = false
+    void api
+      .getDefaultSessionConfig(activeRepoId, "antigravity")
+      .then((cfg) => {
+        if (cancelled) return
+        const controls = getConfigControls(cfg)
+        const modelCtrl = controls.find((c) => c.configId === "model")
+        setAgyModelChoices(modelCtrl?.options ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setAgyModelChoices([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeRepoId, isAntigravity])
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -811,15 +840,18 @@ function ConfigSection({
     .join("\n\n---\n\n")
 
   const submit = async () => {
-    if (!name.trim() || !baseAgent) return
+    if (!name.trim()) return
+    if (!isSystem && !isAntigravity && !baseAgent) return
     setSaving(true)
     try {
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
-        baseAgent,
-        model: model.trim() || undefined,
-        variant: variant.trim() || undefined,
+        runtimeType: runtimeType || null,
+        baseAgent: isAntigravity ? baseAgent.trim() : baseAgent,
+        model: model.trim() || null,
+        variant: variant.trim() || null,
+        mode: isAntigravity ? mode.trim() || null : null,
         memoryModel: memoryModel.trim() || null,
         systemPrompt,
         systemPromptPosition: spPosition,
@@ -851,17 +883,39 @@ function ConfigSection({
         </div>
         <div className="mt-3 space-y-2.5">
           <div className="flex items-center gap-2 text-xs">
-            <span className="w-20 shrink-0 text-fg-5">Base Agent</span>
-            <span className="font-mono text-fg">{agent.baseAgent}</span>
+            <span className="w-20 shrink-0 text-fg-5">执行引擎</span>
+            <span className="font-mono text-fg">
+              {agent.runtimeType === "antigravity"
+                ? "Antigravity"
+                : agent.runtimeType === "opencode"
+                  ? "OpenCode"
+                  : agent.runtimeType === "claude-code"
+                    ? "Claude Code"
+                    : "跟随仓库默认"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="w-20 shrink-0 text-fg-5">
+              {agent.runtimeType === "antigravity" ? "AGY Agent" : "Base Agent"}
+            </span>
+            <span className="font-mono text-fg">{agent.baseAgent || "默认"}</span>
           </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-fg-5">模型</span>
             <span className="font-mono text-fg">{agent.model || "默认"}</span>
           </div>
           <div className="flex items-center gap-2 text-xs">
-            <span className="w-20 shrink-0 text-fg-5">Variant</span>
+            <span className="w-20 shrink-0 text-fg-5">
+              {agent.runtimeType === "antigravity" ? "Thinking" : "Variant"}
+            </span>
             <span className="font-mono text-fg">{agent.variant || "默认"}</span>
           </div>
+          {agent.runtimeType === "antigravity" && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="w-20 shrink-0 text-fg-5">默认模式</span>
+              <span className="font-mono text-fg">{agent.mode || "默认"}</span>
+            </div>
+          )}
           <div className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-fg-5">记忆模型</span>
             <span className="font-mono text-fg">{agent.memoryModel || "跟随主模型"}</span>
@@ -897,8 +951,8 @@ function ConfigSection({
       <h2 className="text-sm font-semibold text-fg">编辑配置</h2>
       {!isSystem && (
         <>
-          <div className="flex gap-3">
-            <label className="flex-1">
+          <div className="flex flex-wrap gap-3">
+            <label className="min-w-44 flex-1">
               <span className="text-xs font-medium text-fg-3">名称</span>
               <input
                 type="text"
@@ -908,19 +962,55 @@ function ConfigSection({
               />
             </label>
             <label className="w-36">
-              <span className="text-xs font-medium text-fg-3">Base Agent</span>
+              <span className="text-xs font-medium text-fg-3">执行引擎</span>
               <select
-                value={baseAgent}
-                onChange={(e) => setBaseAgent(e.target.value)}
+                value={runtimeType}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setRuntimeType(next)
+                  setModel("")
+                  setVariant("")
+                  if (next === "antigravity") {
+                    setBaseAgent("")
+                  } else if (!baseAgent && baseAgents.length > 0) {
+                    setBaseAgent(baseAgents[0].name)
+                  }
+                }}
                 className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
               >
-                {baseAgentOptions.map((a) => (
-                  <option key={a.name} value={a.name}>
-                    {a.name}
-                  </option>
-                ))}
+                <option value="">跟随仓库默认</option>
+                <option value="opencode">OpenCode</option>
+                <option value="antigravity">Antigravity</option>
+                <option value="claude-code">Claude Code</option>
               </select>
             </label>
+            {isAntigravity ? (
+              <label className="w-36">
+                <span className="text-xs font-medium text-fg-3">AGY Agent（可选）</span>
+                <input
+                  type="text"
+                  value={baseAgent}
+                  onChange={(e) => setBaseAgent(e.target.value)}
+                  placeholder="默认主 Agent"
+                  className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+                />
+              </label>
+            ) : (
+              <label className="w-36">
+                <span className="text-xs font-medium text-fg-3">Base Agent</span>
+                <select
+                  value={baseAgent}
+                  onChange={(e) => setBaseAgent(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+                >
+                  {baseAgentOptions.map((a) => (
+                    <option key={a.name} value={a.name}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
           <label className="block">
             <span className="text-xs font-medium text-fg-3">描述（可选）</span>
@@ -934,34 +1024,93 @@ function ConfigSection({
           </label>
         </>
       )}
-      <div className="flex gap-3">
-        <div className="flex-1">
-          <span className="text-xs font-medium text-fg-3">模型（可选）</span>
+      {isSystem && (
+        <label className="block w-44">
+          <span className="text-xs font-medium text-fg-3">执行引擎</span>
           <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            value={runtimeType}
+            onChange={(e) => setRuntimeType(e.target.value)}
+            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
-            <option value="">默认模型</option>
-            {pinnedModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name || m.id}
-              </option>
-            ))}
+            <option value="">跟随仓库默认</option>
+            <option value="opencode">OpenCode</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="claude-code">Claude Code</option>
           </select>
+        </label>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <div className="min-w-44 flex-1">
+          <span className="text-xs font-medium text-fg-3">模型（可选）</span>
+          {isAntigravity ? (
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认模型</option>
+              {model && !agyModelChoices.some((m) => m.value === model) && <option value={model}>{model}</option>}
+              {agyModelChoices.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认模型</option>
+              {pinnedModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || m.id}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="w-28">
-          <span className="text-xs font-medium text-fg-3">Variant</span>
+          <span className="text-xs font-medium text-fg-3">{isAntigravity ? "Thinking" : "Variant"}</span>
           <select
             value={variant}
             onChange={(e) => setVariant(e.target.value)}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">默认</option>
-            <option value="max">max</option>
-            <option value="high">high</option>
+            {isAntigravity ? (
+              <>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+                <option value="max">max</option>
+              </>
+            ) : (
+              <>
+                <option value="max">max</option>
+                <option value="high">high</option>
+              </>
+            )}
           </select>
         </div>
+        {isAntigravity && (
+          <div className="w-32">
+            <span className="text-xs font-medium text-fg-3">默认模式</span>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认</option>
+              <option value="auto">auto</option>
+              <option value="plan">plan</option>
+              <option value="accept-edits">accept-edits</option>
+              <option value="default">default</option>
+            </select>
+          </div>
+        )}
       </div>
       <div>
         <span className="text-xs font-medium text-fg-3">记忆提取/整理模型</span>
@@ -1144,9 +1293,12 @@ export function AgentDetailPage() {
 
   const handleSave = async (data: {
     name: string
-    baseAgent: string
-    model?: string
-    variant?: string
+    description?: string
+    runtimeType?: string | null
+    baseAgent?: string
+    model?: string | null
+    variant?: string | null
+    mode?: string | null
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number

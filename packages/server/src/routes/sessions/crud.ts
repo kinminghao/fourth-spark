@@ -45,9 +45,6 @@ export function registerCrudRoutes(app: Hono): void {
     if (!repo) {
       return c.json({ error: "Repo not found" }, 404)
     }
-    const runtimeType = repo.runtimeType ?? "opencode"
-    const isAntigravity = runtimeType === "antigravity"
-
     const [body, err] = await parseBody(c, CreateSessionBody)
     if (err) return err
     const message = typeof body.message === "string" ? body.message.trim() : ""
@@ -67,14 +64,20 @@ export function registerCrudRoutes(app: Hono): void {
         400,
       )
     }
+
+    const customAgentRow = body.customAgentId
+      ? (await db.select().from(customAgents).where(eq(customAgents.id, body.customAgentId)))[0]
+      : undefined
+
+    // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default
+    const runtimeType = body.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? "opencode"
+    const isAntigravity = runtimeType === "antigravity"
+
     if (isAntigravity) {
-      if (body.customAgentId) {
-        return c.json({ error: "Custom agents are not supported by the Antigravity runtime" }, 400)
-      }
       if (hasFiles) {
         return c.json({ error: "Attachments are not supported by the Antigravity runtime" }, 400)
       }
-      if (!message) {
+      if (!message && !customAgentRow) {
         return c.json({ error: "A non-empty message is required for the Antigravity runtime" }, 400)
       }
     }
@@ -89,16 +92,20 @@ export function registerCrudRoutes(app: Hono): void {
     const requestedTitle = body.title?.trim() ?? ""
     const initialTitle = requestedTitle || (isAntigravity ? deriveSessionTitle(message) : "") || undefined
 
-    if (body.customAgentId) {
-      const [ca] = await db.select().from(customAgents).where(eq(customAgents.id, body.customAgentId))
-      if (ca) {
-        customAgentId = ca.id
-        memoryEnabled = ca.memoryEnabled === 1
-        agent = ca.baseAgent
-        if (ca.model) model = ca.model
-        if (ca.systemPrompt) systemPrompt = ca.systemPrompt
-        systemPromptPosition = ca.systemPromptPosition
+    if (customAgentRow) {
+      customAgentId = customAgentRow.id
+      memoryEnabled = customAgentRow.memoryEnabled === 1
+      if (isAntigravity) {
+        // Only forward baseAgent as native `agy --agent <name>` when this Custom Agent is explicitly Antigravity-scoped.
+        if (customAgentRow.runtimeType === "antigravity" && customAgentRow.baseAgent?.trim()) {
+          agent = customAgentRow.baseAgent.trim()
+        }
+      } else {
+        if (customAgentRow.baseAgent?.trim()) agent = customAgentRow.baseAgent.trim()
+        if (customAgentRow.model && customAgentRow.runtimeType !== "antigravity") model = customAgentRow.model
       }
+      if (customAgentRow.systemPrompt) systemPrompt = customAgentRow.systemPrompt
+      systemPromptPosition = customAgentRow.systemPromptPosition
     }
 
     const parts: string[] = []
@@ -138,7 +145,10 @@ export function registerCrudRoutes(app: Hono): void {
     }
     if (message) parts.push(message)
 
-    const client = runtimeManager.requireClient(repoId, runtimeType)
+    const client = await runtimeManager.ensureRuntime(repoId, repo.localPath, runtimeType)
+    if (repo.status !== "active") {
+      await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repoId))
+    }
     if (!isAntigravity) {
       agent = await resolveAgent(client, agent)
     }
@@ -147,7 +157,7 @@ export function registerCrudRoutes(app: Hono): void {
     let cwd = repo.localPath
 
     if (repo.worktreeEnabled) {
-      const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, repo.runtimeType)
+      const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, runtimeType)
       workspaceId = workspace.id
       cwd = workspace.localPath
       if (!isAntigravity) {
@@ -189,9 +199,28 @@ export function registerCrudRoutes(app: Hono): void {
         target: sessionsTable.id,
         set: { repoId, workspaceId, issueId: body.issueId ?? null, customAgentId, timeUpdated: now },
       })
+    // Merge Antigravity Custom Agent config defaults with explicit request overrides
+    const effectiveConfigOptions: Array<{ configId: string; value: string }> = []
+    if (isAntigravity) {
+      const merged = new Map<string, string>()
+      if (customAgentRow?.runtimeType === "antigravity") {
+        if (customAgentRow.model?.trim()) merged.set("model", customAgentRow.model.trim())
+        if (customAgentRow.variant?.trim()) merged.set("thought_level", customAgentRow.variant.trim())
+        if (customAgentRow.mode?.trim()) merged.set("mode", customAgentRow.mode.trim())
+      }
+      for (const opt of body.configOptions ?? []) {
+        merged.set(opt.configId, opt.value)
+      }
+      for (const [configId, value] of merged) {
+        effectiveConfigOptions.push({ configId, value })
+      }
+    } else if (body.configOptions?.length) {
+      effectiveConfigOptions.push(...body.configOptions)
+    }
+
     try {
-      if (body.configOptions && body.configOptions.length > 0 && client.setConfigOption) {
-        for (const opt of body.configOptions) {
+      if (effectiveConfigOptions.length > 0 && client.setConfigOption) {
+        for (const opt of effectiveConfigOptions) {
           await client.setConfigOption(session.id, opt.configId, opt.value)
         }
         session = await client.getSession(session.id).catch(() => session)
@@ -438,15 +467,17 @@ export function registerCrudRoutes(app: Hono): void {
 
   app.get("/config-defaults", async (c) => {
     const repoId = c.req.param("repoId")
-    let client = runtimeManager.getClient(repoId)
+    const requestedRuntime = c.req.query("runtimeType") || undefined
+    let client = runtimeManager.getClient(repoId, requestedRuntime)
     if (!client && repoId) {
       const [repo] = await db
         .select({ localPath: repos.localPath, runtimeType: repos.runtimeType })
         .from(repos)
         .where(eq(repos.id, repoId))
-      if (repo?.runtimeType === "antigravity") {
+      const targetRuntime = requestedRuntime ?? repo?.runtimeType ?? undefined
+      if (repo && targetRuntime === "antigravity") {
         try {
-          client = await runtimeManager.ensureRuntime(repoId, repo.localPath, repo.runtimeType)
+          client = await runtimeManager.ensureRuntime(repoId, repo.localPath, targetRuntime)
         } catch {}
       }
     }

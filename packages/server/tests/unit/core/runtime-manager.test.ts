@@ -144,4 +144,49 @@ describe("RuntimeManager multi-runtime routing", () => {
     expect(started).toEqual(["repo-3:alpha", "repo-3:beta"])
     expect(manager.listClients("repo-3")).toEqual([alphaClient, betaClient])
   })
+
+  test("startCompanionRuntimes starts coexisting opencode and antigravity without failing primary", async () => {
+    const manager = createDefaultRuntimeManager()
+    const opencodeClient = stubClient("/oc")
+    const antigravityClient = stubClient("/agy")
+    manager.registerProvider(stubProvider("opencode", opencodeClient))
+    manager.registerProvider(stubProvider("antigravity", antigravityClient))
+
+    await manager.start("repo-4", "/tmp/repo", "opencode")
+    const companions = await manager.startCompanionRuntimes("repo-4", "/tmp/repo", "opencode")
+
+    expect(companions).toEqual(["antigravity"])
+    expect(manager.listRunningRuntimes("repo-4").sort()).toEqual(["antigravity", "opencode"])
+    expect(manager.isRunning("repo-4")).toBe(true)
+    expect(manager.isRunning("repo-4", "opencode")).toBe(true)
+    expect(manager.isRunning("repo-4", "antigravity")).toBe(true)
+    expect(manager.isRunning("repo-4", "claude-code")).toBe(false)
+    // Primary default remains opencode
+    expect(manager.getClient("repo-4")).toBe(opencodeClient)
+
+    // Stopping primary still reports repo as running because antigravity is active
+    await manager.stop("repo-4", "opencode")
+    expect(manager.isRunning("repo-4", "opencode")).toBe(false)
+    expect(manager.isRunning("repo-4")).toBe(true)
+    expect(manager.listRunningRuntimes("repo-4")).toEqual(["antigravity"])
+  })
+
+  test("startCompanionRuntimes tolerates a failing companion provider", async () => {
+    const manager = createDefaultRuntimeManager()
+    const opencodeClient = stubClient("/oc")
+    const brokenAgy = stubProvider("antigravity", stubClient("/agy"))
+    brokenAgy.initialize = async () => {
+      throw new Error("agy binary missing")
+    }
+    manager.registerProvider(stubProvider("opencode", opencodeClient))
+    manager.registerProvider(brokenAgy)
+
+    await manager.start("repo-5", "/tmp/repo", "opencode")
+    const companions = await manager.startCompanionRuntimes("repo-5", "/tmp/repo", "opencode")
+
+    expect(companions).toEqual([])
+    expect(manager.listRunningRuntimes("repo-5")).toEqual(["opencode"])
+    expect(manager.isRunning("repo-5", "opencode")).toBe(true)
+    expect(manager.isRunning("repo-5", "antigravity")).toBe(false)
+  })
 })

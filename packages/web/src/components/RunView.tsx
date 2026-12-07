@@ -17,9 +17,17 @@ import ReactMarkdown from "react-markdown"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import remarkGfm from "remark-gfm"
 import { useVoiceInput } from "../hooks/use-voice-input"
-import type { Message as ApiMessage, ModelInfo, RuntimeCapabilities, Session, SessionConfig } from "../lib/api-client"
+import type {
+  Message as ApiMessage,
+  ModelInfo,
+  RuntimeCapabilities,
+  RuntimeInfo,
+  Session,
+  SessionConfig,
+} from "../lib/api-client"
 import { getDefaultSessionConfig, listModels } from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
+import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { getConfigControls } from "../lib/session-config"
 import { orchestrator } from "../lib/session-orchestrator"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
@@ -166,16 +174,31 @@ function ContextInfo({
 const MAX_NEW_HEIGHT_PX = 144
 const STICK_TO_BOTTOM_THRESHOLD_PX = 64
 
+const RUNTIME_SWITCH_OPTIONS: Array<{ id: string; shortLabel: string; label: string }> = [
+  { id: "opencode", shortLabel: "OC", label: "OpenCode" },
+  { id: "antigravity", shortLabel: "AGY", label: "Antigravity" },
+]
+
+function runtimeShortTag(runtimeType: string | null | undefined): string | null {
+  if (runtimeType === "antigravity") return "AGY"
+  if (runtimeType === "opencode") return "OC"
+  if (runtimeType === "claude-code") return "CC"
+  return null
+}
+
 function NewSessionInput({
   onToggleSidebar,
   capabilities,
+  runtimes = [],
 }: {
   onToggleSidebar?: () => void
   capabilities?: RuntimeCapabilities
+  runtimes?: RuntimeInfo[]
 }) {
   const [draft, setDraft] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [customAgentId, setCustomAgentId] = useState("")
+  const [runtimeOverride, setRuntimeOverride] = useState<string | null>(null)
   const [selectedVariant, setSelectedVariant] = useState("")
   const [issueId, setIssueId] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -183,13 +206,17 @@ function NewSessionInput({
   const [defaultConfig, setDefaultConfig] = useState<SessionConfig | null>(null)
   const [defaultConfigLoading, setDefaultConfigLoading] = useState(false)
   const [configOverrides, setConfigOverrides] = useState<Record<string, string>>({})
-  const usesSessionConfig = capabilities?.sessionConfig === true
-  const attachmentsSupported = capabilities?.attachments !== false
   const createSession = useSessionStore((state) => state.createSession)
   const sendError = useSessionStore((state) => state.sendError)
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
+  const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId))
   const customAgents = useCustomAgentStore((state) => state.agents)
   const visibleAgents = customAgents.filter((a) => a.isSystem < 2)
+  const selectedAgent = visibleAgents.find((a) => a.id === customAgentId)
+  const effectiveRuntime = runtimeOverride ?? selectedAgent?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
+  const effectiveCapabilities = resolveCapabilities(effectiveRuntime, activeRepo, runtimes) ?? capabilities
+  const usesSessionConfig = effectiveCapabilities?.sessionConfig === true || effectiveRuntime === "antigravity"
+  const attachmentsSupported = effectiveCapabilities?.attachments !== false
   const selectedIssueId = useIssueStore((state) => state.selectedIssueId)
   const linkedIssueLabel = useIssueStore((state) => {
     if (!issueId) return null
@@ -198,15 +225,38 @@ function NewSessionInput({
   })
   const [searchParams, setSearchParams] = useSearchParams()
 
-  useEffect(() => {
-    if (capabilities?.customAgents && visibleAgents.length > 0 && !customAgentId) {
-      setCustomAgentId(visibleAgents[0].id)
-    }
-    if (!capabilities?.customAgents && customAgentId) setCustomAgentId("")
-  }, [visibleAgents, customAgentId, capabilities?.customAgents])
+  const buildAgentConfigOverrides = useCallback((agent: typeof selectedAgent, runtime: string) => {
+    if (!agent || runtime !== "antigravity" || agent.runtimeType !== "antigravity") return {}
+    const next: Record<string, string> = {}
+    if (agent.model?.trim()) next.model = agent.model.trim()
+    if (agent.variant?.trim()) next.thought_level = agent.variant.trim()
+    if (agent.mode?.trim()) next.mode = agent.mode.trim()
+    return next
+  }, [])
+
+  const selectCustomAgent = useCallback(
+    (agentId: string) => {
+      setCustomAgentId(agentId)
+      setRuntimeOverride(null)
+      const picked = visibleAgents.find((a) => a.id === agentId)
+      const nextRuntime = picked?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
+      setConfigOverrides(buildAgentConfigOverrides(picked, nextRuntime))
+    },
+    [visibleAgents, activeRepo?.runtimeType, buildAgentConfigOverrides],
+  )
 
   useEffect(() => {
-    if (!activeRepoId || !capabilities?.models || usesSessionConfig) {
+    setRuntimeOverride(null)
+  }, [activeRepoId])
+
+  useEffect(() => {
+    if (visibleAgents.length > 0 && !customAgentId) {
+      setCustomAgentId(visibleAgents[0].id)
+    }
+  }, [visibleAgents, customAgentId])
+
+  useEffect(() => {
+    if (!activeRepoId || !effectiveCapabilities?.models || usesSessionConfig) {
       setModels([])
       return
     }
@@ -221,7 +271,7 @@ function NewSessionInput({
     return () => {
       cancelled = true
     }
-  }, [activeRepoId, capabilities?.models, usesSessionConfig])
+  }, [activeRepoId, effectiveCapabilities?.models, usesSessionConfig])
 
   useEffect(() => {
     if (!activeRepoId || !usesSessionConfig) {
@@ -232,11 +282,11 @@ function NewSessionInput({
     }
     let cancelled = false
     setDefaultConfigLoading(true)
-    void getDefaultSessionConfig(activeRepoId)
+    void getDefaultSessionConfig(activeRepoId, effectiveRuntime)
       .then((cfg) => {
         if (cancelled) return
         setDefaultConfig(cfg.configOptions.length > 0 ? cfg : null)
-        setConfigOverrides({})
+        setConfigOverrides(buildAgentConfigOverrides(selectedAgent, effectiveRuntime))
       })
       .catch(() => {
         if (!cancelled) setDefaultConfig(null)
@@ -247,7 +297,7 @@ function NewSessionInput({
     return () => {
       cancelled = true
     }
-  }, [activeRepoId, usesSessionConfig])
+  }, [activeRepoId, usesSessionConfig, effectiveRuntime, selectedAgent, buildAgentConfigOverrides])
 
   const defaultConfigControls = defaultConfig ? getConfigControls(defaultConfig) : []
 
@@ -336,9 +386,10 @@ function NewSessionInput({
         undefined,
         usesSessionConfig ? undefined : selectedVariant || undefined,
         issueId || undefined,
-        capabilities?.customAgents ? customAgentId || undefined : undefined,
+        customAgentId || undefined,
         attachmentsSupported && promptFiles.length > 0 ? promptFiles : undefined,
         initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
+        effectiveRuntime,
       )
       if (session) {
         setDraft("")
@@ -351,13 +402,13 @@ function NewSessionInput({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (capabilities?.customAgents && event.key === "Tab" && visibleAgents.length > 1) {
+    if (visibleAgents.length > 1 && event.key === "Tab") {
       event.preventDefault()
       const currentIdx = visibleAgents.findIndex((a) => a.id === customAgentId)
       const nextIdx = event.shiftKey
         ? (currentIdx - 1 + visibleAgents.length) % visibleAgents.length
         : (currentIdx + 1) % visibleAgents.length
-      setCustomAgentId(visibleAgents[nextIdx].id)
+      selectCustomAgent(visibleAgents[nextIdx].id)
       return
     }
     if (event.key === "Enter" && !event.shiftKey) {
@@ -381,9 +432,10 @@ function NewSessionInput({
         undefined,
         usesSessionConfig ? undefined : selectedVariant || undefined,
         issueId || undefined,
-        capabilities?.customAgents ? customAgentId || undefined : undefined,
+        customAgentId || undefined,
         undefined,
         initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
+        effectiveRuntime,
       )
       return undefined
     },
@@ -393,9 +445,9 @@ function NewSessionInput({
       issueId,
       customAgentId,
       selectedVariant,
-      capabilities?.customAgents,
       usesSessionConfig,
       configOverrides,
+      effectiveRuntime,
     ],
   )
 
@@ -446,18 +498,19 @@ function NewSessionInput({
             wrapperClassName="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-line bg-surface/95 backdrop-blur-sm"
           />
 
-          {capabilities?.customAgents && visibleAgents.length > 0 && (
+          {visibleAgents.length > 0 && (
             <>
               <div className="flex items-center gap-1.5 overflow-x-auto px-4 pt-3 pb-1 scrollbar-none">
                 {visibleAgents.map((a) => {
                   const avatar = agentAvatar(a.name)
+                  const tag = runtimeShortTag(a.runtimeType)
                   return (
                     <button
                       key={a.id}
                       type="button"
                       aria-label={`选择代理 ${a.name}`}
                       aria-pressed={customAgentId === a.id}
-                      onClick={() => setCustomAgentId(a.id)}
+                      onClick={() => selectCustomAgent(a.id)}
                       className={clsx(
                         "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
                         customAgentId === a.id
@@ -475,6 +528,20 @@ function NewSessionInput({
                         {avatar.initial}
                       </span>
                       {a.name}
+                      {tag && (
+                        <span
+                          className={clsx(
+                            "rounded px-1 py-px font-mono text-[9px] leading-tight",
+                            a.runtimeType === "antigravity"
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : a.runtimeType === "claude-code"
+                                ? "bg-purple-500/15 text-purple-400"
+                                : "bg-blue-500/15 text-blue-400",
+                          )}
+                        >
+                          {tag}
+                        </span>
+                      )}
                     </button>
                   )
                 })}
@@ -527,7 +594,34 @@ function NewSessionInput({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 border-t border-line/60 px-4 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 border-t border-line/60 px-4 py-1.5">
+            <div
+              role="group"
+              aria-label="选择执行引擎"
+              className="inline-flex shrink-0 items-center rounded-md border border-line bg-surface p-0.5"
+            >
+              {RUNTIME_SWITCH_OPTIONS.map((rt) => {
+                const active = effectiveRuntime === rt.id
+                return (
+                  <button
+                    key={rt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setRuntimeOverride(rt.id)}
+                    className={clsx(
+                      "rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors",
+                      active
+                        ? rt.id === "antigravity"
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : "bg-blue-500/15 text-blue-400"
+                        : "text-fg-5 hover:text-fg-3",
+                    )}
+                  >
+                    {rt.label}
+                  </button>
+                )
+              })}
+            </div>
             {linkedIssueLabel && (
               <>
                 <span className="shrink-0 font-mono text-[11px] text-fg-5">关联</span>
@@ -754,11 +848,13 @@ export function RunView({
   onToggleRightPanel,
   rightPanelOpen,
   capabilities,
+  runtimes,
 }: {
   onToggleSidebar?: () => void
   onToggleRightPanel?: () => void
   rightPanelOpen?: boolean
   capabilities?: RuntimeCapabilities
+  runtimes?: RuntimeInfo[]
 }) {
   const navigate = useNavigate()
   const repoName = useRepoStore(selectActiveRepoName)
@@ -873,7 +969,7 @@ export function RunView({
 
   if (!activeSessionId) {
     if (matchingParentId) return <IssueMatchView onToggleSidebar={onToggleSidebar} />
-    return <NewSessionInput onToggleSidebar={onToggleSidebar} capabilities={capabilities} />
+    return <NewSessionInput onToggleSidebar={onToggleSidebar} capabilities={capabilities} runtimes={runtimes} />
   }
 
   const busy = status === "busy"

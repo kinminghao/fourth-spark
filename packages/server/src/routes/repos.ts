@@ -154,6 +154,7 @@ repoRoutes.post("/", async (c) => {
 
   try {
     await runtimeManager.start(id, body.localPath, runtimeType)
+    await runtimeManager.startCompanionRuntimes(id, body.localPath, runtimeType)
     await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, id))
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to start runtime"
@@ -172,6 +173,7 @@ repoRoutes.get("/", async (c) => {
     ...r,
     worktreeEnabled: Boolean(r.worktreeEnabled),
     running: runtimeManager.isRunning(r.id),
+    runningRuntimes: runtimeManager.listRunningRuntimes(r.id),
     branch: getBranch(r.localPath),
     capabilities: capabilitiesFor(r.runtimeType),
   }))
@@ -189,6 +191,7 @@ repoRoutes.get("/:id", async (c) => {
     ...repo,
     worktreeEnabled: Boolean(repo.worktreeEnabled),
     running: runtimeManager.isRunning(repo.id),
+    runningRuntimes: runtimeManager.listRunningRuntimes(repo.id),
     branch: getBranch(repo.localPath),
     capabilities: capabilitiesFor(repo.runtimeType),
   })
@@ -211,8 +214,17 @@ repoRoutes.post("/:id/start", async (c) => {
   if (!repo) return c.json({ error: "Repo not found" }, 404)
   try {
     await runtimeManager.start(repo.id, repo.localPath, repo.runtimeType ?? undefined)
+    const companions = await runtimeManager.startCompanionRuntimes(
+      repo.id,
+      repo.localPath,
+      repo.runtimeType ?? undefined,
+    )
     await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repo.id))
-    return c.json({ status: "active" })
+    return c.json({
+      status: "active",
+      runningRuntimes: runtimeManager.listRunningRuntimes(repo.id),
+      companions,
+    })
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to start"
     return c.json({ error: msg }, 500)

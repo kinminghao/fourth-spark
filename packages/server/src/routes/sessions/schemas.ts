@@ -7,6 +7,7 @@ import type { PromptFile } from "../../core/runtime-types"
 
 export const CreateSessionBody = z.object({
   message: z.string().optional(),
+  runtimeType: z.enum(["opencode", "antigravity", "claude-code"]).optional(),
   agent: z.string().optional(),
   model: z.string().optional(),
   variant: z.string().optional(),

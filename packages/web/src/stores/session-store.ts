@@ -227,6 +227,7 @@ interface SessionState {
     customAgentId?: string,
     files?: PromptFile[],
     configOptions?: Array<{ configId: string; value: string }>,
+    runtimeType?: string,
   ) => Promise<Session | null>
   setActiveSession: (repoId: string, id: string) => Promise<void>
   refreshSessionData: (repoId: string, id: string) => Promise<void>
@@ -340,7 +341,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  createSession: async (repoId, message, agent, model, variant, issueId, customAgentId, files, configOptions) => {
+  createSession: async (
+    repoId,
+    message,
+    agent,
+    model,
+    variant,
+    issueId,
+    customAgentId,
+    files,
+    configOptions,
+    runtimeType,
+  ) => {
     set({ sendError: null })
     try {
       const session = await api.createSession(
@@ -353,6 +365,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         customAgentId,
         files,
         configOptions,
+        runtimeType,
       )
       set((state) => ({
         sessions: [session, ...state.sessions.filter((s) => s.id !== session.id)],

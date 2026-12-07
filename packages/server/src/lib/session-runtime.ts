@@ -86,12 +86,14 @@ export async function getSessionClient(
     }
   }
   if (options.load === false) return null
-  if (repo.status !== "active" && !existing) return null
 
   let client = existing
   if (!client) {
     try {
       client = await runtimeManager.ensureRuntime(repoId, repo.localPath, runtimeType)
+      if (repo.status !== "active") {
+        await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repoId))
+      }
     } catch {
       return null
     }

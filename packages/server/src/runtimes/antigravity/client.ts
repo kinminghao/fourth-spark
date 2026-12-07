@@ -109,6 +109,7 @@ type SessionState = {
   id: string
   externalId: string
   title?: string
+  agent?: string
   createdAt: number
   updatedAt: number
   lastActivityAt: number
@@ -252,6 +253,7 @@ export class AntigravityClient implements RuntimeClient {
       id,
       externalId: "",
       title: opts.title,
+      agent: opts.agent?.trim() || undefined,
       createdAt: now,
       updatedAt: now,
       lastActivityAt: now,
@@ -268,7 +270,7 @@ export class AntigravityClient implements RuntimeClient {
       persistChain: Promise.resolve(),
       pendingPersistCount: 0,
     }
-    const process = this.createAcpProcess(state, 1, cwd)
+    const process = this.createAcpProcess(state, 1, cwd, state.agent)
     state.process = process
 
     try {
@@ -806,6 +808,7 @@ export class AntigravityClient implements RuntimeClient {
     return {
       id: state.id,
       title: state.title,
+      ...(state.agent ? { agent: state.agent } : {}),
       directory: state.cwd,
       createdAt: new Date(state.createdAt).toISOString(),
       updatedAt: new Date(state.updatedAt).toISOString(),
@@ -816,9 +819,11 @@ export class AntigravityClient implements RuntimeClient {
     }
   }
 
-  private createAcpProcess(state: SessionState, generation: number, cwd: string): AcpProcess {
+  private createAcpProcess(state: SessionState, generation: number, cwd: string, agent?: string): AcpProcess {
+    const agentName = (agent ?? state.agent)?.trim()
     return new AcpProcess({
       cwd,
+      ...(agentName ? { args: ["acp", "--agent", agentName] } : {}),
       onNotification: (method, params) => this.handleNotification(state.id, generation, method, params),
       onRequest: (method, params, requestId) => this.handleRequest(state.id, generation, requestId, method, params),
       onExit: (code) => this.handleProcessExit(state.id, generation, code),

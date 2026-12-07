@@ -30,6 +30,20 @@ export function SidebarSessionItem({ session, onSelect }: { session: Session; on
       >
         <div className="flex items-center gap-2">
           <span className="min-w-0 truncate font-mono text-xs text-fg-3">{session.agent?.trim() || "默认"}</span>
+          {session.runtimeType && (
+            <span
+              className={clsx(
+                "shrink-0 rounded px-1 py-px font-mono text-[9px] font-medium leading-tight",
+                session.runtimeType === "antigravity"
+                  ? "bg-emerald-500/10 text-emerald-400"
+                  : session.runtimeType === "claude-code"
+                    ? "bg-purple-500/10 text-purple-400"
+                    : "bg-blue-500/10 text-blue-400",
+              )}
+            >
+              {session.runtimeType === "antigravity" ? "AGY" : session.runtimeType === "claude-code" ? "CC" : "OC"}
+            </span>
+          )}
           {when && <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-5">{when}</span>}
         </div>
         <div className="mt-0.5 truncate text-sm text-fg-2">{session.title?.trim() || "未命名运行"}</div>

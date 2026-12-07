@@ -300,6 +300,20 @@ function SessionItemInner({
           <div className="flex items-center gap-2">
             <span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", statusDotClass(status))} />
             <span className="min-w-0 truncate font-mono text-xs text-fg-3">{session.agent?.trim() || "默认"}</span>
+            {session.runtimeType && (
+              <span
+                className={clsx(
+                  "shrink-0 rounded px-1 py-px font-mono text-[9px] font-medium leading-tight",
+                  session.runtimeType === "antigravity"
+                    ? "bg-emerald-500/10 text-emerald-400"
+                    : session.runtimeType === "claude-code"
+                      ? "bg-purple-500/10 text-purple-400"
+                      : "bg-blue-500/10 text-blue-400",
+                )}
+              >
+                {session.runtimeType === "antigravity" ? "AGY" : session.runtimeType === "claude-code" ? "CC" : "OC"}
+              </span>
+            )}
             {isPinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
             {isCompleted && <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />}
             {when && <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-5">{when}</span>}
@@ -476,6 +490,7 @@ const SessionItem = memo(
     prev.session.id === next.session.id &&
     prev.session.title === next.session.title &&
     prev.session.agent === next.session.agent &&
+    prev.session.runtimeType === next.session.runtimeType &&
     prev.session.completedAt === next.session.completedAt &&
     prev.session.pinnedAt === next.session.pinnedAt &&
     prev.session.time?.updated === next.session.time?.updated &&
@@ -927,6 +942,7 @@ export function RunPage() {
             onToggleRightPanel={toggleRightPanel}
             rightPanelOpen={desktopSidePanelVisible}
             capabilities={capabilities}
+            runtimes={runtimes}
           />
         </div>
         {preview.activeIdx !== null && preview.tabs[preview.activeIdx] && (

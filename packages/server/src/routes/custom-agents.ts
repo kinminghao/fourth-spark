@@ -6,11 +6,15 @@ import { customAgentFragments, customAgents, promptFragments } from "../db/schem
 import { validateBaseAgent } from "../lib/base-agents"
 import { MAX_CONTENT_LENGTH, MAX_NAME_LENGTH, parseBody } from "../lib/validation"
 
+const RuntimeTypeSchema = z.enum(["opencode", "antigravity", "claude-code"])
+
 const CreateCustomAgentBody = z.object({
   name: z.string().min(1).max(MAX_NAME_LENGTH),
-  baseAgent: z.string().min(1),
+  runtimeType: RuntimeTypeSchema.nullable().optional(),
+  baseAgent: z.string().optional(),
   model: z.string().optional(),
   variant: z.string().optional(),
+  mode: z.string().max(64).nullable().optional(),
   systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   systemPromptPosition: z.number().int().optional(),
   fragmentIds: z.array(z.string()).optional(),
@@ -19,9 +23,11 @@ const CreateCustomAgentBody = z.object({
 const UpdateCustomAgentBody = z.object({
   name: z.string().max(MAX_NAME_LENGTH).optional(),
   description: z.string().max(MAX_CONTENT_LENGTH).optional(),
+  runtimeType: RuntimeTypeSchema.nullable().optional(),
   baseAgent: z.string().optional(),
   model: z.string().nullable().optional(),
   variant: z.string().nullable().optional(),
+  mode: z.string().max(64).nullable().optional(),
   memoryModel: z.string().nullable().optional(),
   systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   systemPromptPosition: z.number().int().optional(),
@@ -38,9 +44,11 @@ const ImportCustomAgentBody = z.object({
   type: z.literal("fourth-spark-custom-agent"),
   agent: z.object({
     name: z.string().min(1).max(MAX_NAME_LENGTH),
-    baseAgent: z.string().min(1),
+    runtimeType: RuntimeTypeSchema.nullable().optional(),
+    baseAgent: z.string().optional(),
     model: z.string().nullable().optional(),
     variant: z.string().nullable().optional(),
+    mode: z.string().max(64).nullable().optional(),
     systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   }),
   fragments: z
@@ -104,16 +112,23 @@ globalCustomAgents.post("/", async (c) => {
   const [body, err] = await parseBody(c, CreateCustomAgentBody)
   if (err) return err
 
-  const baseAgentError = await validateBaseAgent(body.baseAgent)
-  if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  const runtimeType = body.runtimeType ?? null
+  const baseAgent = body.baseAgent?.trim() ?? ""
+  if (runtimeType !== "antigravity") {
+    if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
+    const baseAgentError = await validateBaseAgent(baseAgent)
+    if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  }
 
   const now = Date.now()
   const row = {
     id: crypto.randomUUID(),
     name: body.name.trim(),
-    baseAgent: body.baseAgent,
+    runtimeType,
+    baseAgent,
     model: body.model?.trim() || null,
     variant: body.variant?.trim() || null,
+    mode: body.mode?.trim() || null,
     systemPrompt: body.systemPrompt ?? "",
     systemPromptPosition: body.systemPromptPosition ?? -1,
     repoId: null,
@@ -131,7 +146,7 @@ globalCustomAgents.put("/:id", async (c) => {
   const id = c.req.param("id")
 
   const [existing] = await db
-    .select({ isSystem: customAgents.isSystem })
+    .select({ isSystem: customAgents.isSystem, runtimeType: customAgents.runtimeType })
     .from(customAgents)
     .where(eq(customAgents.id, id))
   const isSystem = existing?.isSystem === 1
@@ -139,22 +154,27 @@ globalCustomAgents.put("/:id", async (c) => {
   const [body, err] = await parseBody(c, UpdateCustomAgentBody)
   if (err) return err
 
-  if (body.baseAgent) {
-    const baseAgentError = await validateBaseAgent(body.baseAgent)
+  const nextRuntimeType = body.runtimeType !== undefined ? body.runtimeType : (existing?.runtimeType ?? null)
+  if (body.baseAgent?.trim() && nextRuntimeType !== "antigravity") {
+    const baseAgentError = await validateBaseAgent(body.baseAgent.trim())
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
   }
 
   const updates: Record<string, unknown> = { updatedAt: Date.now() }
   if (isSystem) {
+    if (body.runtimeType !== undefined) updates.runtimeType = body.runtimeType
     if (body.model !== undefined) updates.model = body.model?.trim() || null
     if (body.variant !== undefined) updates.variant = body.variant?.trim() || null
+    if (body.mode !== undefined) updates.mode = body.mode?.trim() || null
     if (body.memoryModel !== undefined) updates.memoryModel = body.memoryModel?.trim() || null
     if (Object.keys(updates).length <= 1) return c.json({ error: "empty body" }, 400)
   } else {
     if (body.name !== undefined) updates.name = body.name.trim()
-    if (body.baseAgent !== undefined) updates.baseAgent = body.baseAgent
+    if (body.runtimeType !== undefined) updates.runtimeType = body.runtimeType
+    if (body.baseAgent !== undefined) updates.baseAgent = body.baseAgent.trim()
     if (body.model !== undefined) updates.model = body.model?.trim() || null
     if (body.variant !== undefined) updates.variant = body.variant?.trim() || null
+    if (body.mode !== undefined) updates.mode = body.mode?.trim() || null
     if (body.memoryModel !== undefined) updates.memoryModel = body.memoryModel?.trim() || null
     if (body.systemPrompt !== undefined) updates.systemPrompt = body.systemPrompt
     if (body.systemPromptPosition !== undefined) updates.systemPromptPosition = body.systemPromptPosition
@@ -218,9 +238,11 @@ globalCustomAgents.get("/:id/export", async (c) => {
     exportedAt: Date.now(),
     agent: {
       name: withFragments.name,
+      runtimeType: withFragments.runtimeType ?? null,
       baseAgent: withFragments.baseAgent,
       model: withFragments.model,
       variant: withFragments.variant,
+      mode: withFragments.mode ?? null,
       systemPrompt: withFragments.systemPrompt,
     },
     fragments: withFragments.fragments.map((f) => ({ name: f.name, content: f.content })),
@@ -236,8 +258,13 @@ globalCustomAgents.post("/import", async (c) => {
   if (err) return err
 
   const { agent: agentData, fragments: fragData = [] } = body
-  const baseAgentError = await validateBaseAgent(agentData.baseAgent)
-  if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  const importRuntimeType = agentData.runtimeType ?? null
+  const importBaseAgent = agentData.baseAgent?.trim() ?? ""
+  if (importRuntimeType !== "antigravity") {
+    if (!importBaseAgent) return c.json({ error: "baseAgent is required" }, 400)
+    const baseAgentError = await validateBaseAgent(importBaseAgent)
+    if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  }
 
   const now = Date.now()
 
@@ -274,9 +301,11 @@ globalCustomAgents.post("/import", async (c) => {
   const row = {
     id: crypto.randomUUID(),
     name: agentData.name.trim(),
-    baseAgent: agentData.baseAgent,
+    runtimeType: importRuntimeType,
+    baseAgent: importBaseAgent,
     model: agentData.model?.trim() || null,
     variant: agentData.variant?.trim() || null,
+    mode: agentData.mode?.trim() || null,
     systemPrompt: agentData.systemPrompt ?? "",
     repoId: null,
     sortOrder: 0,
@@ -322,16 +351,23 @@ repoCustomAgents.post("/", async (c) => {
   const [body, err] = await parseBody(c, CreateCustomAgentBody)
   if (err) return err
 
-  const baseAgentError = await validateBaseAgent(body.baseAgent)
-  if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  const runtimeType = body.runtimeType ?? null
+  const baseAgent = body.baseAgent?.trim() ?? ""
+  if (runtimeType !== "antigravity") {
+    if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
+    const baseAgentError = await validateBaseAgent(baseAgent)
+    if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  }
 
   const now = Date.now()
   const row = {
     id: crypto.randomUUID(),
     name: body.name.trim(),
-    baseAgent: body.baseAgent,
+    runtimeType,
+    baseAgent,
     model: body.model?.trim() || null,
     variant: body.variant?.trim() || null,
+    mode: body.mode?.trim() || null,
     systemPrompt: body.systemPrompt ?? "",
     systemPromptPosition: body.systemPromptPosition ?? -1,
     repoId,
