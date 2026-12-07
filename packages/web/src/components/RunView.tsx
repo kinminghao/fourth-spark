@@ -181,6 +181,7 @@ function NewSessionInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [models, setModels] = useState<ModelInfo[]>([])
   const [defaultConfig, setDefaultConfig] = useState<SessionConfig | null>(null)
+  const [defaultConfigLoading, setDefaultConfigLoading] = useState(false)
   const [configOverrides, setConfigOverrides] = useState<Record<string, string>>({})
   const usesSessionConfig = capabilities?.sessionConfig === true
   const attachmentsSupported = capabilities?.attachments !== false
@@ -225,10 +226,12 @@ function NewSessionInput({
   useEffect(() => {
     if (!activeRepoId || !usesSessionConfig) {
       setDefaultConfig(null)
+      setDefaultConfigLoading(false)
       setConfigOverrides({})
       return
     }
     let cancelled = false
+    setDefaultConfigLoading(true)
     void getDefaultSessionConfig(activeRepoId)
       .then((cfg) => {
         if (cancelled) return
@@ -237,6 +240,9 @@ function NewSessionInput({
       })
       .catch(() => {
         if (!cancelled) setDefaultConfig(null)
+      })
+      .finally(() => {
+        if (!cancelled) setDefaultConfigLoading(false)
       })
     return () => {
       cancelled = true
@@ -363,18 +369,34 @@ function NewSessionInput({
   const handleVoiceSubmit = useCallback(
     (text: string): undefined => {
       if (!activeRepoId) return undefined
+      const initialConfigOptions = usesSessionConfig
+        ? Object.entries(configOverrides)
+            .filter(([, v]) => v.length > 0)
+            .map(([configId, value]) => ({ configId, value }))
+        : undefined
       createSession(
         activeRepoId,
         text,
         undefined,
         undefined,
-        selectedVariant || undefined,
+        usesSessionConfig ? undefined : selectedVariant || undefined,
         issueId || undefined,
         capabilities?.customAgents ? customAgentId || undefined : undefined,
+        undefined,
+        initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
       )
       return undefined
     },
-    [activeRepoId, createSession, issueId, customAgentId, selectedVariant, capabilities?.customAgents],
+    [
+      activeRepoId,
+      createSession,
+      issueId,
+      customAgentId,
+      selectedVariant,
+      capabilities?.customAgents,
+      usesSessionConfig,
+      configOverrides,
+    ],
   )
 
   const voice = useVoiceInput(handleVoiceSubmit)
@@ -552,6 +574,8 @@ function NewSessionInput({
                       )}
                     </div>
                   ))
+                ) : defaultConfigLoading ? (
+                  <span className="font-mono text-[11px] text-fg-5">正在读取模型与模式…</span>
                 ) : (
                   <span className="font-mono text-[11px] text-fg-5">启动会话后可在输入框下方切换模型与模式</span>
                 )}

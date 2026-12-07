@@ -67,6 +67,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   const [configError, setConfigError] = useState<string | null>(null)
   const [configLoading, setConfigLoading] = useState(false)
   const [configSaving, setConfigSaving] = useState(false)
+  const [queuedConfig, setQueuedConfig] = useState<Record<string, string>>({})
   const selectedModel = useSessionStore((state) => {
     const id = state.activeSessionId
     return id ? (state.sessionModels[id] ?? "") : ""
@@ -113,8 +114,20 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   }, [activeRepoId, activeSessionId, usesSessionConfig, capabilities?.models])
 
   useEffect(() => {
+    setQueuedConfig({})
     void loadConfig()
   }, [loadConfig])
+
+  // Refresh unloaded session config once the session transitions into an active
+  // or idle state so live ACP option catalogs replace any unloaded fallback.
+  const prevStatusRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const prev = prevStatusRef.current
+    prevStatusRef.current = status
+    if (sessionConfig?.loaded === false && prev === "busy" && status !== "busy") {
+      void loadConfig()
+    }
+  }, [sessionConfig?.loaded, status, loadConfig])
 
   // Keep sessionConfig controls synchronized when SSE delivers server-side
   // model, thought_level, or mode updates (e.g. current_mode_update).
@@ -148,27 +161,86 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     })
   }, [usesSessionConfig, liveModelId, liveVariant, liveMode])
 
+  const turnBusy = status === "busy"
   const configControls = sessionConfig ? getConfigControls(sessionConfig) : []
-  const saveConfig = async (configId: string, nextValue: string) => {
-    if (!activeRepoId || !activeSessionId) return
+  const saveConfig = useCallback(
+    async (configId: string, nextValue: string) => {
+      if (!activeRepoId || !activeSessionId) return
+      if (turnBusy) {
+        setConfigError(null)
+        setQueuedConfig((prev) => ({ ...prev, [configId]: nextValue }))
+        return
+      }
+      setConfigSaving(true)
+      setConfigError(null)
+      try {
+        await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
+        await loadConfig()
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          setQueuedConfig((prev) => ({ ...prev, [configId]: nextValue }))
+          setConfigError(null)
+          return
+        }
+        const message = error instanceof Error ? error.message : "更新会话配置失败"
+        await loadConfig()
+        setConfigError(message)
+      } finally {
+        setConfigSaving(false)
+      }
+    },
+    [activeRepoId, activeSessionId, turnBusy, loadConfig],
+  )
+
+  const sessionKeyRef = useRef("")
+  sessionKeyRef.current = `${activeRepoId ?? ""}:${activeSessionId ?? ""}`
+  const flushingQueueRef = useRef(false)
+
+  useEffect(() => {
+    return () => {
+      sessionKeyRef.current = ""
+    }
+  }, [])
+
+  useEffect(() => {
+    const entries = Object.entries(queuedConfig)
+    if (
+      turnBusy ||
+      configSaving ||
+      flushingQueueRef.current ||
+      entries.length === 0 ||
+      !activeRepoId ||
+      !activeSessionId
+    ) {
+      return
+    }
+    const expectedKey = `${activeRepoId}:${activeSessionId}`
+    flushingQueueRef.current = true
+    setQueuedConfig({})
     setConfigSaving(true)
     setConfigError(null)
-    try {
-      await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
-      await loadConfig()
-    } catch (error) {
-      const message =
-        error instanceof ApiError && error.status === 409
-          ? "当前运行正在处理，请稍后重试；配置已重新加载。"
-          : error instanceof Error
-            ? error.message
-            : "更新会话配置失败"
-      await loadConfig()
-      setConfigError(message)
-    } finally {
-      setConfigSaving(false)
-    }
-  }
+    void (async () => {
+      try {
+        for (const [configId, nextValue] of entries) {
+          if (sessionKeyRef.current !== expectedKey) return
+          await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
+        }
+        if (sessionKeyRef.current === expectedKey) await loadConfig()
+      } catch (error) {
+        if (sessionKeyRef.current !== expectedKey) return
+        if (error instanceof ApiError && error.status === 409) {
+          setQueuedConfig((prev) => ({ ...Object.fromEntries(entries), ...prev }))
+          return
+        }
+        const message = error instanceof Error ? error.message : "更新会话配置失败"
+        await loadConfig()
+        setConfigError(message)
+      } finally {
+        flushingQueueRef.current = false
+        if (sessionKeyRef.current === expectedKey) setConfigSaving(false)
+      }
+    })()
+  }, [turnBusy, configSaving, queuedConfig, activeRepoId, activeSessionId, loadConfig])
 
   const handleVoiceSubmit = useCallback(
     async (text: string) => {
@@ -447,35 +519,44 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
       {usesSessionConfig && capabilities?.models && (
         <div className="mx-auto mt-2 flex max-w-4xl min-w-0 flex-wrap items-center gap-2">
           {configLoading && <span className="text-[11px] text-fg-5">正在读取模型与模式…</span>}
-          {configControls.map((control) => (
-            <div key={control.id} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-fg-5">
-              <span className="shrink-0">{control.label}</span>
-              {control.options.length > 0 && control.configId ? (
-                <select
-                  aria-label={control.label}
-                  value={control.value}
-                  disabled={configSaving || configLoading}
-                  onChange={(event) => {
-                    if (control.configId) void saveConfig(control.configId, event.target.value)
-                  }}
-                  className="min-w-0 max-w-full rounded border border-line bg-surface px-2 py-0.5 text-fg-3 disabled:opacity-50"
-                >
-                  {control.value && !control.options.some((option) => option.value === control.value) && (
-                    <option value={control.value}>{control.value}</option>
-                  )}
-                  {control.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span className="max-w-48 truncate rounded bg-surface px-2 py-0.5 text-fg-3">
-                  {control.value || "当前值不可用"}
-                </span>
-              )}
-            </div>
-          ))}
+          {configControls.map((control) => {
+            const effectiveValue =
+              control.configId && queuedConfig[control.configId] !== undefined
+                ? queuedConfig[control.configId]
+                : control.value
+            return (
+              <div key={control.id} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-fg-5">
+                <span className="shrink-0">{control.label}</span>
+                {control.options.length > 0 && control.configId ? (
+                  <select
+                    aria-label={control.label}
+                    value={effectiveValue}
+                    disabled={configSaving || configLoading}
+                    onChange={(event) => {
+                      if (control.configId) void saveConfig(control.configId, event.target.value)
+                    }}
+                    className="min-w-0 max-w-full rounded border border-line bg-surface px-2 py-0.5 text-fg-3 disabled:opacity-50"
+                  >
+                    {effectiveValue && !control.options.some((option) => option.value === effectiveValue) && (
+                      <option value={effectiveValue}>{effectiveValue}</option>
+                    )}
+                    {control.options.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="max-w-48 truncate rounded bg-surface px-2 py-0.5 text-fg-3">
+                    {effectiveValue || "当前值不可用"}
+                  </span>
+                )}
+              </div>
+            )
+          })}
+          {Object.keys(queuedConfig).length > 0 && (
+            <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-400">本轮结束后自动生效</span>
+          )}
           {configError && (
             <span role="alert" className="basis-full text-[11px] text-red-500">
               {configError}

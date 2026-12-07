@@ -65,6 +65,7 @@ export interface RuntimeClient {
   listAgents(): Promise<Agent[]>
   getProviders(): Promise<ProviderListResponse>
   getDefaultConfig?(): SessionConfig | null
+  discoverDefaultConfig?(): Promise<SessionConfig | null>
   getSessionConfig?(sessionId: string): Promise<SessionConfig>
   setConfigOption?(sessionId: string, configId: string, value: string): Promise<unknown>
   revert(sessionId: string, messageID: string, partID?: string): Promise<Session>

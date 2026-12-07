@@ -194,6 +194,7 @@ export function registerCrudRoutes(app: Hono): void {
         for (const opt of body.configOptions) {
           await client.setConfigOption(session.id, opt.configId, opt.value)
         }
+        session = await client.getSession(session.id).catch(() => session)
       }
       await client.prompt(
         session.id,
@@ -435,11 +436,22 @@ export function registerCrudRoutes(app: Hono): void {
     return c.json({ session: sessionWithTitle, todos, status, links })
   })
 
-  app.get("/config-defaults", (c) => {
+  app.get("/config-defaults", async (c) => {
     const repoId = c.req.param("repoId")
-    const client = runtimeManager.getClient(repoId)
-    const defaults = client?.getDefaultConfig?.()
-    if (!defaults) {
+    let client = runtimeManager.getClient(repoId)
+    if (!client && repoId) {
+      const [repo] = await db
+        .select({ localPath: repos.localPath, runtimeType: repos.runtimeType })
+        .from(repos)
+        .where(eq(repos.id, repoId))
+      if (repo?.runtimeType === "antigravity") {
+        try {
+          client = await runtimeManager.ensureRuntime(repoId, repo.localPath, repo.runtimeType)
+        } catch {}
+      }
+    }
+    const defaults = (await client?.discoverDefaultConfig?.()) ?? client?.getDefaultConfig?.()
+    if (!defaults || defaults.configOptions.length === 0) {
       return c.json({ configOptions: [], available: false })
     }
     return c.json({ ...defaults, available: true })

@@ -58,6 +58,7 @@ export interface SessionConfig {
   models?: unknown
   modes?: unknown
   configRestoreWarnings?: ConfigRestoreWarning[]
+  loaded?: boolean
 }
 
 export interface Repo {

@@ -16,6 +16,7 @@ import {
 import { APP_VERSION } from "../../lib/config"
 import { logger } from "../../middleware/logger"
 import { AcpError, AcpProcess, type JsonRpcId } from "./acp-process"
+import { readAntigravityConfigCache, writeAntigravityConfigCache } from "./config-cache"
 import {
   type AntigravitySessionState,
   failTurn as adapterFailTurn,
@@ -80,6 +81,8 @@ export type AntigravityClientOptions = {
   allowLruEviction?: boolean
   /** Override settings.json allow-rule persistence (used in tests). */
   persistAllowRules?: (rules: readonly string[]) => Promise<unknown>
+  /** Override disk path for caching discovered default config options. */
+  configCachePath?: string
 }
 
 type PendingPermission = {
@@ -147,6 +150,7 @@ export class AntigravityClient implements RuntimeClient {
   private readonly listeners = new Set<(block: string) => void>()
   private idleReapTimer?: ReturnType<typeof setInterval>
   private cachedConfig: SessionConfig | null = null
+  private discoveringConfig: Promise<SessionConfig | null> | null = null
 
   constructor(directory: string, options: AntigravityClientOptions = {}) {
     this.directory = directory
@@ -587,6 +591,54 @@ export class AntigravityClient implements RuntimeClient {
 
   getDefaultConfig(): SessionConfig | null {
     return this.cachedConfig
+  }
+
+  async discoverDefaultConfig(): Promise<SessionConfig | null> {
+    if (this.cachedConfig && this.cachedConfig.configOptions.length > 0) {
+      return this.cachedConfig
+    }
+    const fromDisk = await readAntigravityConfigCache(this.options.configCachePath)
+    if (fromDisk && fromDisk.configOptions.length > 0) {
+      this.cachedConfig = fromDisk
+      return fromDisk
+    }
+    if (this.discoveringConfig) return this.discoveringConfig
+
+    const promise = this.probeDefaultConfig().finally(() => {
+      if (this.discoveringConfig === promise) {
+        this.discoveringConfig = null
+      }
+    })
+    this.discoveringConfig = promise
+    return promise
+  }
+
+  private async probeDefaultConfig(): Promise<SessionConfig | null> {
+    const proc = new AcpProcess({ cwd: this.directory })
+    let externalId: string | undefined
+    try {
+      await this.initializeProcess(proc)
+      const result = await proc.request("session/new", { cwd: this.directory, mcpServers: [] }, SESSION_NEW_TIMEOUT_MS)
+      externalId = readSessionId(result)
+      const configOptions = isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : []
+      const models = isRecord(result) ? result.models : undefined
+      const modes = isRecord(result) ? result.modes : undefined
+      if (configOptions.length === 0 && !models && !modes) return null
+      const discovered: SessionConfig = { configOptions, models, modes }
+      this.cachedConfig = discovered
+      void writeAntigravityConfigCache(discovered, this.options.configCachePath)
+      return discovered
+    } catch (err) {
+      logger.warn({ err }, "Antigravity default config discovery failed")
+      return null
+    } finally {
+      if (externalId && proc.alive) {
+        try {
+          await proc.request("session/close", { sessionId: externalId }, 2_000)
+        } catch {}
+      }
+      proc.close()
+    }
   }
 
   async getSessionConfig(sessionId: string): Promise<SessionConfig> {
@@ -1227,6 +1279,7 @@ export class AntigravityClient implements RuntimeClient {
       models: state.models,
       modes: state.modes,
     }
+    void writeAntigravityConfigCache(this.cachedConfig, this.options.configCachePath)
   }
 
   private syncSessionConfigFromUpdate(state: SessionState, update: Record<string, unknown>): void {

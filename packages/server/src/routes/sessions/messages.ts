@@ -6,10 +6,12 @@ import { getMessagesFromDB, getMessagesPaginated, getSessionFromDB } from "../..
 import { sessions as sessionsTable } from "../../db/schema"
 import { syncMessagesList } from "../../db/sync"
 import { DEFAULT_VARIANT } from "../../lib/config"
+import { runtimeManager } from "../../lib/process-manager"
 import { sessionMonitor } from "../../lib/session-monitor"
 import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "../../lib/session-runtime"
 import { parseBody } from "../../lib/validation"
 import { logger } from "../../middleware/logger"
+import { mergePersistedSessionConfig, readAntigravityConfigCache } from "../../runtimes/antigravity/config-cache"
 import {
   QuestionRejectBody,
   QuestionReplyBody,
@@ -85,36 +87,21 @@ export function registerMessageRoutes(app: Hono): void {
     if (dbSession.runtimeType !== "antigravity") {
       return c.json({ error: "Session config is not supported by this runtime" }, 501)
     }
-    const persistedOptions: Array<{ id: string; name: string; currentValue: string; options: unknown[] }> = []
-    if (dbSession.model?.modelID) {
-      persistedOptions.push({
-        id: "model",
-        name: "Model",
-        currentValue: dbSession.model.modelID,
-        options: [],
-      })
-    }
-    if (dbSession.model?.variant) {
-      persistedOptions.push({
-        id: "thought_level",
-        name: "Thinking",
-        currentValue: dbSession.model.variant,
-        options: [],
-      })
-    }
-    const persistedMode = dbSession.mode ?? dbSession.model?.mode
-    if (persistedMode) {
-      persistedOptions.push({
-        id: "mode",
-        name: "Mode",
-        currentValue: persistedMode,
-        options: [],
-      })
-    }
+    const repoClient = repoId ? runtimeManager.getClient(repoId, "antigravity") : null
+    const defaults =
+      (await repoClient?.discoverDefaultConfig?.()) ??
+      repoClient?.getDefaultConfig?.() ??
+      (await readAntigravityConfigCache())
+    const merged = mergePersistedSessionConfig(
+      {
+        modelId: dbSession.model?.modelID,
+        thoughtLevel: dbSession.model?.variant,
+        mode: dbSession.mode ?? dbSession.model?.mode,
+      },
+      defaults,
+    )
     return c.json({
-      configOptions: persistedOptions,
-      models: dbSession.model?.modelID ? { currentModelId: dbSession.model.modelID } : undefined,
-      modes: persistedMode ? { currentModeId: persistedMode } : undefined,
+      ...merged,
       loaded: false,
     })
   })
