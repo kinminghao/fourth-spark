@@ -4,7 +4,7 @@
  * or the OpenCode dialect (text/tool/state{status,input,output}).
  */
 
-import type { MessagePart, Todo } from "./api-client"
+import type { Message, MessagePart, Todo } from "./api-client"
 
 type PartKind = "text" | "thinking" | "tool" | "file" | "other"
 
@@ -142,25 +142,97 @@ export interface PermissionResolution {
   optionLabel?: string
 }
 
+export function isAskQuestionTool(part: MessagePart): boolean {
+  return getToolName(part).toLowerCase() === "ask_question"
+}
+
 export function isQuestionTool(part: MessagePart): boolean {
   const name = getToolName(part).toLowerCase()
-  return name === "question" || name === "mcp_question"
+  return name === "question" || name === "mcp_question" || name === "ask_question"
+}
+
+function normalizeQuestionOption(raw: unknown): QuestionOption | null {
+  if (typeof raw === "string") {
+    const label = raw.trim()
+    return label ? { label } : null
+  }
+  const obj = asRecord(raw)
+  if (!obj) return null
+  const label = typeof obj.label === "string" ? obj.label : typeof obj.name === "string" ? obj.name : undefined
+  if (!label) return null
+  return {
+    ...(typeof obj.id === "string" ? { id: obj.id } : {}),
+    label,
+    ...(typeof obj.description === "string" ? { description: obj.description } : {}),
+    ...(typeof obj.kind === "string" ? { kind: obj.kind } : {}),
+  }
 }
 
 export function getQuestions(part: MessagePart): QuestionData[] | null {
   const input = getToolInput(part)
   if (!input || typeof input !== "object") return null
   const record = input as Record<string, unknown>
-  if (Array.isArray(record.questions)) {
-    return record.questions as QuestionData[]
+  if (!Array.isArray(record.questions)) return null
+  const normalized: QuestionData[] = []
+  for (const raw of record.questions) {
+    const item = asRecord(raw)
+    if (!item || typeof item.question !== "string" || !item.question.trim()) continue
+    const options = Array.isArray(item.options)
+      ? item.options.map(normalizeQuestionOption).filter((opt): opt is QuestionOption => opt !== null)
+      : []
+    const multiple =
+      typeof item.multiple === "boolean"
+        ? item.multiple
+        : typeof item.is_multi_select === "boolean"
+          ? item.is_multi_select
+          : false
+    normalized.push({
+      question: item.question,
+      ...(typeof item.header === "string" && item.header.trim() ? { header: item.header } : {}),
+      options,
+      multiple,
+    })
   }
-  return null
+  return normalized.length > 0 ? normalized : null
 }
 
 export function isQuestionPending(part: MessagePart): boolean {
   if (!isQuestionTool(part)) return false
   const status = getToolStatus(part)
   return status === "pending" || status === "running"
+}
+
+export function hasSubsequentUserMessage(messages: readonly Message[], messageIndex: number): boolean {
+  if (messageIndex < 0) return false
+  for (let i = messageIndex + 1; i < messages.length; i++) {
+    if (messages[i].role === "user") return true
+  }
+  return false
+}
+
+/**
+ * Determine whether a question tool part is still awaiting user input within
+ * the full session transcript. Antigravity's `ask_question` tool stays in
+ * `queued`/`pending` status after ending the turn, so any subsequent user
+ * message marks it as already answered.
+ */
+export function isQuestionPendingInMessages(
+  messages: readonly Message[],
+  messageIndex: number,
+  part: MessagePart,
+): boolean {
+  if (!isQuestionPending(part)) return false
+  if (isAskQuestionTool(part) && hasSubsequentUserMessage(messages, messageIndex)) {
+    return false
+  }
+  return true
+}
+
+export function formatAskQuestionReply(questions: readonly QuestionData[], answers: readonly string[][]): string {
+  if (questions.length === 1) {
+    return (answers[0] ?? []).join("、")
+  }
+  return questions.map((q, i) => `${i + 1}. ${q.question}\n答：${(answers[i] ?? []).join("、")}`).join("\n\n")
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

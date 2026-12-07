@@ -22,7 +22,7 @@ import { MESSAGES_PAGE_SIZE, SESSIONS_LOAD_LIMIT } from "../lib/constants"
 
 type SessionFilter = "active" | "all"
 
-import { isQuestionPending, isQuestionTool } from "../lib/message-parts"
+import { isQuestionPending, isQuestionPendingInMessages, isQuestionTool } from "../lib/message-parts"
 import { notify, removeNotification } from "./notifications"
 
 /** Monotonic version counter for stale-response discarding on loadSessions. */
@@ -39,8 +39,8 @@ function fireQuestionToast(sessionId: string, sessions: Session[]): void {
 }
 
 function hasAnyPendingQuestion(msgs: Message[]): boolean {
-  for (const m of msgs) {
-    if (m.parts?.some((p) => isQuestionTool(p) && isQuestionPending(p))) return true
+  for (let i = 0; i < msgs.length; i++) {
+    if (msgs[i].parts?.some((p) => isQuestionPendingInMessages(msgs, i, p))) return true
   }
   return false
 }
@@ -517,6 +517,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
     try {
       await api.sendMessage(repoId, sessionId, content, session?.agent, model, variant, files)
+      removeNotification(questionToastId(sessionId))
       if (wasBusy) {
         _pendingQueueMarks[sessionId] = (_pendingQueueMarks[sessionId] || 0) + 1
       }

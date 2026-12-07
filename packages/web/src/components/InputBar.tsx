@@ -4,7 +4,7 @@ import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, us
 import { useVoiceInput } from "../hooks/use-voice-input"
 import type { ModelInfo, RuntimeCapabilities, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
-import { classifyPart, getQuestions, isQuestionPending } from "../lib/message-parts"
+import { classifyPart, getQuestions, isQuestionPendingInMessages } from "../lib/message-parts"
 import { getConfigControls } from "../lib/session-config"
 import { useDraftStore } from "../stores/draft-store"
 import { useRepoStore } from "../stores/repo-store"
@@ -24,7 +24,7 @@ function useHasPendingQuestion(): boolean {
       const parts = msgs[i].parts
       if (!parts) continue
       for (const part of parts) {
-        if (classifyPart(part) === "tool" && isQuestionPending(part)) return true
+        if (classifyPart(part) === "tool" && isQuestionPendingInMessages(msgs, i, part)) return true
       }
     }
     return false
@@ -40,7 +40,7 @@ function useHasPendingPermission(): boolean {
       const parts = msgs[i].parts
       if (!parts) continue
       for (const part of parts) {
-        if (classifyPart(part) !== "tool" || !isQuestionPending(part)) continue
+        if (classifyPart(part) !== "tool" || !isQuestionPendingInMessages(msgs, i, part)) continue
         const questions = getQuestions(part)
         if (questions?.some((question) => question.header === "Permission")) return true
       }

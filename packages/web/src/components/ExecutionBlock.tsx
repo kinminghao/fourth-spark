@@ -76,7 +76,7 @@ function AttachmentView({ part, className }: { part: MessagePart; className?: st
   )
 }
 
-function PartView({ part, isStreaming }: { part: MessagePart; isStreaming?: boolean }) {
+function PartView({ part, messageId, isStreaming }: { part: MessagePart; messageId?: string; isStreaming?: boolean }) {
   const kind = classifyPart(part)
   switch (kind) {
     case "text": {
@@ -104,7 +104,7 @@ function PartView({ part, isStreaming }: { part: MessagePart; isStreaming?: bool
       return <ThinkingBlock text={text} />
     }
     case "tool":
-      if (isQuestionTool(part)) return <QuestionPanel part={part} />
+      if (isQuestionTool(part)) return <QuestionPanel part={part} messageId={messageId} />
       return <ToolCallPanel part={part} />
     case "file":
       return <AttachmentView part={part} />
@@ -265,7 +265,12 @@ export function ExecutionBlock({
       <div className="space-y-2 text-sm text-fg">
         {renderable.length > 0
           ? renderable.map((part, index) => (
-              <PartView key={part.id ?? part.callID ?? index} part={part} isStreaming={isStreaming} />
+              <PartView
+                key={part.id ?? part.callID ?? index}
+                part={part}
+                messageId={message.id}
+                isStreaming={isStreaming}
+              />
             ))
           : !msgError &&
             (isStreaming ? (

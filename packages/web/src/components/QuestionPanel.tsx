@@ -2,9 +2,17 @@ import clsx from "clsx"
 import { Check, MessageCircleQuestion, Send, ShieldCheck, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import type { MessagePart } from "../lib/api-client"
-import { getPermissionResolution, getQuestions, getToolStatus, type QuestionData } from "../lib/message-parts"
+import {
+  formatAskQuestionReply,
+  getPermissionResolution,
+  getQuestions,
+  getToolStatus,
+  hasSubsequentUserMessage,
+  isAskQuestionTool,
+  type QuestionData,
+} from "../lib/message-parts"
 import { useRepoStore } from "../stores/repo-store"
-import { useSessionStore } from "../stores/session-store"
+import { EMPTY_MESSAGES, useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
 
 function QuestionCard({
@@ -35,7 +43,14 @@ function QuestionCard({
   return (
     <div className="space-y-2">
       {q.header && <div className="text-xs font-semibold text-fg-3">{q.header}</div>}
-      <p className="text-sm text-fg-2">{q.question}</p>
+      <p className="text-sm text-fg-2">
+        {q.question}
+        {q.multiple && (
+          <span className="ml-1.5 inline-block rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
+            多选
+          </span>
+        )}
+      </p>
       {q.options.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {q.options.map((opt) => {
@@ -132,13 +147,23 @@ function QuestionCard({
   )
 }
 
-export function QuestionPanel({ part }: { part: MessagePart }) {
+export function QuestionPanel({ part, messageId }: { part: MessagePart; messageId?: string }) {
   const questions = getQuestions(part)
   const status = getToolStatus(part)
-  const pending = status === "pending" || status === "running"
+  const isAskQuestion = isAskQuestionTool(part)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const replyQuestion = useSessionStore((s) => s.replyQuestion)
   const rejectQuestion = useSessionStore((s) => s.rejectQuestion)
+  const sendMessage = useSessionStore((s) => s.sendMessage)
+  const answeredByFollowUp = useSessionStore((state) => {
+    if (!isAskQuestion) return false
+    const sid = state.activeSessionId
+    if (!sid || !messageId) return false
+    const msgs = state.messages[sid] ?? EMPTY_MESSAGES
+    const idx = msgs.findIndex((m) => m.id === messageId)
+    return idx >= 0 && hasSubsequentUserMessage(msgs, idx)
+  })
+  const pending = (status === "pending" || status === "running") && !answeredByFollowUp
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const [resolved, setResolved] = useState<"answered" | "dismissed" | null>(null)
   const [selections, setSelections] = useState<Record<number, string[]>>({})
@@ -148,16 +173,35 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
   const persistedStatus = persistedResolution?.status ?? null
 
   useEffect(() => {
-    if (!persistedStatus || !activeSessionId) return
+    if ((!persistedStatus && !answeredByFollowUp) || !activeSessionId) return
     useToastStore.getState().removeToast(`question-${activeSessionId}`)
-  }, [persistedStatus, activeSessionId])
+  }, [persistedStatus, answeredByFollowUp, activeSessionId])
 
   if (!questions || questions.length === 0) return null
 
   const isSingle = questions.length === 1
+  const autoSubmitSingle = isSingle && !questions[0]?.multiple
 
   const clearToast = () => {
     if (activeSessionId) useToastStore.getState().removeToast(`question-${activeSessionId}`)
+  }
+
+  const submitAnswers = (answers: string[][]) => {
+    if (!activeRepoId) return
+    if (isAskQuestion) {
+      const content = formatAskQuestionReply(questions, answers).trim()
+      if (!content) {
+        setResolved(null)
+        return
+      }
+      void sendMessage(activeRepoId, content).then((ok) => {
+        if (!ok) setResolved(null)
+      })
+      return
+    }
+    void replyQuestion(activeRepoId, answers, part.callID).then((ok) => {
+      if (!ok) setResolved(null)
+    })
   }
 
   const handleSelect = (questionIndex: number, label: string) => {
@@ -168,18 +212,14 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
       return rest
     })
 
-    if (isSingle) {
+    if (autoSubmitSingle) {
       setResolved("answered")
       clearToast()
-      if (activeRepoId) {
-        void replyQuestion(activeRepoId, [[label]], part.callID).then((ok) => {
-          if (!ok) setResolved(null)
-        })
-      }
+      submitAnswers([[label]])
       return
     }
 
-    // Multiple questions: track selection per question
+    // Multiple questions or multi-select: track selection per question
     setSelections((prev) => {
       const q = questions[questionIndex]
       const current = prev[questionIndex] ?? []
@@ -217,13 +257,13 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
     if (resolved || !text) return
     setResolved("answered")
     clearToast()
-    if (activeRepoId) void replyQuestion(activeRepoId, [[text]], part.callID)
+    submitAnswers([[text]])
   }
 
   const answeredCount = questions.filter(
     (_, i) => (selections[i]?.length ?? 0) > 0 || (customTexts[i]?.trim().length ?? 0) > 0,
   ).length
-  const allAnswered = !isSingle && answeredCount === questions.length
+  const allAnswered = !autoSubmitSingle && answeredCount === questions.length
 
   const handleSubmitAll = () => {
     if (resolved || !allAnswered) return
@@ -235,7 +275,7 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
       if (custom) return [custom]
       return selections[i] ?? []
     })
-    if (activeRepoId) void replyQuestion(activeRepoId, answers, part.callID)
+    submitAnswers(answers)
   }
 
   const handleDismiss = () => {
@@ -247,7 +287,8 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
 
   const active = pending && !resolved
   const resolvedLabel =
-    persistedResolution?.label ?? (resolved === "answered" ? "已回复" : resolved === "dismissed" ? "已取消" : null)
+    persistedResolution?.label ??
+    (answeredByFollowUp || resolved === "answered" ? "已回复" : resolved === "dismissed" ? "已取消" : null)
   const statusLabel = active
     ? isPermission
       ? "Permission · 等待回复"
@@ -269,7 +310,7 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
             ({answeredCount}/{questions.length})
           </span>
         )}
-        {active && !isPermission && (
+        {active && !isPermission && !isAskQuestion && (
           <button
             type="button"
             onClick={handleDismiss}
@@ -292,11 +333,11 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
             onSelect={(label) => handleSelect(i, label)}
             onCustomTextChange={(text) => handleCustomTextChange(i, text)}
             onClearSelections={() => handleClearSelections(i)}
-            onSubmitCustom={isSingle ? () => handleSubmitCustomSingle(i) : undefined}
-            isSingle={isSingle}
+            onSubmitCustom={autoSubmitSingle ? () => handleSubmitCustomSingle(i) : undefined}
+            isSingle={autoSubmitSingle}
           />
         ))}
-        {!isSingle && active && (
+        {!autoSubmitSingle && active && (
           <div className="flex justify-end pt-1">
             <button
               type="button"

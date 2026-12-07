@@ -42,12 +42,6 @@ mock.module("../../src/lib/api-client", () => ({
   revertSession: mockRevertSession,
 }))
 
-// Mock message-parts
-mock.module("../../src/lib/message-parts", () => ({
-  isQuestionTool: () => false,
-  isQuestionPending: () => false,
-}))
-
 // Mock notifications
 const mockNotify = mock()
 mock.module("../../src/stores/notifications", () => ({
