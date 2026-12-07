@@ -177,7 +177,8 @@ export function getPermissionResolution(part: MessagePart): PermissionResolution
     return { status: "error", label: "失败" }
   }
 
-  const outcome = asRecord(asRecord(getToolOutput(part))?.outcome)
+  const outputRecord = asRecord(getToolOutput(part))
+  const outcome = asRecord(outputRecord?.outcome)
   const result = typeof outcome?.outcome === "string" ? outcome.outcome : undefined
   if (result === "cancelled" || result === "canceled") {
     return { status: "cancelled", label: "已取消" }
@@ -187,6 +188,8 @@ export function getPermissionResolution(part: MessagePart): PermissionResolution
   const option = optionId ? questions[0]?.options.find((item) => item.id === optionId) : undefined
   const optionLabel = option?.label ?? optionId
   const reason = part.state?.resolution
+  const persistedToSettings = outputRecord?.persistedToSettings === true
+  const persistedTarget = typeof outputRecord?.persistedTarget === "string" ? outputRecord.persistedTarget : undefined
 
   if (reason === "timeout") {
     return {
@@ -202,6 +205,14 @@ export function getPermissionResolution(part: MessagePart): PermissionResolution
   if (reason === "process_exit") return { status: "expired", label: "会话进程已退出" }
 
   if (result === "selected") {
+    if (persistedToSettings) {
+      return {
+        status: "allowed",
+        label: persistedTarget ? `已允许并写入 settings.json（${persistedTarget}）` : "已允许并写入 settings.json",
+        optionId,
+        optionLabel,
+      }
+    }
     const kind = option?.kind ?? ""
     const denied = kind.includes("reject") || kind.includes("deny")
     const allowed = kind.includes("allow")

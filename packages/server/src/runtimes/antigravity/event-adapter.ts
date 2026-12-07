@@ -1,4 +1,5 @@
 import type { Message, MessagePart, TurnOutcome, TurnUsage } from "../../core/runtime-types"
+import { ALLOW_AND_PERSIST_OPTION_ID, ALLOW_AND_PERSIST_OPTION_LABEL, type DerivedPermissionRules } from "./permissions"
 
 const RUNTIME_ID = "antigravity"
 const TEXT_FLUSH_BYTES = 256
@@ -723,6 +724,7 @@ export function startPermission(
   requestId: string,
   toolCall: Record<string, unknown> | undefined,
   options: PermissionOption[],
+  allowRules?: DerivedPermissionRules,
 ): {
   blocks: string[]
   messageId: string
@@ -738,7 +740,7 @@ export function startPermission(
   const blocks = [...assistant.blocks]
   state.activeSegment = null
   const key = `permission:${requestId}`
-  const question = buildPermissionQuestion(toolCall, options)
+  const question = buildPermissionQuestion(toolCall, options, allowRules)
   const input = { questions: [question] }
   let part = state.parts.get(key)
   if (!part) {
@@ -783,9 +785,17 @@ export function finishPermission(
   return [partUpdatedBlock(state, state.assistantMessageId, part)]
 }
 
+function hasAllowOption(options: PermissionOption[]): boolean {
+  return options.some((option) => {
+    const kind = option.kind ?? ""
+    return kind.includes("allow") || option.optionId.includes("allow") || (option.name ?? "").toLowerCase() === "allow"
+  })
+}
+
 function buildPermissionQuestion(
   toolCall: Record<string, unknown> | undefined,
   options: PermissionOption[],
+  allowRules?: DerivedPermissionRules,
 ): {
   question: string
   header: string
@@ -794,15 +804,34 @@ function buildPermissionQuestion(
 } {
   const toolName = asString(toolCall?.name) ?? asString(toolCall?.title) ?? "tool"
   const title = asString(toolCall?.title)
+  const mappedOptions = options.map((option) => ({
+    id: option.optionId,
+    label: option.name ?? option.optionId,
+    ...(option.description ? { description: option.description } : {}),
+    ...(option.kind ? { kind: option.kind } : {}),
+  }))
+
+  const hasNativeAllowAlways = options.some((option) => option.kind === "allow_always")
+  if (allowRules && hasAllowOption(options) && !hasNativeAllowAlways) {
+    const firstAllowIdx = options.findIndex((option) => {
+      const kind = option.kind ?? ""
+      return (
+        kind.includes("allow") || option.optionId.includes("allow") || (option.name ?? "").toLowerCase() === "allow"
+      )
+    })
+    const insertAt = firstAllowIdx >= 0 ? firstAllowIdx + 1 : mappedOptions.length
+    mappedOptions.splice(insertAt, 0, {
+      id: ALLOW_AND_PERSIST_OPTION_ID,
+      label: ALLOW_AND_PERSIST_OPTION_LABEL,
+      description: `写入 settings.json：${allowRules.target}`,
+      kind: "allow_always",
+    })
+  }
+
   return {
     question: title ? `Allow ${toolName}: ${title}?` : `Allow ${toolName}?`,
     header: "Permission",
-    options: options.map((option) => ({
-      id: option.optionId,
-      label: option.name ?? option.optionId,
-      ...(option.description ? { description: option.description } : {}),
-      ...(option.kind ? { kind: option.kind } : {}),
-    })),
+    options: mappedOptions,
     multiple: false,
   }
 }

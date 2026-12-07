@@ -34,6 +34,13 @@ import {
   startPermission,
   updateToSseBlocks,
 } from "./event-adapter"
+import {
+  ALLOW_AND_PERSIST_OPTION_ID,
+  ALLOW_AND_PERSIST_OPTION_LABEL,
+  type DerivedPermissionRules,
+  deriveAntigravityPermissionRules,
+  persistAntigravityAllowRules,
+} from "./permissions"
 
 const RUNTIME_ID = "antigravity"
 const INITIALIZE_TIMEOUT_MS = 30_000
@@ -71,6 +78,8 @@ export type AntigravityClientOptions = {
    *  verified; enable explicitly via option, FOURTH_SPARK_AGY_ALLOW_LRU_EVICTION=1,
    *  or by enabling idleTtlMs > 0. */
   allowLruEviction?: boolean
+  /** Override settings.json allow-rule persistence (used in tests). */
+  persistAllowRules?: (rules: readonly string[]) => Promise<unknown>
 }
 
 type PendingPermission = {
@@ -88,6 +97,7 @@ type PendingPermission = {
   messageId: string
   partId: string
   toolCallId?: string
+  allowRules?: DerivedPermissionRules
   resolve: (result: unknown) => void
   timer: ReturnType<typeof setTimeout>
 }
@@ -545,6 +555,27 @@ export class AntigravityClient implements RuntimeClient {
     const pending = this.pendingPermissions.get(requestID)
     if (!pending) throw new RuntimeError(RUNTIME_ID, "Permission request is no longer pending", 409, "")
     const answer = answers[0]?.[0]
+    if (isAllowAndPersistAnswer(answer) && pending.allowRules) {
+      const persister = this.options.persistAllowRules ?? ((rules) => persistAntigravityAllowRules(rules))
+      try {
+        await persister(pending.allowRules.rules)
+      } catch (err) {
+        logger.warn(
+          { err, sessionId: pending.sessionId, rules: pending.allowRules.rules },
+          "Failed to persist Antigravity allow rules",
+        )
+        throw new RuntimeError(RUNTIME_ID, `写入 settings.json 失败：${errorMessage(err)}`, 500, "")
+      }
+      if (!this.pendingPermissions.has(requestID)) return
+      const acpResult = allowPermissionResult(pending.options)
+      this.resolvePermission(requestID, acpResult, "user", {
+        ...acpResult,
+        persistedToSettings: true,
+        persistedTarget: pending.allowRules.target,
+        persistedRules: pending.allowRules.rules,
+      })
+      return
+    }
     this.resolvePermission(requestID, selectPermissionResult(pending.options, answer))
   }
 
@@ -962,7 +993,8 @@ export class AntigravityClient implements RuntimeClient {
     const options = readPermissionOptions(record.options)
     const toolCall = isRecord(record.toolCall) ? record.toolCall : undefined
     const key = permissionKey(sessionId, String(requestId))
-    const started = startPermission(state.adapter, key, toolCall, options)
+    const allowRules = deriveAntigravityPermissionRules(toolCall) ?? undefined
+    const started = startPermission(state.adapter, key, toolCall, options, allowRules)
     this.emitBlocks(started.blocks, state)
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -978,6 +1010,7 @@ export class AntigravityClient implements RuntimeClient {
         messageId: started.messageId,
         partId: started.partId,
         toolCallId: asString(toolCall?.toolCallId),
+        allowRules,
         resolve,
         timer,
       })
@@ -1036,13 +1069,14 @@ export class AntigravityClient implements RuntimeClient {
     key: string,
     result: Record<string, unknown>,
     resolution: PermissionResolution = "user",
+    displayOutcome: Record<string, unknown> = result,
   ): void {
     const pending = this.pendingPermissions.get(key)
     if (!pending) return
     clearTimeout(pending.timer)
     this.pendingPermissions.delete(key)
     const state = this.sessions.get(pending.sessionId)
-    if (state) this.emitBlocks(finishPermission(state.adapter, key, result, resolution), state)
+    if (state) this.emitBlocks(finishPermission(state.adapter, key, displayOutcome, resolution), state)
     pending.resolve(result)
   }
 
@@ -1285,6 +1319,18 @@ function denyPermissionResult(options: PermissionOption[]): Record<string, unkno
     return kind.includes("reject") || kind.includes("deny") || option.optionId.includes("deny")
   })
   return deny ? { outcome: { outcome: "selected", optionId: deny.optionId } } : { outcome: { outcome: "cancelled" } }
+}
+
+function isAllowAndPersistAnswer(answer: string | undefined): boolean {
+  return answer === ALLOW_AND_PERSIST_OPTION_ID || answer === ALLOW_AND_PERSIST_OPTION_LABEL
+}
+
+function allowPermissionResult(options: PermissionOption[]): Record<string, unknown> {
+  const allow = options.find((option) => {
+    const kind = option.kind ?? ""
+    return kind.includes("allow") || option.optionId.includes("allow") || (option.name ?? "").toLowerCase() === "allow"
+  })
+  return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : denyPermissionResult(options)
 }
 
 function selectPermissionResult(options: PermissionOption[], answer: string | undefined): Record<string, unknown> {

@@ -240,7 +240,7 @@ interface SessionState {
     variant?: string,
     files?: PromptFile[],
   ) => Promise<boolean>
-  replyQuestion: (repoId: string, answers: string[][], requestId?: string) => Promise<void>
+  replyQuestion: (repoId: string, answers: string[][], requestId?: string) => Promise<boolean>
   rejectQuestion: (repoId: string, requestId?: string) => Promise<void>
   abortSession: (repoId: string) => Promise<void>
   clearSessions: () => void
@@ -534,13 +534,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   replyQuestion: async (repoId, answers, requestId?) => {
     const sessionId = get().activeSessionId
-    if (!sessionId) return
+    if (!sessionId) return false
     try {
       await api.replyQuestion(repoId, sessionId, answers, requestId)
+      return true
     } catch (error) {
       set({
         sendError: error instanceof Error ? error.message : "Failed to reply to question",
       })
+      return false
     }
   },
 

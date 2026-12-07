@@ -1,5 +1,5 @@
 import clsx from "clsx"
-import { Check, MessageCircleQuestion, Send, X } from "lucide-react"
+import { Check, MessageCircleQuestion, Send, ShieldCheck, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import type { MessagePart } from "../lib/api-client"
 import { getPermissionResolution, getQuestions, getToolStatus, type QuestionData } from "../lib/message-parts"
@@ -40,9 +40,10 @@ function QuestionCard({
         <div className="flex flex-wrap gap-2">
           {q.options.map((opt) => {
             const isSelected = !isCustomActive && (selected?.includes(opt.label) ?? false)
+            const isPersistAllow = isPermission && opt.kind === "allow_always"
             return (
               <button
-                key={opt.label}
+                key={opt.id ?? opt.label}
                 type="button"
                 disabled={!pending}
                 onClick={() => {
@@ -55,11 +56,14 @@ function QuestionCard({
                   isSelected
                     ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30"
                     : pending
-                      ? "border-blue-500/40 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20"
+                      ? isPersistAllow
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                        : "border-blue-500/40 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20"
                       : "border-line bg-surface/50 text-fg-5 cursor-default",
                 )}
               >
                 {isSelected && <Check className="mr-1 inline h-3 w-3" />}
+                {!isSelected && isPersistAllow && <ShieldCheck className="mr-1 inline h-3 w-3" />}
                 <span className="font-medium">{opt.label}</span>
                 {opt.description && <span className="ml-1.5 text-fg-5">{opt.description}</span>}
               </button>
@@ -167,7 +171,11 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
     if (isSingle) {
       setResolved("answered")
       clearToast()
-      if (activeRepoId) void replyQuestion(activeRepoId, [[label]], part.callID)
+      if (activeRepoId) {
+        void replyQuestion(activeRepoId, [[label]], part.callID).then((ok) => {
+          if (!ok) setResolved(null)
+        })
+      }
       return
     }
 

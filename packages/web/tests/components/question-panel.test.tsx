@@ -86,4 +86,55 @@ describe("QuestionPanel permission state", () => {
     expect(button(container, "Allow")?.disabled).toBe(true)
     expect(button(container, "Deny")?.disabled).toBe(true)
   })
+
+  test("renders allow-and-persist option and its persisted completion label", () => {
+    const questionsWithPersist = [
+      {
+        question: "Allow run_command: git push origin main?",
+        header: "Permission",
+        options: [
+          { id: "allow", label: "Allow", kind: "allow_once" },
+          {
+            id: "__fs_allow_and_persist__",
+            label: "允许并加入 settings.json",
+            description: "写入 settings.json：git push",
+            kind: "allow_always",
+          },
+          { id: "deny", label: "Deny", kind: "reject_once" },
+        ],
+        multiple: false,
+      },
+    ]
+
+    const pendingContainer = render(
+      <QuestionPanel
+        part={permissionPart({
+          input: { questions: questionsWithPersist },
+          state: { status: "pending", input: { questions: questionsWithPersist } },
+        })}
+      />,
+    )
+    expect(button(pendingContainer, "允许并加入 settings.json")?.disabled).toBe(false)
+    expect(pendingContainer.textContent).toContain("写入 settings.json：git push")
+
+    const completedContainer = render(
+      <QuestionPanel
+        part={permissionPart({
+          input: { questions: questionsWithPersist },
+          state: {
+            status: "completed",
+            input: { questions: questionsWithPersist },
+            output: {
+              outcome: { outcome: "selected", optionId: "allow" },
+              persistedToSettings: true,
+              persistedTarget: "git push",
+            },
+            resolution: "user",
+          },
+        })}
+      />,
+    )
+    expect(completedContainer.textContent).toContain("已允许并写入 settings.json（git push）")
+    expect(button(completedContainer, "允许并加入 settings.json")?.disabled).toBe(true)
+  })
 })

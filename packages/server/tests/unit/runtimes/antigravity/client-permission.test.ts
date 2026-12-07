@@ -161,7 +161,11 @@ describe("AntigravityClient permission and cancel", () => {
       return pending && pending.length > 0 ? pending : undefined
     })
     expect(questions[0]).toMatchObject({ kind: "permission", sessionID: session.id })
-    expect(questions[0].questions[0].options.map((option) => option.label)).toEqual(["Allow", "Deny"])
+    expect(questions[0].questions[0].options.map((option) => option.label)).toEqual([
+      "Allow",
+      "允许并加入 settings.json",
+      "Deny",
+    ])
 
     await client.replyQuestion(questions[0].id, [["Allow"]])
     await waitIdle(client, session.id)
