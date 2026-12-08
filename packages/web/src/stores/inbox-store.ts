@@ -3,6 +3,7 @@ import type {
   InboxAction,
   InboxBucket,
   InboxCounts,
+  InboxEventType,
   InboxItem,
   Message,
   MessagePart,
@@ -15,6 +16,42 @@ import type {
 import * as api from "../lib/api-client"
 import { dispatchSseEvent, parseEventData } from "../lib/sse-events"
 import { notify } from "./notifications"
+import { mergeSnapshotMessages } from "./session-store"
+
+const OPTIMISTIC_BUSY_WINDOW_MS = 4_000
+const optimisticBusyUntil: Record<string, number> = {}
+
+function isActiveStatus(type: string | undefined): type is "busy" | "retry" {
+  return type === "busy" || type === "retry"
+}
+
+function patchItemsStatus(
+  items: InboxItem[],
+  counts: InboxCounts,
+  sessionId: string,
+  statusType: string,
+): { items: InboxItem[]; counts: InboxCounts } {
+  const target = items.find((i) => i.sessionId === sessionId)
+  if (!target) return { items, counts }
+  const wasRunning = isActiveStatus(target.liveStatus)
+  const nowRunning = isActiveStatus(statusType)
+  const nextEventType: InboxEventType = nowRunning
+    ? "running"
+    : statusType === "error"
+      ? "error"
+      : target.eventType === "running"
+        ? "completed"
+        : target.eventType
+  if (target.liveStatus === statusType && target.eventType === nextEventType) {
+    return { items, counts }
+  }
+  const nextItems = items.map((it) =>
+    it.sessionId === sessionId ? { ...it, liveStatus: statusType, eventType: nextEventType } : it,
+  )
+  const nextCounts =
+    wasRunning === nowRunning ? counts : { ...counts, running: Math.max(0, counts.running + (nowRunning ? 1 : -1)) }
+  return { items: nextItems, counts: nextCounts }
+}
 
 const EMPTY_COUNTS: InboxCounts = {
   inbox: 0,
@@ -72,6 +109,7 @@ let listRequestVersion = 0
 let globalEventSource: EventSource | null = null
 let globalSubscribers = 0
 let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let pendingRefreshSelected = false
 
 export const useInboxStore = create<InboxStoreState>((set, get) => ({
   items: [],
@@ -113,15 +151,51 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       if (version !== listRequestVersion) return
 
       const currentSelected = get().selectedSessionId
-      const stillPresent = currentSelected && res.items.some((i) => i.sessionId === currentSelected)
+      const matchedSelected = currentSelected ? res.items.find((i) => i.sessionId === currentSelected) : undefined
+      const stillPresent = Boolean(matchedSelected)
+      let shouldRefreshDetail = false
 
-      set({
-        items: res.items,
-        counts: res.counts,
-        loading: false,
-        loaded: true,
-        ...(currentSelected && !stillPresent ? { selectedSessionId: null, detail: null } : {}),
+      set((state) => {
+        let nextDetail = state.detail
+        if (currentSelected && !stillPresent) {
+          nextDetail = null
+        } else if (matchedSelected && state.detail && state.detail.sessionId === currentSelected) {
+          const curType = state.detail.status?.type
+          const liveType = matchedSelected.liveStatus
+          const inOptimisticWindow = Date.now() < (optimisticBusyUntil[currentSelected] ?? 0)
+          if (isActiveStatus(liveType) && curType !== liveType) {
+            nextDetail = {
+              ...state.detail,
+              status: { type: liveType },
+            }
+          } else if (
+            liveType === "idle" &&
+            isActiveStatus(curType) &&
+            !state.detail.streamingConnected &&
+            !inOptimisticWindow
+          ) {
+            nextDetail = {
+              ...state.detail,
+              stopping: false,
+              status: { type: "idle" },
+            }
+            shouldRefreshDetail = true
+          }
+        }
+
+        return {
+          items: res.items,
+          counts: res.counts,
+          loading: false,
+          loaded: true,
+          ...(currentSelected && !stillPresent ? { selectedSessionId: null } : {}),
+          detail: nextDetail,
+        }
       })
+
+      if (shouldRefreshDetail) {
+        void get().refreshSelectedDetail()
+      }
     } catch {
       if (version !== listRequestVersion) return
       set({ loading: false, loaded: true })
@@ -142,6 +216,9 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
     }
 
     const version = ++detailRequestVersion
+    const seededStatus: SessionStatus | undefined = item.liveStatus
+      ? ({ type: item.liveStatus } as SessionStatus)
+      : undefined
     set({
       selectedSessionId: sessionId,
       detail: {
@@ -153,7 +230,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         loadingMore: false,
         todos: [],
         links: undefined,
-        status: undefined,
+        status: seededStatus,
         loading: true,
         stopping: false,
         sendError: null,
@@ -181,22 +258,43 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       ])
       if (version !== detailRequestVersion) return
 
-      set({
-        detail: {
-          repoId: item.repoId,
-          sessionId,
-          session: snapshot.session,
-          messages: msgPage.messages,
-          hasMore: msgPage.hasMore,
-          loadingMore: false,
-          todos: snapshot.todos,
-          links: snapshot.links,
-          status: snapshot.status,
-          loading: false,
-          stopping: false,
-          sendError: null,
-          streamingConnected: false,
-        },
+      set((state) => {
+        const cur = state.detail?.sessionId === sessionId ? state.detail : null
+        const latestItem = state.items.find((i) => i.sessionId === sessionId)
+        const inOptimisticWindow = Date.now() < (optimisticBusyUntil[sessionId] ?? 0)
+        let resolvedStatus: SessionStatus = snapshot.status
+        if (resolvedStatus.type === "idle") {
+          if (cur && isActiveStatus(cur.status?.type) && (cur.streamingConnected || inOptimisticWindow)) {
+            resolvedStatus = cur.status
+          } else if (latestItem && isActiveStatus(latestItem.liveStatus)) {
+            resolvedStatus = { type: latestItem.liveStatus }
+          }
+        }
+        const isBusy = isActiveStatus(resolvedStatus.type)
+        const mergedMessages =
+          cur && cur.messages.length > 0
+            ? mergeSnapshotMessages(cur.messages, msgPage.messages, { isBusy })
+            : msgPage.messages
+        const synced = isBusy ? patchItemsStatus(state.items, state.counts, sessionId, resolvedStatus.type) : null
+
+        return {
+          ...(synced ? { items: synced.items, counts: synced.counts } : {}),
+          detail: {
+            repoId: item.repoId,
+            sessionId,
+            session: snapshot.session,
+            messages: mergedMessages,
+            hasMore: msgPage.hasMore,
+            loadingMore: false,
+            todos: snapshot.todos,
+            links: snapshot.links,
+            status: resolvedStatus,
+            loading: false,
+            stopping: isBusy ? Boolean(cur?.stopping) : false,
+            sendError: cur?.sendError ?? null,
+            streamingConnected: Boolean(cur?.streamingConnected),
+          },
+        }
       })
     } catch {
       if (version !== detailRequestVersion) return
@@ -214,26 +312,40 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         api.getMessages(repoId, sessionId, { limit: Math.max(40, detail.messages.length) }),
       ])
       if (get().selectedSessionId !== sessionId) return
-      set((state) => ({
-        detail: {
-          repoId,
-          sessionId,
-          session: snapshot.session,
-          messages: msgPage.messages,
-          hasMore: msgPage.hasMore,
-          loadingMore: false,
-          todos: snapshot.todos,
-          links: snapshot.links,
-          status: snapshot.status,
-          loading: false,
-          stopping:
-            snapshot.status?.type === "busy" || snapshot.status?.type === "retry"
-              ? Boolean(state.detail?.stopping)
-              : false,
-          sendError: state.detail?.sessionId === sessionId ? state.detail.sendError : null,
-          streamingConnected: state.detail?.sessionId === sessionId ? state.detail.streamingConnected : false,
-        },
-      }))
+      set((state) => {
+        const cur = state.detail?.sessionId === sessionId ? state.detail : null
+        const inOptimisticWindow = Date.now() < (optimisticBusyUntil[sessionId] ?? 0)
+        let resolvedStatus: SessionStatus = snapshot.status
+        if (resolvedStatus.type === "idle" && cur && isActiveStatus(cur.status?.type) && inOptimisticWindow) {
+          resolvedStatus = cur.status
+        }
+        const isBusy = isActiveStatus(resolvedStatus.type)
+        const mergedMessages =
+          cur && cur.messages.length > 0
+            ? mergeSnapshotMessages(cur.messages, msgPage.messages, { isBusy })
+            : msgPage.messages
+        const synced = patchItemsStatus(state.items, state.counts, sessionId, resolvedStatus.type)
+
+        return {
+          items: synced.items,
+          counts: synced.counts,
+          detail: {
+            repoId,
+            sessionId,
+            session: snapshot.session,
+            messages: mergedMessages,
+            hasMore: msgPage.hasMore,
+            loadingMore: false,
+            todos: snapshot.todos,
+            links: snapshot.links,
+            status: resolvedStatus,
+            loading: false,
+            stopping: isBusy ? Boolean(cur?.stopping) : false,
+            sendError: cur ? cur.sendError : null,
+            streamingConnected: cur ? cur.streamingConnected : false,
+          },
+        }
+      })
     } catch {
       // Ignore transient refresh failure
     }
@@ -313,9 +425,26 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
     const detail = get().detail
     if ((!trimmed && !opts?.files?.length) || !detail) return false
 
-    set((state) =>
-      state.detail?.sessionId === detail.sessionId ? { detail: { ...state.detail, sendError: null } } : {},
-    )
+    const prevStatus = detail.status
+    const wasBusy = isActiveStatus(prevStatus?.type)
+    if (!wasBusy) {
+      optimisticBusyUntil[detail.sessionId] = Date.now() + OPTIMISTIC_BUSY_WINDOW_MS
+    }
+    set((state) => {
+      const synced = !wasBusy ? patchItemsStatus(state.items, state.counts, detail.sessionId, "busy") : null
+      return {
+        ...(synced ? { items: synced.items, counts: synced.counts } : {}),
+        ...(state.detail?.sessionId === detail.sessionId
+          ? {
+              detail: {
+                ...state.detail,
+                sendError: null,
+                ...(!wasBusy ? { status: { type: "busy" as const } } : {}),
+              },
+            }
+          : {}),
+      }
+    })
     try {
       await api.sendMessage(
         detail.repoId,
@@ -329,10 +458,25 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       await Promise.all([get().refreshSelectedDetail(), get().loadInbox({ silent: true })])
       return true
     } catch (err) {
+      if (!wasBusy) delete optimisticBusyUntil[detail.sessionId]
       const msg = err instanceof Error ? err.message : "发送回复失败"
-      set((state) =>
-        state.detail?.sessionId === detail.sessionId ? { detail: { ...state.detail, sendError: msg } } : {},
-      )
+      set((state) => {
+        const synced = !wasBusy
+          ? patchItemsStatus(state.items, state.counts, detail.sessionId, prevStatus?.type ?? "idle")
+          : null
+        return {
+          ...(synced ? { items: synced.items, counts: synced.counts } : {}),
+          ...(state.detail?.sessionId === detail.sessionId
+            ? {
+                detail: {
+                  ...state.detail,
+                  sendError: msg,
+                  ...(!wasBusy ? { status: prevStatus } : {}),
+                },
+              }
+            : {}),
+        }
+      })
       notify("发送回复失败", "error")
       return false
     }
@@ -341,6 +485,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
   async abortSelected() {
     const detail = get().detail
     if (!detail || detail.stopping) return
+    delete optimisticBusyUntil[detail.sessionId]
     set((state) =>
       state.detail?.sessionId === detail.sessionId ? { detail: { ...state.detail, stopping: true } } : {},
     )
@@ -380,10 +525,16 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           // ignore
         }
 
+        if (!changedSessionId || get().selectedSessionId === changedSessionId) {
+          pendingRefreshSelected = true
+        }
+
         if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer)
         refreshDebounceTimer = setTimeout(() => {
+          const shouldRefresh = pendingRefreshSelected
+          pendingRefreshSelected = false
           void get().loadInbox({ silent: true })
-          if (changedSessionId && get().selectedSessionId === changedSessionId) {
+          if (shouldRefresh && get().selectedSessionId) {
             void get().refreshSelectedDetail()
           }
         }, 250)
@@ -393,6 +544,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
     return () => {
       globalSubscribers = Math.max(0, globalSubscribers - 1)
       if (globalSubscribers === 0) {
+        pendingRefreshSelected = false
         if (refreshDebounceTimer) {
           clearTimeout(refreshDebounceTimer)
           refreshDebounceTimer = null
@@ -488,16 +640,28 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         patchDetail((detail) => ({ ...detail, todos }))
       },
       setSessionStatus(_sid: string, status: string, reason?: string, outcome?: string) {
+        delete optimisticBusyUntil[sessionId]
         const prevType = get().detail?.status?.type
-        patchDetail((detail) => ({
-          ...detail,
-          stopping: status === "busy" || status === "retry" ? detail.stopping : false,
-          status: {
-            type: status as SessionStatus["type"],
-            ...(reason ? { reason } : {}),
-            ...(outcome ? { outcome } : {}),
-          } as SessionStatus,
-        }))
+        set((state) => {
+          const synced = patchItemsStatus(state.items, state.counts, sessionId, status)
+          const nextDetail =
+            state.detail && state.detail.sessionId === sessionId
+              ? {
+                  ...state.detail,
+                  stopping: status === "busy" || status === "retry" ? state.detail.stopping : false,
+                  status: {
+                    type: status as SessionStatus["type"],
+                    ...(reason ? { reason } : {}),
+                    ...(outcome ? { outcome } : {}),
+                  } as SessionStatus,
+                }
+              : state.detail
+          return {
+            items: synced.items,
+            counts: synced.counts,
+            detail: nextDetail,
+          }
+        })
         if ((prevType === "busy" || prevType === "retry") && status !== "busy" && status !== "retry") {
           void get().refreshSelectedDetail()
           void get().loadInbox({ silent: true })

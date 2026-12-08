@@ -301,7 +301,7 @@ export function SessionConversationBody({
               status={status}
               outcome={outcome}
               errorReason={errorReason}
-              isStreaming={busy}
+              isStreaming={stoppable}
               hasMoreMessages={hasMoreMessages}
               loadingMore={loadingMore}
               onLoadMore={onLoadMore ? () => void onLoadMore() : undefined}
@@ -354,13 +354,22 @@ export function SessionConversationBody({
                   <div data-message-id={message.id}>
                     <ExecutionBlock
                       message={message}
-                      isStreaming={busy && index === messages.length - 1}
+                      isStreaming={stoppable && index === messages.length - 1}
                       queued={queuedIds.includes(message.id)}
                       {...questionContextProps}
                     />
                   </div>
                 </Fragment>
               ))}
+              {stoppable && messages[messages.length - 1]?.role === "user" && (
+                <section
+                  aria-label="实时运行状态"
+                  className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-warn"
+                >
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  <span>{retrying ? "正在重试中…" : "Agent 正在处理中…"}</span>
+                </section>
+              )}
               {showTodosInTranscript && todos.length > 0 && (
                 <TodoProgressCompact todos={[...todos]} onClick={onOpenTodoPanel} />
               )}

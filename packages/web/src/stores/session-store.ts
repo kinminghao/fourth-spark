@@ -51,6 +51,8 @@ export const EMPTY_QUEUE: readonly string[] = []
 
 const _pendingQueueMarks: Record<string, number> = {}
 const _manualTitles = new Set<string>()
+const _optimisticBusyUntil: Record<string, number> = {}
+const OPTIMISTIC_BUSY_WINDOW_MS = 4_000
 
 function partKey(part: MessagePart): string | undefined {
   return part.id ?? part.callID
@@ -372,6 +374,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         activeSessionId: session.id,
         messages: { ...state.messages, [session.id]: [] },
       }))
+      _optimisticBusyUntil[session.id] = Date.now() + OPTIMISTIC_BUSY_WINDOW_MS
       get().setSessionStatus(session.id, "busy")
       if (issueId) {
         notify("已自动分配为处理人", "success")
@@ -407,17 +410,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       if (snap) {
         if (snap.status) {
           const statusObj = snap.status as { type: string; outcome?: string; reason?: string }
-          next.sessionStatuses = { ...state.sessionStatuses, [id]: statusObj.type }
-          if (statusObj.outcome) {
-            next.sessionOutcomes = { ...state.sessionOutcomes, [id]: statusObj.outcome }
-          } else if (statusObj.type === "error") {
-            next.sessionOutcomes = { ...state.sessionOutcomes, [id]: "failed" }
-          }
-          if (statusObj.reason) {
-            next.errorReasons = { ...state.errorReasons, [id]: statusObj.reason }
-          } else if (statusObj.type !== "error" && state.errorReasons[id]) {
-            const { [id]: _, ...rest } = state.errorReasons
-            next.errorReasons = rest
+          const keepOptimisticBusy =
+            statusObj.type === "idle" &&
+            state.sessionStatuses[id] === "busy" &&
+            Date.now() < (_optimisticBusyUntil[id] ?? 0)
+          if (!keepOptimisticBusy) {
+            next.sessionStatuses = { ...state.sessionStatuses, [id]: statusObj.type }
+            if (statusObj.outcome) {
+              next.sessionOutcomes = { ...state.sessionOutcomes, [id]: statusObj.outcome }
+            } else if (statusObj.type === "error") {
+              next.sessionOutcomes = { ...state.sessionOutcomes, [id]: "failed" }
+            }
+            if (statusObj.reason) {
+              next.errorReasons = { ...state.errorReasons, [id]: statusObj.reason }
+            } else if (statusObj.type !== "error" && state.errorReasons[id]) {
+              const { [id]: _, ...rest } = state.errorReasons
+              next.errorReasons = rest
+            }
           }
         }
         if (snap.todos) {
@@ -432,7 +441,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
       if (msgsResult.status === "fulfilled") {
         const current = state.messages[id] ?? []
-        const effectiveStatus = snap?.status?.type ?? state.sessionStatuses[id]
+        const effectiveStatus = next.sessionStatuses?.[id] ?? state.sessionStatuses[id] ?? snap?.status?.type
         const isBusy = effectiveStatus === "busy" || effectiveStatus === "retry"
         const merged = mergeSnapshotMessages(current, msgsResult.value.messages, {
           isBusy,
@@ -528,6 +537,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (wasBusy) {
       _pendingQueueMarks[sessionId] = (_pendingQueueMarks[sessionId] || 0) + 1
     } else {
+      _optimisticBusyUntil[sessionId] = Date.now() + OPTIMISTIC_BUSY_WINDOW_MS
       get().setSessionStatus(sessionId, "busy")
     }
     try {
@@ -542,6 +552,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         sendError: error instanceof Error ? error.message : "Failed to send message",
       })
       if (!wasBusy) {
+        delete _optimisticBusyUntil[sessionId]
         get().setSessionStatus(sessionId, "idle")
       }
       return false
@@ -575,6 +586,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   abortSession: async (repoId) => {
     const sessionId = get().activeSessionId
     if (!sessionId) return
+    delete _optimisticBusyUntil[sessionId]
     // Mark as stopping without prematurely transitioning to idle — wait for
     // the runtime's cancel/interrupted event to settle status and outcome.
     set((state) => ({
@@ -598,6 +610,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   clearSessions: () => {
     ++_loadVersion
     for (const k of Object.keys(_pendingQueueMarks)) delete _pendingQueueMarks[k]
+    for (const k of Object.keys(_optimisticBusyUntil)) delete _optimisticBusyUntil[k]
     set({
       sessions: [],
       activeSessionId: null,
@@ -762,6 +775,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setSessionStatus: (sessionId, status, reason?, outcome?) => {
+    if (status !== "busy") delete _optimisticBusyUntil[sessionId]
     const prev: string | undefined = get().sessionStatuses[sessionId]
     const prevOutcome: string | undefined = get().sessionOutcomes[sessionId]
     if (

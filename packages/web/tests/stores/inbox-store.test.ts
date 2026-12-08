@@ -134,4 +134,82 @@ describe("useInboxStore", () => {
       true,
     )
   })
+
+  test("keeps running status consistent across list and detail on selectItem, loadInbox, and sendReply", async () => {
+    let liveStatus = "busy"
+    let snapshotStatus = "idle"
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString()
+      const method = init?.method ?? "GET"
+
+      if (url.startsWith("/api/inbox") && method === "GET") {
+        const res: InboxListResponse = {
+          items: [
+            makeItem({
+              sessionId: "s-run",
+              repoId: "r1",
+              repoName: "org/repo-a",
+              readAt: 100,
+              liveStatus,
+              eventType: liveStatus === "busy" ? "running" : "completed",
+            }),
+          ],
+          counts: { inbox: 1, unread: 0, running: liveStatus === "busy" ? 1 : 0, snoozed: 0, archived: 0 },
+        }
+        return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } })
+      }
+
+      if (url.includes("/sessions/snapshot/")) {
+        return new Response(
+          JSON.stringify({
+            session: { id: "s-run", title: "Running Task" },
+            todos: [],
+            status: { type: snapshotStatus },
+            links: { issues: [], pullRequests: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+
+      if (url.includes("/messages") && method === "GET") {
+        return new Response(JSON.stringify({ messages: [], total: 0, hasMore: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+
+      if (url.includes("/messages") && method === "POST") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+
+      return new Response("{}", { status: 200 })
+    }) as typeof fetch
+
+    // 1. Selecting a running item keeps detail.status as busy even if snapshot lags with idle
+    await useInboxStore.getState().loadInbox()
+    await useInboxStore.getState().selectItem("s-run")
+    expect(useInboxStore.getState().detail?.status?.type).toBe("busy")
+
+    // 2. When session starts idle and later flips to busy in inbox list, loadInbox syncs detail.status
+    liveStatus = "idle"
+    snapshotStatus = "idle"
+    await useInboxStore.getState().loadInbox({ silent: true })
+    expect(useInboxStore.getState().detail?.status?.type).toBe("idle")
+
+    liveStatus = "busy"
+    await useInboxStore.getState().loadInbox({ silent: true })
+    expect(useInboxStore.getState().detail?.status?.type).toBe("busy")
+
+    // 3. sendReply optimistically marks both detail and list item as busy and resists immediate idle snapshot race
+    liveStatus = "idle"
+    snapshotStatus = "idle"
+    await useInboxStore.getState().loadInbox({ silent: true })
+    expect(useInboxStore.getState().detail?.status?.type).toBe("idle")
+
+    const ok = await useInboxStore.getState().sendReply("continue working")
+    expect(ok).toBe(true)
+    expect(useInboxStore.getState().detail?.status?.type).toBe("busy")
+    expect(useInboxStore.getState().items[0]?.liveStatus).toBe("busy")
+  })
 })

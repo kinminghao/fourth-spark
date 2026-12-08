@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
 import type { Hono } from "hono"
+import type { RuntimeClient } from "../../core/runtime-client"
 import type { PromptFile, Session, SessionStatus } from "../../core/runtime-types"
 import { db } from "../../db/index"
 import {
@@ -33,8 +34,59 @@ import { deriveSessionTitle } from "../../lib/session-title"
 import { parseBody } from "../../lib/validation"
 import { workspaceManager } from "../../lib/workspace-manager"
 import { logger } from "../../middleware/logger"
+import { resolveSessionWorkspace } from "./files"
 import { autoAssignIssue, buildIssueContext } from "./issue-context"
 import { CreateSessionBody, SessionLinkBody, UpdateSessionBody, validateFiles } from "./schemas"
+
+async function resolveLiveSessionStatus(
+  repoId: string | undefined,
+  sessionId: string,
+  primaryClient: RuntimeClient | null,
+): Promise<SessionStatus> {
+  const candidates: RuntimeClient[] = []
+  const seen = new Set<RuntimeClient>()
+  const add = (c: RuntimeClient | null | undefined) => {
+    if (!c || seen.has(c)) return
+    seen.add(c)
+    candidates.push(c)
+  }
+
+  add(primaryClient)
+  if (repoId) {
+    for (const c of runtimeManager.listClients(repoId)) {
+      add(c)
+    }
+  }
+
+  const ws = await resolveSessionWorkspace(sessionId).catch(() => null)
+  if (ws?.localPath) {
+    for (const c of [...candidates]) {
+      try {
+        add(c.withDirectory(ws.localPath))
+      } catch {
+        // Ignore runtimes without per-directory scoping
+      }
+    }
+  }
+
+  let fallback: SessionStatus = { type: "idle" }
+  for (const client of candidates) {
+    try {
+      const all = await client.getSessionStatus()
+      const found = all[sessionId]
+      if (!found) continue
+      if (found.type === "busy" || found.type === "retry") return found
+      if (found.type === "error") {
+        fallback = found
+      } else if (fallback.type === "idle" && ("outcome" in found || "reason" in found)) {
+        fallback = found
+      }
+    } catch {
+      // Ignore individual runtime polling errors
+    }
+  }
+  return fallback
+}
 
 export function registerCrudRoutes(app: Hono): void {
   app.post("/", async (c) => {
@@ -431,12 +483,7 @@ export function registerCrudRoutes(app: Hono): void {
     const client = await getSessionClient(repoId, sessionId, { load: false })
 
     const liveSessionPromise = client ? client.getSession(sessionId).catch(() => null) : Promise.resolve(null)
-    const statusPromise = client
-      ? client
-          .getSessionStatus()
-          .then((all) => all[sessionId] ?? { type: "idle" })
-          .catch(() => ({ type: "idle" as const }))
-      : Promise.resolve({ type: "idle" as const })
+    const statusPromise = resolveLiveSessionStatus(repoId, sessionId, client)
     const liveTodosPromise = client ? client.getTodos(sessionId).catch(() => null) : Promise.resolve(null)
 
     const [dbSession, liveSession, liveTodos, status, links] = await Promise.all([
@@ -617,15 +664,7 @@ export function registerCrudRoutes(app: Hono): void {
     const repoId = c.req.param("repoId")
     const id = c.req.param("id")
     const client = await getSessionClient(repoId, id, { load: false })
-    if (client) {
-      try {
-        const all = await client.getSessionStatus()
-        const status: SessionStatus = all[id] ?? { type: "idle" }
-        return c.json(status)
-      } catch {
-        // Process down → session is idle
-      }
-    }
-    return c.json({ type: "idle" } satisfies SessionStatus)
+    const status = await resolveLiveSessionStatus(repoId, id, client)
+    return c.json(status)
   })
 }

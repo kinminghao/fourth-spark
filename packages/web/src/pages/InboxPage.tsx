@@ -303,7 +303,13 @@ export function InboxPage() {
     () => resolveCapabilities(detail?.session?.runtimeType ?? selectedItem?.runtimeType, selectedRepo, runtimes),
     [detail?.session?.runtimeType, selectedItem?.runtimeType, selectedRepo, runtimes],
   )
-  const detailStatus = detail?.status?.type ?? selectedItem?.liveStatus
+  const detailStatus = (() => {
+    const dt = detail?.status?.type
+    const live = selectedItem?.liveStatus
+    if (dt === "busy" || dt === "retry" || dt === "error") return dt
+    if (live === "busy" || live === "retry") return live
+    return dt ?? live
+  })()
   const detailOutcome =
     detail?.status && "outcome" in detail.status && typeof detail.status.outcome === "string"
       ? detail.status.outcome

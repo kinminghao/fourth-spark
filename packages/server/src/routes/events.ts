@@ -19,6 +19,8 @@ type RawEvent = {
     id?: string
     parent_id?: string
     parentID?: string
+    info?: { sessionID?: string }
+    part?: { sessionID?: string }
   }
 }
 
@@ -28,8 +30,18 @@ const GLOBAL_EVENT_TYPES = new Set(["file.edited"])
 const HEARTBEAT_MS = 30_000
 const SSE_DELIMITER = "\n\n"
 
+function extractEventSessionId(event: RawEvent): string | undefined {
+  const props = event.properties
+  if (!props) return undefined
+  if (typeof props.sessionID === "string") return props.sessionID
+  if (typeof props.info?.sessionID === "string") return props.info.sessionID
+  if (typeof props.part?.sessionID === "string") return props.part.sessionID
+  if (event.type === "session.updated" && typeof props.id === "string") return props.id
+  return undefined
+}
+
 function shouldForward(event: RawEvent, sessionId: string, childIds: ReadonlySet<string>): boolean {
-  const sid = event.properties?.sessionID
+  const sid = extractEventSessionId(event)
   if (sid !== undefined) return sid === sessionId || childIds.has(sid)
   return event.type !== undefined && GLOBAL_EVENT_TYPES.has(event.type)
 }
@@ -78,10 +90,11 @@ async function forwardBlock(
   // Prefer type from JSON payload; fall back to SSE `event:` header so named
   // events whose JSON omits `type` are still forwarded with the correct name.
   const resolvedType = parsed.type ?? eventName
+  const resolvedEvent: RawEvent = { ...parsed, type: resolvedType }
   learnChildSession(resolvedType, parsed, sessionId, childIds)
-  if (shouldForward({ ...parsed, type: resolvedType }, sessionId, childIds)) {
+  if (shouldForward(resolvedEvent, sessionId, childIds)) {
     if (shouldSync) {
-      const syncId = parsed.properties?.sessionID ?? sessionId
+      const syncId = extractEventSessionId(resolvedEvent) ?? sessionId
       syncSseEvent(syncId, resolvedType ?? "", dataStr).catch(() => {})
     }
     await stream.writeSSE({ data: dataStr, event: resolvedType })
@@ -94,7 +107,7 @@ async function forwardBlockGlobal(block: string, stream: SSEStreamingApi, should
   const { dataStr, parsed, eventName } = result
   const resolvedType = parsed.type ?? eventName
   if (shouldSync) {
-    const sessionId = parsed.properties?.sessionID ?? parsed.properties?.id
+    const sessionId = extractEventSessionId({ ...parsed, type: resolvedType }) ?? parsed.properties?.id
     if (sessionId) syncSseEvent(sessionId, resolvedType ?? "", dataStr).catch(() => {})
   }
   await stream.writeSSE({ data: dataStr, event: resolvedType })
