@@ -166,7 +166,8 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   const saveConfig = useCallback(
     async (configId: string, nextValue: string) => {
       if (!activeRepoId || !activeSessionId) return
-      if (turnBusy) {
+      const immediateBypass = configId === "mode" && nextValue === "bypass"
+      if (turnBusy && !immediateBypass) {
         setConfigError(null)
         setQueuedConfig((prev) => ({ ...prev, [configId]: nextValue }))
         return
@@ -175,6 +176,14 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
       setConfigError(null)
       try {
         await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
+        if (immediateBypass) {
+          setQueuedConfig((prev) => {
+            if (!("mode" in prev)) return prev
+            const next = { ...prev }
+            delete next.mode
+            return next
+          })
+        }
         await loadConfig()
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {

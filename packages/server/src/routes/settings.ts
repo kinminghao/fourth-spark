@@ -4,6 +4,7 @@ import { z } from "zod"
 import { db } from "../db/index"
 import { settings } from "../db/schema"
 import { MAX_SETTING_VALUE_LENGTH, parseBody } from "../lib/validation"
+import { ANTIGRAVITY_BLACKLIST_SETTING_KEY, invalidateCommandBlacklistCache } from "../runtimes/antigravity/blacklist"
 
 const UpdateSettingBody = z.object({
   value: z.string().max(MAX_SETTING_VALUE_LENGTH),
@@ -27,10 +28,17 @@ settingsRoutes.put("/:key", async (c) => {
     .insert(settings)
     .values({ key, value: body.value, updatedAt: now })
     .onConflictDoUpdate({ target: settings.key, set: { value: body.value, updatedAt: now } })
+  if (key === ANTIGRAVITY_BLACKLIST_SETTING_KEY) {
+    invalidateCommandBlacklistCache()
+  }
   return c.json({ ok: true })
 })
 
 settingsRoutes.delete("/:key", async (c) => {
-  await db.delete(settings).where(eq(settings.key, c.req.param("key")))
+  const key = c.req.param("key")
+  await db.delete(settings).where(eq(settings.key, key))
+  if (key === ANTIGRAVITY_BLACKLIST_SETTING_KEY) {
+    invalidateCommandBlacklistCache()
+  }
   return c.json({ ok: true })
 })

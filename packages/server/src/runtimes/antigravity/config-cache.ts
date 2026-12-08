@@ -3,8 +3,60 @@ import { dirname, join } from "node:path"
 import { DATA_DIR } from "../../cli/log-path"
 import type { SessionConfig } from "../../core/runtime-types"
 
+export const AUTO_APPROVE_MODE_ID = "bypass"
+export const AUTO_APPROVE_MODE_LABEL = "Bypass (免审)"
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}
+
+function hasModeChoice(options: unknown[], target: string): boolean {
+  for (const item of options) {
+    if (typeof item === "string" && item === target) return true
+    if (isRecord(item) && (item.value === target || item.id === target)) return true
+  }
+  return false
+}
+
+/**
+ * Inject Fourth Spark's virtual 5th mode (`bypass` / 免审) into Antigravity's
+ * mode config option catalog and optionally project `bypass` as the active value.
+ */
+export function augmentModeConfigOptions(config: SessionConfig, effectiveMode?: string): SessionConfig {
+  const forceBypass = effectiveMode === AUTO_APPROVE_MODE_ID
+  const configOptions = (config.configOptions ?? []).map((item) => {
+    if (!isRecord(item)) return item
+    const id = typeof item.id === "string" ? item.id : typeof item.configId === "string" ? item.configId : ""
+    if (id !== "mode") return item
+    const next: Record<string, unknown> = { ...item }
+    if (Array.isArray(item.options) && !hasModeChoice(item.options, AUTO_APPROVE_MODE_ID)) {
+      next.options = [...item.options, { value: AUTO_APPROVE_MODE_ID, name: AUTO_APPROVE_MODE_LABEL }]
+    }
+    if (forceBypass) {
+      next.currentValue = AUTO_APPROVE_MODE_ID
+    }
+    return next
+  })
+
+  let modes = config.modes
+  if (isRecord(modes)) {
+    const nextModes: Record<string, unknown> = { ...modes }
+    if (Array.isArray(modes.availableModes) && !hasModeChoice(modes.availableModes, AUTO_APPROVE_MODE_ID)) {
+      nextModes.availableModes = [...modes.availableModes, { id: AUTO_APPROVE_MODE_ID, name: AUTO_APPROVE_MODE_LABEL }]
+    }
+    if (forceBypass) {
+      nextModes.currentModeId = AUTO_APPROVE_MODE_ID
+    }
+    modes = nextModes
+  } else if (forceBypass) {
+    modes = { currentModeId: AUTO_APPROVE_MODE_ID }
+  }
+
+  return {
+    configOptions,
+    ...(config.models !== undefined ? { models: config.models } : {}),
+    ...(modes !== undefined ? { modes } : {}),
+  }
 }
 
 export function resolveAntigravityConfigCachePath(overridePath?: string): string {
@@ -114,9 +166,12 @@ export function mergePersistedSessionConfig(
       ? { currentModeId: persisted.mode }
       : defaults?.modes
 
-  return {
-    configOptions: mergedOptions,
-    ...(models !== undefined ? { models } : {}),
-    ...(modes !== undefined ? { modes } : {}),
-  }
+  return augmentModeConfigOptions(
+    {
+      configOptions: mergedOptions,
+      ...(models !== undefined ? { models } : {}),
+      ...(modes !== undefined ? { modes } : {}),
+    },
+    persisted.mode,
+  )
 }

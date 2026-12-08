@@ -131,6 +131,7 @@ export interface QuestionData {
   header?: string
   options: QuestionOption[]
   multiple?: boolean
+  blacklistRule?: string
 }
 
 export type PermissionResolutionStatus = "allowed" | "denied" | "timeout" | "cancelled" | "expired" | "error" | "ended"
@@ -191,6 +192,9 @@ export function getQuestions(part: MessagePart): QuestionData[] | null {
       ...(typeof item.header === "string" && item.header.trim() ? { header: item.header } : {}),
       options,
       multiple,
+      ...(typeof item.blacklistRule === "string" && item.blacklistRule.trim()
+        ? { blacklistRule: item.blacklistRule }
+        : {}),
     })
   }
   return normalized.length > 0 ? normalized : null

@@ -286,25 +286,37 @@ export function QuestionPanel({ part, messageId }: { part: MessagePart; messageI
   }
 
   const active = pending && !resolved
+  const blacklistRule = questions.find((q) => q.blacklistRule)?.blacklistRule
   const resolvedLabel =
     persistedResolution?.label ??
     (answeredByFollowUp || resolved === "answered" ? "已回复" : resolved === "dismissed" ? "已取消" : null)
   const statusLabel = active
-    ? isPermission
-      ? "Permission · 等待回复"
-      : "等待回复"
-    : (resolvedLabel ?? (isPermission ? "Permission" : "Question"))
+    ? blacklistRule
+      ? "高危命令拦截 · 等待回复"
+      : isPermission
+        ? "Permission · 等待回复"
+        : "等待回复"
+    : (resolvedLabel ?? (blacklistRule ? "高危命令拦截" : isPermission ? "Permission" : "Question"))
 
   return (
     <div
       className={clsx(
         "my-1 overflow-hidden rounded-md border bg-term/70",
-        active ? "border-blue-500/40" : "border-line",
+        active ? (blacklistRule ? "border-amber-500/60" : "border-blue-500/40") : "border-line",
       )}
     >
       <div className="flex items-center gap-2 px-3 py-1.5 font-mono text-xs">
-        <MessageCircleQuestion className={clsx("h-3.5 w-3.5 shrink-0", active ? "text-blue-400" : "text-fg-4")} />
-        <span className={clsx("font-medium", active ? "text-blue-300" : "text-fg-3")}>{statusLabel}</span>
+        <MessageCircleQuestion
+          className={clsx(
+            "h-3.5 w-3.5 shrink-0",
+            active ? (blacklistRule ? "text-amber-400" : "text-blue-400") : "text-fg-4",
+          )}
+        />
+        <span
+          className={clsx("font-medium", active ? (blacklistRule ? "text-amber-300" : "text-blue-300") : "text-fg-3")}
+        >
+          {statusLabel}
+        </span>
         {!isSingle && active && (
           <span className="text-fg-5">
             ({answeredCount}/{questions.length})

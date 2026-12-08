@@ -16,7 +16,13 @@ import {
 import { APP_VERSION } from "../../lib/config"
 import { logger } from "../../middleware/logger"
 import { AcpError, AcpProcess, type JsonRpcId } from "./acp-process"
-import { readAntigravityConfigCache, writeAntigravityConfigCache } from "./config-cache"
+import { DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST, matchCommandBlacklist } from "./blacklist"
+import {
+  AUTO_APPROVE_MODE_ID,
+  augmentModeConfigOptions,
+  readAntigravityConfigCache,
+  writeAntigravityConfigCache,
+} from "./config-cache"
 import {
   type AntigravitySessionState,
   failTurn as adapterFailTurn,
@@ -83,6 +89,8 @@ export type AntigravityClientOptions = {
   persistAllowRules?: (rules: readonly string[]) => Promise<unknown>
   /** Override disk path for caching discovered default config options. */
   configCachePath?: string
+  /** Provide global high-risk command blacklist rules for bypass mode. */
+  loadCommandBlacklist?: () => Promise<readonly string[]> | readonly string[]
 }
 
 type PendingPermission = {
@@ -100,6 +108,7 @@ type PendingPermission = {
   messageId: string
   partId: string
   toolCallId?: string
+  toolCall?: Record<string, unknown>
   allowRules?: DerivedPermissionRules
   resolve: (result: unknown) => void
   timer: ReturnType<typeof setTimeout>
@@ -122,6 +131,7 @@ type SessionState = {
   turnActive: boolean
   turnErrorEmitted: boolean
   restoring: boolean
+  autoApprovePermissions: boolean
   adapter: AntigravitySessionState
   replayingAdapter?: AntigravitySessionState
   restoreMethod?: "live" | "load" | "resume"
@@ -263,6 +273,7 @@ export class AntigravityClient implements RuntimeClient {
       turnActive: false,
       turnErrorEmitted: false,
       restoring: false,
+      autoApprovePermissions: false,
       adapter,
       restoreMethod: "live",
       historySource: "live",
@@ -340,6 +351,7 @@ export class AntigravityClient implements RuntimeClient {
         turnActive: false,
         turnErrorEmitted: false,
         restoring: false,
+        autoApprovePermissions: false,
         adapter: createSessionState(sessionId),
         configOptions: [],
         persistChain: Promise.resolve(),
@@ -592,17 +604,18 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   getDefaultConfig(): SessionConfig | null {
-    return this.cachedConfig
+    return this.cachedConfig ? augmentModeConfigOptions(this.cachedConfig) : null
   }
 
   async discoverDefaultConfig(): Promise<SessionConfig | null> {
     if (this.cachedConfig && this.cachedConfig.configOptions.length > 0) {
-      return this.cachedConfig
+      return augmentModeConfigOptions(this.cachedConfig)
     }
     const fromDisk = await readAntigravityConfigCache(this.options.configCachePath)
     if (fromDisk && fromDisk.configOptions.length > 0) {
-      this.cachedConfig = fromDisk
-      return fromDisk
+      const augmented = augmentModeConfigOptions(fromDisk)
+      this.cachedConfig = augmented
+      return augmented
     }
     if (this.discoveringConfig) return this.discoveringConfig
 
@@ -626,7 +639,7 @@ export class AntigravityClient implements RuntimeClient {
       const models = isRecord(result) ? result.models : undefined
       const modes = isRecord(result) ? result.modes : undefined
       if (configOptions.length === 0 && !models && !modes) return null
-      const discovered: SessionConfig = { configOptions, models, modes }
+      const discovered = augmentModeConfigOptions({ configOptions, models, modes })
       this.cachedConfig = discovered
       void writeAntigravityConfigCache(discovered, this.options.configCachePath)
       return discovered
@@ -647,9 +660,7 @@ export class AntigravityClient implements RuntimeClient {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
     return {
-      configOptions: state.configOptions,
-      models: state.models,
-      modes: state.modes,
+      ...this.projectedSessionConfig(state),
       ...(state.configRestoreWarnings?.length ? { configRestoreWarnings: state.configRestoreWarnings } : {}),
     }
   }
@@ -660,6 +671,23 @@ export class AntigravityClient implements RuntimeClient {
     if (!state.process?.alive) {
       throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no running ACP process`, 409, "")
     }
+
+    if (configId === "mode" && value === AUTO_APPROVE_MODE_ID) {
+      state.autoApprovePermissions = true
+      this.recordDesiredConfig(state, "mode", AUTO_APPROVE_MODE_ID)
+      if (state.status !== "busy") {
+        await this.syncUnderlyingAutoModeBestEffort(state, state.process, state.externalId)
+      }
+      if (state.configRestoreWarnings?.length) {
+        const remaining = state.configRestoreWarnings.filter((w) => w.configId !== "mode")
+        state.configRestoreWarnings = remaining.length > 0 ? remaining : undefined
+      }
+      const projected = this.projectedSessionConfig(state)
+      this.emitBlocks(applySessionConfig(state.adapter, projected), state)
+      await this.autoApprovePendingForSession(sessionId)
+      return projected
+    }
+
     if (state.status === "busy") {
       throw new RuntimeError(RUNTIME_ID, "Cannot change config while a turn is running", 409, "")
     }
@@ -670,6 +698,9 @@ export class AntigravityClient implements RuntimeClient {
         { sessionId: state.externalId, configId, value },
         30_000,
       )
+      if (configId === "mode") {
+        state.autoApprovePermissions = false
+      }
       this.applyConfigOptionResult(state, configId, value, result)
       this.recordDesiredConfig(state, configId, value)
       if (state.configRestoreWarnings?.length) {
@@ -677,14 +708,8 @@ export class AntigravityClient implements RuntimeClient {
         state.configRestoreWarnings = remaining.length > 0 ? remaining : undefined
       }
       this.rememberConfig(state)
-      this.emitBlocks(
-        applySessionConfig(state.adapter, {
-          configOptions: state.configOptions,
-          models: state.models,
-          modes: state.modes,
-        }),
-        state,
-      )
+      const projected = this.projectedSessionConfig(state)
+      this.emitBlocks(applySessionConfig(state.adapter, projected), state)
       return result
     } finally {
       state.configSwitching = false
@@ -797,12 +822,13 @@ export class AntigravityClient implements RuntimeClient {
   }
 
   private toSession(state: SessionState): Session {
+    const effectiveMode = state.autoApprovePermissions ? AUTO_APPROVE_MODE_ID : state.adapter.mode
     const model = state.adapter.modelId
       ? {
           providerID: RUNTIME_ID,
           modelID: state.adapter.modelId,
           ...(state.adapter.thoughtLevel ? { variant: state.adapter.thoughtLevel } : {}),
-          ...(state.adapter.mode ? { mode: state.adapter.mode } : {}),
+          ...(effectiveMode ? { mode: effectiveMode } : {}),
         }
       : undefined
     return {
@@ -814,7 +840,7 @@ export class AntigravityClient implements RuntimeClient {
       updatedAt: new Date(state.updatedAt).toISOString(),
       time: { created: state.createdAt, updated: state.updatedAt },
       ...(model ? { model } : {}),
-      ...(state.adapter.mode ? { mode: state.adapter.mode } : {}),
+      ...(effectiveMode ? { mode: effectiveMode } : {}),
       runtimeSessionId: state.externalId,
     }
   }
@@ -971,14 +997,7 @@ export class AntigravityClient implements RuntimeClient {
       this.rememberConfig(state)
       const title = isRecord(result) && typeof result.title === "string" ? result.title : undefined
       if (title) state.title = title
-      this.emitBlocks(
-        applySessionConfig(state.adapter, {
-          configOptions: state.configOptions,
-          models: state.models,
-          modes: state.modes,
-        }),
-        state,
-      )
+      this.emitBlocks(applySessionConfig(state.adapter, this.projectedSessionConfig(state)), state)
       if (restoreWarnings.length > 0) {
         logger.warn({ sessionId: state.id, warnings: restoreWarnings }, "Antigravity session config partially restored")
         this.emit("session.config.warning", { sessionID: state.id, warnings: restoreWarnings })
@@ -1023,7 +1042,8 @@ export class AntigravityClient implements RuntimeClient {
           return
         }
         this.syncSessionConfigFromUpdate(state, update)
-        this.emitBlocks(updateToSseBlocks(state.adapter, update), state)
+        const effectiveUpdate = state.autoApprovePermissions ? projectBypassUpdate(update) : update
+        this.emitBlocks(updateToSseBlocks(state.adapter, effectiveUpdate), state)
       }
       return
     }
@@ -1036,22 +1056,46 @@ export class AntigravityClient implements RuntimeClient {
     this.emit("session.update", { sessionID: sessionId, method, params })
   }
 
-  private handleRequest(
+  private async handleRequest(
     sessionId: string,
     generation: number,
     requestId: JsonRpcId,
     method: string,
     params: unknown,
-  ): unknown {
+  ): Promise<unknown> {
     if (method !== "session/request_permission") return undefined
     const state = this.sessions.get(sessionId)
     if (!state || state.generation !== generation) return { outcome: { outcome: "cancelled" } }
     const record = isRecord(params) ? params : {}
     const options = readPermissionOptions(record.options)
     const toolCall = isRecord(record.toolCall) ? record.toolCall : undefined
+
+    let blockedByBlacklistRule: string | undefined
+    if (state.autoApprovePermissions) {
+      const rules = await this.getCommandBlacklist()
+      if (state.generation !== generation) return { outcome: { outcome: "cancelled" } }
+      const match = matchCommandBlacklist(toolCall, rules)
+      if (!match) {
+        logger.info(
+          {
+            sessionId,
+            requestId: String(requestId),
+            toolName: asString(toolCall?.name) ?? asString(toolCall?.title),
+          },
+          "Auto-approved Antigravity permission in bypass mode",
+        )
+        return autoApprovePermissionResult(options)
+      }
+      blockedByBlacklistRule = match.rule
+      logger.warn(
+        { sessionId, requestId: String(requestId), rule: match.rule, command: match.command },
+        "Blocked high-risk command by blacklist in bypass mode; prompting user",
+      )
+    }
+
     const key = permissionKey(sessionId, String(requestId))
-    const allowRules = deriveAntigravityPermissionRules(toolCall) ?? undefined
-    const started = startPermission(state.adapter, key, toolCall, options, allowRules)
+    const allowRules = blockedByBlacklistRule ? undefined : (deriveAntigravityPermissionRules(toolCall) ?? undefined)
+    const started = startPermission(state.adapter, key, toolCall, options, allowRules, blockedByBlacklistRule)
     this.emitBlocks(started.blocks, state)
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -1067,6 +1111,7 @@ export class AntigravityClient implements RuntimeClient {
         messageId: started.messageId,
         partId: started.partId,
         toolCallId: asString(toolCall?.toolCallId),
+        toolCall,
         allowRules,
         resolve,
         timer,
@@ -1224,6 +1269,15 @@ export class AntigravityClient implements RuntimeClient {
       if (!desiredVal) continue
       if (state.generation !== generation) return warnings
 
+      if (configId === "mode" && desiredVal === AUTO_APPROVE_MODE_ID) {
+        state.autoApprovePermissions = true
+        await this.syncUnderlyingAutoModeBestEffort(state, process, externalId)
+        continue
+      }
+      if (configId === "mode") {
+        state.autoApprovePermissions = false
+      }
+
       const option = findConfigOption(state.configOptions, configId)
       const actualBefore = readActualConfigValue(state, configId)
       if (actualBefore === desiredVal) continue
@@ -1277,13 +1331,66 @@ export class AntigravityClient implements RuntimeClient {
     return warnings
   }
 
+  private projectedSessionConfig(state: SessionState): SessionConfig {
+    return augmentModeConfigOptions(
+      {
+        configOptions: state.configOptions,
+        models: state.models,
+        modes: state.modes,
+      },
+      state.autoApprovePermissions ? AUTO_APPROVE_MODE_ID : undefined,
+    )
+  }
+
+  private async getCommandBlacklist(): Promise<readonly string[]> {
+    if (!this.options.loadCommandBlacklist) return DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST
+    try {
+      return await this.options.loadCommandBlacklist()
+    } catch {
+      return DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST
+    }
+  }
+
+  private async syncUnderlyingAutoModeBestEffort(
+    state: SessionState,
+    process: AcpProcess,
+    externalId: string,
+  ): Promise<void> {
+    const modeOpt = findConfigOption(state.configOptions, "mode")
+    if (!modeOpt || !Array.isArray(modeOpt.options) || !hasOptionValue(modeOpt.options, "auto")) return
+    if (readActualConfigValue(state, "mode") === "auto") return
+    try {
+      const res = await process.request(
+        "session/set_config_option",
+        { sessionId: externalId, configId: "mode", value: "auto" },
+        15_000,
+      )
+      this.applyConfigOptionResult(state, "mode", "auto", res)
+    } catch {
+      // Best-effort only: bypass mode works regardless of underlying ACP mode
+    }
+  }
+
+  private async autoApprovePendingForSession(sessionId: string): Promise<void> {
+    const rules = await this.getCommandBlacklist()
+    for (const [key, pending] of Array.from(this.pendingPermissions.entries())) {
+      if (pending.sessionId !== sessionId) continue
+      if (matchCommandBlacklist(pending.toolCall, rules)) continue
+      const acpResult = autoApprovePermissionResult(pending.options)
+      this.resolvePermission(key, acpResult, "user", {
+        ...acpResult,
+        autoApprovedByBypass: true,
+      })
+    }
+  }
+
   private rememberConfig(state: SessionState): void {
     if (state.configOptions.length === 0 && !state.models && !state.modes) return
-    this.cachedConfig = {
+    this.cachedConfig = augmentModeConfigOptions({
       configOptions: state.configOptions,
       models: state.models,
       modes: state.modes,
-    }
+    })
     void writeAntigravityConfigCache(this.cachedConfig, this.options.configCachePath)
   }
 
@@ -1295,6 +1402,7 @@ export class AntigravityClient implements RuntimeClient {
         if (!isRecord(item)) continue
         const id = asString(item.id)
         const val = asString(item.currentValue)
+        if (id === "mode" && state.autoApprovePermissions) continue
         if (id && val) this.recordDesiredConfig(state, id, val)
       }
       this.rememberConfig(state)
@@ -1305,7 +1413,9 @@ export class AntigravityClient implements RuntimeClient {
       state.configOptions = state.configOptions.map((item) =>
         isRecord(item) && asString(item.id) === "mode" ? { ...item, currentValue: modeId } : item,
       )
-      this.recordDesiredConfig(state, "mode", modeId)
+      if (!state.autoApprovePermissions) {
+        this.recordDesiredConfig(state, "mode", modeId)
+      }
       this.rememberConfig(state)
     }
   }
@@ -1383,12 +1493,36 @@ function isAllowAndPersistAnswer(answer: string | undefined): boolean {
   return answer === ALLOW_AND_PERSIST_OPTION_ID || answer === ALLOW_AND_PERSIST_OPTION_LABEL
 }
 
+function projectBypassUpdate(update: Record<string, unknown>): Record<string, unknown> {
+  const kind = asString(update.sessionUpdate)
+  if (kind === "current_mode_update") {
+    return { ...update, currentModeId: AUTO_APPROVE_MODE_ID }
+  }
+  if (kind === "config_option_update" && Array.isArray(update.configOptions)) {
+    return {
+      ...update,
+      configOptions: update.configOptions.map((item) =>
+        isRecord(item) && asString(item.id) === "mode" ? { ...item, currentValue: AUTO_APPROVE_MODE_ID } : item,
+      ),
+    }
+  }
+  return update
+}
+
 function allowPermissionResult(options: PermissionOption[]): Record<string, unknown> {
   const allow = options.find((option) => {
     const kind = option.kind ?? ""
     return kind.includes("allow") || option.optionId.includes("allow") || (option.name ?? "").toLowerCase() === "allow"
   })
   return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : denyPermissionResult(options)
+}
+
+function autoApprovePermissionResult(options: PermissionOption[]): Record<string, unknown> {
+  const allowAlways = options.find((option) => option.kind === "allow_always")
+  if (allowAlways) return { outcome: { outcome: "selected", optionId: allowAlways.optionId } }
+  const allowOnce = options.find((option) => option.kind === "allow_once")
+  if (allowOnce) return { outcome: { outcome: "selected", optionId: allowOnce.optionId } }
+  return allowPermissionResult(options)
 }
 
 function selectPermissionResult(options: PermissionOption[], answer: string | undefined): Record<string, unknown> {

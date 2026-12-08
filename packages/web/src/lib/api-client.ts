@@ -1295,6 +1295,12 @@ export async function updateSetting(key: string, value: string): Promise<void> {
   })
 }
 
+export async function deleteSetting(key: string): Promise<void> {
+  await apiFetch<void>(`/api/settings/${encodeURIComponent(key)}`, {
+    method: "DELETE",
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Cloud Worker API — /api/cloud
 // ---------------------------------------------------------------------------

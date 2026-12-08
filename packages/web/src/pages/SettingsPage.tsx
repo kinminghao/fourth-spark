@@ -31,6 +31,7 @@ import {
 } from "lucide-react"
 import type { ReactNode } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { AntigravityBlacklistSection } from "../components/AntigravityBlacklistSection"
 import { AntigravityUsageSection } from "../components/AntigravityUsageSection"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { SpeechSettingsSection } from "../components/SpeechSettingsSection"
@@ -2370,6 +2371,7 @@ export function SettingsPage() {
           {tab === "agents" && <AgentsMdSection />}
           {tab === "general" && (
             <div className="space-y-4">
+              <AntigravityBlacklistSection />
               <QuickInputSection />
               <SpeechSettingsSection />
             </div>

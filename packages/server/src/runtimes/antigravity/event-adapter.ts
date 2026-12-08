@@ -725,6 +725,7 @@ export function startPermission(
   toolCall: Record<string, unknown> | undefined,
   options: PermissionOption[],
   allowRules?: DerivedPermissionRules,
+  blockedByBlacklistRule?: string,
 ): {
   blocks: string[]
   messageId: string
@@ -734,13 +735,14 @@ export function startPermission(
     header: string
     options: Array<{ id: string; label: string; description?: string; kind?: string }>
     multiple: boolean
+    blacklistRule?: string
   }
 } {
   const assistant = ensureAssistant(state)
   const blocks = [...assistant.blocks]
   state.activeSegment = null
   const key = `permission:${requestId}`
-  const question = buildPermissionQuestion(toolCall, options, allowRules)
+  const question = buildPermissionQuestion(toolCall, options, allowRules, blockedByBlacklistRule)
   const input = { questions: [question] }
   let part = state.parts.get(key)
   if (!part) {
@@ -796,6 +798,7 @@ function buildPermissionQuestion(
   toolCall: Record<string, unknown> | undefined,
   options: PermissionOption[],
   allowRules?: DerivedPermissionRules,
+  blockedByBlacklistRule?: string,
 ): {
   question: string
   header: string
@@ -812,7 +815,7 @@ function buildPermissionQuestion(
   }))
 
   const hasNativeAllowAlways = options.some((option) => option.kind === "allow_always")
-  if (allowRules && hasAllowOption(options) && !hasNativeAllowAlways) {
+  if (!blockedByBlacklistRule && allowRules && hasAllowOption(options) && !hasNativeAllowAlways) {
     const firstAllowIdx = options.findIndex((option) => {
       const kind = option.kind ?? ""
       return (
@@ -828,11 +831,15 @@ function buildPermissionQuestion(
     })
   }
 
+  const baseQuestion = title ? `Allow ${toolName}: ${title}?` : `Allow ${toolName}?`
   return {
-    question: title ? `Allow ${toolName}: ${title}?` : `Allow ${toolName}?`,
+    question: blockedByBlacklistRule
+      ? `[高危命令拦截] 命中黑名单规则「${blockedByBlacklistRule}」— ${baseQuestion}`
+      : baseQuestion,
     header: "Permission",
     options: mappedOptions,
     multiple: false,
+    ...(blockedByBlacklistRule ? { blacklistRule: blockedByBlacklistRule } : {}),
   }
 }
 

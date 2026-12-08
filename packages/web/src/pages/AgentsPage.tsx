@@ -461,6 +461,7 @@ function CustomAgentForm({
               className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
             >
               <option value="">默认</option>
+              <option value="bypass">bypass（免审）</option>
               <option value="auto">auto</option>
               <option value="plan">plan</option>
               <option value="accept-edits">accept-edits</option>

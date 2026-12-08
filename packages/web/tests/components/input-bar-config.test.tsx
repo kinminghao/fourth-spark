@@ -145,4 +145,65 @@ describe("InputBar Antigravity config queuing while busy", () => {
     expect(modeSelect?.value).toBe("auto")
     expect(container.textContent).not.toContain("本轮结束后自动生效")
   })
+
+  test("applies mode=bypass immediately even while turn is busy", async () => {
+    let currentMode = "default"
+    const configPostBodies: Array<{ configId: string; value: string }> = []
+
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith("/api/settings")) {
+        return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })
+      }
+      if (url.endsWith("/api/repos/repo-1/sessions/sess-1/config")) {
+        return new Response(
+          JSON.stringify({
+            configOptions: [
+              {
+                id: "mode",
+                name: "Mode",
+                currentValue: currentMode,
+                options: [
+                  { value: "default", name: "Default" },
+                  { value: "auto", name: "Auto" },
+                  { value: "bypass", name: "Bypass (免审)" },
+                ],
+              },
+            ],
+            modes: { currentModeId: currentMode },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      if (url.endsWith("/api/repos/repo-1/sessions/sess-1/actions/config") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { configId: string; value: string }
+        configPostBodies.push(body)
+        if (body.configId === "mode") currentMode = body.value
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch
+
+    const { container } = render(<InputBar capabilities={ANTIGRAVITY_CAPS} />)
+    await flushPromises()
+
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Mode"]')
+    expect(modeSelect?.value).toBe("default")
+
+    // Switch to bypass while busy -> POST fires immediately without queuing
+    act(() => {
+      if (!modeSelect) return
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set
+      setter?.call(modeSelect, "bypass")
+      modeSelect.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(configPostBodies).toEqual([{ configId: "mode", value: "bypass" }])
+    expect(modeSelect?.value).toBe("bypass")
+    expect(container.textContent).not.toContain("本轮结束后自动生效")
+  })
 })

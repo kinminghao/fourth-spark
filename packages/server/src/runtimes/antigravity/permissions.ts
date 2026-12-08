@@ -116,7 +116,21 @@ export function deriveCommandRuleTarget(commandLine: string): string | undefined
   return tokens.join(" ")
 }
 
-function extractCommandLine(toolCall: Record<string, unknown>): string | undefined {
+export function isCommandToolCall(toolCall: Record<string, unknown> | undefined): boolean {
+  if (!toolCall) return false
+  const name = (asNonEmptyString(toolCall.name) ?? "").toLowerCase()
+  const kind = (asNonEmptyString(toolCall.kind) ?? "").toLowerCase()
+  if (COMMAND_TOOL_NAMES.has(name) || kind === "execute") return true
+  const rawInput = readRawInput(toolCall)
+  return Boolean(
+    asNonEmptyString(rawInput?.CommandLine) ??
+      asNonEmptyString(rawInput?.commandLine) ??
+      asNonEmptyString(rawInput?.command) ??
+      asNonEmptyString(rawInput?.cmd),
+  )
+}
+
+export function extractCommandLine(toolCall: Record<string, unknown>): string | undefined {
   const rawInput = readRawInput(toolCall)
   const fromInput =
     asNonEmptyString(rawInput?.CommandLine) ??
