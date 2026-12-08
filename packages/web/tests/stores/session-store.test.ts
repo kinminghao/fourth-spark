@@ -457,6 +457,40 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
       "ses-1",
     )
   })
+
+  test("marks queued user messages even when SSE arrives before HTTP resolves and clears badges on idle/error", async () => {
+    let resolveSend!: () => void
+    mockSendMessage.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSend = resolve
+        }),
+    )
+
+    useSessionStore.setState({
+      activeSessionId: "ses-q",
+      sessions: [{ id: "ses-q", title: "Queue Test" }] as any,
+      sessionStatuses: { "ses-q": "busy" },
+      messages: { "ses-q": [] },
+      queuedMessageIds: {},
+    })
+
+    const sendPromise = useSessionStore.getState().sendMessage("repo-1", "queued prompt")
+    // Simulate SSE message.updated arriving BEFORE HTTP response finishes
+    useSessionStore.getState().updateMessage("ses-q", {
+      id: "antigravity-user-ses-2",
+      role: "user",
+      parts: [{ id: "p1", type: "text", content: "queued prompt" }],
+    })
+    expect(useSessionStore.getState().queuedMessageIds["ses-q"]).toEqual(["antigravity-user-ses-2"])
+
+    resolveSend()
+    expect(await sendPromise).toBe(true)
+
+    // When status moves to idle (e.g. abort/completion), remaining queued badges clear
+    useSessionStore.getState().setSessionStatus("ses-q", "idle", undefined, "cancelled")
+    expect(useSessionStore.getState().queuedMessageIds["ses-q"]).toBeUndefined()
+  })
 })
 
 afterAll(() => {

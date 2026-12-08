@@ -78,7 +78,7 @@ const ANTIGRAVITY: RuntimeCapabilities = {
   automation: false,
   instructionFile: false,
   attachments: true,
-  queueing: false,
+  queueing: true,
   sessionConfig: true,
   costTracking: false,
   issueContext: false,

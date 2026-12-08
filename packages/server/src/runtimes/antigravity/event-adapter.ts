@@ -9,6 +9,7 @@ export type AntigravitySessionState = {
   sessionId: string
   sessionShort: string
   turnIndex: number
+  allocatedTurnIndex: number
   segmentSeq: number
   activeSegment: { type: "text" | "thinking"; key: string } | null
   activeUserMessageId: string | null
@@ -25,10 +26,12 @@ export type AntigravitySessionState = {
 }
 
 export function createSessionState(sessionId: string, continueFrom?: { turnIndex: number }): AntigravitySessionState {
+  const initialTurn = continueFrom?.turnIndex ?? 0
   return {
     sessionId,
     sessionShort: sessionId.slice(0, 8),
-    turnIndex: continueFrom?.turnIndex ?? 0,
+    turnIndex: initialTurn,
+    allocatedTurnIndex: initialTurn,
     segmentSeq: 0,
     activeSegment: null,
     activeUserMessageId: null,
@@ -43,6 +46,7 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
 
 export function resetForReplay(state: AntigravitySessionState): void {
   state.turnIndex = 0
+  state.allocatedTurnIndex = 0
   state.segmentSeq = 0
   state.activeSegment = null
   state.activeUserMessageId = null
@@ -92,6 +96,7 @@ export function hydrateMessages(state: AntigravitySessionState, existing: readon
     })
   }
   state.turnIndex = Math.max(state.turnIndex, computeMaxTurnIndex(existing))
+  state.allocatedTurnIndex = Math.max(state.allocatedTurnIndex, state.turnIndex)
 }
 
 export function messageToSseBlocks(state: AntigravitySessionState, message: Message): string[] {
@@ -425,19 +430,13 @@ export function applySessionConfig(state: AntigravitySessionState, result: unkno
   return changed ? [sessionUpdatedBlock(state)] : []
 }
 
-export function beginTurn(state: AntigravitySessionState, userText: string, files?: readonly PromptFile[]): string[] {
-  state.turnIndex += 1
-  state.segmentSeq = 0
-  state.activeSegment = null
-  state.assistantMessageId = null
-  state.parts.clear()
-  state.toolPartIds.clear()
-  state.usage = undefined
-  state.permissionDenied = false
-  state.lastFlush.clear()
-
-  const messageId = `antigravity-user-${state.sessionShort}-${state.turnIndex}`
-  state.activeUserMessageId = messageId
+function buildUserMessage(
+  sessionShort: string,
+  turnIndex: number,
+  userText: string,
+  files?: readonly PromptFile[],
+): { message: Message; parts: MessagePart[] } {
+  const messageId = `antigravity-user-${sessionShort}-${turnIndex}`
   const parts: MessagePart[] = []
   if (userText || !files?.length) {
     parts.push({
@@ -457,9 +456,61 @@ export function beginTurn(state: AntigravitySessionState, userText: string, file
       ...(file.filename ? { filename: file.filename } : {}),
     })
   }
-  const message: Message = { id: messageId, role: "user", parts }
-  state.messages.set(messageId, message)
-  return [messageUpdatedBlock(state, message), ...parts.map((part) => partUpdatedBlock(state, messageId, part))]
+  return { message: { id: messageId, role: "user", parts }, parts }
+}
+
+function resetActiveTurnStreaming(state: AntigravitySessionState): void {
+  state.segmentSeq = 0
+  state.activeSegment = null
+  state.assistantMessageId = null
+  state.parts.clear()
+  state.toolPartIds.clear()
+  state.usage = undefined
+  state.permissionDenied = false
+  state.lastFlush.clear()
+}
+
+export function beginTurn(state: AntigravitySessionState, userText: string, files?: readonly PromptFile[]): string[] {
+  const nextTurn = Math.max(state.turnIndex, state.allocatedTurnIndex) + 1
+  state.turnIndex = nextTurn
+  state.allocatedTurnIndex = nextTurn
+  resetActiveTurnStreaming(state)
+
+  const { message, parts } = buildUserMessage(state.sessionShort, nextTurn, userText, files)
+  state.activeUserMessageId = message.id
+  state.messages.set(message.id, message)
+  return [messageUpdatedBlock(state, message), ...parts.map((part) => partUpdatedBlock(state, message.id, part))]
+}
+
+/**
+ * Record and emit a queued user message without disturbing the currently
+ * streaming turn's turnIndex, assistantMessageId, or active parts.
+ */
+export function enqueueUserMessage(
+  state: AntigravitySessionState,
+  userText: string,
+  files?: readonly PromptFile[],
+): { turnIndex: number; messageId: string; blocks: string[] } {
+  const turnIndex = Math.max(state.turnIndex, state.allocatedTurnIndex) + 1
+  state.allocatedTurnIndex = turnIndex
+  const { message, parts } = buildUserMessage(state.sessionShort, turnIndex, userText, files)
+  state.messages.set(message.id, message)
+  const blocks = [
+    messageUpdatedBlock(state, message),
+    ...parts.map((part) => partUpdatedBlock(state, message.id, part)),
+  ]
+  return { turnIndex, messageId: message.id, blocks }
+}
+
+/**
+ * Activate a previously queued turn after the preceding turn completes.
+ * Reuses the already-emitted user message instead of creating a duplicate.
+ */
+export function beginQueuedTurn(state: AntigravitySessionState, turnIndex: number, userMessageId: string): void {
+  state.turnIndex = turnIndex
+  state.allocatedTurnIndex = Math.max(state.allocatedTurnIndex, turnIndex)
+  state.activeUserMessageId = userMessageId
+  resetActiveTurnStreaming(state)
 }
 
 function appendUserChunk(state: AntigravitySessionState, text: string, file?: PromptFile): string[] {
@@ -536,7 +587,13 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
   }
 }
 
-export function finishTurn(state: AntigravitySessionState, result: unknown): string[] {
+export function computeTurnOutcome(state: AntigravitySessionState, result: unknown): TurnOutcome {
+  const stopReason = readStopReason(result)
+  const mappedOutcome = mapStopReason(stopReason)
+  return mappedOutcome === "cancelled" ? "cancelled" : state.permissionDenied ? "permission_denied" : mappedOutcome
+}
+
+export function finishTurn(state: AntigravitySessionState, result: unknown, opts?: { emitIdle?: boolean }): string[] {
   const blocks: string[] = []
   flushParts(state, blocks)
   const usage = parseUsage(isRecord(result) ? result.usage : undefined) ?? state.usage
@@ -545,11 +602,11 @@ export function finishTurn(state: AntigravitySessionState, result: unknown): str
     blocks.push(sessionUpdatedBlock(state, usage))
   }
   const stopReason = readStopReason(result)
-  const mappedOutcome = mapStopReason(stopReason)
-  const outcome: TurnOutcome =
-    mappedOutcome === "cancelled" ? "cancelled" : state.permissionDenied ? "permission_denied" : mappedOutcome
-  blocks.push(sessionStatusBlock(state, "idle", outcome))
-  blocks.push(buildSseBlock("session.idle", { sessionID: state.sessionId, outcome, stopReason }))
+  const outcome = computeTurnOutcome(state, result)
+  if (opts?.emitIdle !== false) {
+    blocks.push(sessionStatusBlock(state, "idle", outcome))
+    blocks.push(buildSseBlock("session.idle", { sessionID: state.sessionId, outcome, stopReason }))
+  }
   return blocks
 }
 

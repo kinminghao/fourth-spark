@@ -30,9 +30,12 @@ import {
   finishTurn as adapterFinishTurn,
   getMessages as adapterMessages,
   applySessionConfig,
+  beginQueuedTurn,
   beginTurn,
   computeMaxTurnIndex,
+  computeTurnOutcome,
   createSessionState,
+  enqueueUserMessage,
   finishPermission,
   hydrateMessages,
   mergeReplayedMessages,
@@ -64,6 +67,7 @@ export type AntigravityConfigLoader = (sessionId: string) => Promise<SessionConf
 
 const DEFAULT_MAX_LIVE_PROCESSES = 8
 const DEFAULT_MAX_CONCURRENT_TURNS = 4
+const DEFAULT_MAX_QUEUED_PROMPTS = 20
 const IDLE_REAP_INTERVAL_MIN_MS = 1_000
 const IDLE_REAP_INTERVAL_MAX_MS = 30_000
 const CONFIG_RESTORE_ORDER: ReadonlyArray<keyof SessionConfigTarget> = ["model", "thought_level", "mode"]
@@ -76,6 +80,8 @@ export type AntigravityClientOptions = {
   maxLiveProcesses?: number
   /** Maximum number of simultaneously executing turns per repo client (default: 4). */
   maxConcurrentTurns?: number
+  /** Maximum number of queued prompts per busy session (default: 20). */
+  maxQueuedPrompts?: number
   /** Idle TTL in ms before closing idle ACP processes. Disabled (0) by default
    *  until session/load or session/resume context restoration is verified on
    *  real agy; enable explicitly via option or FOURTH_SPARK_AGY_IDLE_TTL_MS. */
@@ -115,6 +121,14 @@ type PendingPermission = {
   timer: ReturnType<typeof setTimeout>
 }
 
+type QueuedPrompt = {
+  content: string
+  files?: PromptFile[]
+  promptBlocks: Array<Record<string, unknown>>
+  turnIndex: number
+  userMessageId: string
+}
+
 type SessionState = {
   id: string
   externalId: string
@@ -133,6 +147,7 @@ type SessionState = {
   turnErrorEmitted: boolean
   restoring: boolean
   autoApprovePermissions: boolean
+  promptQueue: QueuedPrompt[]
   adapter: AntigravitySessionState
   replayingAdapter?: AntigravitySessionState
   restoreMethod?: "live" | "load" | "resume"
@@ -154,6 +169,7 @@ export class AntigravityClient implements RuntimeClient {
   private readonly options: AntigravityClientOptions
   private readonly maxLiveProcesses: number
   private readonly maxConcurrentTurns: number
+  private readonly maxQueuedPrompts: number
   private readonly idleTtlMs: number
   private readonly allowLruEviction: boolean
   private readonly sessions = new Map<string, SessionState>()
@@ -176,6 +192,11 @@ export class AntigravityClient implements RuntimeClient {
       options.maxConcurrentTurns,
       process.env.FOURTH_SPARK_AGY_MAX_CONCURRENT_TURNS,
       DEFAULT_MAX_CONCURRENT_TURNS,
+    )
+    this.maxQueuedPrompts = resolvePositiveInt(
+      options.maxQueuedPrompts,
+      process.env.FOURTH_SPARK_AGY_MAX_QUEUED_PROMPTS,
+      DEFAULT_MAX_QUEUED_PROMPTS,
     )
     this.idleTtlMs = resolveNonNegInt(options.idleTtlMs, process.env.FOURTH_SPARK_AGY_IDLE_TTL_MS, 0)
     this.allowLruEviction =
@@ -275,6 +296,7 @@ export class AntigravityClient implements RuntimeClient {
       turnErrorEmitted: false,
       restoring: false,
       autoApprovePermissions: false,
+      promptQueue: [],
       adapter,
       restoreMethod: "live",
       historySource: "live",
@@ -353,6 +375,7 @@ export class AntigravityClient implements RuntimeClient {
         turnErrorEmitted: false,
         restoring: false,
         autoApprovePermissions: false,
+        promptQueue: [],
         adapter: createSessionState(sessionId),
         configOptions: [],
         persistChain: Promise.resolve(),
@@ -378,6 +401,7 @@ export class AntigravityClient implements RuntimeClient {
   async deleteSession(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) return
+    state.promptQueue.length = 0
     this.cancelPendingPermissions(sessionId, "deleted")
     this.clearCancelTimer(state)
     if (state.process?.alive) {
@@ -401,19 +425,14 @@ export class AntigravityClient implements RuntimeClient {
     return []
   }
 
+  getQueuedCount(sessionId: string): number {
+    return this.sessions.get(sessionId)?.promptQueue.length ?? 0
+  }
+
   async prompt(sessionId: string, content: string, opts?: PromptOpts): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
     const promptBlocks = buildAcpPromptBlocks(content, opts?.files)
-    if (!state.process?.alive) {
-      await this.restoreSessionDeduplicated(state)
-    }
-    if (!state.process?.alive) {
-      throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no running ACP process`, 409, "")
-    }
-    if (state.status === "busy") {
-      throw new RuntimeError(RUNTIME_ID, "Antigravity session is already running a turn", 409, "")
-    }
     if (this.hasPendingPermissions(sessionId)) {
       throw new RuntimeError(
         RUNTIME_ID,
@@ -421,6 +440,35 @@ export class AntigravityClient implements RuntimeClient {
         409,
         "",
       )
+    }
+    if (state.status === "busy") {
+      if (state.promptQueue.length >= this.maxQueuedPrompts) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          `Maximum queued prompts (${this.maxQueuedPrompts}) reached for this session`,
+          429,
+          "",
+        )
+      }
+      const queued = enqueueUserMessage(state.adapter, content, opts?.files)
+      state.promptQueue.push({
+        content,
+        files: opts?.files,
+        promptBlocks,
+        turnIndex: queued.turnIndex,
+        userMessageId: queued.messageId,
+      })
+      const now = Date.now()
+      state.updatedAt = now
+      state.lastActivityAt = now
+      this.emitBlocks(queued.blocks, state)
+      return
+    }
+    if (!state.process?.alive) {
+      await this.restoreSessionDeduplicated(state)
+    }
+    if (!state.process?.alive) {
+      throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} has no running ACP process`, 409, "")
     }
     if (this.activeTurnCount >= this.maxConcurrentTurns) {
       throw new RuntimeError(
@@ -456,6 +504,7 @@ export class AntigravityClient implements RuntimeClient {
   async abort(sessionId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) return
+    state.promptQueue.length = 0
     this.cancelPendingPermissions(sessionId, "aborted")
     const process = state.process
     if (!process?.alive) {
@@ -757,6 +806,7 @@ export class AntigravityClient implements RuntimeClient {
 
   private isEvictable(state: SessionState): boolean {
     if (state.status === "busy") return false
+    if (state.promptQueue.length > 0) return false
     if (state.restoring) return false
     if (state.configSwitching) return false
     if (state.pendingPersistCount > 0) return false
@@ -1124,6 +1174,7 @@ export class AntigravityClient implements RuntimeClient {
   private handleProcessExit(sessionId: string, generation: number, code: number | null): void {
     const state = this.sessions.get(sessionId)
     if (!state || state.generation !== generation) return
+    state.promptQueue.length = 0
     this.cancelPendingPermissions(sessionId, "process_exit")
     this.clearCancelTimer(state)
     state.process = undefined
@@ -1144,18 +1195,55 @@ export class AntigravityClient implements RuntimeClient {
   private finishTurn(state: SessionState, result: unknown, generation: number): void {
     if (state.generation !== generation) return
     this.clearCancelTimer(state)
+    const outcome = computeTurnOutcome(state.adapter, result)
+    const stopQueue = outcome === "cancelled" || outcome === "interrupted" || outcome === "permission_denied"
+    if (stopQueue) {
+      state.promptQueue.length = 0
+    }
+
+    const canContinueQueue =
+      !stopQueue &&
+      state.promptQueue.length > 0 &&
+      Boolean(state.process?.alive) &&
+      !this.hasPendingPermissions(state.id) &&
+      !state.configSwitching
+
+    if (canContinueQueue) {
+      const next = state.promptQueue.shift()
+      if (next && state.process?.alive) {
+        const flushBlocks = adapterFinishTurn(state.adapter, result, { emitIdle: false })
+        this.emitBlocks(flushBlocks, state)
+        const now = Date.now()
+        state.status = "busy"
+        state.lastOutcome = undefined
+        state.lastError = undefined
+        state.turnActive = true
+        state.turnErrorEmitted = false
+        state.updatedAt = now
+        state.lastActivityAt = now
+        beginQueuedTurn(state.adapter, next.turnIndex, next.userMessageId)
+        const process = state.process
+        process
+          .request("session/prompt", { sessionId: state.externalId, prompt: next.promptBlocks }, 0)
+          .then((nextResult) => this.finishTurn(state, nextResult, generation))
+          .catch((err) => this.failTurn(state, err, generation))
+        return
+      }
+    }
+
     state.status = "idle"
     state.turnActive = false
     state.updatedAt = Date.now()
     state.lastActivityAt = state.updatedAt
     const blocks = adapterFinishTurn(state.adapter, result)
-    state.lastOutcome = readOutcomeFromBlocks(blocks)
+    state.lastOutcome = readOutcomeFromBlocks(blocks) ?? outcome
     this.emitBlocks(blocks, state)
   }
 
   private failTurn(state: SessionState, err: unknown, generation: number): void {
     if (state.generation !== generation) return
     this.clearCancelTimer(state)
+    state.promptQueue.length = 0
     const msg = errorMessage(err)
     state.status = "error"
     state.lastOutcome = "failed"

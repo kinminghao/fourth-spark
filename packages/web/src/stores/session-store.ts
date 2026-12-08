@@ -525,17 +525,19 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, completedAt: undefined } : s)),
       }))
     }
-    if (!wasBusy) {
+    if (wasBusy) {
+      _pendingQueueMarks[sessionId] = (_pendingQueueMarks[sessionId] || 0) + 1
+    } else {
       get().setSessionStatus(sessionId, "busy")
     }
     try {
       await api.sendMessage(repoId, sessionId, content, session?.agent, model, variant, files)
       removeNotification(questionToastId(sessionId))
-      if (wasBusy) {
-        _pendingQueueMarks[sessionId] = (_pendingQueueMarks[sessionId] || 0) + 1
-      }
       return true
     } catch (error) {
+      if (wasBusy && (_pendingQueueMarks[sessionId] || 0) > 0) {
+        _pendingQueueMarks[sessionId] -= 1
+      }
       set({
         sendError: error instanceof Error ? error.message : "Failed to send message",
       })
@@ -818,11 +820,21 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         stoppingSessions = rest
       }
 
+      let queuedMessageIds = state.queuedMessageIds
+      if (status === "idle" || status === "error") {
+        delete _pendingQueueMarks[sessionId]
+        if (state.queuedMessageIds[sessionId]?.length) {
+          const { [sessionId]: _, ...rest } = state.queuedMessageIds
+          queuedMessageIds = rest
+        }
+      }
+
       return {
         sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
         sessionOutcomes,
         stoppingSessions,
         errorReasons,
+        queuedMessageIds,
       }
     })
   },

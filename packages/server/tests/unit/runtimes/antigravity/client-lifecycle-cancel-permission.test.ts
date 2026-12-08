@@ -395,16 +395,20 @@ describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", (
       await agy.prompt(sB.id, "busy on B")
       expect(agy.activeTurnCount).toBe(2)
 
-      // Session-level mutex still blocks a concurrent turn on the same session
-      await expect(agy.prompt(sA.id, "second prompt on busy A")).rejects.toMatchObject({ status: 409 })
+      // Session-level mutex still ensures at most one active ACP turn on A;
+      // sending another prompt while busy queues it instead of running concurrently.
+      await agy.prompt(sA.id, "second prompt on busy A")
+      expect(agy.activeTurnCount).toBe(2)
+      expect(agy.getQueuedCount(sA.id)).toBe(1)
 
       // Per-repo concurrent turn cap rejects a 3rd simultaneous turn cleanly with 429
       await expect(agy.prompt(sC.id, "exceed cap on C")).rejects.toMatchObject({ status: 429 })
       expect(agy.activeTurnCount).toBe(2)
 
-      // Aborting A settles A cleanly without affecting B's running turn
+      // Aborting A cancels its running turn and clears its queued prompt without affecting B
       await agy.abort(sA.id)
       await waitFor(async () => ((await agy.getSessionStatus())[sA.id]?.type === "idle" ? true : undefined), 5_000)
+      expect(agy.getQueuedCount(sA.id)).toBe(0)
       const statuses = await agy.getSessionStatus()
       expect(statuses[sB.id]?.type).toBe("busy")
       expect(agy.activeTurnCount).toBe(1)
