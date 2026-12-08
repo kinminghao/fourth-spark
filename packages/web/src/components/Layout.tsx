@@ -10,6 +10,7 @@ import {
   Code2,
   GitBranch,
   HelpCircle,
+  Inbox,
   Loader2,
   Monitor,
   Moon,
@@ -24,6 +25,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { usePullRepo } from "../hooks/use-pull-repo"
 import { type BranchList, checkoutBranch, listBranches } from "../lib/api-client"
 import { VERSION_CHECK_INTERVAL_MS } from "../lib/constants"
+import { useInboxStore } from "../stores/inbox-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { useThemeStore } from "../stores/theme-store"
@@ -41,6 +43,7 @@ interface NavItem {
 }
 
 const MAIN_NAV_ITEMS: NavItem[] = [
+  { segment: "inbox", icon: Inbox, label: "收件箱", description: "跨仓库待办与交付", global: true },
   { segment: "run", icon: Play, label: "运行面板", description: "Agent 实时对话", global: false },
   {
     segment: "dev/issues",
@@ -928,6 +931,7 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
   const location = useLocation()
   const preference = useThemeStore((s) => s.preference)
   const cycle = useThemeStore((s) => s.cycle)
+  const inboxUnread = useInboxStore((s) => s.counts.unread)
   const ThemeIcon = preference === "light" ? Sun : preference === "dark" ? Moon : Monitor
 
   const [railHovered, setRailHovered] = useState(false)
@@ -1044,19 +1048,30 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
                       {active && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
                       <span
                         className={clsx(
-                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                          "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
                           dockIconScale(dockIdx, hoveredIndex),
                           focused && (active ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
                         )}
                       >
                         <item.icon className="h-4 w-4 shrink-0" />
+                        {item.segment === "inbox" && inboxUnread > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 font-mono text-[9px] font-semibold leading-none text-white ring-2 ring-surface"
+                          >
+                            {inboxUnread > 99 ? "99+" : inboxUnread}
+                          </span>
+                        )}
                       </span>
                       <RailLabel
                         expanded={expanded}
                         focused={focused}
                         label={item.label}
-                        description={item.description}
+                        description={
+                          item.segment === "inbox" && inboxUnread > 0 ? `${inboxUnread} 条未读动态` : item.description
+                        }
                         highlight={active}
+                        alwaysShowDescription={item.segment === "inbox" && inboxUnread > 0}
                       />
                     </>
                   )
@@ -1303,6 +1318,7 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
 function BottomBar() {
   const repoName = useRepoStore(selectActiveRepoName)
   const location = useLocation()
+  const inboxUnread = useInboxStore((s) => s.counts.unread)
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-line bg-surface pb-[var(--safe-bottom)] md:hidden">
       <div className="flex h-14 items-center justify-around">
@@ -1315,7 +1331,7 @@ function BottomBar() {
               aria-label={item.label}
               className={({ isActive }) =>
                 clsx(
-                  "flex h-10 w-10 items-center justify-center rounded-md transition-colors",
+                  "relative flex h-10 w-10 items-center justify-center rounded-md transition-colors",
                   isActive || forceActive
                     ? "bg-blue-500/10 text-blue-600"
                     : "text-fg-3 hover:bg-elevated hover:text-fg",
@@ -1323,6 +1339,14 @@ function BottomBar() {
               }
             >
               <item.icon className="h-5 w-5 shrink-0" />
+              {item.segment === "inbox" && inboxUnread > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 font-mono text-[9px] font-semibold leading-none text-white"
+                >
+                  {inboxUnread > 99 ? "99+" : inboxUnread}
+                </span>
+              )}
             </NavLink>
           )
         })}
@@ -1334,6 +1358,14 @@ function BottomBar() {
 export function Layout() {
   const isMd = useIsMd()
   const latestVersion = useLatestVersion()
+  const reposCount = useRepoStore((s) => s.repos.length)
+
+  useEffect(() => {
+    if (reposCount === 0) return
+    const store = useInboxStore.getState()
+    void store.loadInbox({ silent: true })
+    return store.startGlobalStream()
+  }, [reposCount])
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-base text-fg">

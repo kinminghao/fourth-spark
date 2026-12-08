@@ -40,6 +40,8 @@ import { ToolCallPanel } from "./ToolCallPanel"
 
 export interface SessionDecisionViewProps {
   session?: Session | null
+  repoId?: string
+  sessionId?: string
   messages: readonly Message[]
   todos: readonly Todo[]
   sessionLinks?: SessionLinks
@@ -53,6 +55,7 @@ export interface SessionDecisionViewProps {
   onLoadMore?: () => void
   onOpenTranscript: (focusMessageId?: string) => void
   onContinue?: () => void
+  onQuestionResolved?: () => void
   onNavigateIssue?: (issueId: string) => void
   onNavigatePr?: (prId: string) => void
   onOpenTodoPanel?: () => void
@@ -329,6 +332,7 @@ function TurnAccordionRow({
   onJumpToTranscript: (messageId: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [replyExpanded, setReplyExpanded] = useState(false)
   const badges: string[] = []
   if (turn.readCount > 0) badges.push(`读 ${turn.readCount}`)
   if (turn.editCount > 0) badges.push(`改 ${turn.editCount}`)
@@ -399,12 +403,37 @@ function TurnAccordionRow({
             <p className="font-mono text-[11px] text-fg-5">本轮无工具调用</p>
           )}
 
-          {!isLatest && turn.assistantText && (
-            <div className="rounded-md border border-line/60 bg-surface/50 px-2.5 py-2 text-xs text-fg-3">
-              <div className="mb-1 font-mono text-[10px] text-fg-5">本轮回复摘要</div>
-              <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed">{turn.assistantText}</p>
-            </div>
-          )}
+          {turn.assistantText &&
+            (() => {
+              const isLong = turn.assistantText.length > 240 || turn.assistantText.split("\n").length > 4
+              return (
+                <div className="rounded-md border border-line/60 bg-surface/50 px-2.5 py-2 text-xs text-fg-2">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] text-fg-5">
+                      {isLatest ? "本轮结论回复（最新）" : "本轮结论回复"}
+                    </span>
+                    {isLong && (
+                      <button
+                        type="button"
+                        onClick={() => setReplyExpanded((v) => !v)}
+                        className="font-mono text-[10px] text-blue-400 hover:underline"
+                      >
+                        {replyExpanded ? "收起" : "展开全文"}
+                      </button>
+                    )}
+                  </div>
+                  <div className={clsx("markdown-body leading-relaxed", !replyExpanded && isLong && "line-clamp-4")}>
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={[rehypeHighlight]}
+                      components={{ table: MarkdownTable }}
+                    >
+                      {turn.assistantText}
+                    </ReactMarkdown>
+                  </div>
+                </div>
+              )
+            })()}
         </div>
       )}
     </div>
@@ -492,6 +521,8 @@ function ExecutionTrailAccordion({
 }
 
 export function SessionDecisionView({
+  repoId,
+  sessionId,
   messages,
   todos,
   sessionLinks,
@@ -505,6 +536,7 @@ export function SessionDecisionView({
   onLoadMore,
   onOpenTranscript,
   onContinue,
+  onQuestionResolved,
   onNavigateIssue,
   onNavigatePr,
   onOpenTodoPanel,
@@ -553,7 +585,15 @@ export function SessionDecisionView({
             <span>需要你的确认（{pendingQuestions.length}）</span>
           </div>
           {pendingQuestions.map((item) => (
-            <QuestionPanel key={item.key} part={item.part} messageId={item.messageId} />
+            <QuestionPanel
+              key={item.key}
+              part={item.part}
+              messageId={item.messageId}
+              repoId={repoId}
+              sessionId={sessionId}
+              messagesOverride={messages}
+              onResolved={onQuestionResolved}
+            />
           ))}
         </section>
       )}

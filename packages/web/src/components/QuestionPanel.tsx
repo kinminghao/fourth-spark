@@ -1,7 +1,8 @@
 import clsx from "clsx"
 import { Check, MessageCircleQuestion, Send, ShieldCheck, X } from "lucide-react"
 import { useEffect, useState } from "react"
-import type { MessagePart } from "../lib/api-client"
+import type { Message, MessagePart } from "../lib/api-client"
+import * as api from "../lib/api-client"
 import {
   formatAskQuestionReply,
   getPermissionResolution,
@@ -147,24 +148,40 @@ function QuestionCard({
   )
 }
 
-export function QuestionPanel({ part, messageId }: { part: MessagePart; messageId?: string }) {
+export function QuestionPanel({
+  part,
+  messageId,
+  repoId: repoIdOverride,
+  sessionId: sessionIdOverride,
+  messagesOverride,
+  onResolved,
+}: {
+  part: MessagePart
+  messageId?: string
+  repoId?: string
+  sessionId?: string
+  messagesOverride?: readonly Message[]
+  onResolved?: () => void
+}) {
   const questions = getQuestions(part)
   const status = getToolStatus(part)
   const isAskQuestion = isAskQuestionTool(part)
-  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const storeSessionId = useSessionStore((s) => s.activeSessionId)
+  const storeRepoId = useRepoStore((s) => s.activeRepoId)
+  const targetSessionId = sessionIdOverride ?? storeSessionId
+  const targetRepoId = repoIdOverride ?? storeRepoId
+  const useDirectApi = Boolean(repoIdOverride && sessionIdOverride)
   const replyQuestion = useSessionStore((s) => s.replyQuestion)
   const rejectQuestion = useSessionStore((s) => s.rejectQuestion)
   const sendMessage = useSessionStore((s) => s.sendMessage)
   const answeredByFollowUp = useSessionStore((state) => {
-    if (!isAskQuestion) return false
-    const sid = state.activeSessionId
-    if (!sid || !messageId) return false
-    const msgs = state.messages[sid] ?? EMPTY_MESSAGES
+    if (!isAskQuestion || !messageId) return false
+    const msgs =
+      messagesOverride ?? (targetSessionId ? (state.messages[targetSessionId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES)
     const idx = msgs.findIndex((m) => m.id === messageId)
     return idx >= 0 && hasSubsequentUserMessage(msgs, idx)
   })
   const pending = (status === "pending" || status === "running") && !answeredByFollowUp
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const [resolved, setResolved] = useState<"answered" | "dismissed" | null>(null)
   const [selections, setSelections] = useState<Record<number, string[]>>({})
   const [customTexts, setCustomTexts] = useState<Record<number, string>>({})
@@ -173,9 +190,9 @@ export function QuestionPanel({ part, messageId }: { part: MessagePart; messageI
   const persistedStatus = persistedResolution?.status ?? null
 
   useEffect(() => {
-    if ((!persistedStatus && !answeredByFollowUp) || !activeSessionId) return
-    useToastStore.getState().removeToast(`question-${activeSessionId}`)
-  }, [persistedStatus, answeredByFollowUp, activeSessionId])
+    if ((!persistedStatus && !answeredByFollowUp) || !targetSessionId) return
+    useToastStore.getState().removeToast(`question-${targetSessionId}`)
+  }, [persistedStatus, answeredByFollowUp, targetSessionId])
 
   if (!questions || questions.length === 0) return null
 
@@ -183,24 +200,40 @@ export function QuestionPanel({ part, messageId }: { part: MessagePart; messageI
   const autoSubmitSingle = isSingle && !questions[0]?.multiple
 
   const clearToast = () => {
-    if (activeSessionId) useToastStore.getState().removeToast(`question-${activeSessionId}`)
+    if (targetSessionId) useToastStore.getState().removeToast(`question-${targetSessionId}`)
   }
 
   const submitAnswers = (answers: string[][]) => {
-    if (!activeRepoId) return
+    if (!targetRepoId) return
     if (isAskQuestion) {
       const content = formatAskQuestionReply(questions, answers).trim()
       if (!content) {
         setResolved(null)
         return
       }
-      void sendMessage(activeRepoId, content).then((ok) => {
-        if (!ok) setResolved(null)
+      if (useDirectApi && targetSessionId) {
+        void api
+          .sendMessage(targetRepoId, targetSessionId, content)
+          .then(() => onResolved?.())
+          .catch(() => setResolved(null))
+        return
+      }
+      void sendMessage(targetRepoId, content).then((ok) => {
+        if (ok) onResolved?.()
+        else setResolved(null)
       })
       return
     }
-    void replyQuestion(activeRepoId, answers, part.callID).then((ok) => {
-      if (!ok) setResolved(null)
+    if (useDirectApi && targetSessionId) {
+      void api
+        .replyQuestion(targetRepoId, targetSessionId, answers, part.callID)
+        .then(() => onResolved?.())
+        .catch(() => setResolved(null))
+      return
+    }
+    void replyQuestion(targetRepoId, answers, part.callID).then((ok) => {
+      if (ok) onResolved?.()
+      else setResolved(null)
     })
   }
 
@@ -282,7 +315,17 @@ export function QuestionPanel({ part, messageId }: { part: MessagePart; messageI
     if (resolved) return
     setResolved("dismissed")
     clearToast()
-    if (activeRepoId) void rejectQuestion(activeRepoId, part.callID)
+    if (!targetRepoId) return
+    if (useDirectApi && targetSessionId) {
+      void api
+        .rejectQuestion(targetRepoId, targetSessionId, part.callID)
+        .then(() => onResolved?.())
+        .catch(() => setResolved(null))
+      return
+    }
+    void rejectQuestion(targetRepoId, part.callID)
+      .then(() => onResolved?.())
+      .catch(() => setResolved(null))
   }
 
   const active = pending && !resolved

@@ -87,6 +87,14 @@ describe("SessionDecisionView", () => {
     })
     expect(container.textContent).toContain("第 1 轮")
 
+    // Expand turn 1 (also the latest turn) and verify conclusion reply is shown inside trail
+    const turnToggle = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("第 1 轮"))
+    expect(turnToggle).toBeDefined()
+    act(() => {
+      turnToggle?.click()
+    })
+    expect(container.textContent).toContain("本轮结论回复（最新）")
+
     // Jump from turn row to transcript with anchor message id
     const jumpBtn = container.querySelector('button[aria-label="在完整对话中定位第 1 轮"]') as HTMLButtonElement
     act(() => {

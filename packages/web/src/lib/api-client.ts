@@ -1614,3 +1614,84 @@ export async function fetchAnalyticsSummary(
   if (repoId) params.set("repoId", repoId)
   return apiFetch<AnalyticsResponse>(`/api/analytics/summary?${params}`)
 }
+
+// ---------------------------------------------------------------------------
+// Cross-repo Inbox API
+// ---------------------------------------------------------------------------
+
+export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
+export type InboxEventType = "needs_input" | "error" | "completed" | "running"
+export type InboxBucket = "inbox" | "running" | "snoozed" | "archived"
+export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze"
+
+export interface InboxItem {
+  itemKey: string
+  sessionId: string
+  repoId: string
+  repoName: string
+  repoLocalPath: string
+  sessionTitle: string
+  agent: string | null
+  customAgentId: string | null
+  customAgentName: string | null
+  runtimeType: string
+  issueId: string | null
+  triageStatus: InboxTriageStatus
+  eventType: InboxEventType
+  liveStatus: string
+  previewText: string
+  readAt: number | null
+  archivedAt: number | null
+  snoozedUntil: number | null
+  lastEventAt: number
+  linkCount: number
+  sessionCompletedAt: number | null
+}
+
+export interface InboxCounts {
+  inbox: number
+  unread: number
+  running: number
+  snoozed: number
+  archived: number
+}
+
+export interface InboxListResponse {
+  items: InboxItem[]
+  counts: InboxCounts
+}
+
+export async function listInbox(params?: {
+  bucket?: InboxBucket
+  repoId?: string
+  agent?: string
+}): Promise<InboxListResponse> {
+  const qs = new URLSearchParams()
+  if (params?.bucket) qs.set("bucket", params.bucket)
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.agent) qs.set("agent", params.agent)
+  const suffix = qs.toString()
+  return apiFetch<InboxListResponse>(`/api/inbox${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function updateInboxItem(
+  sessionId: string,
+  action: InboxAction,
+  opts?: { snoozedUntil?: number },
+): Promise<void> {
+  await apiFetch<unknown>(`/api/inbox/${encodeURIComponent(sessionId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action, ...(opts?.snoozedUntil ? { snoozedUntil: opts.snoozedUntil } : {}) }),
+  })
+}
+
+export async function batchUpdateInbox(params: {
+  action: "mark_all_read" | "archive_read" | "archive"
+  sessionIds?: string[]
+  repoId?: string
+}): Promise<{ ok: boolean; affected: number }> {
+  return apiFetch<{ ok: boolean; affected: number }>("/api/inbox/batch", {
+    method: "POST",
+    body: JSON.stringify(params),
+  })
+}

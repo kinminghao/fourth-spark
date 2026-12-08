@@ -9,6 +9,7 @@ import { AgentDetailPage } from "./pages/AgentDetailPage"
 import { AgentsPage } from "./pages/AgentsPage"
 import { AnalyticsPage } from "./pages/AnalyticsPage"
 import { DevPage } from "./pages/DevPage"
+import { InboxPage } from "./pages/InboxPage"
 import { ReposPage } from "./pages/ReposPage"
 import { RunPage } from "./pages/RunPage"
 import { SettingsPage } from "./pages/SettingsPage"
@@ -16,7 +17,7 @@ import { useCustomAgentStore } from "./stores/custom-agent-store"
 import { useIssueStore } from "./stores/issue-store"
 import { setNotificationHandler } from "./stores/notifications"
 import { usePrStore } from "./stores/pr-store"
-import { selectActiveRepoName, useRepoStore } from "./stores/repo-store"
+import { useRepoStore } from "./stores/repo-store"
 import { useSessionStore } from "./stores/session-store"
 import { useThemeStore } from "./stores/theme-store"
 import { useToastStore } from "./stores/toast-store"
@@ -28,9 +29,7 @@ function extractRepoSlugFromUrl(pathname: string): string | null {
 
 function DefaultRedirect() {
   const repos = useRepoStore((s) => s.repos)
-  const activeRepoName = useRepoStore(selectActiveRepoName)
-  const fallbackName = activeRepoName ?? (repos.length > 0 ? repos[0].name : null)
-  if (fallbackName) return <Navigate to={`/${encodeURIComponent(fallbackName)}/run`} replace />
+  if (repos.length > 0) return <Navigate to="/inbox" replace />
   return <Navigate to="/repos" replace />
 }
 
@@ -108,6 +107,7 @@ function AppInner() {
     <>
       <Routes>
         <Route element={<Layout />}>
+          <Route path="/inbox" element={guarded(InboxPage)} />
           <Route path="/repos" element={guarded(ReposPage)} />
           <Route path="/settings" element={guarded(SettingsPage)} />
           <Route path="/analytics" element={guarded(AnalyticsPage)} />

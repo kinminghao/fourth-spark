@@ -12,6 +12,7 @@ import { logger } from "../middleware/logger"
 import { isUsageLimit } from "./account-switcher"
 import { isValidAgent, resolveAgent } from "./agent-validator"
 import { DEFAULT_VARIANT } from "./config"
+import { recordInboxEvent } from "./inbox-service"
 import { runMemoryConsolidation } from "./memory-consolidation"
 import {
   buildExtractionData,
@@ -697,7 +698,9 @@ async function pollOnce(): Promise<void> {
             }
 
             if (await handleEmptyResponse(client, sessionId)) {
+              continue
             }
+            void recordInboxEvent({ sessionId, repoId, eventType: "completed" })
           }
         }
       }
@@ -727,6 +730,7 @@ async function pollOnce(): Promise<void> {
             if (await handleEmptyResponse(client, sessionId)) {
               continue
             }
+            void recordInboxEvent({ sessionId, repoId, eventType: "completed" })
           }
 
           continue

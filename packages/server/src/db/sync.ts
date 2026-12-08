@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm"
+import { handleSseInboxSignal } from "../lib/inbox-service"
 import { logger } from "../middleware/logger"
 import { db } from "./index"
 import { messages, parts, sessions, todos } from "./schema"
@@ -414,6 +415,7 @@ export function syncSseEvent(sessionId: string, eventName: string, raw: string):
           break
         }
       }
+      handleSseInboxSignal(sessionId, type, props)
     },
     { op: "syncSseEvent", type, sessionId },
   )

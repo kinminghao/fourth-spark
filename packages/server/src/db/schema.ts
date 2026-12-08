@@ -416,3 +416,30 @@ export const todos = pgTable(
   },
   (t) => [primaryKey({ columns: [t.sessionId, t.position] })],
 )
+
+export const inboxStates = pgTable(
+  "inbox_states",
+  {
+    itemKey: text("item_key").primaryKey(), // "session:<sessionId>"
+    itemType: text("item_type").notNull().default("session"),
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").references(() => sessions.id, { onDelete: "cascade" }),
+    triageStatus: text("triage_status").notNull().default("inbox"), // "inbox" | "snoozed" | "archived"
+    eventType: text("event_type").notNull().default("completed"), // "needs_input" | "error" | "completed" | "running"
+    previewText: text("preview_text").notNull().default(""),
+    snoozedUntil: bigint("snoozed_until", { mode: "number" }),
+    readAt: bigint("read_at", { mode: "number" }),
+    archivedAt: bigint("archived_at", { mode: "number" }),
+    lastEventAt: bigint("last_event_at", { mode: "number" }).notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("inbox_states_triage_idx").on(t.triageStatus, t.lastEventAt),
+    index("inbox_states_repo_idx").on(t.repoId, t.triageStatus),
+    index("inbox_states_session_idx").on(t.sessionId),
+    index("inbox_states_snoozed_idx").on(t.snoozedUntil),
+  ],
+)
