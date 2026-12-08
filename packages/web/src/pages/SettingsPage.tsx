@@ -1296,32 +1296,70 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
   )
 }
 
+const GLOBAL_INSTRUCTION_RUNTIMES = [
+  {
+    id: "opencode",
+    label: "OpenCode",
+    fileName: "AGENTS.md",
+    path: "~/.config/opencode/AGENTS.md",
+    description: "此内容会注入到所有 OpenCode 仓库的 Agent 系统指令中。修改后热加载，即时生效。",
+  },
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    fileName: "AGENTS.md",
+    path: "~/.gemini/AGENTS.md",
+    description: "此内容会作为全局常驻规则被 Antigravity 自动加载到所有项目中。",
+  },
+  {
+    id: "claude-code",
+    label: "Claude Code",
+    fileName: "CLAUDE.md",
+    path: "~/.claude/CLAUDE.md",
+    description: "此内容会被 Claude Code 自动加载为全局指令文件。",
+  },
+] as const
+
+type GlobalInstructionRuntime = (typeof GLOBAL_INSTRUCTION_RUNTIMES)[number]["id"]
+
 function AgentsMdSection() {
+  const [runtimeType, setRuntimeType] = useState<GlobalInstructionRuntime>("opencode")
   const [content, setContent] = useState("")
   const [saved, setSaved] = useState("")
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const activeRuntime =
+    GLOBAL_INSTRUCTION_RUNTIMES.find((item) => item.id === runtimeType) ?? GLOBAL_INSTRUCTION_RUNTIMES[0]
+
   useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError(null)
     api
-      .getGlobalAgentsMd()
+      .getGlobalAgentsMd(runtimeType)
       .then((r) => {
+        if (cancelled) return
         setContent(r.content)
         setSaved(r.content)
         setLoading(false)
       })
       .catch((e) => {
+        if (cancelled) return
         setError(e instanceof Error ? e.message : String(e))
         setLoading(false)
       })
-  }, [])
+    return () => {
+      cancelled = true
+    }
+  }, [runtimeType])
 
   const handleSave = async () => {
     setSaving(true)
     setError(null)
     try {
-      await api.updateGlobalAgentsMd(content)
+      await api.updateGlobalAgentsMd(content, runtimeType)
       setSaved(content)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -1335,20 +1373,34 @@ function AgentsMdSection() {
     <section className="rounded-xl border border-line bg-surface p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-fg">全局 AGENTS.md</h2>
-          <p className="mt-1 text-xs text-fg-4">
-            此内容会注入到所有仓库的 Agent 系统指令中。修改后 opencode 热加载，即时生效。
-          </p>
+          <h2 className="text-sm font-semibold text-fg">全局 {activeRuntime.fileName}</h2>
+          <p className="mt-1 text-xs text-fg-4">{activeRuntime.description}</p>
         </div>
         <button
           type="button"
           onClick={() => void handleSave()}
-          disabled={saving || !dirty}
+          disabled={saving || loading || !dirty}
           className="flex shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
         >
           <Save className="h-3.5 w-3.5" />
           {saving ? "保存中…" : "保存"}
         </button>
+      </div>
+
+      <div className="mt-4 inline-flex rounded-lg border border-line bg-base p-0.5">
+        {GLOBAL_INSTRUCTION_RUNTIMES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setRuntimeType(item.id)}
+            className={clsx(
+              "rounded-md px-3 py-1 text-xs font-medium transition-colors",
+              runtimeType === item.id ? "bg-elevated text-fg shadow-xs" : "text-fg-4 hover:text-fg-2",
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       {error && (
@@ -1370,12 +1422,12 @@ function AgentsMdSection() {
             onChange={(e) => setContent(e.target.value)}
             spellCheck={false}
             className="h-96 w-full resize-y rounded-lg border border-line bg-base px-4 py-3 font-mono text-sm leading-relaxed text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            placeholder="# AGENTS.md&#10;&#10;在此编写全局 Agent 指令…"
+            placeholder={`# ${activeRuntime.fileName}\n\n在此编写全局 Agent 指令…`}
           />
         )}
       </div>
 
-      <p className="mt-3 text-[11px] text-fg-5">文件路径：~/.config/opencode/AGENTS.md</p>
+      <p className="mt-3 text-[11px] text-fg-5">文件路径：{activeRuntime.path}</p>
     </section>
   )
 }

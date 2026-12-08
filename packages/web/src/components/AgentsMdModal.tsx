@@ -5,10 +5,32 @@ import * as api from "../lib/api-client"
 interface Props {
   repoId: string
   repoName: string
+  runtimeType?: string | null
   onClose: () => void
 }
 
-export function AgentsMdModal({ repoId, repoName, onClose }: Props) {
+function repoInstructionMeta(runtimeType?: string | null) {
+  switch (runtimeType) {
+    case "claude-code":
+      return {
+        fileName: "CLAUDE.md",
+        description: "仅对此仓库生效，Claude Code 会自动从仓库目录加载 CLAUDE.md。",
+      }
+    case "antigravity":
+      return {
+        fileName: "AGENTS.md",
+        description: "仅对此仓库生效，Antigravity 会自动从仓库目录加载 AGENTS.md。",
+      }
+    default:
+      return {
+        fileName: "AGENTS.md",
+        description: "仅对此仓库生效，修改后 OpenCode 热加载即时生效。",
+      }
+  }
+}
+
+export function AgentsMdModal({ repoId, repoName, runtimeType, onClose }: Props) {
+  const meta = repoInstructionMeta(runtimeType)
   const [content, setContent] = useState("")
   const [saved, setSaved] = useState("")
   const [loading, setLoading] = useState(true)
@@ -51,8 +73,10 @@ export function AgentsMdModal({ repoId, repoName, onClose }: Props) {
       >
         <div className="mb-4 flex items-center justify-between">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-fg">{repoName} — AGENTS.md</h2>
-            <p className="mt-0.5 text-xs text-fg-4">仅对此仓库生效，修改后 opencode 热加载即时生效。</p>
+            <h2 className="text-base font-semibold text-fg">
+              {repoName} — {meta.fileName}
+            </h2>
+            <p className="mt-0.5 text-xs text-fg-4">{meta.description}</p>
           </div>
           <button
             type="button"
@@ -81,7 +105,7 @@ export function AgentsMdModal({ repoId, repoName, onClose }: Props) {
             onChange={(e) => setContent(e.target.value)}
             spellCheck={false}
             className="h-96 w-full resize-y rounded-lg border border-line bg-base px-4 py-3 font-mono text-sm leading-relaxed text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            placeholder="# AGENTS.md&#10;&#10;在此编写该仓库的 Agent 指令…"
+            placeholder={`# ${meta.fileName}\n\n在此编写该仓库的 Agent 指令…`}
           />
         )}
 

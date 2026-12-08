@@ -222,7 +222,9 @@ export function RepoListContent() {
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const { pull, pullingId } = usePullRepo()
-  const [agentsMdRepo, setAgentsMdRepo] = useState<{ id: string; name: string } | null>(null)
+  const [agentsMdRepo, setAgentsMdRepo] = useState<{ id: string; name: string; runtimeType?: string | null } | null>(
+    null,
+  )
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [knownHosts, setKnownHosts] = useState<Set<string> | null>(null)
@@ -530,7 +532,7 @@ export function RepoListContent() {
                           className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-3 transition-colors hover:bg-base/60"
                           onClick={() => {
                             setMenuOpenId(null)
-                            setAgentsMdRepo({ id: repo.id, name: repo.name })
+                            setAgentsMdRepo({ id: repo.id, name: repo.name, runtimeType: repo.runtimeType })
                           }}
                         >
                           <FileText className="h-3 w-3" />
@@ -589,7 +591,12 @@ export function RepoListContent() {
 
       {showAdd && <AddRepoModal onClose={() => setShowAdd(false)} />}
       {agentsMdRepo && (
-        <AgentsMdModal repoId={agentsMdRepo.id} repoName={agentsMdRepo.name} onClose={() => setAgentsMdRepo(null)} />
+        <AgentsMdModal
+          repoId={agentsMdRepo.id}
+          repoName={agentsMdRepo.name}
+          runtimeType={agentsMdRepo.runtimeType}
+          onClose={() => setAgentsMdRepo(null)}
+        />
       )}
     </>
   )

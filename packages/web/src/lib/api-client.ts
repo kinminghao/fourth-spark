@@ -1246,14 +1246,15 @@ export async function updateSessionPinned(repoId: string, sessionId: string, pin
 // AGENTS.md API — global + repo-scoped
 // ---------------------------------------------------------------------------
 
-export async function getGlobalAgentsMd(): Promise<{ content: string }> {
-  return apiFetch<{ content: string }>("/api/agents-md")
+export async function getGlobalAgentsMd(runtimeType?: string): Promise<{ content: string }> {
+  const qs = runtimeType ? `?runtimeType=${encodeURIComponent(runtimeType)}` : ""
+  return apiFetch<{ content: string }>(`/api/agents-md${qs}`)
 }
 
-export async function updateGlobalAgentsMd(content: string): Promise<void> {
+export async function updateGlobalAgentsMd(content: string, runtimeType?: string): Promise<void> {
   await apiFetch<void>("/api/agents-md", {
     method: "PUT",
-    body: JSON.stringify({ content }),
+    body: JSON.stringify(runtimeType ? { content, runtimeType } : { content }),
   })
 }
 

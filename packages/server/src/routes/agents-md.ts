@@ -31,12 +31,16 @@ const UpdateRepoAgentsMdBody = z.object({
   content: z.string(),
 })
 
-const INSTRUCTION_FILES: Record<string, { fileName: string; globalDir: string }> = {
-  opencode: { fileName: "AGENTS.md", globalDir: globalOpencodeConfigDir() },
-  "claude-code": { fileName: "CLAUDE.md", globalDir: join(homedir(), ".claude") },
+const INSTRUCTION_FILES: Record<string, { fileName: string; globalDir: (home: string) => string }> = {
+  opencode: {
+    fileName: "AGENTS.md",
+    globalDir: (home) => (home === homedir() ? globalOpencodeConfigDir() : join(home, ".config", "opencode")),
+  },
+  "claude-code": { fileName: "CLAUDE.md", globalDir: (home) => join(home, ".claude") },
+  antigravity: { fileName: "AGENTS.md", globalDir: (home) => join(home, ".gemini") },
 }
 
-const INSTRUCTION_SYMLINK_DISABLED = new Set(["antigravity"])
+const INSTRUCTION_SYMLINK_DISABLED = new Set<string>()
 
 function instructionConfig(runtimeType?: string | null) {
   return INSTRUCTION_FILES[runtimeType ?? "opencode"] ?? INSTRUCTION_FILES.opencode
@@ -50,32 +54,41 @@ export function instructionSymlinkEnabled(runtimeType?: string | null): boolean 
   return !INSTRUCTION_SYMLINK_DISABLED.has(runtimeType ?? "")
 }
 
-const DEFAULT_GLOBAL_PATH = join(globalOpencodeConfigDir(), "AGENTS.md")
+export function globalInstructionPath(runtimeType?: string | null, homeDir = homedir()): string {
+  const cfg = instructionConfig(runtimeType)
+  return join(cfg.globalDir(homeDir), cfg.fileName)
+}
 
 // ---------------------------------------------------------------------------
 // Global AGENTS.md — mount at /api/agents-md
 // ---------------------------------------------------------------------------
-export const globalAgentsMd = new Hono()
+export function createGlobalAgentsMdRoute(
+  resolvePath: (runtimeType?: string | null) => string = globalInstructionPath,
+) {
+  const app = new Hono()
 
-globalAgentsMd.get("/", async (c) => {
-  const rt = c.req.query("runtimeType")
-  if (rt && !instructionSymlinkEnabled(rt)) {
-    return c.json({ error: "Instruction files are not supported by the Antigravity runtime" }, 403)
-  }
-  const globalPath = rt ? join(instructionConfig(rt).globalDir, instructionConfig(rt).fileName) : DEFAULT_GLOBAL_PATH
-  return c.json({ content: await safeRead(globalPath) })
-})
+  app.get("/", async (c) => {
+    const rt = c.req.query("runtimeType")
+    if (rt && !instructionSymlinkEnabled(rt)) {
+      return c.json({ error: `Instruction files are not supported by the ${rt} runtime` }, 403)
+    }
+    return c.json({ content: await safeRead(resolvePath(rt)) })
+  })
 
-globalAgentsMd.put("/", async (c) => {
-  const [body, err] = await parseBody(c, UpdateGlobalAgentsMdBody)
-  if (err) return err
-  if (!instructionSymlinkEnabled(body.runtimeType)) {
-    return c.json({ error: "Instruction files are not supported by the Antigravity runtime" }, 403)
-  }
-  const cfg = instructionConfig(body.runtimeType)
-  await safeWrite(join(cfg.globalDir, cfg.fileName), body.content)
-  return c.json({ ok: true })
-})
+  app.put("/", async (c) => {
+    const [body, err] = await parseBody(c, UpdateGlobalAgentsMdBody)
+    if (err) return err
+    if (body.runtimeType && !instructionSymlinkEnabled(body.runtimeType)) {
+      return c.json({ error: `Instruction files are not supported by the ${body.runtimeType} runtime` }, 403)
+    }
+    await safeWrite(resolvePath(body.runtimeType), body.content)
+    return c.json({ ok: true })
+  })
+
+  return app
+}
+
+export const globalAgentsMd = createGlobalAgentsMdRoute()
 
 // ---------------------------------------------------------------------------
 // Repo-scoped instruction file — mount at /api/repos
@@ -89,7 +102,7 @@ repoAgentsMd.get("/:id/agents-md", async (c) => {
     .where(eq(repos.id, c.req.param("id")))
   if (!repo) return c.json({ error: "Repo not found" }, 404)
   if (!instructionSymlinkEnabled(repo.runtimeType)) {
-    return c.json({ error: "Instruction files are not supported by the Antigravity runtime" }, 403)
+    return c.json({ error: `Instruction files are not supported by the ${repo.runtimeType} runtime` }, 403)
   }
   const fileName = instructionFileName(repo.runtimeType)
   return c.json({ content: await safeRead(join(repo.localPath, fileName)) })
@@ -102,7 +115,7 @@ repoAgentsMd.put("/:id/agents-md", async (c) => {
     .where(eq(repos.id, c.req.param("id")))
   if (!repo) return c.json({ error: "Repo not found" }, 404)
   if (!instructionSymlinkEnabled(repo.runtimeType)) {
-    return c.json({ error: "Instruction files are not supported by the Antigravity runtime" }, 403)
+    return c.json({ error: `Instruction files are not supported by the ${repo.runtimeType} runtime` }, 403)
   }
   const [body, err] = await parseBody(c, UpdateRepoAgentsMdBody)
   if (err) return err
