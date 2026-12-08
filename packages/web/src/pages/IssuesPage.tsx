@@ -11,7 +11,7 @@ import {
   type StateFilter,
   type TypeFilter,
 } from "../components/IssueFilters"
-import { FullWidthIssueRow, IssueRow } from "../components/IssueRow"
+import { FullWidthIssueRow, type IssueActiveAgent, IssueRow } from "../components/IssueRow"
 import { IssueTreeSidebar } from "../components/IssueTree"
 import { Pagination } from "../components/Pagination"
 import { IssueSessionSidebar } from "../components/SessionSidebar"
@@ -19,6 +19,7 @@ import { SwipeDrawer } from "../components/SwipeDrawer"
 import { useIssueFilters } from "../hooks/use-issue-filters"
 import { useSwipeDrawer } from "../hooks/use-swipe-drawer"
 import { PAGE_SIZE } from "../lib/constants"
+import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
@@ -54,6 +55,8 @@ export function IssuesPage() {
   const syncError = useIssueStore((s) => s.syncError)
   const repoName = useRepoStore(selectActiveRepoName)
   const sessions = useSessionStore((s) => s.sessions)
+  const sessionStatuses = useSessionStore((s) => s.sessionStatuses)
+  const customAgents = useCustomAgentStore((s) => s.agents)
   const navigate = useNavigate()
 
   const selectedId = searchParams.get("id")
@@ -151,15 +154,25 @@ export function IssuesPage() {
 
   // --- Session counts ---
 
-  const sessionCounts = useMemo(() => {
-    const m = new Map<string, number>()
+  const { sessionCounts, issueAgentMap } = useMemo(() => {
+    const counts = new Map<string, number>()
+    const agentById = new Map(customAgents.map((a) => [a.id, a]))
+    const agentMap = new Map<string, IssueActiveAgent>()
     for (const s of sessions) {
       if (s.issueId && !s.parentID) {
-        m.set(s.issueId, (m.get(s.issueId) ?? 0) + 1)
+        counts.set(s.issueId, (counts.get(s.issueId) ?? 0) + 1)
+        const st = sessionStatuses[s.id]
+        const running = st === "busy" || st === "retry"
+        const existing = agentMap.get(s.issueId)
+        const ca = s.customAgentId ? agentById.get(s.customAgentId) : undefined
+        const name = ca?.name ?? s.agent
+        if (name && (!existing || (running && !existing.running))) {
+          agentMap.set(s.issueId, { id: ca?.id ?? s.customAgentId, name, running })
+        }
       }
     }
-    return m
-  }, [sessions])
+    return { sessionCounts: counts, issueAgentMap: agentMap }
+  }, [sessions, sessionStatuses, customAgents])
 
   // --- Selected issue + tree sessions ---
 
@@ -333,6 +346,7 @@ export function IssuesPage() {
                     key={issue.id}
                     issue={issue}
                     sessionCount={sessionCounts.get(issue.id) ?? 0}
+                    activeAgent={issueAgentMap.get(issue.id)}
                     isActive={selectedId === issue.id}
                     isEpic={issueType(issue) === "epic"}
                     milestone={issue.milestoneId ? milestoneMap.get(issue.milestoneId) : undefined}
@@ -343,6 +357,7 @@ export function IssuesPage() {
                     key={issue.id}
                     issue={issue}
                     sessionCount={sessionCounts.get(issue.id) ?? 0}
+                    activeAgent={issueAgentMap.get(issue.id)}
                     isEpic={issueType(issue) === "epic"}
                     milestone={issue.milestoneId ? milestoneMap.get(issue.milestoneId) : undefined}
                     onSelect={() => handleSelectIssue(issue.id, issueType(issue))}
@@ -371,6 +386,7 @@ export function IssuesPage() {
                       key={issue.id}
                       issue={issue}
                       sessionCount={sessionCounts.get(issue.id) ?? 0}
+                      activeAgent={issueAgentMap.get(issue.id)}
                       isActive={selectedId === issue.id}
                       isEpic={issueType(issue) === "epic"}
                       milestone={issue.milestoneId ? milestoneMap.get(issue.milestoneId) : undefined}

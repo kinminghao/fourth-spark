@@ -5,6 +5,7 @@ import { CSS } from "@dnd-kit/utilities"
 import clsx from "clsx"
 import {
   AlertTriangle,
+  Box,
   Brain,
   Check,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   GripVertical,
   Loader2,
   Plus,
+  Send,
   Sparkles,
   Upload,
   X,
@@ -20,14 +22,22 @@ import {
 import type React from "react"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { AssignTaskModal } from "../components/AssignTaskModal"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { useAsyncData } from "../hooks/use-async-data"
-import type { BaseAgentOption, CustomAgent, CustomAgentExport, ModelInfo, PromptFragment } from "../lib/api-client"
+import type {
+  AgentOverviewItem,
+  BaseAgentOption,
+  CustomAgent,
+  CustomAgentExport,
+  ModelInfo,
+  PromptFragment,
+} from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { getConfigControls } from "../lib/session-config"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
-import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
+import { useRepoStore } from "../stores/repo-store"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -40,22 +50,27 @@ const SP_KEY = "__system_prompt__"
 // AgentCard — card grid item
 // ---------------------------------------------------------------------------
 
+function shortRepo(name: string): string {
+  const idx = name.lastIndexOf("/")
+  return idx >= 0 ? name.slice(idx + 1) : name
+}
+
 function SortableAgentCard({
   agent,
-  memoryCount,
-  sessionCount,
   onClick,
+  onAssign,
   onDelete,
 }: {
-  agent: CustomAgent
-  memoryCount: number
-  sessionCount: number
+  agent: AgentOverviewItem
   onClick: () => void
+  onAssign: () => void
   onDelete: () => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id })
   const isSystem = agent.isSystem === 1
   const avatar = agentAvatar(agent.name)
+  const { stats } = agent
+  const isBusy = stats.runningCount > 0
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -66,13 +81,13 @@ function SortableAgentCard({
   return (
     <div ref={setNodeRef} style={style} className="group">
       <div
-        className="flex cursor-pointer flex-col rounded-xl border border-line bg-surface transition-colors hover:border-fg-6/60"
+        className="flex h-full cursor-pointer flex-col rounded-xl border border-line bg-surface transition-colors hover:border-blue-500/40"
         onClick={onClick}
       >
         <div className="flex items-start gap-3 p-4 pb-3">
           <button
             type="button"
-            className="mt-0.5 flex h-9 w-5 shrink-0 cursor-grab items-center justify-center text-fg-6 hover:text-fg-4 active:cursor-grabbing"
+            className="mt-0.5 flex h-9 w-4 shrink-0 cursor-grab items-center justify-center text-fg-6 hover:text-fg-4 active:cursor-grabbing"
             {...attributes}
             {...listeners}
             onClick={(e) => e.stopPropagation()}
@@ -81,15 +96,21 @@ function SortableAgentCard({
           </button>
           <div
             className={clsx(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold",
+              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold",
               avatar.bg,
               avatar.text,
             )}
           >
             {avatar.initial}
+            {isBusy && (
+              <span
+                aria-hidden="true"
+                className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full bg-blue-500 ring-2 ring-surface"
+              />
+            )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-fg">{agent.name}</span>
               {isSystem && (
                 <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
@@ -114,33 +135,71 @@ function SortableAgentCard({
                       : "OpenCode"}
                 </span>
               )}
-              {agent.repoId && (
-                <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-400">
-                  repo
-                </span>
-              )}
             </div>
-            <p className="mt-0.5 text-[11px] text-fg-4">
+            <p className="mt-0.5 truncate text-[11px] text-fg-4">
               <span className="font-mono">
                 {agent.baseAgent || (agent.runtimeType === "antigravity" ? "default" : "")}
               </span>
               {agent.mode && <span className="ml-1.5 text-emerald-400/80">· {agent.mode}</span>}
               {agent.model && <span className="ml-1.5 text-fg-5">· {agent.model}</span>}
             </p>
-            {agent.description && <p className="mt-1 text-xs text-fg-5 line-clamp-2">{agent.description}</p>}
+            {agent.description && <p className="mt-1 line-clamp-2 text-xs text-fg-5">{agent.description}</p>}
+
+            {(stats.runningCount > 0 || stats.needsInputCount > 0 || stats.activeRepos.length > 0) && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {stats.runningCount > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] text-blue-400">
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    {stats.runningCount} 运行中
+                  </span>
+                )}
+                {stats.needsInputCount > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-400">
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                    {stats.needsInputCount} 待确认
+                  </span>
+                )}
+                {stats.activeRepos.slice(0, 2).map((r) => (
+                  <span
+                    key={r.id}
+                    className="inline-flex max-w-[110px] items-center gap-1 truncate rounded bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-4"
+                  >
+                    <Box className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">{shortRepo(r.name)}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-4 border-t border-line/60 px-4 py-2.5">
-          <span className="flex items-center gap-1.5 text-[11px] text-fg-5">
-            <Brain className="h-3 w-3" />
-            <span>记忆 {memoryCount}</span>
-          </span>
-          <span className="flex items-center gap-1.5 text-[11px] text-fg-5">
+        <div className="mt-auto flex items-center gap-3 border-t border-line/60 px-4 py-2.5">
+          <span className="flex items-center gap-1 text-[11px] text-fg-5">
             <Clock className="h-3 w-3" />
-            <span>会话 {sessionCount}</span>
+            <span>{stats.totalSessions} 任务</span>
           </span>
+          <span className="flex items-center gap-1 text-[11px] text-fg-5">
+            <Brain className="h-3 w-3" />
+            <span>{stats.memoryCount} 记忆</span>
+          </span>
+          {stats.totalCost > 0 && (
+            <span className="font-mono text-[10px] tabular-nums text-fg-5">${stats.totalCost.toFixed(2)}</span>
+          )}
           <div className="flex-1" />
+          {!isSystem && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onAssign()
+              }}
+              title={`派发任务给 ${agent.name}`}
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-base px-2 py-0.5 text-[11px] font-medium text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+            >
+              <Send className="h-2.5 w-2.5" />
+              派活
+            </button>
+          )}
           {!isSystem && (
             <InlineConfirm
               onConfirm={onDelete}
@@ -800,7 +859,7 @@ function BaseAgentPresetPanel({
   onInstalled,
   onCancel,
 }: {
-  activeRepoId: string
+  activeRepoId: string | null
   onInstalled: () => void
   onCancel: () => void
 }) {
@@ -833,6 +892,10 @@ function BaseAgentPresetPanel({
   }
 
   const restartRuntime = async () => {
+    if (!activeRepoId) {
+      setMessage({ kind: "error", text: "请先选择或启动一个仓库后再重启运行时。" })
+      return
+    }
     setRestarting(true)
     setMessage(null)
     try {
@@ -937,18 +1000,16 @@ function BaseAgentPresetPanel({
 
 export function AgentsPage() {
   const navigate = useNavigate()
-  const repoName = useRepoStore(selectActiveRepoName)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const repos = useRepoStore((s) => s.repos)
   const [showAgentForm, setShowAgentForm] = useState(false)
   const [showFragForm, setShowFragForm] = useState(false)
   const [editingFrag, setEditingFrag] = useState<PromptFragment | null>(null)
   const [showImport, setShowImport] = useState(false)
   const [showBaseConfig, setShowBaseConfig] = useState(false)
   const [fragsOpen, setFragsOpen] = useState(false)
-
-  // Stats caches
-  const [memoryCounts, setMemoryCounts] = useState<Record<string, number>>({})
-  const [sessionCounts, setSessionCounts] = useState<Record<string, number>>({})
+  const [assignTargetAgentId, setAssignTargetAgentId] = useState<string | null>(null)
+  const [assignModalOpen, setAssignModalOpen] = useState(false)
 
   const {
     data: agentsData,
@@ -956,11 +1017,14 @@ export function AgentsPage() {
     reload: load,
   } = useAsyncData(
     async () => {
-      const agentsP = activeRepoId ? api.listRepoCustomAgents(activeRepoId) : api.listGlobalCustomAgents()
-      const [a, f, b] = await Promise.all([agentsP, api.listGlobalFragments(), api.listBaseAgents().catch(() => [])])
+      const [a, f, b] = await Promise.all([
+        api.listCustomAgentsOverview(),
+        api.listGlobalFragments(),
+        api.listBaseAgents().catch(() => []),
+      ])
       return { agents: a, fragments: f, baseAgents: b }
     },
-    [activeRepoId],
+    [],
     { errorMessage: "加载 Agent 列表失败" },
   )
 
@@ -968,31 +1032,7 @@ export function AgentsPage() {
   const fragments = agentsData?.fragments ?? []
   const baseAgents = agentsData?.baseAgents ?? []
 
-  // Load stats for each agent
-  useEffect(() => {
-    if (agents.length === 0) return
-    const visible = agents.filter((a) => {
-      return a.isSystem < 2
-    })
-    for (const a of visible) {
-      api
-        .listAgentMemories(a.id)
-        .then((mems) => {
-          setMemoryCounts((prev) => ({ ...prev, [a.id]: mems.filter((m) => !m.supersededBy).length }))
-        })
-        .catch(() => {})
-      api
-        .listAgentSessions(a.id)
-        .then((sess) => {
-          setSessionCounts((prev) => ({ ...prev, [a.id]: sess.length }))
-        })
-        .catch(() => {})
-    }
-  }, [agents])
-
-  const visibleAgents = agents.filter((a) => {
-    return a.isSystem < 2
-  })
+  const visibleAgents = agents.filter((a) => a.isSystem < 2)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -1010,17 +1050,10 @@ export function AgentsPage() {
     const reordered = arrayMove(visibleAgents, oldIndex, newIndex)
     const items = reordered.map((a, i) => ({ id: a.id, sortOrder: i }))
 
-    if (activeRepoId) {
-      void api.reorderRepoCustomAgents(activeRepoId, items).then(() => {
-        load()
-        void useCustomAgentStore.getState().loadAgents(activeRepoId)
-      })
-    } else {
-      void api.reorderCustomAgents(items).then(() => {
-        load()
-        void useCustomAgentStore.getState().loadAgents(activeRepoId)
-      })
-    }
+    void api.reorderCustomAgents(items).then(() => {
+      load()
+      void useCustomAgentStore.getState().loadAgents()
+    })
   }
 
   const handleCreateAgent = async (data: {
@@ -1035,20 +1068,16 @@ export function AgentsPage() {
     systemPromptPosition?: number
     fragmentIds?: string[]
   }) => {
-    if (activeRepoId) {
-      await api.createRepoCustomAgent(activeRepoId, data)
-    } else {
-      await api.createGlobalCustomAgent(data)
-    }
+    await api.createGlobalCustomAgent(data)
     setShowAgentForm(false)
     load()
-    void useCustomAgentStore.getState().loadAgents(activeRepoId)
+    void useCustomAgentStore.getState().loadAgents()
   }
 
   const handleDeleteAgent = async (id: string) => {
     await api.deleteCustomAgent(id)
     load()
-    void useCustomAgentStore.getState().loadAgents(activeRepoId)
+    void useCustomAgentStore.getState().loadAgents()
   }
 
   const handleCreateFrag = async (data: { name: string; content: string }) => {
@@ -1069,24 +1098,30 @@ export function AgentsPage() {
     load()
   }
 
-  if (!activeRepoId) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-8">
-        <p className="text-sm text-fg-4">请先在顶部选择一个仓库。</p>
-      </div>
-    )
-  }
-
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-4xl space-y-6 p-6">
+      <div className="mx-auto max-w-5xl space-y-6 p-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-bold text-fg">Agents</h1>
-            <p className="mt-0.5 text-xs text-fg-4">组合 base agent + 模型 + 提示词片段，创建 Session 时选择。</p>
+            <h1 className="text-lg font-bold text-fg">协作者团队</h1>
+            <p className="mt-0.5 text-xs text-fg-4">
+              全局通用的 AI 协作者，可跨所有仓库派发任务、积累经验记忆并相互转交协作。
+            </p>
           </div>
           <div data-guide="agents-header" className="flex flex-wrap items-center justify-end gap-2">
+            {repos.length > 0 && visibleAgents.some((a) => a.isSystem === 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAssignTargetAgentId(null)
+                  setAssignModalOpen(true)
+                }}
+                className="flex items-center gap-1.5 rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-500/20"
+              >
+                <Send className="h-3.5 w-3.5" /> 派发任务
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1137,7 +1172,7 @@ export function AgentsPage() {
             onImported={() => {
               setShowImport(false)
               load()
-              void useCustomAgentStore.getState().loadAgents(activeRepoId)
+              void useCustomAgentStore.getState().loadAgents()
             }}
             onCancel={() => setShowImport(false)}
           />
@@ -1147,7 +1182,7 @@ export function AgentsPage() {
             activeRepoId={activeRepoId}
             onInstalled={() => {
               load()
-              void useCustomAgentStore.getState().loadAgents(activeRepoId)
+              void useCustomAgentStore.getState().loadAgents()
             }}
             onCancel={() => setShowBaseConfig(false)}
           />
@@ -1162,8 +1197,8 @@ export function AgentsPage() {
         ) : visibleAgents.length === 0 && !showAgentForm ? (
           <div className="flex flex-col items-center gap-3 py-16 text-fg-5">
             <Brain className="h-8 w-8 text-fg-6" />
-            <p className="text-sm">还没有 Agent</p>
-            <p className="text-xs text-fg-5">点击上方「创建」开始。</p>
+            <p className="text-sm">还没有协作者 Agent</p>
+            <p className="text-xs text-fg-5">点击上方「创建」打造你的第一位全局协作者。</p>
           </div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -1173,9 +1208,11 @@ export function AgentsPage() {
                   <SortableAgentCard
                     key={a.id}
                     agent={a}
-                    memoryCount={memoryCounts[a.id] ?? 0}
-                    sessionCount={sessionCounts[a.id] ?? 0}
-                    onClick={() => navigate(`/${encodeURIComponent(repoName ?? "")}/agents/${a.id}`)}
+                    onClick={() => navigate(`/agents/${encodeURIComponent(a.id)}`)}
+                    onAssign={() => {
+                      setAssignTargetAgentId(a.id)
+                      setAssignModalOpen(true)
+                    }}
                     onDelete={() => void handleDeleteAgent(a.id)}
                   />
                 ))}
@@ -1183,6 +1220,13 @@ export function AgentsPage() {
             </SortableContext>
           </DndContext>
         )}
+
+        <AssignTaskModal
+          open={assignModalOpen}
+          onClose={() => setAssignModalOpen(false)}
+          defaultAgentId={assignTargetAgentId}
+          onDispatched={() => load()}
+        />
 
         {/* Prompt Fragments (collapsible) */}
         <section data-guide="agents-fragments" className="rounded-xl border border-line bg-surface">

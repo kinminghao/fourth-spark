@@ -4,8 +4,8 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  ArrowRightLeft,
   ArrowUpRight,
-  Bot,
   Box,
   CheckCheck,
   CheckCircle2,
@@ -14,18 +14,25 @@ import {
   Loader2,
   Mail,
   MailOpen,
+  Plus,
   RefreshCw,
-  Send,
+  Square,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ExecutionBlock } from "../components/ExecutionBlock"
-import { SessionDecisionView } from "../components/SessionDecisionView"
-import type { InboxBucket, InboxItem } from "../lib/api-client"
-import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
+import { AgentBadge } from "../components/AgentBadge"
+import { AssignTaskModal, type HandoffSource } from "../components/AssignTaskModal"
+import { InputBar } from "../components/InputBar"
+import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
+import type { InboxBucket, InboxItem, RuntimeInfo } from "../lib/api-client"
+import * as api from "../lib/api-client"
+import { agentAvatar } from "../lib/constants"
 import { relativeTime } from "../lib/date-utils"
+import { deriveDecisionSnapshot } from "../lib/decision-summary"
+import { resolveCapabilities } from "../lib/runtime-capabilities"
+import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
-import { type RunViewMode, useLayoutStore } from "../stores/layout-store"
+import { useLayoutStore } from "../stores/layout-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 
@@ -35,8 +42,6 @@ const BUCKETS: Array<{ key: InboxBucket; label: string }> = [
   { key: "snoozed", label: "延后" },
   { key: "archived", label: "归档" },
 ]
-
-const QUICK_REPLIES = ["继续", "跑一下测试", "提交 PR"]
 
 function shortRepo(name: string): string {
   const idx = name.lastIndexOf("/")
@@ -130,10 +135,13 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
             <span className="truncate">{shortRepo(item.repoName)}</span>
           </span>
           {agentLabel && (
-            <span className="inline-flex max-w-[90px] items-center gap-1 truncate font-mono text-[10px] text-fg-4">
-              <Bot className="h-2.5 w-2.5 shrink-0 text-fg-5" />
-              <span className="truncate">{agentLabel}</span>
-            </span>
+            <AgentBadge
+              name={agentLabel}
+              agentId={item.customAgentId}
+              size="xs"
+              running={item.liveStatus === "busy" || item.liveStatus === "retry"}
+              clickable={false}
+            />
           )}
         </div>
 
@@ -226,18 +234,36 @@ export function InboxPage() {
   const performAction = useInboxStore((s) => s.performAction)
   const batchAction = useInboxStore((s) => s.batchAction)
   const sendReply = useInboxStore((s) => s.sendReply)
+  const abortSelected = useInboxStore((s) => s.abortSelected)
+  const revertSelected = useInboxStore((s) => s.revertSelected)
 
   const runViewMode = useLayoutStore((s) => s.runViewMode)
   const setRunViewMode = useLayoutStore((s) => s.setRunViewMode)
+  const allAgents = useCustomAgentStore((s) => s.agents)
+  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
 
+  const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [snoozeOpen, setSnoozeOpen] = useState(false)
-  const [replyText, setReplyText] = useState("")
-  const [sendingReply, setSendingReply] = useState(false)
+  const [assignModalOpen, setAssignModalOpen] = useState(false)
+  const [handoffSource, setHandoffSource] = useState<HandoffSource | null>(null)
   const replyInputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     void loadInbox()
   }, [loadInbox])
+
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .listRuntimes()
+      .then(({ runtimes: available }) => {
+        if (!cancelled) setRuntimes(available)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Auto-select the first item on desktop when inbox loads and nothing is selected.
   useEffect(() => {
@@ -252,11 +278,28 @@ export function InboxPage() {
     () => items.find((i) => i.sessionId === selectedSessionId) ?? null,
     [items, selectedSessionId],
   )
-  const isSelectedBusy =
-    selectedItem?.liveStatus === "busy" ||
-    selectedItem?.liveStatus === "retry" ||
-    detail?.status?.type === "busy" ||
-    detail?.status?.type === "retry"
+  const selectedRepo = useMemo(
+    () => (selectedItem ? repos.find((r) => r.id === selectedItem.repoId) : undefined),
+    [repos, selectedItem],
+  )
+  const selectedCapabilities = useMemo(
+    () => resolveCapabilities(detail?.session?.runtimeType ?? selectedItem?.runtimeType, selectedRepo, runtimes),
+    [detail?.session?.runtimeType, selectedItem?.runtimeType, selectedRepo, runtimes],
+  )
+  const detailStatus = detail?.status?.type ?? selectedItem?.liveStatus
+  const detailOutcome =
+    detail?.status && "outcome" in detail.status && typeof detail.status.outcome === "string"
+      ? detail.status.outcome
+      : undefined
+  const detailErrorReason =
+    detail?.status && "reason" in detail.status && typeof detail.status.reason === "string"
+      ? detail.status.reason
+      : detail?.status && "message" in detail.status && typeof detail.status.message === "string"
+        ? detail.status.message
+        : undefined
+  const detailStopping = Boolean(detail?.stopping)
+  const isSelectedBusy = detailStatus === "busy" || detailStatus === "retry"
+  const isSelectedRetrying = detailStatus === "retry"
 
   useEffect(() => {
     if (!selectedSessionId || !isSelectedBusy) return
@@ -265,6 +308,20 @@ export function InboxPage() {
     }, 2_500)
     return () => clearInterval(timer)
   }, [selectedSessionId, isSelectedBusy, refreshSelectedDetail])
+
+  // Escape stops a running session when focus is not inside an input (matches RunView)
+  useEffect(() => {
+    if (!isSelectedBusy) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable)
+        return
+      void abortSelected()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [isSelectedBusy, abortSelected])
 
   // Distinct agent names present in current list for quick filtering.
   const availableAgents = useMemo(() => {
@@ -276,6 +333,26 @@ export function InboxPage() {
     return Array.from(set).sort()
   }, [items])
 
+  const handleOpenHandoff = useCallback(() => {
+    if (!selectedItem || !detail) return
+    const snap = deriveDecisionSnapshot({
+      messages: detail.messages,
+      todos: detail.todos,
+      sessionLinks: detail.links,
+      projectRoot: selectedItem.repoLocalPath,
+    })
+    setHandoffSource({
+      sourceAgentId: selectedItem.customAgentId,
+      sourceAgentName: selectedItem.customAgentName ?? selectedItem.agent,
+      sessionTitle: selectedItem.sessionTitle,
+      deliverySummary: snap.latestDelivery.textBlocks.join("\n\n"),
+      changedFiles: snap.changedFiles,
+      links: detail.links,
+      issueId: selectedItem.issueId,
+    })
+    setAssignModalOpen(true)
+  }, [selectedItem, detail])
+
   const handleOpenWorkspace = useCallback(
     (item: InboxItem) => {
       setActiveRepo(item.repoId)
@@ -283,20 +360,6 @@ export function InboxPage() {
       navigate(`/${encodeURIComponent(item.repoName)}/run`)
     },
     [navigate, setActiveRepo],
-  )
-
-  const handleSendReply = useCallback(
-    async (textOverride?: string) => {
-      const content = (textOverride ?? replyText).trim()
-      if (!content || sendingReply) return
-      setSendingReply(true)
-      const ok = await sendReply(content)
-      setSendingReply(false)
-      if (ok && !textOverride) {
-        setReplyText("")
-      }
-    },
-    [replyText, sendingReply, sendReply],
   )
 
   // Keyboard shortcuts for single-hand triage (J/K navigate, E archive, H snooze, R reply)
@@ -372,6 +435,21 @@ export function InboxPage() {
             )}
           </div>
           <div className="flex items-center gap-0.5">
+            {repos.length > 0 && collaborators.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHandoffSource(null)
+                  setAssignModalOpen(true)
+                }}
+                title="派发新任务给协作者"
+                aria-label="派发新任务"
+                className="flex h-6 items-center gap-1 rounded-md bg-blue-600 px-1.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500"
+              >
+                <Plus className="h-3 w-3" />
+                <span>派活</span>
+              </button>
+            )}
             {bucket === "inbox" && counts.unread > 0 && (
               <button
                 type="button"
@@ -427,13 +505,13 @@ export function InboxPage() {
           })}
         </div>
 
-        {/* Cross-repo & Agent filters */}
-        <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-1.5">
+        {/* Cross-repo filter + Collaborator avatar strip */}
+        <div className="space-y-1.5 border-b border-line px-2.5 py-1.5">
           <select
             aria-label="按仓库筛选"
             value={repoFilter ?? ""}
             onChange={(e) => setRepoFilter(e.target.value || null)}
-            className="min-w-0 flex-1 truncate rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-2 outline-none focus:border-blue-500"
+            className="w-full truncate rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-2 outline-none focus:border-blue-500"
           >
             <option value="">全部仓库 ({repos.length})</option>
             {repos.map((r) => (
@@ -443,19 +521,49 @@ export function InboxPage() {
             ))}
           </select>
 
-          <select
-            aria-label="按 Agent 筛选"
-            value={agentFilter ?? ""}
-            onChange={(e) => setAgentFilter(e.target.value || null)}
-            className="min-w-0 flex-1 truncate rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-2 outline-none focus:border-blue-500"
-          >
-            <option value="">全部 Agent</option>
-            {availableAgents.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
+          {(collaborators.length > 0 || availableAgents.length > 0) && (
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setAgentFilter(null)}
+                className={clsx(
+                  "shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors",
+                  agentFilter === null ? "bg-elevated text-fg" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                )}
+              >
+                全部
+              </button>
+              {collaborators.map((ag) => {
+                const av = agentAvatar(ag.name)
+                const active = agentFilter === ag.id || agentFilter === ag.name
+                return (
+                  <button
+                    key={ag.id}
+                    type="button"
+                    onClick={() => setAgentFilter(active ? null : ag.id)}
+                    title={`只看 ${ag.name}`}
+                    className={clsx(
+                      "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                      active
+                        ? "border-blue-500 bg-blue-500/12 text-fg"
+                        : "border-transparent bg-base/70 text-fg-3 hover:border-line hover:text-fg",
+                    )}
+                  >
+                    <span
+                      className={clsx(
+                        "flex h-3.5 w-3.5 items-center justify-center rounded font-mono text-[8px] font-semibold",
+                        av.bg,
+                        av.text,
+                      )}
+                    >
+                      {av.initial}
+                    </span>
+                    <span className="max-w-[64px] truncate">{ag.name}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         {/* Item list */}
@@ -526,10 +634,13 @@ export function InboxPage() {
                     {selectedItem.sessionTitle?.trim() || "未命名任务"}
                   </h2>
                   {(selectedItem.customAgentName ?? selectedItem.agent) && (
-                    <span className="hidden shrink-0 items-center gap-1 rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-400 sm:inline-flex">
-                      <Bot className="h-2.5 w-2.5" />
-                      {selectedItem.customAgentName ?? selectedItem.agent}
-                    </span>
+                    <AgentBadge
+                      name={selectedItem.customAgentName ?? selectedItem.agent ?? ""}
+                      agentId={selectedItem.customAgentId}
+                      size="sm"
+                      running={Boolean(isSelectedBusy)}
+                      className="hidden sm:inline-flex"
+                    />
                   )}
                 </div>
               </div>
@@ -545,6 +656,18 @@ export function InboxPage() {
                 >
                   {selectedItem.readAt ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}
                 </button>
+
+                {collaborators.length > 0 && detail && !detail.loading && (
+                  <button
+                    type="button"
+                    onClick={handleOpenHandoff}
+                    title="将当前交付摘要与改动转交给其他协作者接力"
+                    className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+                  >
+                    <ArrowRightLeft className="h-3.5 w-3.5" />
+                    <span className="hidden xl:inline">转交</span>
+                  </button>
+                )}
 
                 <SnoozeMenu
                   open={snoozeOpen}
@@ -575,28 +698,28 @@ export function InboxPage() {
                   </button>
                 )}
 
-                {/* Decision / Transcript toggle */}
-                <div className="hidden items-center rounded-md border border-line bg-surface p-0.5 sm:inline-flex">
-                  {(
-                    [
-                      ["decision", "决策"],
-                      ["transcript", "完整对话"],
-                    ] as Array<[RunViewMode, string]>
-                  ).map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={runViewMode === mode}
-                      onClick={() => setRunViewMode(mode)}
-                      className={clsx(
-                        "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-                        runViewMode === mode ? "bg-elevated text-fg shadow-xs" : "text-fg-4 hover:text-fg-2",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                {/* Shared Decision / Transcript toggle + Status + Stop */}
+                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
+                <StatusBadge
+                  status={detailStatus}
+                  outcome={detailOutcome}
+                  stopping={detailStopping}
+                  reason={detailErrorReason}
+                />
+                {isSelectedBusy && (
+                  <button
+                    type="button"
+                    disabled={detailStopping}
+                    aria-label={detailStopping ? "正在停止" : isSelectedRetrying ? "停止重试" : "停止运行"}
+                    onClick={() => void abortSelected()}
+                    className="flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-1 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span className="hidden sm:inline">
+                      {detailStopping ? "stopping…" : isSelectedRetrying ? "stop retry" : "stop"}
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -610,142 +733,67 @@ export function InboxPage() {
               </div>
             </header>
 
-            {/* Main content: Decision View or Full Transcript */}
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {!detail || detail.loading ? (
-                <div className="flex items-center justify-center py-16">
-                  <Loader2 className="h-5 w-5 animate-spin text-fg-5" />
-                </div>
-              ) : runViewMode === "decision" ? (
-                <SessionDecisionView
-                  session={detail.session}
-                  repoId={selectedItem.repoId}
-                  sessionId={selectedItem.sessionId}
-                  messages={detail.messages}
-                  todos={detail.todos}
-                  sessionLinks={detail.links}
-                  projectRoot={selectedItem.repoLocalPath}
-                  status={detail.status?.type ?? selectedItem.liveStatus}
-                  outcome={
-                    detail.status && "outcome" in detail.status && typeof detail.status.outcome === "string"
-                      ? detail.status.outcome
-                      : undefined
-                  }
-                  errorReason={
-                    detail.status && "reason" in detail.status && typeof detail.status.reason === "string"
-                      ? detail.status.reason
-                      : detail.status && "message" in detail.status && typeof detail.status.message === "string"
-                        ? detail.status.message
-                        : undefined
-                  }
-                  isStreaming={Boolean(isSelectedBusy)}
-                  hasMoreMessages={detail.hasMore}
-                  loadingMore={detail.loadingMore}
-                  onLoadMore={() => void loadMoreDetailMessages()}
-                  onOpenTranscript={(focusMessageId) => {
-                    setRunViewMode("transcript")
-                    if (focusMessageId) {
-                      requestAnimationFrame(() => {
-                        requestAnimationFrame(() => {
-                          const el = document.querySelector(`[data-message-id="${focusMessageId}"]`)
-                          if (!el) return
-                          el.scrollIntoView({ behavior: "smooth", block: "center" })
-                          el.classList.add("fs-highlight")
-                          setTimeout(() => el.classList.remove("fs-highlight"), HIGHLIGHT_DURATION_MS)
-                        })
-                      })
-                    }
-                  }}
-                  onContinue={isSelectedBusy ? undefined : () => void handleSendReply("继续")}
-                  onQuestionResolved={() => {
-                    void refreshSelectedDetail()
-                    void loadInbox({ silent: true })
-                  }}
-                  onNavigateIssue={(issueId) => {
-                    setActiveRepo(selectedItem.repoId)
-                    navigate(
-                      `/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`,
-                    )
-                  }}
-                  onNavigatePr={(prId) => {
-                    setActiveRepo(selectedItem.repoId)
-                    navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
-                  }}
-                />
-              ) : (
-                <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
-                  {detail.hasMore && (
-                    <button
-                      type="button"
-                      disabled={detail.loadingMore}
-                      onClick={() => void loadMoreDetailMessages()}
-                      className="mx-auto rounded-md border border-line px-3 py-1 font-mono text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2 disabled:opacity-50"
-                    >
-                      {detail.loadingMore ? "加载中…" : "加载更早的消息"}
-                    </button>
-                  )}
-                  {detail.messages.map((message, idx) => (
-                    <div key={message.id} data-message-id={message.id}>
-                      <ExecutionBlock
-                        message={message}
-                        isStreaming={Boolean(isSelectedBusy) && idx === detail.messages.length - 1}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* Shared Conversation Body (100% parity with RunView) */}
+            <SessionConversationBody
+              repoId={selectedItem.repoId}
+              sessionId={selectedItem.sessionId}
+              session={detail?.session ?? null}
+              messages={detail?.messages ?? []}
+              todos={detail?.todos ?? []}
+              sessionLinks={detail?.links}
+              projectRoot={selectedItem.repoLocalPath}
+              status={detailStatus}
+              outcome={detailOutcome}
+              errorReason={detailErrorReason}
+              sendError={detail?.sendError}
+              mode={runViewMode}
+              onModeChange={setRunViewMode}
+              hasMoreMessages={Boolean(detail?.hasMore)}
+              loadingMore={Boolean(detail?.loadingMore)}
+              initialLoading={!detail || detail.loading}
+              canRevert={selectedCapabilities?.revert === true}
+              showTodosInTranscript={selectedCapabilities?.todo !== false}
+              useDirectQuestionApi
+              onLoadMore={loadMoreDetailMessages}
+              onRevert={revertSelected}
+              onContinue={isSelectedBusy ? undefined : () => void sendReply("继续")}
+              onQuestionResolved={() => {
+                void refreshSelectedDetail()
+                void loadInbox({ silent: true })
+              }}
+              onNavigateIssue={(issueId) => {
+                setActiveRepo(selectedItem.repoId)
+                navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`)
+              }}
+              onNavigatePr={(prId) => {
+                setActiveRepo(selectedItem.repoId)
+                navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+              }}
+            />
 
-            {/* Bottom Quick Reply Bar */}
-            <div className="shrink-0 border-t border-line bg-surface/60 px-4 py-2.5">
-              <div className="mx-auto flex max-w-4xl flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {QUICK_REPLIES.map((phrase) => (
-                    <button
-                      key={phrase}
-                      type="button"
-                      disabled={sendingReply}
-                      onClick={() => void handleSendReply(phrase)}
-                      className="rounded-md border border-line bg-base px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400 disabled:opacity-40"
-                    >
-                      {phrase}
-                    </button>
-                  ))}
-                  <span className="ml-auto hidden font-mono text-[10px] text-fg-5 sm:inline">
-                    Enter 发送 · Shift+Enter 换行
-                  </span>
-                </div>
-                <div className="flex items-end gap-2">
-                  <textarea
-                    ref={replyInputRef}
-                    rows={1}
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        void handleSendReply()
-                      }
-                    }}
-                    placeholder={`直接回复 ${selectedItem.customAgentName ?? selectedItem.agent ?? "Agent"}（${shortRepo(selectedItem.repoName)}）…`}
-                    className="max-h-32 min-h-[36px] flex-1 resize-y rounded-lg border border-line bg-base px-3 py-2 text-xs text-fg placeholder:text-fg-5 outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="button"
-                    disabled={!replyText.trim() || sendingReply}
-                    onClick={() => void handleSendReply()}
-                    aria-label="发送回复"
-                    className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {sendingReply ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                    <span>发送</span>
-                  </button>
-                </div>
-              </div>
-            </div>
+            {/* Shared InputBar (full parity: attachments, voice, models/config, quick inputs, drafts) */}
+            <InputBar
+              capabilities={selectedCapabilities}
+              repoId={selectedItem.repoId}
+              sessionId={selectedItem.sessionId}
+              session={detail?.session ?? null}
+              messages={detail?.messages ?? []}
+              status={detailStatus}
+              onSend={sendReply}
+              textareaRef={replyInputRef}
+            />
           </>
         )}
       </div>
+      <AssignTaskModal
+        open={assignModalOpen}
+        onClose={() => {
+          setAssignModalOpen(false)
+          setHandoffSource(null)
+        }}
+        defaultRepoId={handoffSource ? selectedItem?.repoId : repoFilter}
+        handoff={handoffSource}
+      />
     </div>
   )
 }

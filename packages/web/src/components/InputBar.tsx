@@ -1,8 +1,8 @@
 import clsx from "clsx"
 import { ArrowUp } from "lucide-react"
-import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useVoiceInput } from "../hooks/use-voice-input"
-import type { ModelInfo, RuntimeCapabilities, SessionConfig } from "../lib/api-client"
+import type { Message, ModelInfo, PromptFile, RuntimeCapabilities, Session, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
 import { classifyPart, getQuestions, isQuestionPendingInMessages } from "../lib/message-parts"
 import { getConfigControls } from "../lib/session-config"
@@ -15,11 +15,10 @@ import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
 
 const MAX_HEIGHT_PX = 200
 
-function useHasPendingQuestion(): boolean {
+function useHasPendingQuestion(sessionId: string | null | undefined, messagesOverride?: readonly Message[]): boolean {
   return useSessionStore((state) => {
-    const id = state.activeSessionId
-    if (!id) return false
-    const msgs = state.messages[id] ?? EMPTY_MESSAGES
+    const id = sessionId ?? state.activeSessionId
+    const msgs = messagesOverride ?? (id ? (state.messages[id] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES)
     for (let i = msgs.length - 1; i >= 0; i--) {
       const parts = msgs[i].parts
       if (!parts) continue
@@ -31,11 +30,10 @@ function useHasPendingQuestion(): boolean {
   })
 }
 
-function useHasPendingPermission(): boolean {
+function useHasPendingPermission(sessionId: string | null | undefined, messagesOverride?: readonly Message[]): boolean {
   return useSessionStore((state) => {
-    const id = state.activeSessionId
-    if (!id) return false
-    const msgs = state.messages[id] ?? EMPTY_MESSAGES
+    const id = sessionId ?? state.activeSessionId
+    const msgs = messagesOverride ?? (id ? (state.messages[id] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES)
     for (let i = msgs.length - 1; i >= 0; i--) {
       const parts = msgs[i].parts
       if (!parts) continue
@@ -49,17 +47,42 @@ function useHasPendingPermission(): boolean {
   })
 }
 
-export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities }) {
+export interface InputBarProps {
+  capabilities?: RuntimeCapabilities
+  /** Optional cross-repo overrides (e.g. Inbox triage view). Defaults to active repo/session stores. */
+  repoId?: string | null
+  sessionId?: string | null
+  session?: Session | null
+  messages?: readonly Message[]
+  status?: string
+  onSend?: (content: string, opts?: { model?: string; variant?: string; files?: PromptFile[] }) => Promise<boolean>
+  textareaRef?: RefObject<HTMLTextAreaElement | null>
+}
+
+export function InputBar({
+  capabilities,
+  repoId: repoIdProp,
+  sessionId: sessionIdProp,
+  session: sessionProp,
+  messages: messagesProp,
+  status: statusProp,
+  onSend,
+  textareaRef: externalTextareaRef,
+}: InputBarProps) {
   const [value, setValue] = useState("")
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
   const [quickInputs, setQuickInputs] = useState<Array<{ label: string; text: string; autoSend?: boolean }>>([])
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const internalTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const textareaRef = externalTextareaRef ?? internalTextareaRef
 
-  const activeSessionId = useSessionStore((state) => state.activeSessionId)
-  const activeRepoId = useRepoStore((state) => state.activeRepoId)
-  const activeSession = useSessionStore((state) =>
+  const storeSessionId = useSessionStore((state) => state.activeSessionId)
+  const storeRepoId = useRepoStore((state) => state.activeRepoId)
+  const storeSession = useSessionStore((state) =>
     state.sessions.find((session) => session.id === state.activeSessionId),
   )
+  const activeSessionId = sessionIdProp !== undefined ? sessionIdProp : storeSessionId
+  const activeRepoId = repoIdProp !== undefined ? repoIdProp : storeRepoId
+  const activeSession = sessionProp !== undefined ? (sessionProp ?? undefined) : storeSession
   const usesSessionConfig = capabilities?.sessionConfig ?? activeSession?.runtimeType === "antigravity"
   const attachmentsSupported = capabilities?.attachments !== false
   const queueingSupported = capabilities?.queueing !== false
@@ -69,24 +92,36 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   const [configSaving, setConfigSaving] = useState(false)
   const [queuedConfig, setQueuedConfig] = useState<Record<string, string>>({})
   const selectedModel = useSessionStore((state) => {
-    const id = state.activeSessionId
+    const id = activeSessionId
     return id ? (state.sessionModels[id] ?? "") : ""
   })
   const selectedVariant = useSessionStore((state) => {
-    const id = state.activeSessionId
+    const id = activeSessionId
     return id ? (state.sessionVariants[id] ?? "") : ""
   })
   const setSessionModel = useSessionStore((state) => state.setSessionModel)
   const setSessionVariant = useSessionStore((state) => state.setSessionVariant)
-  const status = useSessionStore((state) => {
-    const id = state.activeSessionId
+  const storeStatus = useSessionStore((state) => {
+    const id = activeSessionId
     return id ? state.sessionStatuses[id] : undefined
   })
+  const status = statusProp !== undefined ? statusProp : storeStatus
   const sendMessage = useSessionStore((state) => state.sendMessage)
   const setDraft = useDraftStore((s) => s.setDraft)
   const clearDraft = useDraftStore((s) => s.clearDraft)
-  const hasPendingQuestion = useHasPendingQuestion()
-  const hasPendingPermission = useHasPendingPermission()
+  const hasPendingQuestion = useHasPendingQuestion(activeSessionId, messagesProp)
+  const hasPendingPermission = useHasPendingPermission(activeSessionId, messagesProp)
+
+  const dispatchMessage = useCallback(
+    async (content: string, model?: string, variant?: string, files?: PromptFile[]): Promise<boolean> => {
+      if (onSend) {
+        return onSend(content, { model, variant, files })
+      }
+      if (!activeRepoId) return false
+      return sendMessage(activeRepoId, content, model, variant, files)
+    },
+    [onSend, activeRepoId, sendMessage],
+  )
 
   const loadConfig = useCallback(async () => {
     if (!activeRepoId || !activeSessionId || !usesSessionConfig || !capabilities?.models) {
@@ -254,10 +289,10 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   const handleVoiceSubmit = useCallback(
     async (text: string) => {
       if (!activeRepoId) return false
-      const ok = await sendMessage(activeRepoId, text, selectedModel || undefined, selectedVariant || undefined)
+      const ok = await dispatchMessage(text, selectedModel || undefined, selectedVariant || undefined)
       if (!ok) return false
     },
-    [activeRepoId, sendMessage, selectedModel, selectedVariant],
+    [activeRepoId, dispatchMessage, selectedModel, selectedVariant],
   )
 
   const voice = useVoiceInput(handleVoiceSubmit)
@@ -391,8 +426,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     if (disabled || busyBlocked || hasPendingPermission || (!content && attachments.length === 0)) {
       return
     }
-    const ok = await sendMessage(
-      activeRepoId!,
+    const ok = await dispatchMessage(
       content,
       selectedModel || undefined,
       selectedVariant || undefined,
@@ -464,7 +498,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
               onClick={() => {
                 if (qi.autoSend) {
                   if (activeRepoId)
-                    void sendMessage(activeRepoId, qi.text, selectedModel || undefined, selectedVariant || undefined)
+                    void dispatchMessage(qi.text, selectedModel || undefined, selectedVariant || undefined)
                 } else {
                   setValue(qi.text)
                   if (activeSessionId) setDraft(activeSessionId, qi.text)

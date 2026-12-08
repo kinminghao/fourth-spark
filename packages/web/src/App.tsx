@@ -23,8 +23,14 @@ import { useThemeStore } from "./stores/theme-store"
 import { useToastStore } from "./stores/toast-store"
 
 function extractRepoSlugFromUrl(pathname: string): string | null {
-  const match = pathname.match(/^\/([^/]+)\/(run|agents|issues|pulls|dev)/)
+  const match = pathname.match(/^\/([^/]+)\/(run|issues|pulls|dev)/)
   return match ? decodeURIComponent(match[1]) : null
+}
+
+function LegacyAgentRedirect() {
+  const { agentId } = useParams<{ agentId?: string }>()
+  if (agentId) return <Navigate to={`/agents/${encodeURIComponent(agentId)}`} replace />
+  return <Navigate to="/agents" replace />
 }
 
 function DefaultRedirect() {
@@ -51,6 +57,7 @@ function AppInner() {
     freezeMonitor.start()
     setNotificationHandler(useToastStore.getState().addToast, useToastStore.getState().removeToast)
     void useRepoStore.getState().loadRepos()
+    void useCustomAgentStore.getState().loadAgents()
     const cleanupTheme = useThemeStore.getState().init()
     return () => {
       freezeMonitor.stop()
@@ -74,7 +81,6 @@ function AppInner() {
       useIssueStore.getState().clearIssues()
       usePrStore.getState().clearPulls()
       void useSessionStore.getState().loadSessions(activeRepoId)
-      void useCustomAgentStore.getState().loadAgents(activeRepoId)
       void useIssueStore.getState().loadIssues(activeRepoId)
       void usePrStore.getState().loadPulls(activeRepoId)
       orchestrator.start(activeRepoId)
@@ -108,12 +114,14 @@ function AppInner() {
       <Routes>
         <Route element={<Layout />}>
           <Route path="/inbox" element={guarded(InboxPage)} />
+          <Route path="/agents" element={guarded(AgentsPage)} />
+          <Route path="/agents/:agentId" element={guarded(AgentDetailPage)} />
           <Route path="/repos" element={guarded(ReposPage)} />
           <Route path="/settings" element={guarded(SettingsPage)} />
           <Route path="/analytics" element={guarded(AnalyticsPage)} />
           <Route path="/:repoId/run" element={guarded(RunPage)} />
-          <Route path="/:repoId/agents" element={guarded(AgentsPage)} />
-          <Route path="/:repoId/agents/:agentId" element={guarded(AgentDetailPage)} />
+          <Route path="/:repoId/agents" element={<LegacyAgentRedirect />} />
+          <Route path="/:repoId/agents/:agentId" element={<LegacyAgentRedirect />} />
           <Route path="/:repoId/dev" element={<Navigate to="issues" replace />} />
           <Route path="/:repoId/dev/issues" element={guarded(DevPage)} />
           <Route path="/:repoId/dev/pulls" element={guarded(DevPage)} />

@@ -89,6 +89,7 @@ export interface Session {
   id: string
   title?: string
   agent?: string
+  customAgentId?: string
   issueId?: string
   createdAt?: string
   time?: { created?: number; updated?: number }
@@ -743,8 +744,27 @@ export async function installBaseAgentPreset(id: string): Promise<InstallBaseAge
 // Custom Agent API
 // ---------------------------------------------------------------------------
 
+export interface AgentOverviewStats {
+  runningCount: number
+  needsInputCount: number
+  unreadCount: number
+  totalSessions: number
+  totalCost: number
+  memoryCount: number
+  lastActiveAt: number | null
+  activeRepos: Array<{ id: string; name: string }>
+}
+
+export interface AgentOverviewItem extends CustomAgent {
+  stats: AgentOverviewStats
+}
+
 export async function listGlobalCustomAgents(): Promise<CustomAgent[]> {
   return unwrapList<CustomAgent>(await apiFetch<unknown>("/api/custom-agents"))
+}
+
+export async function listCustomAgentsOverview(): Promise<AgentOverviewItem[]> {
+  return unwrapList<AgentOverviewItem>(await apiFetch<unknown>("/api/custom-agents/overview"))
 }
 
 export async function createGlobalCustomAgent(data: {
@@ -917,12 +937,22 @@ export interface AgentSession {
   id: string
   title: string
   agent: string | null
+  customAgentId?: string | null
+  repoId?: string | null
+  repoName?: string | null
+  runtimeType?: string | null
+  issueId?: string | null
   cost: number
   tokensInput: number
   tokensOutput: number
   timeCreated: number
   timeUpdated: number
   completedAt: number | null
+  liveStatus?: string
+  triageStatus?: string | null
+  eventType?: string | null
+  previewText?: string | null
+  readAt?: number | null
 }
 
 export async function listAgentSessions(agentId: string): Promise<AgentSession[]> {

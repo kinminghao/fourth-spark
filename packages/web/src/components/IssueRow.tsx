@@ -3,10 +3,18 @@ import { Flag, MessageCircle } from "lucide-react"
 import { memo } from "react"
 import type { Issue, Milestone } from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
+import { AgentBadge } from "./AgentBadge"
+
+export interface IssueActiveAgent {
+  id?: string
+  name: string
+  running: boolean
+}
 
 function IssueRowInner({
   issue,
   sessionCount,
+  activeAgent,
   isActive,
   isEpic,
   milestone,
@@ -14,6 +22,7 @@ function IssueRowInner({
 }: {
   issue: Issue
   sessionCount: number
+  activeAgent?: IssueActiveAgent
   isActive: boolean
   isEpic?: boolean
   milestone?: Milestone
@@ -75,6 +84,17 @@ function IssueRowInner({
           )}
         </div>
 
+        {activeAgent && (
+          <AgentBadge
+            name={activeAgent.name}
+            agentId={activeAgent.id}
+            size="xs"
+            running={activeAgent.running}
+            clickable={false}
+            className="max-w-[84px] shrink-0"
+          />
+        )}
+
         {sessionCount > 0 && (
           <span className="shrink-0 rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-5">
             {sessionCount}
@@ -92,6 +112,8 @@ export const IssueRow = memo(
     prev.issue.state === next.issue.state &&
     prev.issue.title === next.issue.title &&
     prev.sessionCount === next.sessionCount &&
+    prev.activeAgent?.name === next.activeAgent?.name &&
+    prev.activeAgent?.running === next.activeAgent?.running &&
     prev.isActive === next.isActive &&
     prev.isEpic === next.isEpic &&
     prev.milestone?.id === next.milestone?.id,
@@ -100,12 +122,14 @@ export const IssueRow = memo(
 function FullWidthIssueRowInner({
   issue,
   sessionCount,
+  activeAgent,
   isEpic,
   milestone,
   onSelect,
 }: {
   issue: Issue
   sessionCount: number
+  activeAgent?: IssueActiveAgent
   isEpic?: boolean
   milestone?: Milestone
   onSelect: () => void
@@ -142,6 +166,16 @@ function FullWidthIssueRowInner({
                 <Flag className="h-2.5 w-2.5" />
                 {milestone.title}
               </span>
+            )}
+            {activeAgent && (
+              <AgentBadge
+                name={activeAgent.name}
+                agentId={activeAgent.id}
+                size="xs"
+                running={activeAgent.running}
+                clickable={false}
+                className="shrink-0 rounded-md bg-elevated/70 px-1.5 py-0.5"
+              />
             )}
             {sessionCount > 0 && (
               <span className="shrink-0 rounded-full bg-elevated px-2 py-0.5 font-mono text-[10px] text-fg-5">
@@ -222,6 +256,8 @@ export const FullWidthIssueRow = memo(
     prev.issue.state === next.issue.state &&
     prev.issue.title === next.issue.title &&
     prev.sessionCount === next.sessionCount &&
+    prev.activeAgent?.name === next.activeAgent?.name &&
+    prev.activeAgent?.running === next.activeAgent?.running &&
     prev.isEpic === next.isEpic &&
     prev.milestone?.id === next.milestone?.id,
 )

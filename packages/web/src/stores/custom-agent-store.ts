@@ -10,17 +10,18 @@ let _loadVersion = 0
 interface CustomAgentState {
   agents: CustomAgent[]
   loaded: boolean
-  loadAgents: (repoId: string | null) => Promise<void>
+  /** Loads all global custom agents (repoId arg kept optional for backward compatibility). */
+  loadAgents: (_repoId?: string | null) => Promise<void>
 }
 
 export const useCustomAgentStore = create<CustomAgentState>((set) => ({
   agents: [],
   loaded: false,
 
-  loadAgents: async (repoId) => {
+  loadAgents: async () => {
     const version = ++_loadVersion
     try {
-      const agents = repoId ? await api.listRepoCustomAgents(repoId) : await api.listGlobalCustomAgents()
+      const agents = await api.listGlobalCustomAgents()
       if (_loadVersion !== version) return
       set({ agents, loaded: true })
     } catch (err) {

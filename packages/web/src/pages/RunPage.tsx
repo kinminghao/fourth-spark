@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, Pin, Plus, Searc
 import { memo, useCallback, useEffect, useReducer, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
+import { AgentBadge } from "../components/AgentBadge"
 import { RunView } from "../components/RunView"
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
@@ -12,6 +13,7 @@ import * as api from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS, SCROLL_DELAY_MS } from "../lib/constants"
 import { countCompletedTodos, normalizeTodoStatus } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
+import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useDraftStore } from "../stores/draft-store"
 import { useIssueStore } from "../stores/issue-store"
 import { useLayoutStore } from "../stores/layout-store"
@@ -89,6 +91,8 @@ function SessionItemInner({
   issue,
   linkedItems,
   todos,
+  agentLabel,
+  customAgentId,
 }: {
   session: Session
   isActive: boolean
@@ -101,6 +105,8 @@ function SessionItemInner({
   issue?: { number: number; title: string; state: string }
   linkedItems?: Array<{ number: number; state: string; type: "issue" | "pr"; mergedAt?: number | null }>
   todos: readonly Todo[]
+  agentLabel?: string
+  customAgentId?: string | null
 }) {
   const draft = useDraftStore((s) => s.drafts[session.id])
   const isCompleted = !!session.completedAt
@@ -299,7 +305,11 @@ function SessionItemInner({
         >
           <div className="flex items-center gap-2">
             <span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", statusDotClass(status))} />
-            <span className="min-w-0 truncate font-mono text-xs text-fg-3">{session.agent?.trim() || "默认"}</span>
+            {agentLabel ? (
+              <AgentBadge name={agentLabel} agentId={customAgentId} size="xs" clickable={false} className="min-w-0" />
+            ) : (
+              <span className="min-w-0 truncate font-mono text-xs text-fg-3">默认</span>
+            )}
             {session.runtimeType && (
               <span
                 className={clsx(
@@ -500,7 +510,9 @@ const SessionItem = memo(
     prev.issue?.number === next.issue?.number &&
     prev.issue?.state === next.issue?.state &&
     (prev.linkedItems?.length ?? 0) === (next.linkedItems?.length ?? 0) &&
-    prev.todos === next.todos,
+    prev.todos === next.todos &&
+    prev.agentLabel === next.agentLabel &&
+    prev.customAgentId === next.customAgentId,
 )
 
 function SessionPanel({ onClose }: { onClose?: () => void }) {
@@ -526,6 +538,8 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
   const sessionSearch = useSessionStore((s) => s.sessionSearch)
   const setSessionSearch = useSessionStore((s) => s.setSessionSearch)
   const toggleSessionPin = useSessionStore((s) => s.toggleSessionPin)
+  const customAgents = useCustomAgentStore((s) => s.agents)
+  const customAgentMap = new Map(customAgents.map((a) => [a.id, a]))
 
   const searchTerm = sessionSearch.toLowerCase()
   const topLevel = [...sessions]
@@ -538,7 +552,8 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
       if (!searchTerm) return true
       const title = (s.title ?? "").toLowerCase()
       const agent = (s.agent ?? "").toLowerCase()
-      return title.includes(searchTerm) || agent.includes(searchTerm)
+      const customAgentName = (s.customAgentId ? customAgentMap.get(s.customAgentId)?.name : "")?.toLowerCase() ?? ""
+      return title.includes(searchTerm) || agent.includes(searchTerm) || customAgentName.includes(searchTerm)
     })
     .sort((a, b) => {
       const pa = a.pinnedAt
@@ -554,6 +569,8 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
     <ul className="space-y-0.5">
       {list.map((session, idx) => {
         const linkedIssue = session.issueId ? issueMap.get(session.issueId) : undefined
+        const customAgent = session.customAgentId ? customAgentMap.get(session.customAgentId) : undefined
+        const agentLabel = customAgent?.name ?? (session.agent?.trim() || undefined)
         const sLinks = allSessionLinks[session.id]
         const linkedItems: Array<{ number: number; state: string; type: "issue" | "pr"; mergedAt?: number | null }> = []
         if (sLinks) {
@@ -568,6 +585,8 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
             isActive={session.id === activeSessionId}
             peekHint={showPeekHint && idx === 0}
             status={statuses[session.id]}
+            agentLabel={agentLabel}
+            customAgentId={customAgent?.id ?? session.customAgentId ?? null}
             issue={
               linkedIssue
                 ? { number: linkedIssue.number, title: linkedIssue.title, state: linkedIssue.state }

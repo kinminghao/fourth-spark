@@ -1,18 +1,6 @@
 import clsx from "clsx"
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  Menu,
-  PanelRight,
-  Plus,
-  RotateCcw,
-  Square,
-  X,
-} from "lucide-react"
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { ArrowLeft, ArrowRightLeft, ArrowUp, Check, ChevronDown, Menu, PanelRight, Plus, Square, X } from "lucide-react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import remarkGfm from "remark-gfm"
@@ -27,89 +15,23 @@ import type {
   SessionLinks,
 } from "../lib/api-client"
 import { getDefaultSessionConfig, listModels } from "../lib/api-client"
-import { agentAvatar, HIGHLIGHT_DURATION_MS } from "../lib/constants"
+import { agentAvatar } from "../lib/constants"
+import { deriveDecisionSnapshot } from "../lib/decision-summary"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { getConfigControls } from "../lib/session-config"
 import { orchestrator } from "../lib/session-orchestrator"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
-import { type RunViewMode, useLayoutStore } from "../stores/layout-store"
+import { useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, EMPTY_QUEUE, EMPTY_TODOS, useSessionStore } from "../stores/session-store"
+import { AgentBadge } from "./AgentBadge"
+import { AssignTaskModal, type HandoffSource } from "./AssignTaskModal"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
-import { ExecutionBlock } from "./ExecutionBlock"
 import { InputBar } from "./InputBar"
-import { SessionDecisionView } from "./SessionDecisionView"
-import { TodoProgressCompact } from "./TodoProgress"
+import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "./SessionConversationBody"
 import { VoiceButton } from "./VoiceButton"
 import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
-
-const STATUS_META: Record<string, { glyph: string; label: string; color: string; spin: boolean }> = {
-  idle: { glyph: "●", label: "ready", color: "text-emerald-400", spin: false },
-  busy: { glyph: "◌", label: "running", color: "text-amber-400", spin: true },
-  stopping: { glyph: "◌", label: "stopping", color: "text-amber-400", spin: true },
-  retry: { glyph: "◌", label: "retrying", color: "text-amber-400", spin: true },
-  error: { glyph: "✗", label: "error", color: "text-red-400", spin: false },
-}
-
-const OUTCOME_META: Record<string, { glyph: string; label: string; color: string }> = {
-  cancelled: { glyph: "■", label: "cancelled", color: "text-fg-4" },
-  interrupted: { glyph: "!", label: "interrupted", color: "text-amber-400" },
-  truncated: { glyph: "…", label: "truncated", color: "text-amber-400" },
-  permission_denied: { glyph: "⊘", label: "denied", color: "text-amber-400" },
-}
-
-function StatusBadge({
-  status,
-  outcome,
-  stopping,
-  reason,
-}: {
-  status: string | undefined
-  outcome?: string
-  stopping?: boolean
-  reason?: string
-}) {
-  if (status === "busy" && stopping) {
-    const meta = STATUS_META.stopping
-    return (
-      <span
-        className={clsx(
-          "flex items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs",
-          meta.color,
-        )}
-      >
-        <span className="leading-none fs-spin">{meta.glyph}</span>
-        <span>{meta.label}</span>
-      </span>
-    )
-  }
-  if ((status ?? "idle") === "idle" && outcome && OUTCOME_META[outcome]) {
-    const meta = OUTCOME_META[outcome]
-    return (
-      <span
-        className={clsx(
-          "flex items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs",
-          meta.color,
-        )}
-        title={reason}
-      >
-        <span className="leading-none">{meta.glyph}</span>
-        <span>{meta.label}</span>
-      </span>
-    )
-  }
-  const meta = STATUS_META[status ?? "idle"] ?? STATUS_META.idle
-  return (
-    <span
-      className={clsx("flex items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs", meta.color)}
-      title={status === "error" && reason ? reason : undefined}
-    >
-      <span className={clsx("leading-none", meta.spin && "fs-spin")}>{meta.glyph}</span>
-      <span>{meta.label}</span>
-    </span>
-  )
-}
 
 const DEFAULT_CONTEXT_LIMIT = 1_000_000
 
@@ -175,7 +97,6 @@ function ContextInfo({
 }
 
 const MAX_NEW_HEIGHT_PX = 144
-const STICK_TO_BOTTOM_THRESHOLD_PX = 64
 
 const RUNTIME_SWITCH_OPTIONS: Array<{ id: string; shortLabel: string; label: string }> = [
   { id: "opencode", shortLabel: "OC", label: "OpenCode" },
@@ -846,39 +767,6 @@ function IssueMatchView({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
   )
 }
 
-function ViewModeSwitcher({ mode, onChange }: { mode: RunViewMode; onChange: (mode: RunViewMode) => void }) {
-  return (
-    <div
-      role="group"
-      aria-label="切换对话视图模式"
-      className="inline-flex shrink-0 items-center rounded-md border border-line bg-surface p-0.5"
-    >
-      {(
-        [
-          ["decision", "决策"],
-          ["transcript", "完整对话"],
-        ] as const
-      ).map(([key, label]) => {
-        const active = mode === key
-        return (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(key)}
-            className={clsx(
-              "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-              active ? "bg-elevated text-fg shadow-xs" : "text-fg-4 hover:text-fg-2",
-            )}
-          >
-            {label}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
 export interface RightPanelSummary {
   todoDone: number
   todoTotal: number
@@ -948,8 +836,14 @@ export function RunView({
   const revertToMessage = useSessionStore((state) => state.revertToMessage)
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
   const canRevert = capabilities?.revert === true
-  const [revertingId, setRevertingId] = useState<string | null>(null)
   const [headerExpanded, setHeaderExpanded] = useState(false)
+  const [handoffSource, setHandoffSource] = useState<HandoffSource | null>(null)
+  const customAgents = useCustomAgentStore((state) => state.agents)
+  const resolvedCustomAgent = session?.customAgentId
+    ? customAgents.find((a) => a.id === session.customAgentId)
+    : undefined
+  const resolvedAgentName = resolvedCustomAgent?.name ?? (session?.agent?.trim() || null)
+  const hasCollaborators = customAgents.some((a) => a.isSystem !== 1)
   const linkedIssue = useIssueStore((state) =>
     session?.issueId ? state.issues.find((i) => i.id === session.issueId) : undefined,
   )
@@ -985,23 +879,6 @@ export function RunView({
     return () => orchestrator.deactivateSession(activeSessionId)
   }, [activeSessionId])
 
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
-
-  // Must fire before the scroll effect below — React runs effects in definition order
-  useEffect(() => {
-    stickToBottomRef.current = true
-    setShowScrollToBottom(false)
-  }, [activeSessionId])
-
-  useEffect(() => {
-    const element = scrollRef.current
-    if (element && stickToBottomRef.current) {
-      element.scrollTop = element.scrollHeight
-    }
-  }, [messages])
-
   useEffect(() => {
     if (status !== "busy" && status !== "retry") return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -1025,6 +902,24 @@ export function RunView({
   const busy = status === "busy"
   const retrying = status === "retry"
   const stoppable = busy || retrying
+
+  const handleOpenHandoff = () => {
+    const snapshot = deriveDecisionSnapshot({
+      messages,
+      todos,
+      sessionLinks,
+      projectRoot: activeRepo?.localPath ?? null,
+    })
+    setHandoffSource({
+      sourceAgentId: resolvedCustomAgent?.id ?? session?.customAgentId ?? null,
+      sourceAgentName: resolvedAgentName,
+      sessionTitle: session?.title ?? null,
+      deliverySummary: snapshot.latestDelivery.textBlocks.join("\n\n").trim() || null,
+      changedFiles: snapshot.changedFiles,
+      links: sessionLinks,
+      issueId: session?.issueId ?? null,
+    })
+  }
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-term">
@@ -1091,10 +986,15 @@ export function RunView({
         >
           <div className="overflow-hidden">
             <div className="flex flex-col gap-2.5 border-t border-line/60 px-4 py-3">
-              {session?.agent && (
+              {resolvedAgentName && (
                 <div className="flex items-center gap-2 font-mono text-xs text-fg-4">
                   <span className="w-14 shrink-0 text-fg-5">Agent</span>
-                  <span className="truncate">{session.agent}</span>
+                  <AgentBadge
+                    name={resolvedAgentName}
+                    agentId={resolvedCustomAgent?.id ?? session?.customAgentId}
+                    size="xs"
+                    running={busy}
+                  />
                 </div>
               )}
               <div className="flex items-center gap-2">
@@ -1103,7 +1003,6 @@ export function RunView({
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">Status</span>
-                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
                 <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
               </div>
               <div className="flex items-center gap-2">
@@ -1137,6 +1036,19 @@ export function RunView({
                     <span className="truncate">{linkedIssue.title}</span>
                   </button>
                 </div>
+              )}
+              {messages.length > 0 && hasCollaborators && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderExpanded(false)
+                    handleOpenHandoff()
+                  }}
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-fg-2 transition-colors hover:border-blue-500/40 hover:text-blue-400"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  转交给其他协作者
+                </button>
               )}
               {stoppable && (
                 <button
@@ -1174,10 +1086,14 @@ export function RunView({
               </button>
             )}
             <h2 className="min-w-0 truncate text-sm font-medium text-fg">{session?.title?.trim() || "untitled run"}</h2>
-            {session?.agent && (
-              <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
-                {session.agent}
-              </span>
+            {resolvedAgentName && (
+              <AgentBadge
+                name={resolvedAgentName}
+                agentId={resolvedCustomAgent?.id ?? session?.customAgentId}
+                size="sm"
+                running={busy}
+                className="shrink-0"
+              />
             )}
           </div>
           <ContextInfo
@@ -1205,6 +1121,17 @@ export function RunView({
               #{linkedIssue.number}
             </span>
             <span className="hidden max-w-[120px] truncate sm:inline">{linkedIssue.title}</span>
+          </button>
+        )}
+        {messages.length > 0 && hasCollaborators && (
+          <button
+            type="button"
+            onClick={handleOpenHandoff}
+            title="将当前结论与变更打包转交给另一位协作者"
+            className="flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/40 hover:bg-blue-500/5 hover:text-blue-400"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            转交
           </button>
         )}
         <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
@@ -1258,187 +1185,57 @@ export function RunView({
         )}
       </header>
 
-      <div className="relative min-h-0 flex-1">
-        <div
-          ref={scrollRef}
-          onScroll={() => {
-            const element = scrollRef.current
-            if (!element) return
-            const atBottom =
-              element.scrollHeight - element.clientHeight - element.scrollTop <= STICK_TO_BOTTOM_THRESHOLD_PX
-            stickToBottomRef.current = atBottom
-            setShowScrollToBottom(!atBottom)
-
-            if (element.scrollTop < 200 && activeSessionId && messagesMeta?.hasMore && !messagesMeta.loading) {
-              const prevHeight = element.scrollHeight
-              loadMoreMessages(activeRepoId!, activeSessionId).then(() => {
-                requestAnimationFrame(() => {
-                  if (scrollRef.current) {
-                    scrollRef.current.scrollTop = scrollRef.current.scrollHeight - prevHeight
-                  }
-                })
-              })
-            }
-          }}
-          className="h-full overflow-y-auto"
-        >
-          {messages.length === 0 ? (
-            <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
-              {messagesMeta?.loading && (
-                <div className="flex justify-center py-2">
-                  <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
-                </div>
-              )}
-              <p className="py-10 text-center font-mono text-xs text-fg-6">
-                <span className="text-emerald-500/60">❯</span> waiting for input
-                <span className="fs-blink"> ▋</span>
-              </p>
-            </div>
-          ) : runViewMode === "decision" ? (
-            <SessionDecisionView
-              session={session}
-              messages={messages}
-              todos={todos}
-              sessionLinks={sessionLinks}
-              projectRoot={activeRepo?.localPath ?? null}
-              status={status}
-              outcome={outcome}
-              errorReason={errorReason}
-              isStreaming={busy}
-              hasMoreMessages={Boolean(messagesMeta?.hasMore)}
-              loadingMore={Boolean(messagesMeta?.loading)}
-              onLoadMore={
-                activeSessionId && activeRepoId ? () => void loadMoreMessages(activeRepoId, activeSessionId) : undefined
-              }
-              onOpenTranscript={(focusMessageId) => {
-                setRunViewMode("transcript")
-                if (focusMessageId) {
-                  requestAnimationFrame(() => {
-                    requestAnimationFrame(() => {
-                      const el = document.querySelector(`[data-message-id="${focusMessageId}"]`)
-                      if (!el) return
-                      el.scrollIntoView({ behavior: "smooth", block: "center" })
-                      el.classList.add("fs-highlight")
-                      setTimeout(() => el.classList.remove("fs-highlight"), HIGHLIGHT_DURATION_MS)
-                    })
-                  })
-                }
-              }}
-              onContinue={
-                activeRepoId && !stoppable
-                  ? () => void useSessionStore.getState().sendMessage(activeRepoId, "继续")
-                  : undefined
-              }
-              onNavigateIssue={
-                repoName
-                  ? (issueId) =>
-                      navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`)
-                  : undefined
-              }
-              onNavigatePr={
-                repoName
-                  ? (prId) => navigate(`/${encodeURIComponent(repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
-                  : undefined
-              }
-              onOpenTodoPanel={onToggleRightPanel}
-            />
-          ) : (
-            <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
-              {messagesMeta?.loading && (
-                <div className="flex justify-center py-2">
-                  <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
-                </div>
-              )}
-              {messagesMeta && !messagesMeta.loading && messagesMeta.hasMore && (
-                <button
-                  type="button"
-                  aria-label="加载更早的消息"
-                  onClick={() => activeSessionId && activeRepoId && loadMoreMessages(activeRepoId, activeSessionId)}
-                  className="mx-auto rounded-md border border-line px-3 py-1 font-mono text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2"
-                >
-                  加载更早的消息
-                </button>
-              )}
-              {messages.map((message, index) => (
-                <Fragment key={message.id}>
-                  {index > 0 && message.role === "user" && (
-                    <div className="group/revert relative border-t border-line py-2">
-                      {canRevert && !stoppable && (
-                        <button
-                          type="button"
-                          aria-label="回退到此处"
-                          disabled={revertingId !== null}
-                          onClick={async () => {
-                            const count = messages.length - index
-                            if (
-                              !window.confirm(`回退到此处？将移除后续 ${count} 条对话记录（不影响已产生的代码改动）。`)
-                            )
-                              return
-                            setRevertingId(message.id)
-                            await revertToMessage(activeRepoId!, activeSessionId!, message.id)
-                            setRevertingId(null)
-                          }}
-                          className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-line bg-base px-2.5 py-1 font-mono text-[11px] text-fg-4 opacity-60 shadow-sm transition-all duration-150 hover:border-amber-500/50 hover:text-amber-400 md:opacity-30 md:group-hover/revert:opacity-100 disabled:opacity-50"
-                        >
-                          {revertingId === message.id ? (
-                            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                          ) : (
-                            <RotateCcw className="h-3 w-3" />
-                          )}
-                          回退到此处
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <div data-message-id={message.id}>
-                    <ExecutionBlock
-                      message={message}
-                      isStreaming={busy && index === messages.length - 1}
-                      queued={queuedIds.includes(message.id)}
-                    />
-                  </div>
-                </Fragment>
-              ))}
-              {capabilities?.todo && todos.length > 0 && (
-                <TodoProgressCompact todos={[...todos]} onClick={onToggleRightPanel} />
-              )}
-            </div>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            const el = scrollRef.current
-            if (!el) return
-            el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
-            stickToBottomRef.current = true
-          }}
-          aria-label="滚动到底部"
-          className={clsx(
-            "absolute bottom-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface/90 text-fg-4 shadow-lg backdrop-blur transition-all duration-200",
-            "hover:bg-elevated hover:text-fg-2",
-            showScrollToBottom ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-2 opacity-0",
-          )}
-        >
-          <ChevronDown className="h-4 w-4" />
-        </button>
-      </div>
-
-      {runViewMode === "transcript" && status === "error" && errorReason && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{errorReason}</span>
-        </div>
-      )}
-      {sendError && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{sendError}</span>
-        </div>
-      )}
+      <SessionConversationBody
+        repoId={activeRepoId}
+        sessionId={activeSessionId}
+        session={session}
+        messages={messages}
+        todos={todos}
+        sessionLinks={sessionLinks}
+        projectRoot={activeRepo?.localPath ?? null}
+        status={status}
+        outcome={outcome}
+        errorReason={errorReason}
+        sendError={sendError}
+        mode={runViewMode}
+        onModeChange={setRunViewMode}
+        hasMoreMessages={Boolean(messagesMeta?.hasMore)}
+        loadingMore={Boolean(messagesMeta?.loading)}
+        queuedIds={queuedIds}
+        canRevert={canRevert}
+        showTodosInTranscript={Boolean(capabilities?.todo)}
+        onLoadMore={activeSessionId && activeRepoId ? () => loadMoreMessages(activeRepoId, activeSessionId) : undefined}
+        onRevert={
+          activeSessionId && activeRepoId
+            ? (messageId) => revertToMessage(activeRepoId, activeSessionId, messageId)
+            : undefined
+        }
+        onContinue={
+          activeRepoId && !stoppable
+            ? () => void useSessionStore.getState().sendMessage(activeRepoId, "继续")
+            : undefined
+        }
+        onNavigateIssue={
+          repoName
+            ? (issueId) => navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`)
+            : undefined
+        }
+        onNavigatePr={
+          repoName
+            ? (prId) => navigate(`/${encodeURIComponent(repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+            : undefined
+        }
+        onOpenTodoPanel={onToggleRightPanel}
+      />
 
       <InputBar capabilities={capabilities} />
+
+      <AssignTaskModal
+        open={Boolean(handoffSource)}
+        onClose={() => setHandoffSource(null)}
+        defaultRepoId={activeRepoId}
+        handoff={handoffSource}
+      />
     </div>
   )
 }

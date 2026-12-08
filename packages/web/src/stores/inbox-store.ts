@@ -5,6 +5,7 @@ import type {
   InboxCounts,
   InboxItem,
   Message,
+  PromptFile,
   Session,
   SessionLinks,
   SessionStatus,
@@ -32,6 +33,8 @@ export interface InboxDetailState {
   links: SessionLinks | undefined
   status: SessionStatus | undefined
   loading: boolean
+  stopping: boolean
+  sendError: string | null
 }
 
 interface InboxStoreState {
@@ -54,7 +57,9 @@ interface InboxStoreState {
   loadMoreDetailMessages: () => Promise<void>
   performAction: (sessionId: string, action: InboxAction, opts?: { snoozedUntil?: number }) => Promise<void>
   batchAction: (action: "mark_all_read" | "archive_read") => Promise<void>
-  sendReply: (content: string) => Promise<boolean>
+  sendReply: (content: string, opts?: { model?: string; variant?: string; files?: PromptFile[] }) => Promise<boolean>
+  abortSelected: () => Promise<void>
+  revertSelected: (messageId: string) => Promise<void>
   startGlobalStream: () => () => void
 }
 
@@ -146,6 +151,8 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         links: undefined,
         status: undefined,
         loading: true,
+        stopping: false,
+        sendError: null,
       },
     })
 
@@ -181,6 +188,8 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           links: snapshot.links,
           status: snapshot.status,
           loading: false,
+          stopping: false,
+          sendError: null,
         },
       })
     } catch {
@@ -199,7 +208,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         api.getMessages(repoId, sessionId, { limit: Math.max(40, detail.messages.length) }),
       ])
       if (get().selectedSessionId !== sessionId) return
-      set({
+      set((state) => ({
         detail: {
           repoId,
           sessionId,
@@ -211,8 +220,13 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           links: snapshot.links,
           status: snapshot.status,
           loading: false,
+          stopping:
+            snapshot.status?.type === "busy" || snapshot.status?.type === "retry"
+              ? Boolean(state.detail?.stopping)
+              : false,
+          sendError: state.detail?.sessionId === sessionId ? state.detail.sendError : null,
         },
-      })
+      }))
     } catch {
       // Ignore transient refresh failure
     }
@@ -287,18 +301,61 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
     }
   },
 
-  async sendReply(content) {
+  async sendReply(content, opts) {
     const trimmed = content.trim()
     const detail = get().detail
-    if (!trimmed || !detail) return false
+    if ((!trimmed && !opts?.files?.length) || !detail) return false
 
+    set((state) =>
+      state.detail?.sessionId === detail.sessionId ? { detail: { ...state.detail, sendError: null } } : {},
+    )
     try {
-      await api.sendMessage(detail.repoId, detail.sessionId, trimmed)
+      await api.sendMessage(
+        detail.repoId,
+        detail.sessionId,
+        trimmed,
+        undefined,
+        opts?.model,
+        opts?.variant,
+        opts?.files,
+      )
       await Promise.all([get().refreshSelectedDetail(), get().loadInbox({ silent: true })])
       return true
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "发送回复失败"
+      set((state) =>
+        state.detail?.sessionId === detail.sessionId ? { detail: { ...state.detail, sendError: msg } } : {},
+      )
       notify("发送回复失败", "error")
       return false
+    }
+  },
+
+  async abortSelected() {
+    const detail = get().detail
+    if (!detail || detail.stopping) return
+    set((state) =>
+      state.detail?.sessionId === detail.sessionId ? { detail: { ...state.detail, stopping: true } } : {},
+    )
+    try {
+      await api.abortSession(detail.repoId, detail.sessionId)
+      await Promise.all([get().refreshSelectedDetail(), get().loadInbox({ silent: true })])
+    } catch {
+      set((state) =>
+        state.detail?.sessionId === detail.sessionId ? { detail: { ...state.detail, stopping: false } } : {},
+      )
+      notify("停止运行失败", "error")
+    }
+  },
+
+  async revertSelected(messageId) {
+    const detail = get().detail
+    if (!detail) return
+    try {
+      await api.revertSession(detail.repoId, detail.sessionId, messageId)
+      await Promise.all([get().refreshSelectedDetail(), get().loadInbox({ silent: true })])
+    } catch {
+      notify("回退对话失败", "error")
     }
   },
 

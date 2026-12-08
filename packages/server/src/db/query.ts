@@ -209,6 +209,7 @@ function sessionRowToApi(row: SessionRow) {
     title: row.title || undefined,
     parentID: row.parentId ?? undefined,
     issueId: row.issueId ?? undefined,
+    customAgentId: row.customAgentId ?? undefined,
     agent: row.agent ?? undefined,
     model: row.model ?? undefined,
     mode: row.model?.mode ?? undefined,

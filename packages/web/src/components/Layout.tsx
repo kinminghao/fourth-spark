@@ -53,7 +53,7 @@ const MAIN_NAV_ITEMS: NavItem[] = [
     global: false,
     matchPrefix: "dev",
   },
-  { segment: "agents", icon: Bot, label: "Agents", description: "自定义协作者", global: false },
+  { segment: "agents", icon: Bot, label: "Agents", description: "全局协作者团队", global: true, matchPrefix: "agents" },
 ]
 
 const THEME_LABELS: Record<string, string> = {
@@ -940,6 +940,8 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
   const [repoOpen, setRepoOpen] = useState(false)
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const prevPopoverOpenRef = useRef(false)
 
   const clearLeaveTimer = useCallback(() => {
     if (leaveTimerRef.current) {
@@ -950,6 +952,23 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
 
   useEffect(() => clearLeaveTimer, [clearLeaveTimer])
 
+  // When a popover closes (e.g. after selecting a repo), browsers may not fire
+  // mouseleave on <nav> if the pointer was over the unmounted popover. Collapse
+  // immediately unless the pointer is still hovering the rail itself.
+  const anyPopoverOpen = brandOpen || repoOpen
+  useEffect(() => {
+    if (prevPopoverOpenRef.current && !anyPopoverOpen) {
+      const stillHovering = navRef.current?.matches(":hover") ?? false
+      if (!stillHovering) {
+        clearLeaveTimer()
+        setRailHovered(false)
+        setRailFocused(false)
+        setHoveredIndex(null)
+      }
+    }
+    prevPopoverOpenRef.current = anyPopoverOpen
+  }, [anyPopoverOpen, clearLeaveTimer])
+
   const handleMouseEnter = useCallback(() => {
     clearLeaveTimer()
     setRailHovered(true)
@@ -959,11 +978,12 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
     clearLeaveTimer()
     leaveTimerRef.current = setTimeout(() => {
       setRailHovered(false)
+      setRailFocused(false)
       setHoveredIndex(null)
     }, 140)
   }, [clearLeaveTimer])
 
-  const expanded = railHovered || railFocused || brandOpen || repoOpen
+  const expanded = railHovered || railFocused || anyPopoverOpen
 
   const dockIdxRepos = 2 + MAIN_NAV_ITEMS.length
   const dockIdxAnalytics = dockIdxRepos + 1
@@ -975,12 +995,24 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
   return (
     <div className="relative z-40 w-12 shrink-0">
       <nav
+        ref={navRef}
         aria-label="主导航"
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        onFocusCapture={() => {
-          clearLeaveTimer()
-          setRailFocused(true)
+        onFocusCapture={(e) => {
+          // Only lock expansion on keyboard navigation (:focus-visible); mouse
+          // clicks focus buttons/links too and must still collapse on mouseleave.
+          const target = e.target as HTMLElement | null
+          let isKeyboardFocus = false
+          try {
+            isKeyboardFocus = Boolean(target?.matches?.(":focus-visible"))
+          } catch {
+            isKeyboardFocus = false
+          }
+          if (isKeyboardFocus) {
+            clearLeaveTimer()
+            setRailFocused(true)
+          }
         }}
         onBlurCapture={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {

@@ -76,7 +76,23 @@ function AttachmentView({ part, className }: { part: MessagePart; className?: st
   )
 }
 
-function PartView({ part, messageId, isStreaming }: { part: MessagePart; messageId?: string; isStreaming?: boolean }) {
+function PartView({
+  part,
+  messageId,
+  isStreaming,
+  repoId,
+  sessionId,
+  messagesOverride,
+  onQuestionResolved,
+}: {
+  part: MessagePart
+  messageId?: string
+  isStreaming?: boolean
+  repoId?: string
+  sessionId?: string
+  messagesOverride?: readonly Message[]
+  onQuestionResolved?: () => void
+}) {
   const kind = classifyPart(part)
   switch (kind) {
     case "text": {
@@ -104,7 +120,18 @@ function PartView({ part, messageId, isStreaming }: { part: MessagePart; message
       return <ThinkingBlock text={text} />
     }
     case "tool":
-      if (isQuestionTool(part)) return <QuestionPanel part={part} messageId={messageId} />
+      if (isQuestionTool(part)) {
+        return (
+          <QuestionPanel
+            part={part}
+            messageId={messageId}
+            repoId={repoId}
+            sessionId={sessionId}
+            messagesOverride={messagesOverride}
+            onResolved={onQuestionResolved}
+          />
+        )
+      }
       return <ToolCallPanel part={part} />
     case "file":
       return <AttachmentView part={part} />
@@ -178,10 +205,18 @@ export function ExecutionBlock({
   message,
   isStreaming,
   queued,
+  repoId,
+  sessionId,
+  messagesOverride,
+  onQuestionResolved,
 }: {
   message: Message
   isStreaming?: boolean
   queued?: boolean
+  repoId?: string
+  sessionId?: string
+  messagesOverride?: readonly Message[]
+  onQuestionResolved?: () => void
 }) {
   const isUser = message.role === "user"
   const parts = message.parts ?? []
@@ -270,6 +305,10 @@ export function ExecutionBlock({
                 part={part}
                 messageId={message.id}
                 isStreaming={isStreaming}
+                repoId={repoId}
+                sessionId={sessionId}
+                messagesOverride={messagesOverride}
+                onQuestionResolved={onQuestionResolved}
               />
             ))
           : !msgError &&

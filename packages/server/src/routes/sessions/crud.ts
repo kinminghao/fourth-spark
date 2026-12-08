@@ -25,6 +25,7 @@ import {
 import { syncSessionsList } from "../../db/sync"
 import { resolveAgent } from "../../lib/agent-validator"
 import { DEFAULT_VARIANT } from "../../lib/config"
+import { recordInboxEvent, truncatePreview } from "../../lib/inbox-service"
 import { paginatedResponse, parsePagination } from "../../lib/pagination"
 import { runtimeManager } from "../../lib/process-manager"
 import { getSessionClient } from "../../lib/session-runtime"
@@ -257,6 +258,13 @@ export function registerCrudRoutes(app: Hono): void {
         logger.warn({ err, issueId: body?.issueId }, "auto-assign issue failed"),
       )
     }
+
+    void recordInboxEvent({
+      sessionId: session.id,
+      repoId,
+      eventType: "running",
+      previewText: truncatePreview(message || requestedTitle || ""),
+    })
 
     return c.json(
       {

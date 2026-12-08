@@ -5,7 +5,7 @@ import { z } from "zod"
 import type { RuntimeClient } from "../core/runtime-client"
 import { db } from "../db/index"
 import type { MemoryVersion } from "../db/schema"
-import { agentMemories, customAgents, repos, sessions as sessionsTable } from "../db/schema"
+import { agentMemories, customAgents, inboxStates, repos, sessions as sessionsTable } from "../db/schema"
 import { syncMessagesList } from "../db/sync"
 import { resolveAgent } from "../lib/agent-validator"
 import { DEFAULT_VARIANT } from "../lib/config"
@@ -376,16 +376,49 @@ agentSessionRoutes.get("/", async (c) => {
       id: sessionsTable.id,
       title: sessionsTable.title,
       agent: sessionsTable.agent,
+      customAgentId: sessionsTable.customAgentId,
+      repoId: sessionsTable.repoId,
+      repoName: repos.name,
+      runtimeType: sessionsTable.runtimeType,
+      issueId: sessionsTable.issueId,
       cost: sessionsTable.cost,
       tokensInput: sessionsTable.tokensInput,
       tokensOutput: sessionsTable.tokensOutput,
       timeCreated: sessionsTable.timeCreated,
       timeUpdated: sessionsTable.timeUpdated,
       completedAt: sessionsTable.completedAt,
+      triageStatus: inboxStates.triageStatus,
+      eventType: inboxStates.eventType,
+      previewText: inboxStates.previewText,
+      readAt: inboxStates.readAt,
     })
     .from(sessionsTable)
-    .where(eq(sessionsTable.customAgentId, agentId))
-    .orderBy(desc(sessionsTable.timeCreated))
+    .leftJoin(repos, eq(sessionsTable.repoId, repos.id))
+    .leftJoin(inboxStates, eq(inboxStates.sessionId, sessionsTable.id))
+    .where(and(eq(sessionsTable.customAgentId, agentId), isNull(sessionsTable.parentId)))
+    .orderBy(desc(sessionsTable.timeUpdated))
 
-  return c.json(rows)
+  const repoIds = [...new Set(rows.map((r) => r.repoId).filter((id): id is string => Boolean(id)))]
+  const liveStatusMap = new Map<string, string>()
+  await Promise.all(
+    repoIds.map(async (repoId) => {
+      for (const client of runtimeManager.listClients(repoId)) {
+        try {
+          const statuses = await client.getSessionStatus()
+          for (const [sid, st] of Object.entries(statuses)) {
+            if (st?.type) liveStatusMap.set(sid, st.type)
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }),
+  )
+
+  return c.json(
+    rows.map((r) => ({
+      ...r,
+      liveStatus: liveStatusMap.get(r.id) ?? "idle",
+    })),
+  )
 })

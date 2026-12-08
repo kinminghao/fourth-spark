@@ -1,15 +1,34 @@
 import clsx from "clsx"
-import { ChevronLeft, CircleDot, ExternalLink, Flag, GitBranch, PanelRight, Play, X, XCircle } from "lucide-react"
-import { useEffect, useState } from "react"
+import {
+  ChevronDown,
+  ChevronLeft,
+  CircleDot,
+  ExternalLink,
+  Flag,
+  GitBranch,
+  Loader2,
+  PanelRight,
+  Play,
+  Send,
+  X,
+  XCircle,
+} from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import { useNavigate } from "react-router-dom"
 import rehypeRaw from "rehype-raw"
 import remarkGfm from "remark-gfm"
-import { type Issue, type IssueComment, listIssueComments, type Milestone } from "../lib/api-client"
+import type { CustomAgent } from "../lib/api-client"
+import { createSession, type Issue, type IssueComment, listIssueComments, type Milestone } from "../lib/api-client"
+import { agentAvatar } from "../lib/constants"
 import { fmtDate } from "../lib/date-utils"
+import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { useInboxStore } from "../stores/inbox-store"
 import { useIssueStore } from "../stores/issue-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
+import { useToastStore } from "../stores/toast-store"
+import { AssignTaskModal } from "./AssignTaskModal"
 import { CommentComposer } from "./CommentComposer"
 
 export function IssueDetailPanel({
@@ -31,7 +50,24 @@ export function IssueDetailPanel({
   const [comments, setComments] = useState<IssueComment[]>([])
   const [loadingComments, setLoadingComments] = useState(false)
   const [togglingState, setTogglingState] = useState(false)
+  const [assignMenuOpen, setAssignMenuOpen] = useState(false)
+  const [assigningAgentId, setAssigningAgentId] = useState<string | null>(null)
+  const [assignModalOpen, setAssignModalOpen] = useState(false)
+  const assignMenuRef = useRef<HTMLDivElement>(null)
   const updateIssueState = useIssueStore((s) => s.updateIssueState)
+  const allAgents = useCustomAgentStore((s) => s.agents)
+  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+
+  useEffect(() => {
+    if (!assignMenuOpen) return
+    const handler = (e: MouseEvent) => {
+      if (assignMenuRef.current && !assignMenuRef.current.contains(e.target as Node)) {
+        setAssignMenuOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handler)
+    return () => document.removeEventListener("mousedown", handler)
+  }, [assignMenuOpen])
 
   useEffect(() => {
     if (!activeRepoId) return
@@ -46,6 +82,33 @@ export function IssueDetailPanel({
     useIssueStore.getState().setSelectedIssue(issue.id)
     useSessionStore.setState({ activeSessionId: null })
     navigate(`/${encodeURIComponent(repoName!)}/run`)
+  }
+
+  const handleDirectAssign = async (agent: CustomAgent) => {
+    if (!activeRepoId || assigningAgentId) return
+    setAssigningAgentId(agent.id)
+    setAssignMenuOpen(false)
+    try {
+      await createSession(
+        activeRepoId,
+        `请处理 Issue #${issue.number}: ${issue.title}`,
+        undefined,
+        undefined,
+        agent.variant ?? undefined,
+        issue.id,
+        agent.id,
+        undefined,
+        undefined,
+        agent.runtimeType ?? undefined,
+      )
+      useToastStore.getState().addToast(`已指派 #${issue.number} 给 ${agent.name} 后台执行`, "success")
+      void useSessionStore.getState().loadSessions(activeRepoId)
+      void useInboxStore.getState().loadInbox({ silent: true })
+    } catch (err) {
+      useToastStore.getState().addToast(err instanceof Error ? err.message : `指派给 ${agent.name} 失败`, "error")
+    } finally {
+      setAssigningAgentId(null)
+    }
   }
 
   return (
@@ -171,14 +234,88 @@ export function IssueDetailPanel({
               </>
             )}
           </button>
-          <button
-            type="button"
-            onClick={handleStart}
-            className="flex h-8 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" />
-            <span className="hidden sm:inline">新建任务</span>
-          </button>
+          <div ref={assignMenuRef} className="relative">
+            {collaborators.length > 0 ? (
+              <button
+                type="button"
+                disabled={assigningAgentId !== null}
+                onClick={() => setAssignMenuOpen((v) => !v)}
+                className="flex h-8 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
+              >
+                {assigningAgentId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">指派给 Agent</span>
+                <ChevronDown className={clsx("h-3 w-3 transition-transform", assignMenuOpen && "rotate-180")} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleStart}
+                className="flex h-8 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span className="hidden sm:inline">新建任务</span>
+              </button>
+            )}
+
+            {assignMenuOpen && (
+              <div className="absolute right-0 top-full z-40 mt-1 w-60 overflow-hidden rounded-xl border border-line bg-surface shadow-xl">
+                <div className="border-b border-line px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-fg-5">
+                  直接后台指派
+                </div>
+                <div className="max-h-56 overflow-y-auto py-1">
+                  {collaborators.map((ag) => {
+                    const av = agentAvatar(ag.name)
+                    return (
+                      <button
+                        key={ag.id}
+                        type="button"
+                        onClick={() => void handleDirectAssign(ag)}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated hover:text-fg"
+                      >
+                        <span
+                          className={clsx(
+                            "flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-semibold",
+                            av.bg,
+                            av.text,
+                          )}
+                        >
+                          {av.initial}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-medium">{ag.name}</span>
+                        {ag.runtimeType && (
+                          <span className="shrink-0 font-mono text-[9px] text-fg-5">{ag.runtimeType}</span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="border-t border-line py-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignMenuOpen(false)
+                      setAssignModalOpen(true)
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+                  >
+                    <Send className="h-3 w-3 text-fg-4" />
+                    <span>附带补充说明派发…</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignMenuOpen(false)
+                      handleStart()
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+                  >
+                    <Play className="h-3 w-3 text-fg-4" />
+                    <span>去运行面板新建</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           {onToggleSidebar && (
             <button
               type="button"
@@ -252,6 +389,16 @@ export function IssueDetailPanel({
           )}
         </div>
       </div>
+      <AssignTaskModal
+        open={assignModalOpen}
+        onClose={() => setAssignModalOpen(false)}
+        defaultRepoId={activeRepoId}
+        issueId={issue.id}
+        defaultInstruction={`请处理 Issue #${issue.number}: ${issue.title}`}
+        onDispatched={() => {
+          if (activeRepoId) void useSessionStore.getState().loadSessions(activeRepoId)
+        }}
+      />
     </div>
   )
 }
