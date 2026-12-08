@@ -4,6 +4,7 @@ import {
   type ConfigRestoreWarning,
   type Message,
   type PendingQuestion,
+  type PromptFile,
   type PromptOpts,
   type ProviderListResponse,
   RuntimeError,
@@ -400,9 +401,10 @@ export class AntigravityClient implements RuntimeClient {
     return []
   }
 
-  async prompt(sessionId: string, content: string, _opts?: PromptOpts): Promise<void> {
+  async prompt(sessionId: string, content: string, opts?: PromptOpts): Promise<void> {
     const state = this.sessions.get(sessionId)
     if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} is not loaded`, 404, "")
+    const promptBlocks = buildAcpPromptBlocks(content, opts?.files)
     if (!state.process?.alive) {
       await this.restoreSessionDeduplicated(state)
     }
@@ -440,13 +442,13 @@ export class AntigravityClient implements RuntimeClient {
     state.turnErrorEmitted = false
     state.updatedAt = now
     state.lastActivityAt = now
-    this.emitBlocks(beginTurn(state.adapter, content), state)
+    this.emitBlocks(beginTurn(state.adapter, content, opts?.files), state)
     this.emit("session.status", { sessionID: sessionId, status: { type: "busy" } })
 
     const generation = state.generation
     const process = state.process
     process
-      .request("session/prompt", { sessionId: state.externalId, prompt: [{ type: "text", text: content }] }, 0)
+      .request("session/prompt", { sessionId: state.externalId, prompt: promptBlocks }, 0)
       .then((result) => this.finishTurn(state, result, generation))
       .catch((err) => this.failTurn(state, err, generation))
   }
@@ -1446,6 +1448,40 @@ function parseSseBlock(block: string): { eventType: string; raw: string } | null
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
+}
+
+const BASE64_DATA_URL_RE = /^data:([^;,]+);base64,(.+)$/
+
+export function buildAcpPromptBlocks(content: string, files?: readonly PromptFile[]): Array<Record<string, unknown>> {
+  const blocks: Array<Record<string, unknown>> = []
+  if (content.length > 0) {
+    blocks.push({ type: "text", text: content })
+  }
+  for (const file of files ?? []) {
+    const match = BASE64_DATA_URL_RE.exec(file.url.trim())
+    if (!match) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        `Attachment "${file.filename ?? file.mime}" must be a base64 data URL`,
+        400,
+        "",
+      )
+    }
+    const mimeType = file.mime?.trim() || match[1].trim()
+    if (!mimeType.startsWith("image/")) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        `Antigravity ACP currently only supports image attachments (got ${mimeType})`,
+        400,
+        "",
+      )
+    }
+    blocks.push({ type: "image", data: match[2], mimeType })
+  }
+  if (blocks.length === 0) {
+    blocks.push({ type: "text", text: "" })
+  }
+  return blocks
 }
 
 function readSessionId(result: unknown): string | undefined {

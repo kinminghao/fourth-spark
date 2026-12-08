@@ -74,11 +74,8 @@ export function registerCrudRoutes(app: Hono): void {
     const isAntigravity = runtimeType === "antigravity"
 
     if (isAntigravity) {
-      if (hasFiles) {
-        return c.json({ error: "Attachments are not supported by the Antigravity runtime" }, 400)
-      }
-      if (!message && !customAgentRow) {
-        return c.json({ error: "A non-empty message is required for the Antigravity runtime" }, 400)
+      if (!message && !customAgentRow && !hasFiles) {
+        return c.json({ error: "A non-empty message or image attachment is required for the Antigravity runtime" }, 400)
       }
     }
 
@@ -90,7 +87,9 @@ export function registerCrudRoutes(app: Hono): void {
     let memoryEnabled = false
 
     const requestedTitle = body.title?.trim() ?? ""
-    const initialTitle = requestedTitle || (isAntigravity ? deriveSessionTitle(message) : "") || undefined
+    const fallbackFileTitle = hasFiles ? files[0]?.filename?.trim() || "图片对话" : ""
+    const initialTitle =
+      requestedTitle || (isAntigravity ? deriveSessionTitle(message || fallbackFileTitle) : "") || undefined
 
     if (customAgentRow) {
       customAgentId = customAgentRow.id
@@ -228,7 +227,7 @@ export function registerCrudRoutes(app: Hono): void {
       await client.prompt(
         session.id,
         prompt,
-        isAntigravity ? {} : { agent, model, variant: body.variant ?? DEFAULT_VARIANT, files },
+        isAntigravity ? { files } : { agent, model, variant: body.variant ?? DEFAULT_VARIANT, files },
       )
     } catch (e) {
       logger.error({ err: e, sessionId: session.id, agent, model }, "prompt failed after session creation, cleaning up")

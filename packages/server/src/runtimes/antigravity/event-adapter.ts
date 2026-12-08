@@ -1,4 +1,4 @@
-import type { Message, MessagePart, TurnOutcome, TurnUsage } from "../../core/runtime-types"
+import type { Message, MessagePart, PromptFile, TurnOutcome, TurnUsage } from "../../core/runtime-types"
 import { ALLOW_AND_PERSIST_OPTION_ID, ALLOW_AND_PERSIST_OPTION_LABEL, type DerivedPermissionRules } from "./permissions"
 
 const RUNTIME_ID = "antigravity"
@@ -425,7 +425,7 @@ export function applySessionConfig(state: AntigravitySessionState, result: unkno
   return changed ? [sessionUpdatedBlock(state)] : []
 }
 
-export function beginTurn(state: AntigravitySessionState, userText: string): string[] {
+export function beginTurn(state: AntigravitySessionState, userText: string, files?: readonly PromptFile[]): string[] {
   state.turnIndex += 1
   state.segmentSeq = 0
   state.activeSegment = null
@@ -438,26 +438,57 @@ export function beginTurn(state: AntigravitySessionState, userText: string): str
 
   const messageId = `antigravity-user-${state.sessionShort}-${state.turnIndex}`
   state.activeUserMessageId = messageId
-  const part: MessagePart = {
-    id: `${messageId}-text`,
-    type: "text",
-    content: userText,
+  const parts: MessagePart[] = []
+  if (userText || !files?.length) {
+    parts.push({
+      id: `${messageId}-text`,
+      type: "text",
+      content: userText,
+    })
   }
-  const message: Message = { id: messageId, role: "user", parts: [part] }
+  for (let i = 0; i < (files?.length ?? 0); i++) {
+    const file = files?.[i]
+    if (!file) continue
+    parts.push({
+      id: `${messageId}-file-${i + 1}`,
+      type: "file",
+      mime: file.mime,
+      url: file.url,
+      ...(file.filename ? { filename: file.filename } : {}),
+    })
+  }
+  const message: Message = { id: messageId, role: "user", parts }
   state.messages.set(messageId, message)
-  return [messageUpdatedBlock(state, message), partUpdatedBlock(state, messageId, part)]
+  return [messageUpdatedBlock(state, message), ...parts.map((part) => partUpdatedBlock(state, messageId, part))]
 }
 
-function appendUserChunk(state: AntigravitySessionState, text: string): string[] {
+function appendUserChunk(state: AntigravitySessionState, text: string, file?: PromptFile): string[] {
   if (state.activeUserMessageId && state.assistantMessageId === null) {
     const existing = state.messages.get(state.activeUserMessageId)
-    const part = existing?.parts?.[0]
-    if (existing && part) {
-      part.content = `${part.content ?? ""}${text}`
-      return [partUpdatedBlock(state, existing.id, part)]
+    if (existing) {
+      if (file) {
+        const idx = (existing.parts?.filter((p) => p.type === "file").length ?? 0) + 1
+        const filePart: MessagePart = {
+          id: `${existing.id}-file-${idx}`,
+          type: "file",
+          mime: file.mime,
+          url: file.url,
+          ...(file.filename ? { filename: file.filename } : {}),
+        }
+        existing.parts = [...(existing.parts ?? []), filePart]
+        return [partUpdatedBlock(state, existing.id, filePart)]
+      }
+      const part = existing.parts?.find((p) => p.type === "text")
+      if (part) {
+        part.content = `${part.content ?? ""}${text}`
+        return [partUpdatedBlock(state, existing.id, part)]
+      }
+      const textPart: MessagePart = { id: `${existing.id}-text`, type: "text", content: text }
+      existing.parts = [textPart, ...(existing.parts ?? [])]
+      return [partUpdatedBlock(state, existing.id, textPart)]
     }
   }
-  return beginTurn(state, text)
+  return beginTurn(state, text, file ? [file] : undefined)
 }
 
 export function updateToSseBlocks(state: AntigravitySessionState, update: Record<string, unknown>): string[] {
@@ -489,6 +520,14 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
       return [sessionUpdatedBlock(state)]
     }
     case "user_message_chunk": {
+      const content = isRecord(update.content) ? update.content : undefined
+      if (content?.type === "image") {
+        const mime = asString(content.mimeType) ?? asString(content.mime_type) ?? "image/png"
+        const data = asString(content.data)
+        if (data) {
+          return appendUserChunk(state, "", { mime, url: `data:${mime};base64,${data}` })
+        }
+      }
       const text = extractText(update) ?? ""
       return appendUserChunk(state, text)
     }

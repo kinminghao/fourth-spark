@@ -39,14 +39,11 @@ export function registerMessageRoutes(app: Hono): void {
       return c.json({ error: "Body must include a non-empty 'content' string or at least one file" }, 400)
     }
     const runtimeType = await getSessionRuntimeType(sessionId)
-    if (runtimeType === "antigravity" && files.length > 0) {
-      return c.json({ error: "Attachments are not supported by the Antigravity runtime" }, 400)
-    }
     await client.prompt(
       sessionId,
       body.content,
       runtimeType === "antigravity"
-        ? {}
+        ? { files }
         : {
             agent: body.agent,
             model: body.model,
