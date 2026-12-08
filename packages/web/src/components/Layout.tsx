@@ -35,15 +35,82 @@ interface NavItem {
   segment: string
   icon: LucideIcon
   label: string
+  description: string
   global: boolean
   matchPrefix?: string
 }
 
 const MAIN_NAV_ITEMS: NavItem[] = [
-  { segment: "run", icon: Play, label: "运行面板", global: false },
-  { segment: "dev/issues", icon: Code2, label: "研发", global: false, matchPrefix: "dev" },
-  { segment: "agents", icon: Bot, label: "Agents", global: false },
+  { segment: "run", icon: Play, label: "运行面板", description: "Agent 实时对话", global: false },
+  {
+    segment: "dev/issues",
+    icon: Code2,
+    label: "研发",
+    description: "Issue & PR 协作",
+    global: false,
+    matchPrefix: "dev",
+  },
+  { segment: "agents", icon: Bot, label: "Agents", description: "自定义协作者", global: false },
 ]
+
+const THEME_LABELS: Record<string, string> = {
+  light: "浅色模式",
+  dark: "深色模式",
+  system: "跟随系统",
+}
+
+function dockIconScale(index: number, hoveredIndex: number | null): string {
+  if (hoveredIndex === null) return "scale-100"
+  const dist = Math.abs(hoveredIndex - index)
+  if (dist === 0) return "scale-[1.22]"
+  if (dist === 1) return "scale-[1.08]"
+  return "scale-100"
+}
+
+function RailLabel({
+  expanded,
+  focused,
+  label,
+  description,
+  highlight,
+  alwaysShowDescription = false,
+}: {
+  expanded: boolean
+  focused: boolean
+  label: string
+  description?: string
+  highlight?: boolean
+  alwaysShowDescription?: boolean
+}) {
+  const showDesc = expanded && Boolean(description) && (focused || alwaysShowDescription)
+  return (
+    <span
+      className={clsx(
+        "ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden text-left transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+        expanded ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-1.5 opacity-0",
+      )}
+    >
+      <span
+        className={clsx(
+          "truncate text-xs leading-tight transition-colors duration-150",
+          highlight ? "font-semibold text-blue-500" : focused ? "font-semibold text-fg" : "font-medium text-fg-2",
+        )}
+      >
+        {label}
+      </span>
+      {description && (
+        <span
+          className={clsx(
+            "truncate text-[10px] leading-tight text-fg-4 transition-[max-height,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
+            showDesc ? "mt-0.5 max-h-3.5 opacity-100" : "mt-0 max-h-0 opacity-0",
+          )}
+        >
+          {description}
+        </span>
+      )}
+    </span>
+  )
+}
 
 function navPath(segment: string, global: boolean, repoName: string | null): string {
   if (global) return `/${segment}`
@@ -392,7 +459,19 @@ function RepoSwitcher({
   )
 }
 
-function RailRepoPopover() {
+function RailRepoPopover({
+  expanded,
+  dockIndex,
+  hoveredIndex,
+  onHover,
+  onOpenChange,
+}: {
+  expanded: boolean
+  dockIndex: number
+  hoveredIndex: number | null
+  onHover: (idx: number) => void
+  onOpenChange: (open: boolean) => void
+}) {
   const navigate = useNavigate()
   const repos = useRepoStore((s) => s.repos)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
@@ -402,10 +481,18 @@ function RailRepoPopover() {
   const ref = useRef<HTMLDivElement>(null)
   const activeRepo = repos.find((r) => r.id === activeRepoId)
 
+  const setPopoverOpen = useCallback(
+    (next: boolean) => {
+      setOpen(next)
+      onOpenChange(next)
+    },
+    [onOpenChange],
+  )
+
   const close = useCallback(() => {
-    setOpen(false)
+    setPopoverOpen(false)
     setFocusedIndex(-1)
-  }, [])
+  }, [setPopoverOpen])
 
   useEffect(() => {
     if (!open) return
@@ -444,38 +531,59 @@ function RailRepoPopover() {
     [open, close, focusedIndex, repos, handleRepoChange],
   )
 
+  const focused = hoveredIndex === dockIndex || open
   const tooltip = activeRepo
     ? `${activeRepo.name}${activeRepo.branch ? ` (${activeRepo.branch})` : ""} · 点击切换仓库`
     : "切换 / 管理仓库"
 
   return (
-    <div ref={ref} className="relative" onKeyDown={handleKeyDown}>
+    <div ref={ref} className="relative w-full" onKeyDown={handleKeyDown}>
       <button
         type="button"
         data-guide="repo-switcher"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setPopoverOpen(!open)}
+        onMouseEnter={() => onHover(dockIndex)}
+        onFocus={() => onHover(dockIndex)}
         aria-label="切换仓库"
         aria-haspopup="listbox"
         aria-expanded={open}
-        title={tooltip}
+        title={expanded ? undefined : tooltip}
         className={clsx(
-          "flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-semibold transition-colors",
-          open
-            ? "border-blue-500 bg-blue-500/10 text-blue-500"
-            : activeRepo
-              ? "border-line bg-elevated/80 text-fg-2 hover:border-blue-500/60 hover:text-fg"
-              : "border-dashed border-line text-fg-4 hover:border-blue-500/60 hover:text-fg-2",
+          "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+          open ? "bg-blue-500/12" : focused ? "bg-elevated/80" : "hover:bg-elevated/60",
         )}
       >
-        {activeRepo ? (
-          <span className="font-mono text-xs leading-none">{repoInitial(activeRepo.name)}</span>
-        ) : (
-          <Box className="h-4 w-4" />
-        )}
+        <span
+          className={clsx(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold transition-[transform,colors,box-shadow] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+            dockIconScale(dockIndex, open ? dockIndex : hoveredIndex),
+            open
+              ? "border-blue-500 bg-blue-500/15 text-blue-500 shadow-sm"
+              : activeRepo
+                ? focused
+                  ? "border-blue-500/60 bg-elevated text-fg shadow-sm"
+                  : "border-line bg-elevated/80 text-fg-2"
+                : "border-dashed border-line text-fg-4",
+          )}
+        >
+          {activeRepo ? (
+            <span className="font-mono text-xs leading-none">{repoInitial(activeRepo.name)}</span>
+          ) : (
+            <Box className="h-4 w-4" />
+          )}
+        </span>
+        <RailLabel
+          expanded={expanded}
+          focused={focused}
+          label={activeRepo ? shortRepoName(activeRepo.name) : "选择仓库"}
+          description={activeRepo?.branch ? `分支: ${activeRepo.branch}` : "点击切换仓库"}
+          highlight={open}
+          alwaysShowDescription={Boolean(activeRepo?.branch)}
+        />
       </button>
 
       {open && (
-        <div className="absolute left-full top-0 z-50 ml-2 w-72 rounded-xl border border-line bg-surface shadow-xl">
+        <div className="absolute left-full top-0 z-50 ml-3 w-72 rounded-xl border border-line bg-surface shadow-xl">
           {activeRepo && (
             <div className="border-b border-line px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-fg-5">
@@ -546,43 +654,88 @@ function RailRepoPopover() {
   )
 }
 
-function RailBrandBadge({ latestVersion }: { latestVersion: string | null }) {
+function RailBrandBadge({
+  latestVersion,
+  expanded,
+  dockIndex,
+  hoveredIndex,
+  onHover,
+  onOpenChange,
+}: {
+  latestVersion: string | null
+  expanded: boolean
+  dockIndex: number
+  hoveredIndex: number | null
+  onHover: (idx: number) => void
+  onOpenChange: (open: boolean) => void
+}) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+
+  const setPopoverOpen = useCallback(
+    (next: boolean) => {
+      setOpen(next)
+      onOpenChange(next)
+    },
+    [onOpenChange],
+  )
 
   useEffect(() => {
     if (!open) return
     const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      if (ref.current && !ref.current.contains(e.target as Node)) setPopoverOpen(false)
     }
     document.addEventListener("mousedown", handler)
     return () => document.removeEventListener("mousedown", handler)
-  }, [open])
+  }, [open, setPopoverOpen])
+
+  const focused = hoveredIndex === dockIndex || open
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative w-full">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setPopoverOpen(!open)}
+        onMouseEnter={() => onHover(dockIndex)}
+        onFocus={() => onHover(dockIndex)}
         aria-label="Fourth Spark 版本信息"
         title={
-          latestVersion
-            ? `Fourth Spark v${__APP_VERSION__} (v${latestVersion} 可用)`
-            : `Fourth Spark v${__APP_VERSION__}`
+          expanded
+            ? undefined
+            : latestVersion
+              ? `Fourth Spark v${__APP_VERSION__} (v${latestVersion} 可用)`
+              : `Fourth Spark v${__APP_VERSION__}`
         }
-        className="relative flex h-8 w-8 items-center justify-center rounded-lg text-blue-500 transition-colors hover:bg-elevated"
-      >
-        <Zap className="h-4 w-4" />
-        {latestVersion && (
-          <span
-            aria-hidden="true"
-            className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-surface"
-          />
+        className={clsx(
+          "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+          open ? "bg-blue-500/12" : focused ? "bg-elevated/80" : "hover:bg-elevated/60",
         )}
+      >
+        <span
+          className={clsx(
+            "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-blue-500 transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+            dockIconScale(dockIndex, open ? dockIndex : hoveredIndex),
+          )}
+        >
+          <Zap className="h-4 w-4" />
+          {latestVersion && (
+            <span
+              aria-hidden="true"
+              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-surface"
+            />
+          )}
+        </span>
+        <RailLabel
+          expanded={expanded}
+          focused={focused}
+          label="Fourth Spark"
+          description={latestVersion ? `v${latestVersion} 可用` : `v${__APP_VERSION__}`}
+          alwaysShowDescription={Boolean(latestVersion)}
+        />
       </button>
 
       {open && (
-        <div className="absolute left-full top-0 z-50 ml-2 w-60 rounded-xl border border-line bg-surface p-3 shadow-xl">
+        <div className="absolute left-full top-0 z-50 ml-3 w-60 rounded-xl border border-line bg-surface p-3 shadow-xl">
           <div className="flex items-center gap-2">
             <Zap className="h-4 w-4 text-blue-500" />
             <span className="text-xs font-bold tracking-tight text-fg">Fourth Spark</span>
@@ -777,126 +930,373 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
   const cycle = useThemeStore((s) => s.cycle)
   const ThemeIcon = preference === "light" ? Sun : preference === "dark" ? Moon : Monitor
 
+  const [railHovered, setRailHovered] = useState(false)
+  const [railFocused, setRailFocused] = useState(false)
+  const [brandOpen, setBrandOpen] = useState(false)
+  const [repoOpen, setRepoOpen] = useState(false)
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearLeaveTimer = useCallback(() => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current)
+      leaveTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearLeaveTimer, [clearLeaveTimer])
+
+  const handleMouseEnter = useCallback(() => {
+    clearLeaveTimer()
+    setRailHovered(true)
+  }, [clearLeaveTimer])
+
+  const handleMouseLeave = useCallback(() => {
+    clearLeaveTimer()
+    leaveTimerRef.current = setTimeout(() => {
+      setRailHovered(false)
+      setHoveredIndex(null)
+    }, 140)
+  }, [clearLeaveTimer])
+
+  const expanded = railHovered || railFocused || brandOpen || repoOpen
+
+  const dockIdxRepos = 2 + MAIN_NAV_ITEMS.length
+  const dockIdxAnalytics = dockIdxRepos + 1
+  const dockIdxTheme = dockIdxRepos + 2
+  const dockIdxGuide = dockIdxRepos + 3
+  const dockIdxGitHub = dockIdxRepos + 4
+  const dockIdxSettings = dockIdxRepos + 5
+
   return (
-    <nav aria-label="主导航" className="flex w-12 shrink-0 flex-col items-center border-r border-line bg-surface py-2">
-      {/* Top: Brand + Repo Context */}
-      <div className="flex flex-col items-center gap-2">
-        <RailBrandBadge latestVersion={latestVersion} />
-        <RailRepoPopover />
-      </div>
+    <div className="relative z-40 w-12 shrink-0">
+      <nav
+        aria-label="主导航"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onFocusCapture={() => {
+          clearLeaveTimer()
+          setRailFocused(true)
+        }}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setRailFocused(false)
+            setHoveredIndex(null)
+          }
+        }}
+        className={clsx(
+          "absolute inset-y-0 left-0 flex flex-col border-r border-line px-1 py-2 transition-[width,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          expanded
+            ? "w-[192px] bg-surface/95 shadow-[8px_0_28px_-6px_rgba(0,0,0,0.28)] backdrop-blur-md"
+            : "w-12 bg-surface",
+        )}
+      >
+        {/* Top: Brand + Repo Context */}
+        <div className="flex flex-col gap-1">
+          <RailBrandBadge
+            latestVersion={latestVersion}
+            expanded={expanded}
+            dockIndex={0}
+            hoveredIndex={hoveredIndex}
+            onHover={setHoveredIndex}
+            onOpenChange={setBrandOpen}
+          />
+          <RailRepoPopover
+            expanded={expanded}
+            dockIndex={1}
+            hoveredIndex={hoveredIndex}
+            onHover={setHoveredIndex}
+            onOpenChange={setRepoOpen}
+          />
+        </div>
 
-      <div className="my-2.5 h-px w-6 bg-line" />
+        <div className={clsx("my-2 h-px bg-line transition-[margin] duration-200", expanded ? "mx-3" : "mx-2.5")} />
 
-      {/* Main Nav Icons */}
-      <div className="flex flex-1 flex-col items-center gap-1">
-        {MAIN_NAV_ITEMS.map((item) => {
-          const forceActive = isNavItemActive(item, location.pathname, repoName)
-          return (
-            <NavLink
-              key={item.segment}
-              to={navPath(item.segment, item.global, repoName)}
-              title={item.label}
-              aria-label={item.label}
-              className={({ isActive }) =>
-                clsx(
-                  "relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
-                  isActive || forceActive
-                    ? "bg-blue-500/15 text-blue-500"
-                    : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-                )
-              }
-            >
-              {({ isActive }) => (
+        {/* Main Nav Items */}
+        <div className="flex flex-1 flex-col gap-1">
+          {MAIN_NAV_ITEMS.map((item, i) => {
+            const dockIdx = 2 + i
+            const forceActive = isNavItemActive(item, location.pathname, repoName)
+            const focused = hoveredIndex === dockIdx
+            return (
+              <NavLink
+                key={item.segment}
+                to={navPath(item.segment, item.global, repoName)}
+                title={expanded ? undefined : item.label}
+                aria-label={item.label}
+                onMouseEnter={() => setHoveredIndex(dockIdx)}
+                onFocus={() => setHoveredIndex(dockIdx)}
+                className={({ isActive }) =>
+                  clsx(
+                    "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+                    isActive || forceActive
+                      ? "bg-blue-500/12 text-blue-500"
+                      : focused
+                        ? "bg-elevated/90 text-fg"
+                        : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  )
+                }
+              >
+                {({ isActive }) => {
+                  const active = isActive || forceActive
+                  return (
+                    <>
+                      {active && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                      <span
+                        className={clsx(
+                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                          dockIconScale(dockIdx, hoveredIndex),
+                          focused && (active ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
+                        )}
+                      >
+                        <item.icon className="h-4 w-4 shrink-0" />
+                      </span>
+                      <RailLabel
+                        expanded={expanded}
+                        focused={focused}
+                        label={item.label}
+                        description={item.description}
+                        highlight={active}
+                      />
+                    </>
+                  )
+                }}
+              </NavLink>
+            )
+          })}
+
+          <NavLink
+            to="/repos"
+            title={expanded ? undefined : "仓库管理"}
+            aria-label="仓库管理"
+            onMouseEnter={() => setHoveredIndex(dockIdxRepos)}
+            onFocus={() => setHoveredIndex(dockIdxRepos)}
+            className={({ isActive }) =>
+              clsx(
+                "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+                isActive
+                  ? "bg-blue-500/12 text-blue-500"
+                  : hoveredIndex === dockIdxRepos
+                    ? "bg-elevated/90 text-fg"
+                    : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+              )
+            }
+          >
+            {({ isActive }) => {
+              const focused = hoveredIndex === dockIdxRepos
+              return (
                 <>
-                  {(isActive || forceActive) && (
-                    <span className="absolute -left-2 top-1.5 bottom-1.5 w-0.5 rounded-r bg-blue-500" />
-                  )}
-                  <item.icon className="h-4 w-4 shrink-0" />
+                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                  <span
+                    className={clsx(
+                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                      dockIconScale(dockIdxRepos, hoveredIndex),
+                      focused && (isActive ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
+                    )}
+                  >
+                    <Box className="h-4 w-4 shrink-0" />
+                  </span>
+                  <RailLabel
+                    expanded={expanded}
+                    focused={focused}
+                    label="仓库管理"
+                    description="运行时与 Worktree"
+                    highlight={isActive}
+                  />
                 </>
-              )}
-            </NavLink>
-          )
-        })}
-        <NavLink
-          to="/repos"
-          title="仓库管理"
-          aria-label="仓库管理"
-          className={({ isActive }) =>
-            clsx(
-              "relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
-              isActive ? "bg-blue-500/15 text-blue-500" : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-            )
-          }
-        >
-          {({ isActive }) => (
-            <>
-              {isActive && <span className="absolute -left-2 top-1.5 bottom-1.5 w-0.5 rounded-r bg-blue-500" />}
-              <Box className="h-4 w-4 shrink-0" />
-            </>
-          )}
-        </NavLink>
-      </div>
+              )
+            }}
+          </NavLink>
+        </div>
 
-      {/* Bottom Utility Icons */}
-      <div className="flex flex-col items-center gap-1 pt-2">
-        <NavLink
-          to="/analytics"
-          title="统计"
-          aria-label="统计"
-          className={({ isActive }) =>
-            clsx(
-              "flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
-              isActive ? "bg-blue-500/15 text-blue-500" : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-            )
-          }
-        >
-          <BarChart3 className="h-4 w-4" />
-        </NavLink>
-        <button
-          type="button"
-          onClick={cycle}
-          title={`主题: ${preference}`}
-          aria-label={`主题: ${preference}`}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2"
-        >
-          <ThemeIcon className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => useLayoutStore.getState().startGuideTour(sectionFromPath(location.pathname))}
-          title="功能引导"
-          aria-label="功能引导"
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2"
-        >
-          <HelpCircle className="h-4 w-4" />
-        </button>
-        <a
-          href="https://github.com/kinminghao/fourth-spark"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="GitHub"
-          aria-label="GitHub"
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2"
-        >
-          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
-          </svg>
-        </a>
-        <NavLink
-          to="/settings"
-          title="设置"
-          aria-label="设置"
-          className={({ isActive }) =>
-            clsx(
-              "flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
-              isActive ? "bg-blue-500/15 text-blue-500" : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-            )
-          }
-        >
-          <Settings className="h-4 w-4" />
-        </NavLink>
-      </div>
-    </nav>
+        <div className={clsx("my-2 h-px bg-line transition-[margin] duration-200", expanded ? "mx-3" : "mx-2.5")} />
+
+        {/* Bottom Utility Items */}
+        <div className="flex flex-col gap-0.5">
+          <NavLink
+            to="/analytics"
+            title={expanded ? undefined : "统计"}
+            aria-label="统计"
+            onMouseEnter={() => setHoveredIndex(dockIdxAnalytics)}
+            onFocus={() => setHoveredIndex(dockIdxAnalytics)}
+            className={({ isActive }) =>
+              clsx(
+                "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+                isActive
+                  ? "bg-blue-500/12 text-blue-500"
+                  : hoveredIndex === dockIdxAnalytics
+                    ? "bg-elevated/90 text-fg"
+                    : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+              )
+            }
+          >
+            {({ isActive }) => {
+              const focused = hoveredIndex === dockIdxAnalytics
+              return (
+                <>
+                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                  <span
+                    className={clsx(
+                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                      dockIconScale(dockIdxAnalytics, hoveredIndex),
+                      focused && (isActive ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
+                    )}
+                  >
+                    <BarChart3 className="h-4 w-4" />
+                  </span>
+                  <RailLabel
+                    expanded={expanded}
+                    focused={focused}
+                    label="费用统计"
+                    description="Token 与用量趋势"
+                    highlight={isActive}
+                  />
+                </>
+              )
+            }}
+          </NavLink>
+
+          <button
+            type="button"
+            onClick={cycle}
+            onMouseEnter={() => setHoveredIndex(dockIdxTheme)}
+            onFocus={() => setHoveredIndex(dockIdxTheme)}
+            title={expanded ? undefined : `主题: ${THEME_LABELS[preference] ?? preference}`}
+            aria-label={`主题: ${preference}`}
+            className={clsx(
+              "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+              hoveredIndex === dockIdxTheme
+                ? "bg-elevated/90 text-fg"
+                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+            )}
+          >
+            <span
+              className={clsx(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                dockIconScale(dockIdxTheme, hoveredIndex),
+                hoveredIndex === dockIdxTheme && "bg-base/70 shadow-xs",
+              )}
+            >
+              <ThemeIcon className="h-4 w-4" />
+            </span>
+            <RailLabel
+              expanded={expanded}
+              focused={hoveredIndex === dockIdxTheme}
+              label="外观主题"
+              description={THEME_LABELS[preference] ?? preference}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => useLayoutStore.getState().startGuideTour(sectionFromPath(location.pathname))}
+            onMouseEnter={() => setHoveredIndex(dockIdxGuide)}
+            onFocus={() => setHoveredIndex(dockIdxGuide)}
+            title={expanded ? undefined : "功能引导"}
+            aria-label="功能引导"
+            className={clsx(
+              "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+              hoveredIndex === dockIdxGuide
+                ? "bg-elevated/90 text-fg"
+                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+            )}
+          >
+            <span
+              className={clsx(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                dockIconScale(dockIdxGuide, hoveredIndex),
+                hoveredIndex === dockIdxGuide && "bg-base/70 shadow-xs",
+              )}
+            >
+              <HelpCircle className="h-4 w-4" />
+            </span>
+            <RailLabel
+              expanded={expanded}
+              focused={hoveredIndex === dockIdxGuide}
+              label="功能引导"
+              description="交互式上手教程"
+            />
+          </button>
+
+          <a
+            href="https://github.com/kinminghao/fourth-spark"
+            target="_blank"
+            rel="noopener noreferrer"
+            onMouseEnter={() => setHoveredIndex(dockIdxGitHub)}
+            onFocus={() => setHoveredIndex(dockIdxGitHub)}
+            title={expanded ? undefined : "GitHub"}
+            aria-label="GitHub"
+            className={clsx(
+              "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+              hoveredIndex === dockIdxGitHub
+                ? "bg-elevated/90 text-fg"
+                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+            )}
+          >
+            <span
+              className={clsx(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                dockIconScale(dockIdxGitHub, hoveredIndex),
+                hoveredIndex === dockIdxGitHub && "bg-base/70 shadow-xs",
+              )}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+              </svg>
+            </span>
+            <RailLabel
+              expanded={expanded}
+              focused={hoveredIndex === dockIdxGitHub}
+              label="GitHub"
+              description="项目源码与文档"
+            />
+          </a>
+
+          <NavLink
+            to="/settings"
+            title={expanded ? undefined : "设置"}
+            aria-label="设置"
+            onMouseEnter={() => setHoveredIndex(dockIdxSettings)}
+            onFocus={() => setHoveredIndex(dockIdxSettings)}
+            className={({ isActive }) =>
+              clsx(
+                "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+                isActive
+                  ? "bg-blue-500/12 text-blue-500"
+                  : hoveredIndex === dockIdxSettings
+                    ? "bg-elevated/90 text-fg"
+                    : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+              )
+            }
+          >
+            {({ isActive }) => {
+              const focused = hoveredIndex === dockIdxSettings
+              return (
+                <>
+                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                  <span
+                    className={clsx(
+                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                      dockIconScale(dockIdxSettings, hoveredIndex),
+                      focused && (isActive ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
+                    )}
+                  >
+                    <Settings className="h-4 w-4" />
+                  </span>
+                  <RailLabel
+                    expanded={expanded}
+                    focused={focused}
+                    label="系统设置"
+                    description="账号池与全局偏好"
+                    highlight={isActive}
+                  />
+                </>
+              )
+            }}
+          </NavLink>
+        </div>
+      </nav>
+    </div>
   )
 }
 
