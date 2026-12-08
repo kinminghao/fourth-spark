@@ -294,7 +294,7 @@ function SessionItemInner({
               closeSwipe()
             }
           }}
-          className={clsx("block w-full px-2.5 py-2 text-left", isCompleted && !isActive && "opacity-50")}
+          className={clsx("block w-full px-2 py-1.5 text-left", isCompleted && !isActive && "opacity-50")}
           style={{ pointerEvents: "auto" }}
         >
           <div className="flex items-center gap-2">
@@ -589,10 +589,34 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
   )
 
   return (
-    <div className="flex h-full w-80 shrink-0 flex-col border-r border-line bg-surface">
+    <div className="flex h-full w-full flex-col border-r border-line bg-surface">
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between border-b border-line px-3 py-3">
-          <span className="text-xs font-semibold uppercase tracking-wider text-fg-3">运行记录</span>
+        <div className="flex items-center justify-between gap-2 border-b border-line px-2.5 py-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-xs font-semibold tracking-wider text-fg-3">运行</span>
+            {activeRepoId && (
+              <div className="flex items-center rounded-md bg-elevated/70 p-0.5">
+                {(
+                  [
+                    ["active", "进行中"],
+                    ["all", "全部"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setSessionFilter(key)}
+                    className={clsx(
+                      "rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                      sessionFilter === key ? "bg-surface text-fg-2 shadow-xs" : "text-fg-5 hover:text-fg-3",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           {activeRepoId && (
             <button
               type="button"
@@ -601,22 +625,23 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
                 onClose?.()
               }}
               title="新建运行"
-              className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white transition-colors hover:bg-blue-500"
+              aria-label="新建运行"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600 text-white transition-colors hover:bg-blue-500"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
         {activeRepoId && (
-          <div className="hidden border-b border-line px-3 py-1.5 md:block">
+          <div className="hidden border-b border-line px-2.5 py-1.5 md:block">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-5" />
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-fg-5" />
               <input
                 type="text"
                 value={sessionSearch}
                 onChange={(e) => setSessionSearch(e.target.value)}
                 placeholder="搜索运行记录..."
-                className="w-full rounded-md border border-line bg-base py-1 pl-7 pr-7 text-xs text-fg-2 placeholder:text-fg-5 outline-none focus:border-blue-500"
+                className="w-full rounded-md border border-line bg-base py-1 pl-6 pr-6 text-xs text-fg-2 placeholder:text-fg-5 outline-none focus:border-blue-500"
               />
               {sessionSearch && (
                 <button
@@ -630,29 +655,7 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
             </div>
           </div>
         )}
-        {activeRepoId && (
-          <div className="flex gap-1 border-b border-line px-3 py-1.5">
-            {(
-              [
-                ["active", "进行中"],
-                ["all", "全部"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setSessionFilter(key)}
-                className={clsx(
-                  "rounded-md px-2 py-0.5 font-mono text-[11px] transition-colors",
-                  sessionFilter === key ? "bg-elevated text-fg-2" : "text-fg-5 hover:text-fg-3",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="flex-1 overflow-y-auto px-2 py-2">
+        <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
           {!activeRepoId ? (
             <p className="px-2 py-6 text-center font-mono text-xs text-fg-5">请先选择一个仓库</p>
           ) : topLevel.length === 0 ? (
@@ -667,19 +670,6 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
 }
 
 /* ---- Page ---- */
-
-function useIsXl(): boolean {
-  const [isXl, setIsXl] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(min-width: 1280px)").matches,
-  )
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1280px)")
-    const handler = (e: MediaQueryListEvent) => setIsXl(e.matches)
-    mq.addEventListener("change", handler)
-    return () => mq.removeEventListener("change", handler)
-  }, [])
-  return isXl
-}
 
 function scrollToMessage(messageId: string) {
   const el = document.querySelector(`[data-message-id="${messageId}"]`)
@@ -774,13 +764,13 @@ function usePreviewTabs(_activeSessionId: string | null) {
 export function RunPage() {
   const [leftOpen, setLeftOpen] = useState(false)
   const [rightOpen, setRightOpen] = useState(false)
-  const [sidePanelOpen, setSidePanelOpen] = useState(false)
 
-  const isXl = useIsXl()
+  const sidePanelOpen = useLayoutStore((s) => s.sidePanelOpen)
+  const toggleSidePanel = useLayoutStore((s) => s.toggleSidePanel)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
-  const activeSessionRuntime = useSessionStore(
-    (s) => s.sessions.find((session) => session.id === s.activeSessionId)?.runtimeType,
-  )
+  const sessions = useSessionStore((s) => s.sessions)
+  const activeSession = sessions.find((session) => session.id === activeSessionId)
+  const activeSessionRuntime = activeSession?.runtimeType
   const activeRepo = useRepoStore((s) => s.repos.find((repo) => repo.id === s.activeRepoId))
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
 
@@ -813,21 +803,18 @@ export function RunPage() {
     return id ? s.sessionLinks[id] : undefined
   })
 
-  useEffect(() => {
-    if (isXl && activeSessionId) {
-      setSidePanelOpen(true)
-    } else if (!isXl) {
-      setSidePanelOpen(false)
-    }
-  }, [isXl, activeSessionId])
-
   const desktopSidePanelVisible = sidePanelOpen && !!activeSessionId
+
+  const todoDone = todos.length > 0 ? countCompletedTodos(todos) : 0
+  const linkCount = (sessionLinks?.issues?.length ?? 0) + (sessionLinks?.pullRequests?.length ?? 0)
+  const subtaskParentId = activeSession?.parentID ?? activeSessionId
+  const subtaskCount = subtaskParentId ? sessions.filter((s) => s.parentID === subtaskParentId).length : 0
 
   const toggleRightPanel = () => {
     if (window.matchMedia("(max-width: 767px)").matches) {
       setRightOpen((v) => !v)
     } else {
-      setSidePanelOpen((v) => !v)
+      toggleSidePanel()
     }
   }
 
@@ -844,10 +831,10 @@ export function RunPage() {
         <div
           className={clsx(
             "overflow-hidden transition-[width] duration-200 ease-in-out",
-            sessionPanelCollapsed ? "w-0" : "w-80",
+            sessionPanelCollapsed ? "w-0" : "w-64",
           )}
         >
-          <div className="h-full w-80">
+          <div className="h-full w-64">
             <SessionPanel />
           </div>
         </div>
@@ -941,6 +928,12 @@ export function RunPage() {
             onToggleSidebar={() => setLeftOpen((v) => !v)}
             onToggleRightPanel={toggleRightPanel}
             rightPanelOpen={desktopSidePanelVisible}
+            rightPanelSummary={{
+              todoDone,
+              todoTotal: todos.length,
+              linkCount,
+              subtaskCount,
+            }}
             capabilities={capabilities}
             runtimes={runtimes}
           />

@@ -299,7 +299,7 @@ export function PullRequestsPage() {
       <div
         className={clsx(
           "shrink-0 flex-col bg-surface",
-          showDetail ? "hidden md:flex md:w-80 border-r border-line" : "flex w-full",
+          showDetail ? "hidden md:flex md:w-64 border-r border-line" : "flex w-full",
         )}
       >
         {matchingPrId ? (

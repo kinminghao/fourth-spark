@@ -212,7 +212,7 @@ export function IssuesPage() {
       <div
         className={clsx(
           "shrink-0 flex-col bg-surface",
-          selectedId ? "hidden md:flex md:w-80 border-r border-line" : "flex w-full",
+          selectedId ? "hidden md:flex md:w-64 border-r border-line" : "flex w-full",
         )}
       >
         {!selectedId ? (
@@ -246,7 +246,7 @@ export function IssuesPage() {
           </>
         ) : (
           <>
-            <div className="flex items-center justify-between border-b border-line px-3 py-3">
+            <div className="flex items-center justify-between border-b border-line px-3 py-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-fg-3">Issues</span>
               {activeRepoId && (
                 <div className="flex items-center gap-1">

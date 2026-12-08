@@ -28,7 +28,7 @@ export function DevPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-3 py-2">
+      <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-3 py-1.5">
         <div className="flex items-center rounded-lg bg-elevated/60 p-0.5">
           <button
             type="button"

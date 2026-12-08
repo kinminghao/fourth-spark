@@ -786,7 +786,7 @@ export function SidePanel({
   const subtaskCount = allSessions.filter((s) => s.parentID === subtaskParentId).length
 
   return (
-    <div ref={containerRef} className="flex h-full w-72 shrink-0 flex-col border-l border-line bg-surface">
+    <div ref={containerRef} className="flex h-full w-[268px] shrink-0 flex-col border-l border-line bg-surface">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div data-guide="run-side-tabs" className="flex items-center border-b border-line">
           {capabilities?.todo && (

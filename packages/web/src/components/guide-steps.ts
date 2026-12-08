@@ -90,6 +90,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     padding: 6,
     mockScope: "run",
     setupFn: "selectMockSession",
+    triggerClick: '[data-guide="run-right-toggle"]',
     mobileSwipeHint: "left",
   },
   // ---- dev: DevPage (Issues + PRs) ----

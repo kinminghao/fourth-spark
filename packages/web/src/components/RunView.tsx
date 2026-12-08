@@ -843,16 +843,25 @@ function IssueMatchView({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
   )
 }
 
+export interface RightPanelSummary {
+  todoDone: number
+  todoTotal: number
+  linkCount: number
+  subtaskCount: number
+}
+
 export function RunView({
   onToggleSidebar,
   onToggleRightPanel,
   rightPanelOpen,
+  rightPanelSummary,
   capabilities,
   runtimes,
 }: {
   onToggleSidebar?: () => void
   onToggleRightPanel?: () => void
   rightPanelOpen?: boolean
+  rightPanelSummary?: RightPanelSummary
   capabilities?: RuntimeCapabilities
   runtimes?: RuntimeInfo[]
 }) {
@@ -1101,23 +1110,30 @@ export function RunView({
       </header>
 
       {/* ── Desktop header (md+) ── */}
-      <header className="hidden items-center gap-3 border-b border-line bg-base px-4 py-2.5 md:flex">
+      <header className="hidden items-center gap-2.5 border-b border-line bg-base px-4 py-2 md:flex">
         <div className="min-w-0 flex-1">
-          {session?.parentID && (
-            <button
-              type="button"
-              aria-label="返回父会话"
-              onClick={() =>
-                activeRepoId && void useSessionStore.getState().setActiveSession(activeRepoId, session.parentID!)
-              }
-              className="mb-0.5 flex items-center gap-1 text-[11px] text-fg-4 transition-colors hover:text-blue-400"
-            >
-              <ArrowLeft className="h-3 w-3" />
-              返回父会话
-            </button>
-          )}
-          <h2 className="truncate text-sm font-medium text-fg">{session?.title?.trim() || "untitled run"}</h2>
-          {session?.agent && <p className="truncate font-mono text-xs text-fg-4">{session.agent}</p>}
+          <div className="flex min-w-0 items-center gap-2">
+            {session?.parentID && (
+              <button
+                type="button"
+                aria-label="返回父会话"
+                title="返回父会话"
+                onClick={() =>
+                  activeRepoId && void useSessionStore.getState().setActiveSession(activeRepoId, session.parentID!)
+                }
+                className="flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-blue-400"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                父会话
+              </button>
+            )}
+            <h2 className="min-w-0 truncate text-sm font-medium text-fg">{session?.title?.trim() || "untitled run"}</h2>
+            {session?.agent && (
+              <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
+                {session.agent}
+              </span>
+            )}
+          </div>
           <ContextInfo
             session={session}
             messages={messages}
@@ -1146,21 +1162,41 @@ export function RunView({
           </button>
         )}
         <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
-        {onToggleRightPanel && (
-          <button
-            type="button"
-            onClick={onToggleRightPanel}
-            aria-label={rightPanelOpen ? "关闭侧边栏" : "打开侧边栏"}
-            className={clsx(
-              "flex items-center justify-center rounded-md border border-line p-1.5 transition-colors",
-              rightPanelOpen
-                ? "bg-blue-500/10 text-blue-500 hover:bg-blue-500/20"
-                : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-            )}
-          >
-            <PanelRight className="h-4 w-4" />
-          </button>
-        )}
+        {onToggleRightPanel &&
+          (() => {
+            const parts: string[] = []
+            if (rightPanelSummary) {
+              if (rightPanelSummary.todoTotal > 0) {
+                parts.push(`${rightPanelSummary.todoDone}/${rightPanelSummary.todoTotal}`)
+              }
+              if (rightPanelSummary.linkCount > 0) {
+                parts.push(`${rightPanelSummary.linkCount}关联`)
+              }
+              if (rightPanelSummary.subtaskCount > 0) {
+                parts.push(`${rightPanelSummary.subtaskCount}子任务`)
+              }
+            }
+            const showCapsule = !rightPanelOpen && parts.length > 0
+            return (
+              <button
+                type="button"
+                data-guide="run-right-toggle"
+                onClick={onToggleRightPanel}
+                aria-label={rightPanelOpen ? "关闭侧边栏" : "打开侧边栏"}
+                title={rightPanelOpen ? "关闭右侧上下文面板" : "展开右侧上下文面板"}
+                className={clsx(
+                  "flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-line transition-colors",
+                  showCapsule ? "px-2 py-1" : "p-1.5",
+                  rightPanelOpen
+                    ? "bg-blue-500/10 text-blue-500 hover:bg-blue-500/20"
+                    : "text-fg-4 hover:bg-elevated hover:text-fg-2",
+                )}
+              >
+                <PanelRight className="h-4 w-4 shrink-0" />
+                {showCapsule && <span className="font-mono text-[11px] tabular-nums">{parts.join(" · ")}</span>}
+              </button>
+            )
+          })()}
         {stoppable && (
           <button
             type="button"

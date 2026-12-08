@@ -3,14 +3,18 @@ import type { GuideSection } from "../components/guide-steps"
 
 const NAV_KEY = "fs-nav-collapsed"
 const SESSION_PANEL_KEY = "fs-session-panel-collapsed"
+const SIDE_PANEL_KEY = "fs-side-panel-open"
 
 interface LayoutState {
   navCollapsed: boolean
   sessionPanelCollapsed: boolean
+  sidePanelOpen: boolean
   guideTourOpen: boolean
   guideTourSection: GuideSection | null
   toggleNav: () => void
   toggleSessionPanel: () => void
+  toggleSidePanel: () => void
+  setSidePanelOpen: (open: boolean) => void
   startGuideTour: (section?: GuideSection | null) => void
   stopGuideTour: () => void
 }
@@ -18,6 +22,7 @@ interface LayoutState {
 export const useLayoutStore = create<LayoutState>((set) => ({
   navCollapsed: localStorage.getItem(NAV_KEY) === "true",
   sessionPanelCollapsed: localStorage.getItem(SESSION_PANEL_KEY) === "true",
+  sidePanelOpen: localStorage.getItem(SIDE_PANEL_KEY) === "true",
   guideTourOpen: false,
   guideTourSection: null,
 
@@ -43,5 +48,18 @@ export const useLayoutStore = create<LayoutState>((set) => ({
       localStorage.setItem(SESSION_PANEL_KEY, String(next))
       return { sessionPanelCollapsed: next }
     })
+  },
+
+  toggleSidePanel() {
+    set((state) => {
+      const next = !state.sidePanelOpen
+      localStorage.setItem(SIDE_PANEL_KEY, String(next))
+      return { sidePanelOpen: next }
+    })
+  },
+
+  setSidePanelOpen(open) {
+    localStorage.setItem(SIDE_PANEL_KEY, String(open))
+    set({ sidePanelOpen: open })
   },
 }))
