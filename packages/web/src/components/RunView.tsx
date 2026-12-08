@@ -24,19 +24,22 @@ import type {
   RuntimeInfo,
   Session,
   SessionConfig,
+  SessionLinks,
 } from "../lib/api-client"
 import { getDefaultSessionConfig, listModels } from "../lib/api-client"
-import { agentAvatar } from "../lib/constants"
+import { agentAvatar, HIGHLIGHT_DURATION_MS } from "../lib/constants"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { getConfigControls } from "../lib/session-config"
 import { orchestrator } from "../lib/session-orchestrator"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
+import { type RunViewMode, useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, EMPTY_QUEUE, EMPTY_TODOS, useSessionStore } from "../stores/session-store"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
 import { ExecutionBlock } from "./ExecutionBlock"
 import { InputBar } from "./InputBar"
+import { SessionDecisionView } from "./SessionDecisionView"
 import { TodoProgressCompact } from "./TodoProgress"
 import { VoiceButton } from "./VoiceButton"
 import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
@@ -843,6 +846,39 @@ function IssueMatchView({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
   )
 }
 
+function ViewModeSwitcher({ mode, onChange }: { mode: RunViewMode; onChange: (mode: RunViewMode) => void }) {
+  return (
+    <div
+      role="group"
+      aria-label="切换对话视图模式"
+      className="inline-flex shrink-0 items-center rounded-md border border-line bg-surface p-0.5"
+    >
+      {(
+        [
+          ["decision", "决策"],
+          ["transcript", "完整对话"],
+        ] as const
+      ).map(([key, label]) => {
+        const active = mode === key
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(key)}
+            className={clsx(
+              "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+              active ? "bg-elevated text-fg shadow-xs" : "text-fg-4 hover:text-fg-2",
+            )}
+          >
+            {label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export interface RightPanelSummary {
   todoDone: number
   todoTotal: number
@@ -855,6 +891,7 @@ export function RunView({
   onToggleRightPanel,
   rightPanelOpen,
   rightPanelSummary,
+  sessionLinks,
   capabilities,
   runtimes,
 }: {
@@ -862,11 +899,15 @@ export function RunView({
   onToggleRightPanel?: () => void
   rightPanelOpen?: boolean
   rightPanelSummary?: RightPanelSummary
+  sessionLinks?: SessionLinks
   capabilities?: RuntimeCapabilities
   runtimes?: RuntimeInfo[]
 }) {
   const navigate = useNavigate()
   const repoName = useRepoStore(selectActiveRepoName)
+  const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId) ?? null)
+  const runViewMode = useLayoutStore((state) => state.runViewMode)
+  const setRunViewMode = useLayoutStore((state) => state.setRunViewMode)
   const activeSessionId = useSessionStore((state) => state.activeSessionId)
   const session = useSessionStore((state) => state.sessions.find((item) => item.id === state.activeSessionId) ?? null)
   const messages = useSessionStore((state) => {
@@ -1057,7 +1098,12 @@ export function RunView({
                 </div>
               )}
               <div className="flex items-center gap-2">
+                <span className="w-14 shrink-0 font-mono text-xs text-fg-5">View</span>
+                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
+              </div>
+              <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">Status</span>
+                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
                 <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
               </div>
               <div className="flex items-center gap-2">
@@ -1161,6 +1207,7 @@ export function RunView({
             <span className="hidden max-w-[120px] truncate sm:inline">{linkedIssue.title}</span>
           </button>
         )}
+        <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
         <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
         {onToggleRightPanel &&
           (() => {
@@ -1235,29 +1282,84 @@ export function RunView({
           }}
           className="h-full overflow-y-auto"
         >
-          <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
-            {messagesMeta?.loading && (
-              <div className="flex justify-center py-2">
-                <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
-              </div>
-            )}
-            {messagesMeta && !messagesMeta.loading && messagesMeta.hasMore && (
-              <button
-                type="button"
-                aria-label="加载更早的消息"
-                onClick={() => activeSessionId && activeRepoId && loadMoreMessages(activeRepoId, activeSessionId)}
-                className="mx-auto rounded-md border border-line px-3 py-1 font-mono text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2"
-              >
-                加载更早的消息
-              </button>
-            )}
-            {messages.length === 0 ? (
+          {messages.length === 0 ? (
+            <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
+              {messagesMeta?.loading && (
+                <div className="flex justify-center py-2">
+                  <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
+                </div>
+              )}
               <p className="py-10 text-center font-mono text-xs text-fg-6">
                 <span className="text-emerald-500/60">❯</span> waiting for input
                 <span className="fs-blink"> ▋</span>
               </p>
-            ) : (
-              messages.map((message, index) => (
+            </div>
+          ) : runViewMode === "decision" ? (
+            <SessionDecisionView
+              session={session}
+              messages={messages}
+              todos={todos}
+              sessionLinks={sessionLinks}
+              projectRoot={activeRepo?.localPath ?? null}
+              status={status}
+              outcome={outcome}
+              errorReason={errorReason}
+              isStreaming={busy}
+              hasMoreMessages={Boolean(messagesMeta?.hasMore)}
+              loadingMore={Boolean(messagesMeta?.loading)}
+              onLoadMore={
+                activeSessionId && activeRepoId ? () => void loadMoreMessages(activeRepoId, activeSessionId) : undefined
+              }
+              onOpenTranscript={(focusMessageId) => {
+                setRunViewMode("transcript")
+                if (focusMessageId) {
+                  requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                      const el = document.querySelector(`[data-message-id="${focusMessageId}"]`)
+                      if (!el) return
+                      el.scrollIntoView({ behavior: "smooth", block: "center" })
+                      el.classList.add("fs-highlight")
+                      setTimeout(() => el.classList.remove("fs-highlight"), HIGHLIGHT_DURATION_MS)
+                    })
+                  })
+                }
+              }}
+              onContinue={
+                activeRepoId && !stoppable
+                  ? () => void useSessionStore.getState().sendMessage(activeRepoId, "继续")
+                  : undefined
+              }
+              onNavigateIssue={
+                repoName
+                  ? (issueId) =>
+                      navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`)
+                  : undefined
+              }
+              onNavigatePr={
+                repoName
+                  ? (prId) => navigate(`/${encodeURIComponent(repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+                  : undefined
+              }
+              onOpenTodoPanel={onToggleRightPanel}
+            />
+          ) : (
+            <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
+              {messagesMeta?.loading && (
+                <div className="flex justify-center py-2">
+                  <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
+                </div>
+              )}
+              {messagesMeta && !messagesMeta.loading && messagesMeta.hasMore && (
+                <button
+                  type="button"
+                  aria-label="加载更早的消息"
+                  onClick={() => activeSessionId && activeRepoId && loadMoreMessages(activeRepoId, activeSessionId)}
+                  className="mx-auto rounded-md border border-line px-3 py-1 font-mono text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2"
+                >
+                  加载更早的消息
+                </button>
+              )}
+              {messages.map((message, index) => (
                 <Fragment key={message.id}>
                   {index > 0 && message.role === "user" && (
                     <div className="group/revert relative border-t border-line py-2">
@@ -1296,12 +1398,12 @@ export function RunView({
                     />
                   </div>
                 </Fragment>
-              ))
-            )}
-            {capabilities?.todo && todos.length > 0 && (
-              <TodoProgressCompact todos={[...todos]} onClick={onToggleRightPanel} />
-            )}
-          </div>
+              ))}
+              {capabilities?.todo && todos.length > 0 && (
+                <TodoProgressCompact todos={[...todos]} onClick={onToggleRightPanel} />
+              )}
+            </div>
+          )}
         </div>
 
         <button
@@ -1323,7 +1425,7 @@ export function RunView({
         </button>
       </div>
 
-      {status === "error" && errorReason && (
+      {runViewMode === "transcript" && status === "error" && errorReason && (
         <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{errorReason}</span>

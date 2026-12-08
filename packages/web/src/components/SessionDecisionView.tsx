@@ -1,0 +1,724 @@
+import clsx from "clsx"
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
+  FileCode2,
+  GitPullRequest,
+  Layers,
+  Loader2,
+  Paperclip,
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
+  Terminal,
+  Volume2,
+  XCircle,
+} from "lucide-react"
+import { useMemo, useState } from "react"
+import ReactMarkdown from "react-markdown"
+import rehypeHighlight from "rehype-highlight"
+import remarkGfm from "remark-gfm"
+import { useSpeechPlayback } from "../hooks/use-speech-playback"
+import type { Message, MessagePart, Session, SessionLinks, Todo } from "../lib/api-client"
+import { relativeTime } from "../lib/date-utils"
+import {
+  type ChangedFileItem,
+  type DecisionSnapshot,
+  deriveDecisionSnapshot,
+  type ExecutionTurn,
+} from "../lib/decision-summary"
+import { extractSpeakableMessageText } from "../lib/speech/speakable-text"
+import { PreviewableImage } from "./Attachments"
+import { MarkdownTable } from "./MarkdownTable"
+import { QuestionPanel } from "./QuestionPanel"
+import { ToolCallPanel } from "./ToolCallPanel"
+
+export interface SessionDecisionViewProps {
+  session?: Session | null
+  messages: readonly Message[]
+  todos: readonly Todo[]
+  sessionLinks?: SessionLinks
+  projectRoot?: string | null
+  status?: string
+  outcome?: string
+  errorReason?: string
+  isStreaming?: boolean
+  hasMoreMessages?: boolean
+  loadingMore?: boolean
+  onLoadMore?: () => void
+  onOpenTranscript: (focusMessageId?: string) => void
+  onContinue?: () => void
+  onNavigateIssue?: (issueId: string) => void
+  onNavigatePr?: (prId: string) => void
+  onOpenTodoPanel?: () => void
+  /** Optional header actions slot (e.g. Archive / Snooze triage bar in future Inbox view). */
+  headerActions?: React.ReactNode
+}
+
+function DeliverySpeechButton({ messageId, text, disabled }: { messageId: string; text: string; disabled?: boolean }) {
+  const { supported, playing, paused, play, pause, resume, stop } = useSpeechPlayback({
+    ownerId: messageId,
+    text,
+    enabled: !disabled,
+  })
+  if (!supported || !text.trim()) return null
+
+  if (playing || paused) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-label={paused ? "继续朗读" : "暂停朗读"}
+          onClick={paused ? resume : pause}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-emerald-400 transition-colors hover:text-emerald-300"
+        >
+          {paused ? <Play className="h-3 w-3 fill-current" /> : <Pause className="h-3 w-3 fill-current" />}
+          <span>{paused ? "继续" : "暂停"}</span>
+        </button>
+        <button
+          type="button"
+          aria-label="停止朗读"
+          onClick={stop}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-emerald-400 transition-colors hover:text-emerald-300"
+        >
+          <Square className="h-3 w-3 fill-current" />
+          <span>停止</span>
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label="朗读回复"
+      disabled={disabled}
+      onClick={play}
+      className={clsx(
+        "flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-5 transition-colors hover:bg-elevated hover:text-fg-2",
+        disabled && "cursor-not-allowed opacity-40 hover:bg-transparent",
+      )}
+    >
+      <Volume2 className="h-3 w-3" />
+      <span>朗读</span>
+    </button>
+  )
+}
+
+function AttachmentItem({ part }: { part: MessagePart }) {
+  if (!part.url) return null
+  if (!part.mime?.startsWith("image/")) {
+    return (
+      <div className="flex items-center gap-1.5 font-mono text-xs text-fg-5">
+        <Paperclip className="h-3 w-3 shrink-0" />
+        <span>{part.filename ?? part.mime ?? "attachment"}</span>
+      </div>
+    )
+  }
+  return <PreviewableImage url={part.url} label={part.filename ?? "attachment"} className="max-h-72 object-contain" />
+}
+
+function ChangedFilesSection({ files }: { files: ChangedFileItem[] }) {
+  const [showAll, setShowAll] = useState(false)
+  if (files.length === 0) return null
+
+  const MAX_VISIBLE = 6
+  const visible = showAll ? files : files.slice(0, MAX_VISIBLE)
+  const hiddenCount = files.length - visible.length
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-[11px] text-fg-4">
+        <span className="flex items-center gap-1.5 font-medium text-fg-3">
+          <FileCode2 className="h-3.5 w-3.5 text-blue-400" />
+          修改文件
+          <span className="font-mono text-[10px] text-fg-5">({files.length})</span>
+        </span>
+        {files.length > MAX_VISIBLE && (
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            className="font-mono text-[10px] text-blue-400 hover:underline"
+          >
+            {showAll ? "收起" : `展开全部 ${files.length} 个`}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {visible.map((f) => (
+          <span
+            key={f.displayPath}
+            title={f.rawPath}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-line bg-base/80 px-2 py-1 font-mono text-[11px] text-fg-2"
+          >
+            <span className="truncate">{f.displayPath}</span>
+            <span className="shrink-0 text-[10px] text-fg-5">
+              {f.lastAction === "write" && f.edits === 1 ? "新建" : f.edits > 1 ? `×${f.edits}` : "编辑"}
+            </span>
+            {f.touchedInLatestTurn && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" title="本轮修改" aria-hidden="true" />
+            )}
+          </span>
+        ))}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowAll(true)}
+            className="inline-flex items-center rounded-md border border-dashed border-line px-2 py-1 font-mono text-[11px] text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2"
+          >
+            +{hiddenCount} 个文件
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ArtifactsCard({
+  snapshot,
+  sessionLinks,
+  onNavigateIssue,
+  onNavigatePr,
+  onOpenTodoPanel,
+}: {
+  snapshot: DecisionSnapshot
+  sessionLinks?: SessionLinks
+  onNavigateIssue?: (issueId: string) => void
+  onNavigatePr?: (prId: string) => void
+  onOpenTodoPanel?: () => void
+}) {
+  const [showFailedCommands, setShowFailedCommands] = useState(false)
+
+  const issues = sessionLinks?.issues ?? []
+  const prs = sessionLinks?.pullRequests ?? []
+  const hasLinks = issues.length > 0 || prs.length > 0
+  const { commands, todoSummary, changedFiles } = snapshot
+
+  if (!snapshot.hasArtifacts) return null
+
+  return (
+    <section aria-label="变更与产物" className="space-y-3 rounded-xl border border-line bg-surface/60 px-4 py-3">
+      {/* Linked PRs & Issues */}
+      {hasLinks && (
+        <div className="flex flex-wrap items-center gap-2">
+          {prs.map((pr) => {
+            const isMerged = Boolean(pr.mergedAt)
+            const stateBadge = isMerged
+              ? "bg-purple-500/15 text-purple-400"
+              : pr.state === "open"
+                ? "bg-emerald-500/15 text-emerald-400"
+                : "bg-red-500/15 text-red-400"
+            return (
+              <button
+                key={`pr-${pr.id}`}
+                type="button"
+                onClick={() => onNavigatePr?.(pr.id)}
+                className="flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-base px-2.5 py-1.5 text-left text-xs transition-colors hover:border-blue-500/50"
+              >
+                <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className={clsx("shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold", stateBadge)}>
+                  PR #{pr.number}
+                </span>
+                <span className="truncate text-fg-2">{pr.title}</span>
+              </button>
+            )
+          })}
+          {issues.map((issue) => (
+            <button
+              key={`issue-${issue.id}`}
+              type="button"
+              onClick={() => onNavigateIssue?.(issue.id)}
+              className="flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-base px-2.5 py-1.5 text-left text-xs transition-colors hover:border-blue-500/50"
+            >
+              <CircleDot className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+              <span
+                className={clsx(
+                  "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold",
+                  issue.state === "open" ? "bg-emerald-500/15 text-emerald-400" : "bg-purple-500/15 text-purple-400",
+                )}
+              >
+                #{issue.number}
+              </span>
+              <span className="truncate text-fg-2">{issue.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Changed files */}
+      <ChangedFilesSection files={changedFiles} />
+
+      {/* Commands & Todo compact footer row */}
+      {(commands.total > 0 || todoSummary.total > 0) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/60 pt-2.5 text-xs">
+          {commands.total > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex items-center gap-1 text-fg-3">
+                <Terminal className="h-3.5 w-3.5 text-fg-4" />
+                命令 <span className="font-mono text-[11px] text-fg-5">({commands.total})</span>
+              </span>
+              {commands.succeeded > 0 && (
+                <span className="flex items-center gap-1 font-mono text-[11px] text-emerald-400">
+                  <CheckCircle2 className="h-3 w-3" />
+                  {commands.succeeded} 成功
+                </span>
+              )}
+              {commands.running > 0 && (
+                <span className="flex items-center gap-1 font-mono text-[11px] text-amber-400">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  {commands.running} 运行中
+                </span>
+              )}
+              {commands.failed > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowFailedCommands((v) => !v)}
+                  className="flex items-center gap-1 rounded bg-red-500/10 px-1.5 py-0.5 font-mono text-[11px] text-red-400 transition-colors hover:bg-red-500/20"
+                >
+                  <XCircle className="h-3 w-3" />
+                  {commands.failed} 失败
+                  {showFailedCommands ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                </button>
+              )}
+            </div>
+          )}
+
+          {todoSummary.total > 0 && (
+            <button
+              type="button"
+              onClick={onOpenTodoPanel}
+              className="ml-auto flex items-center gap-2 rounded-md px-1.5 py-0.5 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+            >
+              <span className="h-1.5 w-16 overflow-hidden rounded-full bg-elevated">
+                <span
+                  className="block h-full rounded-full bg-emerald-500 transition-[width] duration-300"
+                  style={{ width: `${Math.round((todoSummary.done / todoSummary.total) * 100)}%` }}
+                />
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-fg-4">
+                待办 {todoSummary.done}/{todoSummary.total}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {showFailedCommands && commands.failedItems.length > 0 && (
+        <div className="space-y-1.5 border-t border-line/60 pt-2">
+          {commands.failedItems.map((item) => (
+            <ToolCallPanel key={item.key} part={item.part} />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function TurnAccordionRow({
+  turn,
+  isLatest,
+  onJumpToTranscript,
+}: {
+  turn: ExecutionTurn
+  isLatest: boolean
+  onJumpToTranscript: (messageId: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const badges: string[] = []
+  if (turn.readCount > 0) badges.push(`读 ${turn.readCount}`)
+  if (turn.editCount > 0) badges.push(`改 ${turn.editCount}`)
+  if (turn.commandCount > 0) badges.push(`命令 ${turn.commandCount}`)
+  if (turn.otherToolCount > 0) badges.push(`工具 ${turn.otherToolCount}`)
+  if (turn.thinkingCount > 0) badges.push(`思考 ${turn.thinkingCount}`)
+
+  const ts = turn.timestamp ?? null
+
+  return (
+    <div className="rounded-lg border border-line/80 bg-base/60">
+      <div className="flex items-center gap-2 px-3 py-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+          )}
+          <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3">
+            第 {turn.index} 轮
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs text-fg-2">
+            {turn.userPrompt || (isLatest ? "当前轮次" : "Agent 执行")}
+          </span>
+          <span className="hidden shrink-0 items-center gap-1.5 font-mono text-[10px] text-fg-5 sm:flex">
+            {badges.join(" · ")}
+          </span>
+          {turn.errorCount > 0 && (
+            <span className="shrink-0 rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] text-red-400">
+              {turn.errorCount} 错
+            </span>
+          )}
+          {ts && <span className="hidden shrink-0 font-mono text-[10px] text-fg-6 md:inline">{relativeTime(ts)}</span>}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onJumpToTranscript(turn.anchorMessageId)}
+          title="在完整对话中定位此轮"
+          aria-label={`在完整对话中定位第 ${turn.index} 轮`}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-5 transition-colors hover:bg-elevated hover:text-blue-400"
+        >
+          <ArrowUpRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {open && (
+        <div className="space-y-2 border-t border-line/60 px-3 py-2.5">
+          {turn.userPrompt && (
+            <div className="rounded-md bg-elevated/40 px-2.5 py-1.5 text-xs text-fg-3">
+              <span className="mr-1.5 font-mono text-[10px] text-emerald-400">❯</span>
+              <span className="whitespace-pre-wrap break-words">{turn.userPrompt}</span>
+            </div>
+          )}
+
+          {turn.toolParts.length > 0 ? (
+            <div className="space-y-1">
+              {turn.toolParts.map((tp) => (
+                <ToolCallPanel key={tp.key} part={tp.part} />
+              ))}
+            </div>
+          ) : (
+            <p className="font-mono text-[11px] text-fg-5">本轮无工具调用</p>
+          )}
+
+          {!isLatest && turn.assistantText && (
+            <div className="rounded-md border border-line/60 bg-surface/50 px-2.5 py-2 text-xs text-fg-3">
+              <div className="mb-1 font-mono text-[10px] text-fg-5">本轮回复摘要</div>
+              <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed">{turn.assistantText}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ExecutionTrailAccordion({
+  snapshot,
+  hasMoreMessages,
+  loadingMore,
+  onLoadMore,
+  onOpenTranscript,
+}: {
+  snapshot: DecisionSnapshot
+  hasMoreMessages?: boolean
+  loadingMore?: boolean
+  onLoadMore?: () => void
+  onOpenTranscript: (focusMessageId?: string) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+
+  const showTrail =
+    snapshot.totalToolCalls > 0 || snapshot.totalThinkingBlocks > 0 || snapshot.turns.length > 1 || hasMoreMessages
+  if (!showTrail) return null
+
+  const summaryParts: string[] = [`共 ${snapshot.turns.length} 轮`]
+  if (snapshot.totalToolCalls > 0) summaryParts.push(`${snapshot.totalToolCalls} 次工具调用`)
+  if (snapshot.totalThinkingBlocks > 0) summaryParts.push(`${snapshot.totalThinkingBlocks} 次思考`)
+
+  return (
+    <section aria-label="执行轨迹" className="rounded-xl border border-line bg-surface/40">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs text-fg-3 transition-colors hover:text-fg"
+        >
+          {expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+          )}
+          <Layers className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+          <span className="font-medium">执行轨迹</span>
+          <span className="truncate font-mono text-[11px] text-fg-5">· {summaryParts.join(" · ")}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenTranscript()}
+          className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+        >
+          完整对话
+          <ArrowUpRight className="h-3 w-3" />
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="space-y-2 border-t border-line/70 px-3 py-2.5">
+          {hasMoreMessages && onLoadMore && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={onLoadMore}
+                className="rounded-md border border-line bg-base px-2.5 py-1 font-mono text-[11px] text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2 disabled:opacity-50"
+              >
+                {loadingMore ? "加载中…" : "加载更早轮次"}
+              </button>
+            </div>
+          )}
+          {snapshot.turns.map((turn, idx) => (
+            <TurnAccordionRow
+              key={turn.anchorMessageId}
+              turn={turn}
+              isLatest={idx === snapshot.turns.length - 1}
+              onJumpToTranscript={(messageId) => onOpenTranscript(messageId)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function SessionDecisionView({
+  messages,
+  todos,
+  sessionLinks,
+  projectRoot = null,
+  status,
+  outcome,
+  errorReason,
+  isStreaming = false,
+  hasMoreMessages = false,
+  loadingMore = false,
+  onLoadMore,
+  onOpenTranscript,
+  onContinue,
+  onNavigateIssue,
+  onNavigatePr,
+  onOpenTodoPanel,
+  headerActions,
+}: SessionDecisionViewProps) {
+  const [promptExpanded, setPromptExpanded] = useState(false)
+
+  const snapshot = useMemo(
+    () => deriveDecisionSnapshot({ messages, todos, sessionLinks, projectRoot }),
+    [messages, todos, sessionLinks, projectRoot],
+  )
+
+  const { latestDelivery, pendingQuestions, activeTool } = snapshot
+  const speakableText = useMemo(
+    () =>
+      latestDelivery.assistantMessage?.parts ? extractSpeakableMessageText(latestDelivery.assistantMessage.parts) : "",
+    [latestDelivery.assistantMessage],
+  )
+
+  const isAbnormal =
+    status === "error" || outcome === "interrupted" || outcome === "truncated" || outcome === "permission_denied"
+
+  const abnormalTitle =
+    status === "error"
+      ? "执行出错"
+      : outcome === "truncated"
+        ? "输出被截断"
+        : outcome === "permission_denied"
+          ? "权限被拒绝"
+          : "执行已中断"
+
+  const deliveryTime = latestDelivery.timestamp ?? null
+
+  return (
+    <div className="mx-auto flex max-w-4xl flex-col gap-3.5 px-4 py-4">
+      {headerActions && <div className="flex items-center justify-end gap-2">{headerActions}</div>}
+
+      {/* 1. Pending questions / permissions — highest priority */}
+      {pendingQuestions.length > 0 && (
+        <section
+          aria-label="待处理确认"
+          className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3.5"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>需要你的确认（{pendingQuestions.length}）</span>
+          </div>
+          {pendingQuestions.map((item) => (
+            <QuestionPanel key={item.key} part={item.part} messageId={item.messageId} />
+          ))}
+        </section>
+      )}
+
+      {/* 1b. Abnormal / Error banner */}
+      {isAbnormal && !isStreaming && (
+        <section
+          aria-label="执行异常提示"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/35 bg-red-500/5 px-4 py-3"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-red-400">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{abnormalTitle}</span>
+            </div>
+            {errorReason && <p className="mt-1 break-words font-mono text-xs text-fg-3">{errorReason}</p>}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {onContinue && (
+              <button
+                type="button"
+                onClick={onContinue}
+                className="flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2.5 py-1 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-500/20"
+              >
+                <RotateCcw className="h-3 w-3" />
+                继续执行
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenTranscript()}
+              className="rounded-md border border-line bg-base px-2.5 py-1 text-xs text-fg-3 transition-colors hover:text-fg"
+            >
+              查看日志
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* 1c. Live running pulse */}
+      {isStreaming && pendingQuestions.length === 0 && (
+        <section
+          aria-label="实时运行状态"
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-amber-300">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            {activeTool ? (
+              <span className="truncate font-mono">
+                正在执行 {activeTool.label}
+                {activeTool.arg ? `: ${activeTool.arg}` : ""}
+                <span className="ml-1.5 text-fg-4">· 第 {activeTool.stepIndex} 步</span>
+              </span>
+            ) : (
+              <span>Agent 正在处理中…</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenTranscript()}
+            className="shrink-0 font-mono text-[11px] text-fg-4 transition-colors hover:text-blue-400"
+          >
+            实时日志 →
+          </button>
+        </section>
+      )}
+
+      {/* 2. Latest delivery summary */}
+      <section aria-label="最新交付摘要" className="rounded-xl border border-line bg-surface/70">
+        {/* Prompt anchor */}
+        {latestDelivery.userPrompt && (
+          <div className="flex items-start justify-between gap-2 border-b border-line/70 px-4 py-2.5">
+            <button
+              type="button"
+              onClick={() => setPromptExpanded((v) => !v)}
+              className="flex min-w-0 flex-1 items-start gap-2 text-left"
+              title={promptExpanded ? "收起指令" : "展开完整指令"}
+            >
+              <span className="mt-0.5 shrink-0 font-mono text-[11px] text-emerald-400">❯</span>
+              <span
+                className={clsx(
+                  "min-w-0 flex-1 text-xs text-fg-3",
+                  promptExpanded ? "whitespace-pre-wrap break-words" : "line-clamp-1",
+                )}
+              >
+                {latestDelivery.userPrompt}
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {deliveryTime && <span className="font-mono text-[10px] text-fg-5">{relativeTime(deliveryTime)}</span>}
+              {latestDelivery.assistantMessage && speakableText && (
+                <DeliverySpeechButton
+                  messageId={`decision-${latestDelivery.assistantMessage.id}`}
+                  text={speakableText}
+                  disabled={isStreaming}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Main delivery content */}
+        <div className="px-4 py-3.5">
+          {!latestDelivery.userPrompt && (deliveryTime || speakableText) && (
+            <div className="mb-2 flex items-center justify-end gap-2">
+              {deliveryTime && <span className="font-mono text-[10px] text-fg-5">{relativeTime(deliveryTime)}</span>}
+              {latestDelivery.assistantMessage && speakableText && (
+                <DeliverySpeechButton
+                  messageId={`decision-${latestDelivery.assistantMessage.id}`}
+                  text={speakableText}
+                  disabled={isStreaming}
+                />
+              )}
+            </div>
+          )}
+
+          {latestDelivery.textBlocks.length > 0 ? (
+            <div className="space-y-3">
+              {latestDelivery.textBlocks.map((block, idx) => (
+                <div key={idx} className="markdown-body leading-relaxed">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    rehypePlugins={[rehypeHighlight]}
+                    components={{ table: MarkdownTable }}
+                  >
+                    {block}
+                  </ReactMarkdown>
+                </div>
+              ))}
+            </div>
+          ) : isStreaming ? (
+            <p className="py-4 text-center font-mono text-xs text-fg-5">正在执行工具步骤，等待本轮交付结论…</p>
+          ) : (
+            <p className="py-3 font-mono text-xs text-fg-5">
+              本轮仅包含工具操作，暂无文字结论。可展开下方「执行轨迹」或切至「完整对话」查看细节。
+            </p>
+          )}
+
+          {latestDelivery.fileParts.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {latestDelivery.fileParts.map((fp, idx) => (
+                <AttachmentItem key={fp.id ?? idx} part={fp} />
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 3. Artifacts & changes */}
+      <ArtifactsCard
+        snapshot={snapshot}
+        sessionLinks={sessionLinks}
+        onNavigateIssue={onNavigateIssue}
+        onNavigatePr={onNavigatePr}
+        onOpenTodoPanel={onOpenTodoPanel}
+      />
+
+      {/* 4. Accordion execution trail */}
+      <ExecutionTrailAccordion
+        snapshot={snapshot}
+        hasMoreMessages={hasMoreMessages}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+        onOpenTranscript={onOpenTranscript}
+      />
+    </div>
+  )
+}

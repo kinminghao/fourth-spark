@@ -672,6 +672,20 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
 /* ---- Page ---- */
 
 function scrollToMessage(messageId: string) {
+  const layout = useLayoutStore.getState()
+  if (layout.runViewMode !== "transcript") {
+    layout.setRunViewMode("transcript")
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-message-id="${messageId}"]`)
+        if (!el) return
+        el.scrollIntoView({ behavior: "smooth", block: "center" })
+        el.classList.add("fs-highlight")
+        setTimeout(() => el.classList.remove("fs-highlight"), HIGHLIGHT_DURATION_MS)
+      })
+    })
+    return
+  }
   const el = document.querySelector(`[data-message-id="${messageId}"]`)
   if (!el) return
   el.scrollIntoView({ behavior: "smooth", block: "center" })
@@ -934,6 +948,7 @@ export function RunPage() {
               linkCount,
               subtaskCount,
             }}
+            sessionLinks={sessionLinks}
             capabilities={capabilities}
             runtimes={runtimes}
           />
