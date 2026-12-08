@@ -2,6 +2,7 @@ import clsx from "clsx"
 import {
   AlertTriangle,
   ArrowDownToLine,
+  Box,
   Check,
   ChevronDown,
   ChevronUp,
@@ -12,6 +13,7 @@ import {
   FileText,
   GitBranch,
   HardDrive,
+  Loader2,
   Play,
   Plus,
   Square,
@@ -22,6 +24,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { AddRepoModal } from "../components/AddRepoModal"
 import { AgentsMdModal } from "../components/AgentsMdModal"
+import { Button, EmptyState, PageHeader, StatusPill } from "../components/ui"
 import { useAsyncData } from "../hooks/use-async-data"
 import { usePullRepo } from "../hooks/use-pull-repo"
 import * as api from "../lib/api-client"
@@ -110,11 +113,9 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
             type="button"
             onClick={() => void handleCleanup()}
             disabled={cleaning}
-            className="flex h-6 shrink-0 items-center gap-1 rounded border border-line px-2 text-xs text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-50"
+            className="flex h-6 shrink-0 items-center gap-1 rounded-md border border-line bg-base px-2 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg disabled:opacity-50"
           >
-            {cleaning ? (
-              <span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-            ) : null}
+            {cleaning ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
             清理已合并
           </button>
         )}
@@ -123,12 +124,12 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
       {expanded && (
         <div className="mt-2">
           {error && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded border border-red-500/30 bg-red-500/5 px-2 py-1 text-xs text-red-600">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/8 px-2.5 py-1.5 text-xs text-danger">
               <span className="truncate">{error}</span>
               <button
                 type="button"
                 onClick={() => setMutationError(null)}
-                className="shrink-0 rounded p-0.5 transition-colors hover:bg-red-500/10"
+                className="shrink-0 rounded p-0.5 transition-colors hover:bg-red-500/15"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -137,10 +138,10 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
 
           {loading && workspaces === null ? (
             <div className="flex justify-center py-3">
-              <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
+              <Loader2 className="h-4 w-4 animate-spin text-fg-4" />
             </div>
           ) : count === 0 ? (
-            <p className="py-2 text-center text-xs text-fg-5">暂无工作空间</p>
+            <p className="py-2 text-center text-xs text-fg-4">暂无工作空间</p>
           ) : (
             <ul className="space-y-1">
               {workspaces?.map((ws) => {
@@ -148,10 +149,10 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
                 const branchTail = isTempBranch ? ws.branch.slice(WS_BRANCH_PREFIX.length) : ws.branch
                 const statusColor =
                   ws.status === "active"
-                    ? "bg-emerald-500/10 text-emerald-600"
+                    ? "bg-emerald-500/12 text-success"
                     : ws.status === "idle"
-                      ? "bg-amber-500/10 text-amber-600"
-                      : "bg-fg-6/30 text-fg-4"
+                      ? "bg-amber-500/12 text-warn"
+                      : "bg-elevated text-fg-4"
                 const statusLabel =
                   ws.status === "active"
                     ? "活跃"
@@ -166,7 +167,7 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
                 return (
                   <li
                     key={ws.id}
-                    className="flex items-center gap-2 rounded-md border border-line bg-elevated/40 px-2 py-1.5 text-xs"
+                    className="flex items-center gap-2 rounded-lg border border-line/80 bg-base/75 px-2.5 py-1.5 text-xs"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       {ws.running && ws.port && (
@@ -176,14 +177,14 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
                         />
                       )}
                       <span className="min-w-0 truncate font-mono">
-                        {isTempBranch && <span className="text-fg-5">{WS_BRANCH_PREFIX}</span>}
+                        {isTempBranch && <span className="text-fg-4">{WS_BRANCH_PREFIX}</span>}
                         <span className="text-fg-2">{branchTail}</span>
                       </span>
                     </div>
-                    <span className={clsx("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusColor)}>
+                    <span className={clsx("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium", statusColor)}>
                       {statusLabel}
                     </span>
-                    <span className="flex shrink-0 items-center gap-0.5 text-fg-5">
+                    <span className="flex shrink-0 items-center gap-0.5 font-mono text-[11px] tabular-nums text-fg-4">
                       <HardDrive className="h-2.5 w-2.5" />
                       {formatBytes(ws.diskUsage)}
                     </span>
@@ -192,10 +193,10 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
                       onClick={() => void handleRemove(ws.id)}
                       disabled={!canDelete || removingId === ws.id}
                       title={canDelete ? "删除工作空间" : "活跃工作空间无法删除"}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-5 transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-fg-5"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-red-500/10 hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-fg-4"
                     >
                       {removingId === ws.id ? (
-                        <span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        <Loader2 className="h-3 w-3 animate-spin" />
                       ) : (
                         <Trash2 className="h-3 w-3" />
                       )}
@@ -211,7 +212,7 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
   )
 }
 
-export function RepoListContent() {
+export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
   const navigate = useNavigate()
   const repos = useRepoStore((s) => s.repos)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
@@ -221,6 +222,7 @@ export function RepoListContent() {
   const [showAdd, setShowAdd] = useState(false)
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const { pull, pullingId } = usePullRepo()
   const [agentsMdRepo, setAgentsMdRepo] = useState<{ id: string; name: string; runtimeType?: string | null } | null>(
     null,
@@ -288,48 +290,64 @@ export function RepoListContent() {
     setTogglingId(null)
   }
 
+  const copyWithFeedback = (key: string, text: string) => {
+    void navigator.clipboard.writeText(text)
+    setCopiedKey(key)
+    setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500)
+  }
+
   return (
     <>
-      <div className="mb-6 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-fg">仓库管理</h1>
-          <p className="mt-0.5 text-sm text-fg-4">管理代码仓库，每个仓库对应一个独立的 Agent 运行环境</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          className="flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-500 md:px-4"
-        >
-          <Plus className="h-4 w-4" />
-          <span className="hidden md:inline">添加仓库</span>
-        </button>
-      </div>
-
-      {repos.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-line-hard py-16 text-center">
-          <div className="rounded-full bg-elevated p-3">
-            <Plus className="h-6 w-6 text-fg-4" />
+      {embedded ? (
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-fg">代码仓库</h2>
+            <p className="mt-0.5 text-xs text-fg-4">每个仓库对应一个独立的 Agent 运行环境与工作空间</p>
           </div>
-          <p className="text-sm font-medium text-fg-3">暂无代码仓库</p>
-          <p className="text-xs text-fg-5">添加一个本地仓库开始使用</p>
-          <button
-            type="button"
-            onClick={() => setShowAdd(true)}
-            className="mt-2 rounded-lg border border-line px-4 py-2 text-sm text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
-          >
-            添加仓库
-          </button>
+          <Button variant="primary" size="md" onClick={() => setShowAdd(true)}>
+            <Plus className="h-4 w-4" />
+            <span>添加仓库</span>
+          </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <PageHeader
+          className="mb-6"
+          icon={<Box className="h-4 w-4" />}
+          title="仓库管理"
+          description="管理代码仓库，每个仓库对应一个独立的 Agent 运行环境"
+          actions={
+            <Button variant="primary" size="md" onClick={() => setShowAdd(true)}>
+              <Plus className="h-4 w-4" />
+              <span className="hidden md:inline">添加仓库</span>
+            </Button>
+          }
+        />
+      )}
+
+      {repos.length === 0 ? (
+        <div className="fs-card rounded-2xl border-dashed">
+          <EmptyState
+            icon={<Box className="h-5 w-5" />}
+            title="暂无代码仓库"
+            description="添加一个本地仓库或克隆远端仓库即可开始协作"
+            action={
+              <Button variant="primary" size="md" onClick={() => setShowAdd(true)}>
+                <Plus className="h-4 w-4" />
+                添加仓库
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           {repos.map((repo, repoIdx) => {
             const isActive = repo.id === activeRepoId
             return (
               <div
                 key={repo.id}
                 className={clsx(
-                  "rounded-xl border p-4 transition-colors",
-                  isActive ? "border-blue-500/40 bg-blue-500/5" : "border-line",
+                  "fs-card-interactive rounded-xl p-4",
+                  isActive && "border-blue-500/45 ring-1 ring-blue-500/15",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -339,63 +357,70 @@ export function RepoListContent() {
                     className="flex min-w-0 items-center gap-2 text-left"
                   >
                     {isActive ? (
-                      <CircleDot className="h-4 w-4 shrink-0 text-blue-500" />
+                      <CircleDot className="h-4 w-4 shrink-0 text-accent" />
                     ) : (
                       <Circle className="h-4 w-4 shrink-0 text-fg-5" />
                     )}
-                    <span className={clsx("truncate font-medium", isActive ? "text-fg" : "text-fg-2")}>
+                    <span className={clsx("truncate text-sm font-semibold", isActive ? "text-fg" : "text-fg-2")}>
                       {repo.name}
                     </span>
                   </button>
-                  <span
-                    className={clsx(
-                      "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium",
-                      repo.running ? "bg-emerald-500/10 text-emerald-600" : "bg-fg-6/30 text-fg-4",
-                    )}
+                  <StatusPill
+                    tone={repo.running ? "success" : "neutral"}
+                    icon={
+                      <span className={clsx("h-1.5 w-1.5 rounded-full", repo.running ? "bg-emerald-500" : "bg-fg-5")} />
+                    }
                   >
-                    <span className={clsx("h-1.5 w-1.5 rounded-full", repo.running ? "bg-emerald-500" : "bg-fg-5")} />
                     {repo.running ? "运行中" : "已停止"}
-                  </span>
+                  </StatusPill>
                 </div>
 
-                <dl className="mt-3 space-y-1 font-mono text-xs text-fg-4">
+                <dl className="mt-3 space-y-1 rounded-lg bg-base/70 px-3 py-2 font-mono text-xs text-fg-3">
                   <div className="flex gap-2">
-                    <dt className="shrink-0 text-fg-5">Git</dt>
+                    <dt className="w-8 shrink-0 text-fg-4">Git</dt>
                     <dd className="min-w-0 truncate">{repo.gitUrl}</dd>
                   </div>
                   <div className="flex gap-2">
-                    <dt className="shrink-0 text-fg-5">路径</dt>
+                    <dt className="w-8 shrink-0 text-fg-4">路径</dt>
                     <dd className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate">{repo.localPath}</span>
                       <button
                         type="button"
-                        onClick={() => void navigator.clipboard.writeText(repo.localPath)}
+                        onClick={() => copyWithFeedback(`path-${repo.id}`, repo.localPath)}
                         title="复制路径"
-                        className="shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:text-fg-3"
+                        className="shrink-0 rounded p-0.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
                       >
-                        <Copy className="h-3 w-3" />
+                        {copiedKey === `path-${repo.id}` ? (
+                          <Check className="h-3 w-3 text-success" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
                       </button>
                     </dd>
                   </div>
                   {repo.running && repo.port && (
                     <div className="flex items-center gap-2">
-                      <dt className="shrink-0 text-fg-5">直连</dt>
+                      <dt className="w-8 shrink-0 text-fg-4">直连</dt>
                       <dd className="flex min-w-0 items-center gap-1.5">
                         <a
                           href={`http://127.0.0.1:${repo.port}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="truncate text-blue-500 hover:underline"
+                          className="truncate text-accent hover:underline"
                         >
                           127.0.0.1:{repo.port}
                         </a>
                         <button
                           type="button"
-                          onClick={() => void navigator.clipboard.writeText(`http://127.0.0.1:${repo.port}`)}
+                          onClick={() => copyWithFeedback(`url-${repo.id}`, `http://127.0.0.1:${repo.port}`)}
                           title="复制链接"
-                          className="shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:text-fg-3"
+                          className="shrink-0 rounded p-0.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
                         >
-                          <Copy className="h-3 w-3" />
+                          {copiedKey === `url-${repo.id}` ? (
+                            <Check className="h-3 w-3 text-success" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
                         </button>
                       </dd>
                     </div>
@@ -406,7 +431,7 @@ export function RepoListContent() {
                   <button
                     type="button"
                     onClick={() => navigate("/settings")}
-                    className="mt-2 flex w-full items-center gap-1.5 rounded-md bg-amber-500/10 px-2.5 py-1.5 text-left text-xs text-amber-600 transition-colors hover:bg-amber-500/15"
+                    className="mt-2.5 flex w-full items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-left text-xs text-warn transition-colors hover:bg-amber-500/15"
                   >
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>缺少 Git 源站凭证，Issue/PR 同步不可用</span>
@@ -414,7 +439,7 @@ export function RepoListContent() {
                 )}
 
                 <div className="mt-3 flex items-center gap-2">
-                  <span className="min-w-0 truncate font-mono text-[11px] text-fg-5">
+                  <span className="min-w-0 truncate rounded-md bg-elevated/80 px-2 py-1 font-mono text-[10px] font-medium text-fg-3">
                     {runtimes.find((runtime) => runtime.id === repo.runtimeType)?.name ??
                       repo.runtimeType ??
                       "OpenCode"}
@@ -423,10 +448,10 @@ export function RepoListContent() {
                     type="button"
                     onClick={() => void pull(repo.id)}
                     disabled={pullingId === repo.id}
-                    className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-blue-500/30 px-2.5 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-500/10 disabled:opacity-50"
+                    className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/8 px-2.5 text-xs font-medium text-accent transition-all duration-150 hover:bg-blue-500/15 active:scale-[0.98] disabled:opacity-50"
                   >
                     {pullingId === repo.id ? (
-                      <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <>
                         <ArrowDownToLine className="h-3 w-3" />
@@ -439,14 +464,14 @@ export function RepoListContent() {
                     onClick={() => void handleToggle(repo.id, repo.running)}
                     disabled={togglingId === repo.id}
                     className={clsx(
-                      "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border text-xs font-medium transition-colors disabled:opacity-50",
+                      "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-all duration-150 active:scale-[0.98] disabled:opacity-50",
                       repo.running
-                        ? "border-amber-500/30 text-amber-600 hover:bg-amber-500/10"
-                        : "border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10",
+                        ? "border-amber-500/30 bg-amber-500/8 text-warn hover:bg-amber-500/15"
+                        : "border-emerald-500/30 bg-emerald-500/8 text-success hover:bg-emerald-500/15",
                     )}
                   >
                     {togglingId === repo.id ? (
-                      <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : repo.running ? (
                       <>
                         <Square className="h-3 w-3 fill-current" />
@@ -464,25 +489,27 @@ export function RepoListContent() {
                       type="button"
                       data-guide={repoIdx === 0 ? "repo-overflow-btn" : undefined}
                       onClick={() => setMenuOpenId(menuOpenId === repo.id ? null : repo.id)}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-base text-fg-4 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
                     >
                       <Ellipsis className="h-4 w-4" />
                     </button>
                     {menuOpenId === repo.id && (
                       <div
                         data-guide={repoIdx === 0 ? "repo-overflow-dropdown" : undefined}
-                        className="absolute right-0 top-full z-20 mt-1 min-w-[160px] overflow-hidden rounded-lg border border-line bg-elevated shadow-lg"
+                        className="fs-popover absolute right-0 top-full z-20 mt-1.5 min-w-[172px] overflow-hidden rounded-xl"
                       >
-                        <div className="border-b border-line px-3 py-2">
-                          <p className="mb-1.5 text-[10px] font-medium text-fg-5">运行时</p>
+                        <div className="border-b border-line/80 px-2.5 py-2">
+                          <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-fg-4">
+                            运行时
+                          </p>
                           {runtimes.map((runtime) => (
                             <button
                               key={runtime.id}
                               type="button"
                               disabled={switchingRuntimeId === repo.id || runtime.id === repo.runtimeType}
                               className={clsx(
-                                "flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-base/60 disabled:opacity-50",
-                                runtime.id === repo.runtimeType ? "text-fg-2" : "text-fg-4",
+                                "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-elevated/80 disabled:opacity-50",
+                                runtime.id === repo.runtimeType ? "font-medium text-accent" : "text-fg-2",
                               )}
                               onClick={async () => {
                                 setRuntimeError(null)
@@ -501,81 +528,80 @@ export function RepoListContent() {
                               <span className="truncate">{runtime.name}</span>
                               {runtime.id === repo.runtimeType && <Check className="h-3 w-3 shrink-0" />}
                               {switchingRuntimeId === repo.id && runtime.id !== repo.runtimeType && (
-                                <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                               )}
                             </button>
                           ))}
-                          {runtimeError && <p className="mt-1 text-[10px] text-red-500">{runtimeError}</p>}
+                          {runtimeError && <p className="mt-1 px-1 text-[10px] text-danger">{runtimeError}</p>}
                         </div>
-                        <button
-                          type="button"
-                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-3 transition-colors hover:bg-base/60"
-                          onClick={async () => {
-                            setMenuOpenId(null)
-                            await api.toggleWorktree(repo.id, !repo.worktreeEnabled)
-                            loadRepos()
-                          }}
-                        >
-                          <GitBranch className="h-3 w-3" />
-                          <span>Worktree</span>
-                          <span
-                            className={clsx(
-                              "ml-auto text-[10px]",
-                              repo.worktreeEnabled ? "text-violet-500" : "text-fg-5",
-                            )}
+                        <div className="p-1">
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated/80 hover:text-fg"
+                            onClick={async () => {
+                              setMenuOpenId(null)
+                              await api.toggleWorktree(repo.id, !repo.worktreeEnabled)
+                              loadRepos()
+                            }}
                           >
-                            {repo.worktreeEnabled ? "已开启" : "已关闭"}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-3 transition-colors hover:bg-base/60"
-                          onClick={() => {
-                            setMenuOpenId(null)
-                            setAgentsMdRepo({ id: repo.id, name: repo.name, runtimeType: repo.runtimeType })
-                          }}
-                        >
-                          <FileText className="h-3 w-3" />
-                          配置
-                        </button>
-                        <div className="my-0.5 border-t border-line" />
-                        <button
-                          type="button"
-                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-red-500 transition-colors hover:bg-red-500/10"
-                          onClick={() => {
-                            setMenuOpenId(null)
-                            setConfirmingId(repo.id)
-                          }}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          删除仓库
-                        </button>
+                            <GitBranch className="h-3.5 w-3.5 text-fg-4" />
+                            <span>Worktree</span>
+                            <span
+                              className={clsx(
+                                "ml-auto text-[10px] font-medium",
+                                repo.worktreeEnabled ? "text-purple" : "text-fg-4",
+                              )}
+                            >
+                              {repo.worktreeEnabled ? "已开启" : "已关闭"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated/80 hover:text-fg"
+                            onClick={() => {
+                              setMenuOpenId(null)
+                              setAgentsMdRepo({ id: repo.id, name: repo.name, runtimeType: repo.runtimeType })
+                            }}
+                          >
+                            <FileText className="h-3.5 w-3.5 text-fg-4" />
+                            配置
+                          </button>
+                        </div>
+                        <div className="border-t border-line/80 p-1">
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-danger transition-colors hover:bg-red-500/10"
+                            onClick={() => {
+                              setMenuOpenId(null)
+                              setConfirmingId(repo.id)
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            删除仓库
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
                 </div>
                 {confirmingId === repo.id && (
-                  <div className="mt-2 flex items-center justify-between rounded-md border border-red-500/20 bg-red-500/5 px-3 py-2">
-                    <span className="text-xs text-red-500">确认删除此仓库？</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+                  <div className="mt-2.5 flex items-center justify-between rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2">
+                    <span className="text-xs font-medium text-danger">确认删除此仓库？</span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="danger"
+                        size="xs"
                         onClick={() => {
                           void removeRepo(repo.id)
                           setConfirmingId(null)
                         }}
-                        className="flex h-6 items-center gap-1 rounded border border-red-500/30 px-2 text-xs text-red-500 transition-colors hover:bg-red-500/10"
                       >
                         <Check className="h-3 w-3" />
                         确认
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingId(null)}
-                        className="flex h-6 items-center gap-1 rounded border border-line px-2 text-xs text-fg-4 transition-colors hover:bg-elevated"
-                      >
+                      </Button>
+                      <Button variant="ghost" size="xs" onClick={() => setConfirmingId(null)}>
                         取消
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}
@@ -587,7 +613,7 @@ export function RepoListContent() {
         </div>
       )}
 
-      <p className="mt-3 text-xs text-fg-5">{repos.length} 个仓库</p>
+      <p className="mt-4 font-mono text-xs tabular-nums text-fg-4">{repos.length} 个仓库</p>
 
       {showAdd && <AddRepoModal onClose={() => setShowAdd(false)} />}
       {agentsMdRepo && (

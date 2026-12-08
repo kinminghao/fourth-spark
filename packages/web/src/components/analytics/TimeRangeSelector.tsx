@@ -1,16 +1,20 @@
-import clsx from "clsx"
 import { useState } from "react"
 import { useAnalyticsStore } from "../../stores/analytics-store"
+import { Button, SegmentedControl } from "../ui"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+type PresetKey = "today" | "7d" | "30d" | "custom"
+
 interface Preset {
+  key: Exclude<PresetKey, "custom">
   label: string
   compute: () => { from: number; to: number }
 }
 
 const PRESETS: Preset[] = [
   {
+    key: "today",
     label: "今天",
     compute: () => {
       const now = new Date()
@@ -19,6 +23,7 @@ const PRESETS: Preset[] = [
     },
   },
   {
+    key: "7d",
     label: "7天",
     compute: () => {
       const to = Date.now()
@@ -26,6 +31,7 @@ const PRESETS: Preset[] = [
     },
   },
   {
+    key: "30d",
     label: "30天",
     compute: () => {
       const to = Date.now()
@@ -59,7 +65,8 @@ export function TimeRangeSelector() {
   const [customFrom, setCustomFrom] = useState(() => toDateStr(timeRange.from))
   const [customTo, setCustomTo] = useState(() => toDateStr(timeRange.to))
 
-  const anyPresetActive = PRESETS.some((p) => isActivePreset(p, timeRange))
+  const activePreset = PRESETS.find((p) => isActivePreset(p, timeRange))
+  const currentValue: PresetKey = customOpen || !activePreset ? "custom" : activePreset.key
 
   const applyCustom = () => {
     if (!customFrom || !customTo) return
@@ -71,60 +78,43 @@ export function TimeRangeSelector() {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {PRESETS.map((preset) => {
-        const active = isActivePreset(preset, timeRange)
-        return (
-          <button
-            key={preset.label}
-            type="button"
-            onClick={() => {
-              setCustomOpen(false)
-              const { from, to } = preset.compute()
-              void setTimeRange(from, to)
-            }}
-            className={clsx(
-              "rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
-              active ? "border-blue-500 bg-blue-500/10 text-blue-600" : "border-line text-fg-3 hover:bg-elevated",
-            )}
-          >
-            {preset.label}
-          </button>
-        )
-      })}
-      <button
-        type="button"
-        onClick={() => setCustomOpen((v) => !v)}
-        className={clsx(
-          "rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
-          customOpen && !anyPresetActive
-            ? "border-blue-500 bg-blue-500/10 text-blue-600"
-            : "border-line text-fg-3 hover:bg-elevated",
-        )}
-      >
-        自定义
-      </button>
+      <SegmentedControl
+        ariaLabel="统计时间范围"
+        value={currentValue}
+        onChange={(next) => {
+          if (next === "custom") {
+            setCustomOpen((v) => !v)
+            return
+          }
+          const preset = PRESETS.find((p) => p.key === next)
+          if (!preset) return
+          setCustomOpen(false)
+          const { from, to } = preset.compute()
+          void setTimeRange(from, to)
+        }}
+        options={[
+          ...PRESETS.map((p) => ({ value: p.key as PresetKey, label: p.label })),
+          { value: "custom" as PresetKey, label: "自定义" },
+        ]}
+      />
       {customOpen && (
         <div className="flex items-center gap-1.5">
           <input
             type="date"
             value={customFrom}
             onChange={(e) => setCustomFrom(e.target.value)}
-            className="rounded-md border border-line bg-base px-2 py-1 text-xs text-fg focus:border-blue-500 focus:outline-none"
+            className="fs-input px-2 py-1 text-xs"
           />
           <span className="text-xs text-fg-4">—</span>
           <input
             type="date"
             value={customTo}
             onChange={(e) => setCustomTo(e.target.value)}
-            className="rounded-md border border-line bg-base px-2 py-1 text-xs text-fg focus:border-blue-500 focus:outline-none"
+            className="fs-input px-2 py-1 text-xs"
           />
-          <button
-            type="button"
-            onClick={applyCustom}
-            className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-          >
+          <Button variant="primary" size="sm" onClick={applyCustom}>
             确定
-          </button>
+          </Button>
         </div>
       )}
     </div>

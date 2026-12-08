@@ -5,6 +5,7 @@ import type {
   InboxCounts,
   InboxItem,
   Message,
+  MessagePart,
   PromptFile,
   Session,
   SessionLinks,
@@ -12,6 +13,7 @@ import type {
   Todo,
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
+import { dispatchSseEvent, parseEventData } from "../lib/sse-events"
 import { notify } from "./notifications"
 
 const EMPTY_COUNTS: InboxCounts = {
@@ -35,6 +37,7 @@ export interface InboxDetailState {
   loading: boolean
   stopping: boolean
   sendError: string | null
+  streamingConnected: boolean
 }
 
 interface InboxStoreState {
@@ -61,6 +64,7 @@ interface InboxStoreState {
   abortSelected: () => Promise<void>
   revertSelected: (messageId: string) => Promise<void>
   startGlobalStream: () => () => void
+  subscribeSelectedSessionStream: (repoId: string, sessionId: string) => () => void
 }
 
 let detailRequestVersion = 0
@@ -153,6 +157,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         loading: true,
         stopping: false,
         sendError: null,
+        streamingConnected: false,
       },
     })
 
@@ -190,6 +195,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           loading: false,
           stopping: false,
           sendError: null,
+          streamingConnected: false,
         },
       })
     } catch {
@@ -225,6 +231,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
               ? Boolean(state.detail?.stopping)
               : false,
           sendError: state.detail?.sessionId === sessionId ? state.detail.sendError : null,
+          streamingConnected: state.detail?.sessionId === sessionId ? state.detail.streamingConnected : false,
         },
       }))
     } catch {
@@ -395,6 +402,176 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           globalEventSource = null
         }
       }
+    }
+  },
+
+  subscribeSelectedSessionStream(repoId, sessionId) {
+    if (typeof EventSource === "undefined") return () => {}
+
+    let disposed = false
+    let source: EventSource | null = null
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let attempts = 0
+
+    const patchDetail = (updater: (detail: InboxDetailState) => InboxDetailState) => {
+      set((state) => {
+        if (!state.detail || state.detail.sessionId !== sessionId) return {}
+        return { detail: updater(state.detail) }
+      })
+    }
+
+    const sseTarget = {
+      updateMessage(_sid: string, message: Message) {
+        patchDetail((detail) => {
+          const idx = detail.messages.findIndex((m) => m.id === message.id)
+          if (idx < 0) return { ...detail, messages: [...detail.messages, message] }
+          const existing = detail.messages[idx]
+          const merged: Message = {
+            ...existing,
+            ...message,
+            parts: message.parts && message.parts.length > 0 ? message.parts : existing.parts,
+          }
+          const next = [...detail.messages]
+          next[idx] = merged
+          return { ...detail, messages: next }
+        })
+      },
+      updateMessagePart(_sid: string, messageId: string, part: MessagePart) {
+        patchDetail((detail) => {
+          const idx = detail.messages.findIndex((m) => m.id === messageId)
+          if (idx < 0) {
+            return {
+              ...detail,
+              messages: [...detail.messages, { id: messageId, role: "assistant", parts: [part] }],
+            }
+          }
+          const existing = detail.messages[idx]
+          const parts = existing.parts ?? []
+          const pIdx = parts.findIndex(
+            (p) => (part.id && p.id === part.id) || (part.callID && p.callID === part.callID),
+          )
+          const nextParts = pIdx >= 0 ? parts.map((p, i) => (i === pIdx ? { ...p, ...part } : p)) : [...parts, part]
+          const next = [...detail.messages]
+          next[idx] = { ...existing, parts: nextParts }
+          return { ...detail, messages: next }
+        })
+      },
+      appendMessagePartDelta(_sid: string, messageId: string, partId: string, delta: string) {
+        patchDetail((detail) => {
+          const idx = detail.messages.findIndex((m) => m.id === messageId)
+          if (idx < 0) {
+            return {
+              ...detail,
+              messages: [
+                ...detail.messages,
+                { id: messageId, role: "assistant", parts: [{ id: partId, type: "text", text: delta }] },
+              ],
+            }
+          }
+          const existing = detail.messages[idx]
+          const parts = existing.parts ?? []
+          const pIdx = parts.findIndex((p) => p.id === partId)
+          let nextParts: MessagePart[]
+          if (pIdx >= 0) {
+            const prev = parts[pIdx]
+            const prevText = prev.text ?? prev.content ?? ""
+            nextParts = parts.map((p, i) => (i === pIdx ? { ...p, text: prevText + delta } : p))
+          } else {
+            nextParts = [...parts, { id: partId, type: "text", text: delta }]
+          }
+          const next = [...detail.messages]
+          next[idx] = { ...existing, parts: nextParts }
+          return { ...detail, messages: next }
+        })
+      },
+      updateTodos(_sid: string, todos: Todo[]) {
+        patchDetail((detail) => ({ ...detail, todos }))
+      },
+      setSessionStatus(_sid: string, status: string, reason?: string, outcome?: string) {
+        const prevType = get().detail?.status?.type
+        patchDetail((detail) => ({
+          ...detail,
+          stopping: status === "busy" || status === "retry" ? detail.stopping : false,
+          status: {
+            type: status as SessionStatus["type"],
+            ...(reason ? { reason } : {}),
+            ...(outcome ? { outcome } : {}),
+          } as SessionStatus,
+        }))
+        if ((prevType === "busy" || prevType === "retry") && status !== "busy" && status !== "retry") {
+          void get().refreshSelectedDetail()
+          void get().loadInbox({ silent: true })
+        }
+      },
+      updateSessionInfo(info: Partial<Session> & { id: string }) {
+        if (info.id !== sessionId) return
+        patchDetail((detail) => ({
+          ...detail,
+          session: detail.session ? { ...detail.session, ...info } : detail.session,
+        }))
+      },
+    }
+
+    const KNOWN_EVENTS = [
+      "message.updated",
+      "message.part.updated",
+      "message.part.delta",
+      "todo.updated",
+      "session.status",
+      "session.idle",
+      "session.error",
+      "session.updated",
+    ]
+
+    const connect = () => {
+      if (disposed) return
+      const es = new EventSource(api.sessionEventsUrl(repoId, sessionId))
+      source = es
+
+      es.onopen = () => {
+        attempts = 0
+        patchDetail((d) => ({ ...d, streamingConnected: true }))
+      }
+
+      const handle = (name: string, evt: Event) => {
+        if (disposed || !(evt instanceof MessageEvent)) return
+        const data = parseEventData(evt.data)
+        if (data === undefined) return
+        dispatchSseEvent(name, data, sessionId, sseTarget)
+      }
+
+      es.onmessage = (evt) => handle("message", evt)
+      for (const evtName of KNOWN_EVENTS) {
+        es.addEventListener(evtName, (evt) => handle(evtName, evt))
+      }
+
+      es.onerror = () => {
+        if (disposed) return
+        patchDetail((d) => ({ ...d, streamingConnected: false }))
+        es.close()
+        if (source === es) source = null
+
+        const cur = get().detail
+        const stillBusy = cur?.sessionId === sessionId && (cur.status?.type === "busy" || cur.status?.type === "retry")
+        if (stillBusy && attempts < 4) {
+          const delay = Math.min(1_500 * 2 ** attempts, 12_000)
+          attempts += 1
+          reconnectTimer = setTimeout(connect, delay)
+        }
+      }
+    }
+
+    connect()
+
+    return () => {
+      disposed = true
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      source?.close()
+      source = null
+      patchDetail((d) => (d.streamingConnected ? { ...d, streamingConnected: false } : d))
     }
   },
 }))

@@ -173,18 +173,18 @@ export function AntigravityUsageSection({ localOnly = false }: { localOnly?: boo
   }, [])
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-500">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/12 text-success ring-1 ring-inset ring-emerald-500/20">
             <Gauge className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <h2 className="text-sm font-semibold text-fg">Antigravity 额度</h2>
-              <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">/usage</span>
+              <span className="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">/usage</span>
               {localOnly && (
-                <span className="rounded-full bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-fg-4">仅本地</span>
+                <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] font-medium text-fg-4">仅本地</span>
               )}
             </div>
             <p className="mt-0.5 text-xs text-fg-4">来自本机 agy CLI 的账号配额余量，登录状态由官方 CLI 管理。</p>
@@ -192,41 +192,41 @@ export function AntigravityUsageSection({ localOnly = false }: { localOnly?: boo
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {cachedAt && data?.available && (
-            <span className="text-[10px] tabular-nums text-fg-5">{formatElapsed(cachedAt)}</span>
+            <span className="text-[10px] tabular-nums text-fg-4">{formatElapsed(cachedAt)}</span>
           )}
           <button
             type="button"
             onClick={() => load(true)}
             disabled={loading}
             aria-label="刷新 Antigravity 额度"
-            className="rounded-md p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
+            className="rounded-lg p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg disabled:opacity-40"
           >
-            <RefreshCw className={clsx("h-4 w-4", loading && "fs-spin")} />
+            <RefreshCw className={clsx("h-4 w-4", loading && "animate-spin")} />
           </button>
         </div>
       </div>
 
       <div className="mt-4 space-y-2.5">
         {loading && !data ? (
-          <div className="flex flex-col items-center gap-2.5 py-8 text-fg-5">
-            <Loader2 className="h-5 w-5 fs-spin" />
+          <div className="flex flex-col items-center gap-2.5 py-8 text-fg-4">
+            <Loader2 className="h-5 w-5 animate-spin" />
             <p className="text-xs">正在从 agy CLI 获取 /usage 额度…</p>
           </div>
         ) : error && !data ? (
-          <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2.5 text-xs text-red-400">
+          <div className="flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2.5 text-xs text-danger">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">{error}</span>
           </div>
         ) : data && !data.available ? (
           data.errorCode === "not_installed" ? (
             <div className="flex items-start gap-2 rounded-lg border border-line bg-base px-3 py-2.5 text-xs text-fg-4">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-5" />
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-4" />
               <span className="min-w-0 break-words">
                 {data.error ?? "未检测到 agy CLI，安装并登录官方 Antigravity CLI 后可在此查看 /usage 额度。"}
               </span>
             </div>
           ) : data.errorCode === "not_authenticated" ? (
-            <div className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2.5 text-xs text-amber-400">
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-2.5 text-xs text-warn">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 break-words">
                 {data.error ?? "Antigravity CLI 尚未登录，请先在终端完成登录后刷新。"}

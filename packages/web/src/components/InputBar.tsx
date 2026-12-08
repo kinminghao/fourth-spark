@@ -460,15 +460,15 @@ export function InputBar({
           : "enter a command…"
 
   const promptColor = !activeSessionId
-    ? "text-fg-6"
+    ? "text-fg-5"
     : busy
-      ? "text-amber-400 fs-blink"
+      ? "text-warn fs-blink"
       : hasPendingQuestion
-        ? "text-blue-400"
-        : "text-emerald-400"
+        ? "text-accent"
+        : "text-success"
 
   return (
-    <div data-guide="run-input-bar" className="relative border-t border-line bg-term px-4 py-4">
+    <div data-guide="run-input-bar" className="relative border-t border-line bg-base/80 px-4 py-3.5 backdrop-blur-sm">
       <VoiceOverlay
         phase={voice.stt.phase}
         transcript={voice.stt.transcript}
@@ -477,7 +477,7 @@ export function InputBar({
         onEditTextChange={voice.setEditText}
         onTextareaKeyDown={voice.handleTextareaKeyDown}
         textareaRef={voice.textareaRef}
-        wrapperClassName="absolute bottom-full left-0 right-0 z-20 border-t border-line bg-surface/95 backdrop-blur-sm"
+        wrapperClassName="fs-glass absolute bottom-full left-0 right-0 z-20 border-t border-line"
       />
 
       <AttachmentStrip
@@ -505,7 +505,7 @@ export function InputBar({
                   textareaRef.current?.focus()
                 }
               }}
-              className="shrink-0 rounded-full border border-line bg-surface px-3 py-1 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
+              className="shrink-0 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-fg-3 shadow-2xs transition-all duration-150 hover:border-line-hard hover:bg-elevated hover:text-fg active:scale-[0.98] disabled:opacity-40"
             >
               {qi.label}
             </button>
@@ -514,8 +514,10 @@ export function InputBar({
       )}
       <div
         className={clsx(
-          "mx-auto flex max-w-4xl items-start gap-2 rounded-lg border px-3 py-2 transition-colors duration-150",
-          disabled ? "border-line" : "border-fg-5 focus-within:border-fg-4",
+          "mx-auto flex max-w-4xl items-start gap-2 rounded-xl border bg-surface/90 px-3.5 py-2.5 shadow-xs transition-all duration-150",
+          disabled
+            ? "border-line opacity-70"
+            : "border-line hover:border-line-hard focus-within:border-blue-500/65 focus-within:bg-base focus-within:ring-2 focus-within:ring-blue-500/15",
         )}
       >
         <span className={clsx("select-none pt-px font-mono text-sm leading-6", promptColor)}>❯</span>
@@ -532,7 +534,7 @@ export function InputBar({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={placeholder}
-          className="flex-1 resize-none bg-transparent font-mono text-sm leading-6 text-fg placeholder:text-fg-6 focus:outline-none disabled:cursor-not-allowed"
+          className="flex-1 resize-none bg-transparent text-sm leading-6 text-fg placeholder:text-fg-5 focus:outline-none disabled:cursor-not-allowed"
         />
         {attachmentsSupported && (
           <AttachButton onFiles={(files) => void addFiles(files)} disabled={disabled} allowed={imagesAllowed} />
@@ -553,7 +555,7 @@ export function InputBar({
             (value.trim().length === 0 && attachments.length === 0 && foldedTexts.length === 0)
           }
           aria-label="Send message"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-600 text-white transition-colors duration-150 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-fg-6/30 disabled:text-fg-5"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-fg-5 disabled:shadow-none"
         >
           <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
         </button>
@@ -561,14 +563,14 @@ export function InputBar({
 
       {usesSessionConfig && capabilities?.models && (
         <div className="mx-auto mt-2 flex max-w-4xl min-w-0 flex-wrap items-center gap-2">
-          {configLoading && <span className="text-[11px] text-fg-5">正在读取模型与模式…</span>}
+          {configLoading && <span className="text-[11px] text-fg-4">正在读取模型与模式…</span>}
           {configControls.map((control) => {
             const effectiveValue =
               control.configId && queuedConfig[control.configId] !== undefined
                 ? queuedConfig[control.configId]
                 : control.value
             return (
-              <div key={control.id} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-fg-5">
+              <div key={control.id} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-fg-4">
                 <span className="shrink-0">{control.label}</span>
                 {control.options.length > 0 && control.configId ? (
                   <select
@@ -578,7 +580,7 @@ export function InputBar({
                     onChange={(event) => {
                       if (control.configId) void saveConfig(control.configId, event.target.value)
                     }}
-                    className="min-w-0 max-w-full rounded border border-line bg-surface px-2 py-0.5 text-fg-3 disabled:opacity-50"
+                    className="fs-input min-w-0 max-w-full px-2 py-0.5 text-[11px] text-fg-2 disabled:opacity-50"
                   >
                     {effectiveValue && !control.options.some((option) => option.value === effectiveValue) && (
                       <option value={effectiveValue}>{effectiveValue}</option>
@@ -590,7 +592,7 @@ export function InputBar({
                     ))}
                   </select>
                 ) : (
-                  <span className="max-w-48 truncate rounded bg-surface px-2 py-0.5 text-fg-3">
+                  <span className="max-w-48 truncate rounded-md bg-surface px-2 py-0.5 text-fg-3">
                     {effectiveValue || "当前值不可用"}
                   </span>
                 )}
@@ -598,10 +600,12 @@ export function InputBar({
             )
           })}
           {Object.keys(queuedConfig).length > 0 && (
-            <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-400">本轮结束后自动生效</span>
+            <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-warn">
+              本轮结束后自动生效
+            </span>
           )}
           {configError && (
-            <span role="alert" className="basis-full text-[11px] text-red-500">
+            <span role="alert" className="basis-full text-[11px] text-danger">
               {configError}
             </span>
           )}
@@ -609,9 +613,9 @@ export function InputBar({
       )}
 
       {voice.stt.phase === "idle" ? (
-        <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-5">
-          {voice.stt.error && <span className="font-mono text-[10px] text-red-400">{voice.stt.error}</span>}
-          <span className="font-mono text-[10px] text-fg-6">⏎ to run · shift+⏎ for newline</span>
+        <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-1">
+          {voice.stt.error && <span className="font-mono text-[10px] text-danger">{voice.stt.error}</span>}
+          <span className="font-mono text-[10px] text-fg-5">⏎ 发送 · shift+⏎ 换行</span>
           <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
             {!usesSessionConfig && (
               <select
@@ -619,7 +623,7 @@ export function InputBar({
                 onChange={(e) => {
                   if (activeSessionId) setSessionVariant(activeSessionId, e.target.value)
                 }}
-                className="w-16 min-w-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                className="fs-input w-18 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
               >
                 <option value="">默认</option>
                 <option value="max">max</option>
@@ -632,7 +636,7 @@ export function InputBar({
                 onChange={(e) => {
                   if (activeSessionId) setSessionModel(activeSessionId, e.target.value)
                 }}
-                className="w-24 min-w-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                className="fs-input w-28 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
               >
                 <option value="">默认模型</option>
                 {pinnedModels.map((m) => (

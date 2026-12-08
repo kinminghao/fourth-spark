@@ -4,11 +4,27 @@ import { memo } from "react"
 import type { Issue, Milestone } from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
 import { AgentBadge } from "./AgentBadge"
+import { ActiveIndicator, CountBadge, TagPill } from "./ui"
 
 export interface IssueActiveAgent {
   id?: string
   name: string
   running: boolean
+}
+
+function IssueNumberBadge({ number, state }: { number: number; state: string }) {
+  return (
+    <span
+      className={clsx(
+        "flex h-7 min-w-10 shrink-0 items-center justify-center rounded-lg px-1.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset",
+        state === "open"
+          ? "bg-emerald-500/12 text-success ring-emerald-500/25"
+          : "bg-purple-500/12 text-purple ring-purple-500/25",
+      )}
+    >
+      #{number}
+    </span>
+  )
 }
 
 function IssueRowInner({
@@ -34,72 +50,54 @@ function IssueRowInner({
         type="button"
         onClick={onSelect}
         className={clsx(
-          "group flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
-          isActive ? "border-l-2 border-blue-500 bg-elevated/80" : "border-l-2 border-transparent hover:bg-elevated/50",
+          "group relative flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150",
+          isActive ? "bg-blue-500/10 shadow-2xs" : "hover:bg-elevated/70",
         )}
       >
-        <span
-          className={clsx(
-            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full font-mono text-sm font-bold",
-            issue.state === "open"
-              ? "bg-gradient-to-br from-emerald-500/20 to-emerald-500/5 text-emerald-400 ring-1 ring-emerald-500/25"
-              : "bg-gradient-to-br from-purple-500/20 to-purple-500/5 text-purple-400 ring-1 ring-purple-500/25",
-          )}
-        >
-          {issue.number}
-        </span>
+        <ActiveIndicator active={isActive} />
+        <IssueNumberBadge number={issue.number} state={issue.state} />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             {isEpic && (
-              <span className="shrink-0 rounded px-1 py-0.5 text-[9px] font-bold tracking-wide bg-amber-400/12 text-amber-400">
+              <span className="shrink-0 rounded-md bg-amber-500/12 px-1 py-0.5 text-[9px] font-bold tracking-wide text-warn ring-1 ring-inset ring-amber-500/20">
                 EPIC
               </span>
             )}
-            <span className="min-w-0 text-xs font-medium text-fg-2 group-hover:text-fg">{issue.title}</span>
+            <span className="min-w-0 line-clamp-2 text-xs font-medium leading-snug text-fg-2 group-hover:text-fg">
+              {issue.title}
+            </span>
           </div>
 
           {issue.labels && issue.labels.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1">
-              {issue.labels.map((l) => (
-                <span
-                  key={l.id}
-                  className="rounded px-1 py-0.5 text-[10px] font-medium"
-                  style={{
-                    backgroundColor: `#${l.color}20`,
-                    color: `#${l.color}`,
-                  }}
-                >
-                  {l.name}
-                </span>
+              {issue.labels.slice(0, 3).map((l) => (
+                <TagPill key={l.id} name={l.name} color={l.color} />
               ))}
             </div>
           )}
 
           {milestone && (
-            <span className="mt-1 flex items-center gap-1 text-[10px] text-indigo-400/70">
-              <Flag className="h-2.5 w-2.5" />
+            <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-fg-4">
+              <Flag className="h-2.5 w-2.5 text-purple" />
               {milestone.title}
             </span>
           )}
         </div>
 
-        {activeAgent && (
-          <AgentBadge
-            name={activeAgent.name}
-            agentId={activeAgent.id}
-            size="xs"
-            running={activeAgent.running}
-            clickable={false}
-            className="max-w-[84px] shrink-0"
-          />
-        )}
-
-        {sessionCount > 0 && (
-          <span className="shrink-0 rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-5">
-            {sessionCount}
-          </span>
-        )}
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          {activeAgent && (
+            <AgentBadge
+              name={activeAgent.name}
+              agentId={activeAgent.id}
+              size="xs"
+              running={activeAgent.running}
+              clickable={false}
+              className="max-w-[84px] shrink-0"
+            />
+          )}
+          {sessionCount > 0 && <CountBadge count={sessionCount} />}
+        </div>
       </button>
     </li>
   )
@@ -139,22 +137,14 @@ function FullWidthIssueRowInner({
       <button
         type="button"
         onClick={onSelect}
-        className="group flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left transition-colors hover:bg-elevated/50"
+        className="group flex w-full items-center gap-3 rounded-xl border border-transparent px-3.5 py-2.5 text-left transition-all duration-150 hover:border-line/80 hover:bg-base hover:shadow-2xs"
       >
-        <span
-          className={clsx(
-            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full font-mono text-sm font-bold",
-            issue.state === "open"
-              ? "bg-gradient-to-br from-emerald-500/20 to-emerald-500/5 text-emerald-400 ring-1 ring-emerald-500/25"
-              : "bg-gradient-to-br from-purple-500/20 to-purple-500/5 text-purple-400 ring-1 ring-purple-500/25",
-          )}
-        >
-          {issue.number}
-        </span>
+        <IssueNumberBadge number={issue.number} state={issue.state} />
+
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             {isEpic && (
-              <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide bg-amber-400/12 text-amber-400">
+              <span className="shrink-0 rounded-md bg-amber-500/12 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-warn ring-1 ring-inset ring-amber-500/20">
                 EPIC
               </span>
             )}
@@ -162,7 +152,7 @@ function FullWidthIssueRowInner({
               {issue.title}
             </span>
             {milestone && (
-              <span className="hidden shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-indigo-500/15 text-indigo-400 sm:flex">
+              <span className="hidden shrink-0 items-center gap-1 rounded-full bg-purple-500/10 px-2 py-0.5 text-[10px] font-medium text-purple sm:flex">
                 <Flag className="h-2.5 w-2.5" />
                 {milestone.title}
               </span>
@@ -177,11 +167,7 @@ function FullWidthIssueRowInner({
                 className="shrink-0 rounded-md bg-elevated/70 px-1.5 py-0.5"
               />
             )}
-            {sessionCount > 0 && (
-              <span className="shrink-0 rounded-full bg-elevated px-2 py-0.5 font-mono text-[10px] text-fg-5">
-                {sessionCount} 次运行
-              </span>
-            )}
+            {sessionCount > 0 && <CountBadge count={`${sessionCount} 次运行`} />}
             {issue.assignees && issue.assignees.length > 0 && (
               <div className="hidden shrink-0 items-center -space-x-1.5 sm:flex">
                 {issue.assignees.slice(0, 3).map((a) => (
@@ -194,54 +180,38 @@ function FullWidthIssueRowInner({
                   />
                 ))}
                 {issue.assignees.length > 3 && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-elevated text-[9px] font-medium text-fg-4 ring-2 ring-surface">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-elevated text-[9px] font-medium text-fg-3 ring-2 ring-surface">
                     +{issue.assignees.length - 3}
                   </span>
                 )}
               </div>
             )}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1">
+
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-fg-4">
             {issue.authorLogin && (
-              <span className="shrink-0 text-[11px] text-fg-5" title={issue.authorLogin}>
-                {issue.authorAvatar && (
-                  <img
-                    src={issue.authorAvatar}
-                    alt=""
-                    className="mr-1 inline-block h-3.5 w-3.5 rounded-full align-text-bottom"
-                  />
-                )}
+              <span className="inline-flex shrink-0 items-center gap-1" title={issue.authorLogin}>
+                {issue.authorAvatar && <img src={issue.authorAvatar} alt="" className="h-3.5 w-3.5 rounded-full" />}
                 {issue.authorLogin}
               </span>
             )}
-            {issue.authorLogin && <span className="text-fg-6">·</span>}
-            <span className="shrink-0 text-[11px] text-fg-6">{relativeTime(issue.createdAt)}</span>
+            {issue.authorLogin && <span className="text-fg-5">·</span>}
+            <span className="shrink-0 tabular-nums">{relativeTime(issue.createdAt)}</span>
             {(issue.commentCount ?? 0) > 0 && (
-              <span className="flex shrink-0 items-center gap-0.5 text-[11px] text-fg-6">
-                <span className="text-fg-6">·</span>
+              <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
+                <span className="mr-1 text-fg-5">·</span>
                 <MessageCircle className="h-3 w-3" />
                 {issue.commentCount}
               </span>
             )}
-            {((issue.labels && issue.labels.length > 0) || (issue.commentCount ?? 0) > 0 || issue.authorLogin) &&
-              issue.labels &&
-              issue.labels.length > 0 && <span className="text-fg-6">·</span>}
-            {issue.labels && issue.labels.length > 0 ? (
-              issue.labels.map((l) => (
-                <span
-                  key={l.id}
-                  className="rounded px-1.5 py-0.5 text-[11px] font-medium"
-                  style={{
-                    backgroundColor: `#${l.color}20`,
-                    color: `#${l.color}`,
-                  }}
-                >
-                  {l.name}
-                </span>
-              ))
-            ) : !issue.authorLogin ? (
-              <span className="text-[11px] text-fg-6">&nbsp;</span>
-            ) : null}
+            {issue.labels && issue.labels.length > 0 && (
+              <>
+                <span className="text-fg-5">·</span>
+                {issue.labels.map((l) => (
+                  <TagPill key={l.id} name={l.name} color={l.color} />
+                ))}
+              </>
+            )}
           </div>
         </div>
       </button>

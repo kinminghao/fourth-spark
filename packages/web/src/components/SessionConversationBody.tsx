@@ -1,5 +1,14 @@
 import clsx from "clsx"
-import { AlertTriangle, ChevronDown, Loader2, RotateCcw } from "lucide-react"
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  CircleSlash,
+  Loader2,
+  RotateCcw,
+  Square,
+  XCircle,
+} from "lucide-react"
 import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import type { Message as ApiMessage, Session, SessionLinks, Todo } from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
@@ -7,23 +16,9 @@ import type { RunViewMode } from "../stores/layout-store"
 import { ExecutionBlock } from "./ExecutionBlock"
 import { SessionDecisionView } from "./SessionDecisionView"
 import { TodoProgressCompact } from "./TodoProgress"
+import { ConfirmDialog, type PillTone, SegmentedControl, StatusPill } from "./ui"
 
 const STICK_TO_BOTTOM_THRESHOLD_PX = 64
-
-const STATUS_META: Record<string, { glyph: string; label: string; color: string; spin: boolean }> = {
-  idle: { glyph: "●", label: "ready", color: "text-emerald-400", spin: false },
-  busy: { glyph: "◌", label: "running", color: "text-amber-400", spin: true },
-  stopping: { glyph: "◌", label: "stopping", color: "text-amber-400", spin: true },
-  retry: { glyph: "◌", label: "retrying", color: "text-amber-400", spin: true },
-  error: { glyph: "✗", label: "error", color: "text-red-400", spin: false },
-}
-
-const OUTCOME_META: Record<string, { glyph: string; label: string; color: string }> = {
-  cancelled: { glyph: "■", label: "cancelled", color: "text-fg-4" },
-  interrupted: { glyph: "!", label: "interrupted", color: "text-amber-400" },
-  truncated: { glyph: "…", label: "truncated", color: "text-amber-400" },
-  permission_denied: { glyph: "⊘", label: "denied", color: "text-amber-400" },
-}
 
 export function StatusBadge({
   status,
@@ -37,46 +32,47 @@ export function StatusBadge({
   reason?: string
 }) {
   if (status === "busy" && stopping) {
-    const meta = STATUS_META.stopping
     return (
-      <span
-        className={clsx(
-          "flex shrink-0 items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs",
-          meta.color,
-        )}
-      >
-        <span className="leading-none fs-spin">{meta.glyph}</span>
-        <span>{meta.label}</span>
-      </span>
+      <StatusPill tone="warn" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
+        stopping
+      </StatusPill>
     )
   }
-  if ((status ?? "idle") === "idle" && outcome && OUTCOME_META[outcome]) {
-    const meta = OUTCOME_META[outcome]
-    return (
-      <span
-        className={clsx(
-          "flex shrink-0 items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs",
-          meta.color,
-        )}
-        title={reason}
-      >
-        <span className="leading-none">{meta.glyph}</span>
-        <span>{meta.label}</span>
-      </span>
-    )
+  if ((status ?? "idle") === "idle" && outcome) {
+    if (outcome === "cancelled") {
+      return (
+        <StatusPill tone="neutral" icon={<Square className="h-2.5 w-2.5 fill-current" />} title={reason}>
+          cancelled
+        </StatusPill>
+      )
+    }
+    if (outcome === "interrupted" || outcome === "truncated" || outcome === "permission_denied") {
+      const label = outcome === "permission_denied" ? "denied" : outcome
+      const icon =
+        outcome === "permission_denied" ? <CircleSlash className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />
+      return (
+        <StatusPill tone="warn" icon={icon} title={reason}>
+          {label}
+        </StatusPill>
+      )
+    }
   }
-  const meta = STATUS_META[status ?? "idle"] ?? STATUS_META.idle
+  const key = status ?? "idle"
+  const tone: PillTone =
+    key === "idle" ? "success" : key === "error" ? "danger" : key === "busy" || key === "retry" ? "warn" : "neutral"
+  const label = key === "idle" ? "ready" : key === "busy" ? "running" : key === "retry" ? "retrying" : key
+  const icon =
+    key === "idle" ? (
+      <CheckCircle2 className="h-3 w-3" />
+    ) : key === "error" ? (
+      <XCircle className="h-3 w-3" />
+    ) : (
+      <Loader2 className="h-3 w-3 animate-spin" />
+    )
   return (
-    <span
-      className={clsx(
-        "flex shrink-0 items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs",
-        meta.color,
-      )}
-      title={status === "error" && reason ? reason : undefined}
-    >
-      <span className={clsx("leading-none", meta.spin && "fs-spin")}>{meta.glyph}</span>
-      <span>{meta.label}</span>
-    </span>
+    <StatusPill tone={tone} icon={icon} title={status === "error" && reason ? reason : undefined}>
+      {label}
+    </StatusPill>
   )
 }
 
@@ -90,34 +86,17 @@ export function ViewModeSwitcher({
   className?: string
 }) {
   return (
-    <div
-      role="group"
-      aria-label="切换对话视图模式"
-      className={clsx("inline-flex shrink-0 items-center rounded-md border border-line bg-surface p-0.5", className)}
-    >
-      {(
-        [
-          ["decision", "决策"],
-          ["transcript", "完整对话"],
-        ] as const
-      ).map(([key, label]) => {
-        const active = mode === key
-        return (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(key)}
-            className={clsx(
-              "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-              active ? "bg-elevated text-fg shadow-xs" : "text-fg-4 hover:text-fg-2",
-            )}
-          >
-            {label}
-          </button>
-        )
-      })}
-    </div>
+    <SegmentedControl
+      ariaLabel="切换对话视图模式"
+      size="xs"
+      value={mode}
+      onChange={onChange}
+      className={className}
+      options={[
+        { value: "decision", label: "决策" },
+        { value: "transcript", label: "完整对话" },
+      ]}
+    />
   )
 }
 
@@ -186,6 +165,7 @@ export function SessionConversationBody({
   const pendingFocusIdRef = useRef<string | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
   const [revertingId, setRevertingId] = useState<string | null>(null)
+  const [confirmRevert, setConfirmRevert] = useState<{ messageId: string; count: number } | null>(null)
 
   const busy = status === "busy"
   const retrying = status === "retry"
@@ -311,8 +291,9 @@ export function SessionConversationBody({
           ) : mode === "decision" ? (
             <SessionDecisionView
               session={session}
-              repoId={useDirectQuestionApi ? (repoId ?? undefined) : undefined}
-              sessionId={useDirectQuestionApi ? sessionId : undefined}
+              repoId={repoId ?? undefined}
+              sessionId={sessionId}
+              useDirectQuestionApi={useDirectQuestionApi}
               messages={messages}
               todos={todos}
               sessionLinks={sessionLinks}
@@ -343,7 +324,7 @@ export function SessionConversationBody({
                   type="button"
                   aria-label="加载更早的消息"
                   onClick={handleLoadMorePreservingScroll}
-                  className="mx-auto rounded-md border border-line px-3 py-1 font-mono text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2"
+                  className="mx-auto rounded-lg border border-line bg-surface px-3 py-1 font-mono text-xs text-fg-3 shadow-2xs transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
                 >
                   加载更早的消息
                 </button>
@@ -351,26 +332,17 @@ export function SessionConversationBody({
               {messages.map((message, index) => (
                 <Fragment key={message.id}>
                   {index > 0 && message.role === "user" && (
-                    <div className="group/revert relative border-t border-line py-2">
+                    <div className="group/revert relative border-t border-line/80 py-2">
                       {canRevert && !stoppable && onRevert && (
                         <button
                           type="button"
                           aria-label="回退到此处"
                           disabled={revertingId !== null}
-                          onClick={async () => {
-                            const count = messages.length - index
-                            if (
-                              !window.confirm(`回退到此处？将移除后续 ${count} 条对话记录（不影响已产生的代码改动）。`)
-                            )
-                              return
-                            setRevertingId(message.id)
-                            await onRevert(message.id)
-                            setRevertingId(null)
-                          }}
-                          className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-line bg-base px-2.5 py-1 font-mono text-[11px] text-fg-4 opacity-60 shadow-sm transition-all duration-150 hover:border-amber-500/50 hover:text-amber-400 md:opacity-30 md:group-hover/revert:opacity-100 disabled:opacity-50"
+                          onClick={() => setConfirmRevert({ messageId: message.id, count: messages.length - index })}
+                          className="fs-glass absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-line px-2.5 py-1 font-mono text-[11px] text-fg-4 opacity-70 shadow-xs transition-all duration-150 hover:border-amber-500/45 hover:text-warn md:opacity-0 md:group-hover/revert:opacity-100 disabled:opacity-50"
                         >
                           {revertingId === message.id ? (
-                            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                            <Loader2 className="h-3 w-3 animate-spin" />
                           ) : (
                             <RotateCcw className="h-3 w-3" />
                           )}
@@ -407,8 +379,8 @@ export function SessionConversationBody({
           }}
           aria-label="滚动到底部"
           className={clsx(
-            "absolute bottom-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface/90 text-fg-4 shadow-lg backdrop-blur transition-all duration-200",
-            "hover:bg-elevated hover:text-fg-2",
+            "fs-glass absolute bottom-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-line text-fg-3 shadow-lg transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+            "hover:border-line-hard hover:text-fg active:scale-95",
             showScrollToBottom ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-2 opacity-0",
           )}
         >
@@ -417,17 +389,37 @@ export function SessionConversationBody({
       </div>
 
       {mode === "transcript" && status === "error" && errorReason && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
+        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/8 px-4 py-2 font-mono text-xs text-danger">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{errorReason}</span>
         </div>
       )}
       {sendError && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
+        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/8 px-4 py-2 font-mono text-xs text-danger">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{sendError}</span>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmRevert !== null}
+        title="确认回退对话？"
+        description={confirmRevert ? `将移除后续 ${confirmRevert.count} 条对话记录（不影响已产生的代码改动）。` : ""}
+        confirmLabel="确认回退"
+        loading={revertingId !== null}
+        onCancel={() => setConfirmRevert(null)}
+        onConfirm={async () => {
+          if (!confirmRevert || !onRevert) return
+          const targetId = confirmRevert.messageId
+          setRevertingId(targetId)
+          try {
+            await onRevert(targetId)
+          } finally {
+            setRevertingId(null)
+            setConfirmRevert(null)
+          }
+        }}
+      />
     </>
   )
 }

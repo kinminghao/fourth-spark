@@ -159,7 +159,7 @@ export function AssignTaskModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={() => {
         if (!submitting) onClose()
       }}
@@ -168,7 +168,7 @@ export function AssignTaskModal({
         role="dialog"
         aria-modal="true"
         aria-label={isHandoff ? "转交给其他协作者" : "派发新任务"}
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
+        className="fs-modal w-full max-w-xl overflow-hidden rounded-t-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

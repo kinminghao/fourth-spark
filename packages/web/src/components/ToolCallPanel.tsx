@@ -1,5 +1,5 @@
 import clsx from "clsx"
-import { ArrowRight, ChevronRight } from "lucide-react"
+import { ArrowRight, CheckCircle2, ChevronRight, Clock, Loader2, XCircle } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { MessagePart } from "../lib/api-client"
 import { CONTENT_PREVIEW_LIMIT, OUTPUT_TRUNCATE_LIMIT } from "../lib/constants"
@@ -52,37 +52,41 @@ const TOOL_LABELS: Record<string, string> = {
   mcp_question: "Question",
 }
 
-const STATUS_META: Record<ToolStatus, { glyph: string; label: string; color: string; accent: string; spin: boolean }> =
-  {
-    running: {
-      glyph: "◌",
-      label: "running",
-      color: "text-amber-400",
-      accent: "border-amber-500/40",
-      spin: true,
-    },
-    completed: {
-      glyph: "✓",
-      label: "done",
-      color: "text-emerald-400",
-      accent: "border-emerald-500/40",
-      spin: false,
-    },
-    error: {
-      glyph: "✗",
-      label: "error",
-      color: "text-red-400",
-      accent: "border-red-500/40",
-      spin: false,
-    },
-    pending: {
-      glyph: "○",
-      label: "queued",
-      color: "text-fg-4",
-      accent: "border-fg-6",
-      spin: false,
-    },
+const STATUS_META: Record<ToolStatus, { label: string; color: string; accent: string }> = {
+  running: {
+    label: "running",
+    color: "text-warn",
+    accent: "border-amber-500/40",
+  },
+  completed: {
+    label: "done",
+    color: "text-success",
+    accent: "border-emerald-500/40",
+  },
+  error: {
+    label: "error",
+    color: "text-danger",
+    accent: "border-red-500/40",
+  },
+  pending: {
+    label: "queued",
+    color: "text-fg-4",
+    accent: "border-line-hard",
+  },
+}
+
+function ToolStatusIcon({ status }: { status: ToolStatus }) {
+  switch (status) {
+    case "running":
+      return <Loader2 className="h-3 w-3 animate-spin" />
+    case "completed":
+      return <CheckCircle2 className="h-3 w-3" />
+    case "error":
+      return <XCircle className="h-3 w-3" />
+    default:
+      return <Clock className="h-3 w-3" />
   }
+}
 
 function toRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
@@ -443,34 +447,36 @@ export function ToolCallPanel({ part }: { part: MessagePart }) {
   const shownOutput = outputExpanded || !outputTooLong ? output : `${output.slice(0, OUTPUT_TRUNCATE_LIMIT)}…`
 
   return (
-    <div className="my-1 overflow-hidden rounded-md border border-line bg-term/70">
+    <div className="my-1 overflow-hidden rounded-lg border border-line/80 bg-surface/65 transition-colors hover:border-line-hard">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-xs transition-colors duration-150 hover:bg-surface/70"
+        className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-xs transition-colors duration-150 hover:bg-elevated/60"
       >
-        <span className={clsx("shrink-0 leading-none", meta.color)}>{open ? "▾" : "▸"}</span>
-        <span className="shrink-0 font-medium text-fg">{label}</span>
+        <ChevronRight
+          className={clsx("h-3.5 w-3.5 shrink-0 text-fg-4 transition-transform duration-150", open && "rotate-90")}
+        />
+        <span className="shrink-0 font-semibold text-fg">{label}</span>
         {arg && <span className="truncate text-fg-3">{arg}</span>}
         {isEdit && (addedLines > 0 || removedLines > 0) && (
-          <span className="flex shrink-0 items-center gap-1.5 text-[11px] leading-none">
-            {addedLines > 0 && <span className="text-emerald-400">+{addedLines}</span>}
-            {removedLines > 0 && <span className="text-red-400">-{removedLines}</span>}
+          <span className="flex shrink-0 items-center gap-1.5 text-[11px] leading-none tabular-nums">
+            {addedLines > 0 && <span className="text-success">+{addedLines}</span>}
+            {removedLines > 0 && <span className="text-danger">-{removedLines}</span>}
           </span>
         )}
-        <span className={clsx("ml-auto flex shrink-0 items-center gap-1.5 leading-none", meta.color)}>
-          <span className={clsx(meta.spin && "fs-spin")}>{meta.glyph}</span>
-          <span>{meta.label}</span>
+        <span className={clsx("ml-auto flex shrink-0 items-center gap-1 leading-none", meta.color)}>
+          <ToolStatusIcon status={status} />
+          <span className="text-[11px]">{meta.label}</span>
         </span>
       </button>
 
       {open && (
-        <div className="border-t border-line px-3 py-2">
+        <div className="border-t border-line/80 bg-base/60 px-3 py-2.5">
           <div className={clsx("ml-1 border-l-2 pl-3 font-mono text-xs", meta.accent)}>
             {customInput && <section className="mb-2">{customInput}</section>}
             {fallbackInput && (
               <section className="mb-2">
-                <div className="mb-1 text-[10px] uppercase tracking-wider text-fg-5">input</div>
+                <div className="mb-1 text-[10px] uppercase tracking-wider text-fg-4">input</div>
                 <pre className="overflow-x-auto whitespace-pre-wrap break-words text-fg-2">{fallbackInput}</pre>
               </section>
             )}
@@ -478,13 +484,13 @@ export function ToolCallPanel({ part }: { part: MessagePart }) {
             {customOutput && <section>{customOutput}</section>}
             {output && (
               <section>
-                <div className="mb-1 text-[10px] uppercase tracking-wider text-fg-5">output</div>
+                <div className="mb-1 text-[10px] uppercase tracking-wider text-fg-4">output</div>
                 <pre className="overflow-x-auto whitespace-pre-wrap break-words text-fg-2">{shownOutput}</pre>
                 {outputTooLong && (
                   <button
                     type="button"
                     onClick={() => setOutputExpanded((value) => !value)}
-                    className="mt-1 text-blue-400 transition-colors hover:text-blue-300"
+                    className="mt-1 text-accent transition-colors hover:underline"
                   >
                     {outputExpanded ? "show less" : `show ${output.length - OUTPUT_TRUNCATE_LIMIT} more chars`}
                   </button>
@@ -492,7 +498,7 @@ export function ToolCallPanel({ part }: { part: MessagePart }) {
               </section>
             )}
             {!customInput && !fallbackInput && !customOutput && !output && (
-              <div className="text-fg-5">no parameters</div>
+              <div className="text-fg-4">no parameters</div>
             )}
           </div>
         </div>

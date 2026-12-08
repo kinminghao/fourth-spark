@@ -1307,6 +1307,10 @@ export function repoEventsUrl(repoId: string): string {
   return `${getApiBaseUrl()}${repoBase(repoId)}/events`
 }
 
+export function sessionEventsUrl(repoId: string, sessionId: string): string {
+  return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/events`
+}
+
 export async function getAllSessionStatuses(repoId: string): Promise<Record<string, SessionStatus>> {
   return apiFetch<Record<string, SessionStatus>>(`${repoBase(repoId)}/sessions/status`)
 }
@@ -1602,6 +1606,25 @@ export async function getSessionFiles(repoId: string, sessionId: string): Promis
 
 export function getSessionFileUrl(repoId: string, sessionId: string, filePath: string): string {
   return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/files/${filePath}`
+}
+
+export interface SessionFileDiff {
+  path: string
+  diff: string
+  additions: number
+  deletions: number
+  untracked?: boolean
+  truncated?: boolean
+  empty?: boolean
+}
+
+export async function getSessionFileDiff(
+  repoId: string,
+  sessionId: string,
+  filePath: string,
+): Promise<SessionFileDiff> {
+  const qs = new URLSearchParams({ path: filePath }).toString()
+  return apiFetch<SessionFileDiff>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/diff?${qs}`)
 }
 
 // ---------------------------------------------------------------------------

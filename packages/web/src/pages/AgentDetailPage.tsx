@@ -1,5 +1,6 @@
 import clsx from "clsx"
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
@@ -24,6 +25,7 @@ import { useNavigate, useParams } from "react-router-dom"
 import { AssignTaskModal } from "../components/AssignTaskModal"
 import { GUIDE_AGENT_PREFIX, MOCK_MEMORIES } from "../components/guide-mock-data"
 import { InlineConfirm } from "../components/InlineConfirm"
+import { Button, IconButton, ModalShell, RuntimeBadge, SegmentedControl, StatusPill } from "../components/ui"
 import { useAsyncData } from "../hooks/use-async-data"
 import type {
   AgentMemory,
@@ -83,11 +85,11 @@ function formatRelativeTime(ts: number): string {
 // ---------------------------------------------------------------------------
 
 const VERSION_ACTION_LABELS: Record<string, { label: string; color: string }> = {
-  create: { label: "首次提取", color: "text-green-400" },
-  update: { label: "重写", color: "text-blue-400" },
-  merge: { label: "合并", color: "text-purple-400" },
-  decay: { label: "衰减", color: "text-amber-400" },
-  reinforce: { label: "强化", color: "text-emerald-400" },
+  create: { label: "首次提取", color: "text-success" },
+  update: { label: "重写", color: "text-accent" },
+  merge: { label: "合并", color: "text-purple" },
+  decay: { label: "衰减", color: "text-warn" },
+  reinforce: { label: "强化", color: "text-success" },
   manual: { label: "手动编辑", color: "text-fg-3" },
 }
 
@@ -95,47 +97,47 @@ function VersionHistoryModal({ memory, onClose }: { memory: AgentMemory; onClose
   const versions = [...(memory.history ?? [])].reverse()
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div
-        className="mx-4 max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-fg">版本历史 ({versions.length + 1} 个版本)</h3>
-          <button type="button" onClick={onClose} className="rounded p-1 text-fg-4 hover:text-fg-3">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="space-y-3">
-          <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 p-3">
-            <div className="mb-1 flex items-center gap-2 text-[10px]">
-              <span className="font-medium text-blue-400">当前版本</span>
-              <span className="text-fg-5">{formatRelativeTime(memory.updatedAt)}</span>
-              <span className="text-fg-6">⚡ {memory.importance.toFixed(2)}</span>
-            </div>
-            <p className="text-xs leading-relaxed text-fg">{memory.content}</p>
+    <ModalShell
+      open
+      onClose={onClose}
+      size="md"
+      title={`版本历史 (${versions.length + 1} 个版本)`}
+      icon={<Clock className="h-4 w-4" />}
+    >
+      <div className="space-y-3">
+        <div className="rounded-xl border border-blue-500/25 bg-blue-500/8 p-3.5">
+          <div className="mb-1 flex items-center gap-2 text-[11px]">
+            <span className="font-semibold text-accent">当前版本</span>
+            <span className="text-fg-4">{formatRelativeTime(memory.updatedAt)}</span>
+            <span className="inline-flex items-center gap-0.5 font-mono tabular-nums text-fg-4">
+              <Zap className="h-2.5 w-2.5 text-warn" />
+              {memory.importance.toFixed(2)}
+            </span>
           </div>
-
-          {versions.map((v, i) => {
-            const style = VERSION_ACTION_LABELS[v.action] ?? { label: v.action, color: "text-fg-4" }
-            return (
-              <div key={i} className="rounded-lg border border-line bg-base p-3">
-                <div className="mb-1 flex items-center gap-2 text-[10px]">
-                  <span className={clsx("font-medium", style.color)}>{style.label}</span>
-                  <span className="text-fg-5">{formatRelativeTime(v.ts)}</span>
-                  <span className="text-fg-6">⚡ {v.importance.toFixed(2)}</span>
-                  {v.source && <span className="text-fg-6">· {v.source}</span>}
-                </div>
-                <p className="text-xs leading-relaxed text-fg-4">{v.content}</p>
-              </div>
-            )
-          })}
-
-          {versions.length === 0 && <div className="py-4 text-center text-xs text-fg-5">暂无历史版本</div>}
+          <p className="text-xs leading-relaxed text-fg">{memory.content}</p>
         </div>
+
+        {versions.map((v, i) => {
+          const style = VERSION_ACTION_LABELS[v.action] ?? { label: v.action, color: "text-fg-4" }
+          return (
+            <div key={i} className="rounded-xl border border-line bg-base p-3.5">
+              <div className="mb-1 flex items-center gap-2 text-[11px]">
+                <span className={clsx("font-medium", style.color)}>{style.label}</span>
+                <span className="text-fg-4">{formatRelativeTime(v.ts)}</span>
+                <span className="inline-flex items-center gap-0.5 font-mono tabular-nums text-fg-4">
+                  <Zap className="h-2.5 w-2.5 text-warn" />
+                  {v.importance.toFixed(2)}
+                </span>
+                {v.source && <span className="text-fg-4">· {v.source}</span>}
+              </div>
+              <p className="text-xs leading-relaxed text-fg-3">{v.content}</p>
+            </div>
+          )
+        })}
+
+        {versions.length === 0 && <div className="py-4 text-center text-xs text-fg-4">暂无历史版本</div>}
       </div>
-    </div>
+    </ModalShell>
   )
 }
 
@@ -823,9 +825,9 @@ function CollaboratorWorkbench({
   return (
     <div className="space-y-4">
       {activeSessions.length > 0 && (
-        <section className="space-y-2 rounded-xl border border-blue-500/25 bg-surface p-4">
+        <section className="fs-card space-y-2.5 rounded-xl border-blue-500/30 p-4">
           <div className="flex items-center gap-2">
-            <Loader2 className="h-3.5 w-3.5 text-blue-400" />
+            <Activity className="h-3.5 w-3.5 text-accent" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-2">
               活跃 / 待处理 ({activeSessions.length})
             </h2>
@@ -834,7 +836,7 @@ function CollaboratorWorkbench({
         </section>
       )}
 
-      <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
+      <section className="fs-card space-y-2.5 rounded-xl p-4">
         <div className="flex items-center gap-2">
           <Clock className="h-3.5 w-3.5 text-fg-4" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-3">
@@ -842,7 +844,7 @@ function CollaboratorWorkbench({
           </h2>
         </div>
         {recentSessions.length === 0 ? (
-          <p className="py-4 text-center text-xs text-fg-5">暂无其他历史记录</p>
+          <p className="py-4 text-center text-xs text-fg-4">暂无其他历史记录</p>
         ) : (
           <div className="space-y-2">{recentSessions.map(renderRow)}</div>
         )}
@@ -1527,19 +1529,14 @@ export function AgentDetailPage() {
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-4xl space-y-5 p-6">
         {/* Collaborator Profile Header */}
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="fs-card rounded-2xl p-5">
           <div className="flex flex-wrap items-center gap-3.5">
-            <button
-              type="button"
-              onClick={() => navigate("/agents")}
-              aria-label="返回协作者列表"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line text-fg-4 transition-colors hover:bg-elevated hover:text-fg-3"
-            >
+            <IconButton variant="secondary" size="md" onClick={() => navigate("/agents")} aria-label="返回协作者列表">
               <ArrowLeft className="h-4 w-4" />
-            </button>
+            </IconButton>
             <div
               className={clsx(
-                "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-base font-bold",
+                "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-base font-bold shadow-xs",
                 avatar.bg,
                 avatar.text,
               )}
@@ -1554,108 +1551,90 @@ export function AgentDetailPage() {
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate text-lg font-bold text-fg">{agent.name}</h1>
-                {isSystem && (
-                  <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                    系统
-                  </span>
-                )}
-                {agent.runtimeType && (
-                  <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
-                    {agent.runtimeType}
-                  </span>
-                )}
+                <h1 className="truncate text-lg font-semibold tracking-tight text-fg">{agent.name}</h1>
+                {isSystem && <StatusPill tone="warn">系统</StatusPill>}
+                <RuntimeBadge runtimeType={agent.runtimeType} />
                 {runningCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] text-blue-400">
-                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
                     {runningCount} 运行中
-                  </span>
+                  </StatusPill>
                 )}
                 {needsInputCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-400">
-                    <AlertTriangle className="h-2.5 w-2.5" />
+                  <StatusPill tone="warn" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
                     {needsInputCount} 待确认
-                  </span>
+                  </StatusPill>
                 )}
               </div>
               <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-fg-4">
                 <span className="font-mono">{agent.baseAgent || "default"}</span>
-                {agent.model && <span className="text-fg-5">· {agent.model}</span>}
-                <span className="text-fg-5">· {agentSessions.length} 个任务</span>
-                {totalCost > 0 && <span className="font-mono text-fg-5">· ${totalCost.toFixed(2)}</span>}
+                {agent.model && <span className="text-fg-4">· {agent.model}</span>}
+                <span className="tabular-nums text-fg-4">· {agentSessions.length} 个任务</span>
+                {totalCost > 0 && <span className="font-mono tabular-nums text-fg-4">· ${totalCost.toFixed(2)}</span>}
               </p>
               {agent.description && <p className="mt-1 text-xs text-fg-4">{agent.description}</p>}
             </div>
 
             <div data-guide="agent-detail-actions" className="flex shrink-0 items-center gap-1.5">
               {!isSystem && repos.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setAssignOpen(true)}
-                  className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-                >
+                <Button variant="primary" size="md" onClick={() => setAssignOpen(true)}>
                   <Send className="h-3.5 w-3.5" />
                   派发任务
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
-                onClick={() => void handleExportDownload()}
-                title="导出 JSON"
-                className="rounded-md border border-line p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg-3"
-              >
+              <IconButton variant="secondary" size="md" onClick={() => void handleExportDownload()} title="导出 JSON">
                 <Download className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExportCopy()}
-                title="复制 JSON"
-                className="rounded-md border border-line p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg-3"
-              >
-                {copied ? <Check className="h-4 w-4 text-green-500" /> : <Clipboard className="h-4 w-4" />}
-              </button>
+              </IconButton>
+              <IconButton variant="secondary" size="md" onClick={() => void handleExportCopy()} title="复制 JSON">
+                {copied ? <Check className="h-4 w-4 text-success" /> : <Clipboard className="h-4 w-4" />}
+              </IconButton>
               {!isSystem && (
                 <InlineConfirm
                   onConfirm={() => void handleDelete()}
                   size="md"
                   variant="outlined"
-                  triggerClassName="text-fg-4 transition-colors hover:text-red-400"
+                  triggerClassName="text-fg-4 transition-colors hover:text-danger"
                 />
               )}
             </div>
           </div>
 
           {/* 3-Tab bar */}
-          <div className="mt-4 flex items-center gap-1 border-t border-line/70 pt-3">
-            {(
-              [
-                { key: "workbench", label: "工作台", icon: Briefcase, count: agentSessions.length },
-                { key: "memory", label: "记忆", icon: Brain, count: undefined },
-                { key: "config", label: "能力配置", icon: Sliders, count: undefined },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon
-              const active = activeTab === tab.key
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  className={clsx(
-                    "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
-                    active ? "bg-blue-500/12 text-blue-400" : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
-                  {tab.count !== undefined && (
-                    <span className="rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
+          <div className="mt-4 border-t border-line/70 pt-3">
+            <SegmentedControl
+              ariaLabel="协作者视图"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                {
+                  value: "workbench",
+                  label: (
+                    <>
+                      <Briefcase className="h-3.5 w-3.5" />
+                      工作台
+                    </>
+                  ),
+                  badge: agentSessions.length,
+                },
+                {
+                  value: "memory",
+                  label: (
+                    <>
+                      <Brain className="h-3.5 w-3.5" />
+                      记忆
+                    </>
+                  ),
+                },
+                {
+                  value: "config",
+                  label: (
+                    <>
+                      <Sliders className="h-3.5 w-3.5" />
+                      能力配置
+                    </>
+                  ),
+                },
+              ]}
+            />
           </div>
         </div>
 

@@ -1,7 +1,8 @@
 import clsx from "clsx"
-import { ChevronDown, Plus, RefreshCw, Search, X } from "lucide-react"
+import { ChevronDown, Plus, RefreshCw } from "lucide-react"
 import { useIssueStore } from "../stores/issue-store"
 import { useRepoStore } from "../stores/repo-store"
+import { IconButton, SearchInput, SegmentedControl } from "./ui"
 
 export type StateFilter = "open" | "closed" | "all"
 export type TypeFilter = "all" | "epic" | "task" | "stray"
@@ -75,103 +76,70 @@ export function IssueFilters({
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line px-4 py-2.5">
-        {/* Title */}
-        <span className="shrink-0 text-sm font-semibold text-fg md:order-1">Issues</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-base/45 px-4 py-2.5">
         {/* Sync/Create: right-aligned on mobile, end of row on desktop */}
         {activeRepoId && (
           <div
             data-guide="issue-sync-create"
             className="ml-auto flex shrink-0 items-center gap-1 md:order-last md:ml-0"
           >
-            <button
-              type="button"
+            <IconButton
+              size="md"
+              variant="secondary"
               onClick={() => activeRepoId && void syncIssues(activeRepoId)}
               disabled={syncing}
               title="同步 Issues"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
+              aria-label="同步 Issues"
             >
               <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
-            </button>
-            <button
-              type="button"
+            </IconButton>
+            <IconButton
+              size="md"
+              variant={creating ? "primary" : "secondary"}
               onClick={() => setCreating(!creating)}
               title="新建 Issue"
-              className={clsx(
-                "flex h-8 w-8 items-center justify-center rounded-md transition-colors",
-                creating ? "bg-blue-600 text-white" : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-              )}
+              aria-label="新建 Issue"
             >
               <Plus className="h-3.5 w-3.5" />
-            </button>
+            </IconButton>
           </div>
         )}
         {/* State filters: new row on mobile */}
-        <div className="w-full md:order-2 md:w-auto">
-          <div className="flex shrink-0 items-center rounded-lg bg-elevated/60 p-0.5">
-            {STATE_FILTERS.map(({ key, label }) => {
-              const count = key === "open" ? openCount : key === "closed" ? closedCount : totalCount
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setStateFilter(key)}
-                  className={clsx(
-                    "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                    stateFilter === key ? "bg-surface text-fg shadow-sm" : "text-fg-4 hover:text-fg-2",
-                  )}
-                >
-                  {label}
-                  <span
-                    className={clsx(
-                      "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
-                      stateFilter === key ? "bg-blue-500/10 text-blue-500" : "text-fg-5",
-                    )}
-                  >
-                    {count}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+        <div className="w-full md:order-1 md:w-auto">
+          <SegmentedControl
+            ariaLabel="按状态筛选 Issue"
+            value={stateFilter}
+            onChange={setStateFilter}
+            options={STATE_FILTERS.map(({ key, label }) => ({
+              value: key,
+              label,
+              badge: key === "open" ? openCount : key === "closed" ? closedCount : totalCount,
+            }))}
+          />
         </div>
         {/* Search: new row on mobile, inline on desktop */}
-        <div className="w-full md:order-5 md:w-auto md:min-w-0 md:flex-1 md:px-1">
-          <div className="flex items-center gap-2 rounded-md border border-line bg-base px-2.5 py-1.5">
-            <Search className="h-3.5 w-3.5 shrink-0 text-fg-5" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索 issue..."
-              className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-6 focus:outline-none"
-            />
-            {searchQuery && (
-              <button type="button" onClick={() => setSearchQuery("")} className="shrink-0 text-fg-5 hover:text-fg-3">
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
+        <div className="w-full md:order-4 md:w-auto md:min-w-0 md:flex-1 md:px-1">
+          <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="搜索 Issue…" />
         </div>
         {/* Divider: desktop only */}
-        <div className="hidden md:order-3 md:mx-1 md:block md:h-4 md:w-px md:shrink-0 md:bg-line" />
+        <div className="hidden md:order-2 md:mx-1 md:block md:h-4 md:w-px md:shrink-0 md:bg-line" />
         {/* Filter buttons: scrollable row on mobile */}
-        <div className="flex w-full gap-2 overflow-x-auto scrollbar-none md:order-4 md:w-auto md:overflow-visible">
+        <div className="flex w-full gap-1.5 overflow-x-auto scrollbar-none md:order-3 md:w-auto md:overflow-visible">
           <button
             type="button"
             onClick={() => setExpandedFilter(expandedFilter === "type" ? null : "type")}
             className={clsx(
-              "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors",
               expandedFilter === "type"
                 ? "bg-elevated text-fg"
                 : typeFilter !== "all"
-                  ? "text-fg-2"
-                  : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  ? "bg-blue-500/8 text-fg-2"
+                  : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
             类型
             {typeFilter !== "all" && (
-              <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-400">
+              <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">
                 {typeFilter === "epic" ? "Epic" : typeFilter === "task" ? "任务" : "游离"}
               </span>
             )}
@@ -182,17 +150,17 @@ export function IssueFilters({
             data-guide="issue-tag-filter"
             onClick={() => setExpandedFilter(expandedFilter === "tag" ? null : "tag")}
             className={clsx(
-              "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors",
               expandedFilter === "tag"
                 ? "bg-elevated text-fg"
                 : tagFilterMode.size > 0
-                  ? "text-fg-2"
-                  : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  ? "bg-blue-500/8 text-fg-2"
+                  : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
             标签
             {tagFilterMode.size > 0 && (
-              <span className="rounded-full bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-400">
+              <span className="rounded-full bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-accent">
                 {tagFilterMode.size}
               </span>
             )}
@@ -202,20 +170,20 @@ export function IssueFilters({
             type="button"
             onClick={() => setExpandedFilter(expandedFilter === "milestone" ? null : "milestone")}
             className={clsx(
-              "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors",
               expandedFilter === "milestone"
                 ? "bg-elevated text-fg"
                 : selectedMilestoneId
-                  ? "text-fg-2"
-                  : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  ? "bg-blue-500/8 text-fg-2"
+                  : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
-            Milestone
+            里程碑
             {selectedMilestoneId &&
               (() => {
                 const ms = milestones.find((m) => m.id === selectedMilestoneId)
                 return ms ? (
-                  <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-400">{ms.title}</span>
+                  <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">{ms.title}</span>
                 ) : null
               })()}
             <ChevronDown
@@ -226,17 +194,17 @@ export function IssueFilters({
             type="button"
             onClick={() => setExpandedFilter(expandedFilter === "author" ? null : "author")}
             className={clsx(
-              "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors",
               expandedFilter === "author"
                 ? "bg-elevated text-fg"
                 : selectedAuthor
-                  ? "text-fg-2"
-                  : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  ? "bg-blue-500/8 text-fg-2"
+                  : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
-            Author
+            作者
             {selectedAuthor && (
-              <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-400">{selectedAuthor}</span>
+              <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">{selectedAuthor}</span>
             )}
             <ChevronDown
               className={clsx("h-3 w-3 transition-transform", expandedFilter === "author" && "rotate-180")}
@@ -246,17 +214,19 @@ export function IssueFilters({
             type="button"
             onClick={() => setExpandedFilter(expandedFilter === "assignee" ? null : "assignee")}
             className={clsx(
-              "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+              "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors",
               expandedFilter === "assignee"
                 ? "bg-elevated text-fg"
                 : selectedAssignee
-                  ? "text-fg-2"
-                  : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  ? "bg-blue-500/8 text-fg-2"
+                  : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
-            Assignee
+            指派人
             {selectedAssignee && (
-              <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-400">{selectedAssignee}</span>
+              <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">
+                {selectedAssignee}
+              </span>
             )}
             <ChevronDown
               className={clsx("h-3 w-3 transition-transform", expandedFilter === "assignee" && "rotate-180")}

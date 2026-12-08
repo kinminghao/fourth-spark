@@ -13,18 +13,21 @@ import {
   Paperclip,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Square,
   Terminal,
   Volume2,
+  X,
   XCircle,
 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
 import remarkGfm from "remark-gfm"
 import { useSpeechPlayback } from "../hooks/use-speech-playback"
-import type { Message, MessagePart, Session, SessionLinks, Todo } from "../lib/api-client"
+import type { Message, MessagePart, Session, SessionFileDiff, SessionLinks, Todo } from "../lib/api-client"
+import { getSessionFileDiff } from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
 import {
   type ChangedFileItem,
@@ -42,6 +45,7 @@ export interface SessionDecisionViewProps {
   session?: Session | null
   repoId?: string
   sessionId?: string
+  useDirectQuestionApi?: boolean
   messages: readonly Message[]
   todos: readonly Todo[]
   sessionLinks?: SessionLinks
@@ -78,7 +82,7 @@ function DeliverySpeechButton({ messageId, text, disabled }: { messageId: string
           type="button"
           aria-label={paused ? "继续朗读" : "暂停朗读"}
           onClick={paused ? resume : pause}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-emerald-400 transition-colors hover:text-emerald-300"
+          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-success transition-colors hover:bg-emerald-500/10"
         >
           {paused ? <Play className="h-3 w-3 fill-current" /> : <Pause className="h-3 w-3 fill-current" />}
           <span>{paused ? "继续" : "暂停"}</span>
@@ -87,7 +91,7 @@ function DeliverySpeechButton({ messageId, text, disabled }: { messageId: string
           type="button"
           aria-label="停止朗读"
           onClick={stop}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-emerald-400 transition-colors hover:text-emerald-300"
+          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-success transition-colors hover:bg-emerald-500/10"
         >
           <Square className="h-3 w-3 fill-current" />
           <span>停止</span>
@@ -103,7 +107,7 @@ function DeliverySpeechButton({ messageId, text, disabled }: { messageId: string
       disabled={disabled}
       onClick={play}
       className={clsx(
-        "flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-5 transition-colors hover:bg-elevated hover:text-fg-2",
+        "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-fg",
         disabled && "cursor-not-allowed opacity-40 hover:bg-transparent",
       )}
     >
@@ -126,21 +130,188 @@ function AttachmentItem({ part }: { part: MessagePart }) {
   return <PreviewableImage url={part.url} label={part.filename ?? "attachment"} className="max-h-72 object-contain" />
 }
 
-function ChangedFilesSection({ files }: { files: ChangedFileItem[] }) {
+function InlineDiffBlock({
+  filePath,
+  diff,
+  loading,
+  error,
+  onRefresh,
+  onClose,
+}: {
+  filePath: string
+  diff: SessionFileDiff | null
+  loading: boolean
+  error: string | null
+  onRefresh: () => void
+  onClose: () => void
+}) {
+  const lines = useMemo(() => (diff?.diff ? diff.diff.split("\n") : []), [diff?.diff])
+
+  return (
+    <div className="mt-2 overflow-hidden rounded-lg border border-line bg-term">
+      <div className="flex items-center justify-between gap-2 border-b border-line bg-surface/80 px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+          <span className="truncate font-mono text-[11px] font-medium text-fg-2">{filePath}</span>
+          {diff && !diff.empty && (
+            <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums">
+              {diff.additions > 0 && <span className="text-emerald-400">+{diff.additions}</span>}
+              {diff.deletions > 0 && <span className="text-red-400">-{diff.deletions}</span>}
+              {diff.untracked && (
+                <span className="rounded bg-emerald-500/15 px-1 py-px text-[9px] text-emerald-400">新文件</span>
+              )}
+              {diff.truncated && (
+                <span className="rounded bg-amber-500/15 px-1 py-px text-[9px] text-amber-400">已截断</span>
+              )}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onRefresh}
+            title="刷新 Diff"
+            aria-label="刷新 Diff"
+            className="flex h-6 w-6 items-center justify-center rounded text-fg-5 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
+          >
+            <RefreshCw className={clsx("h-3 w-3", loading && "animate-spin")} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title="收起 Diff"
+            aria-label="收起 Diff"
+            className="flex h-6 w-6 items-center justify-center rounded text-fg-5 transition-colors hover:bg-elevated hover:text-fg-2"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {loading && !diff ? (
+        <div className="flex items-center justify-center gap-2 py-6 font-mono text-xs text-fg-5">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>正在加载 Diff…</span>
+        </div>
+      ) : error ? (
+        <div className="px-3 py-4 font-mono text-xs text-red-400">{error}</div>
+      ) : !diff || diff.empty || lines.length === 0 ? (
+        <div className="px-3 py-4 font-mono text-xs text-fg-5">
+          当前工作区暂无该文件的未提交差异（可能已提交、合入或被清理）。
+        </div>
+      ) : (
+        <div className="max-h-80 overflow-auto py-1 font-mono text-[11px] leading-5">
+          {lines.map((line, idx) => {
+            const isMeta =
+              line.startsWith("diff --git") ||
+              line.startsWith("index ") ||
+              line.startsWith("--- ") ||
+              line.startsWith("+++ ")
+            const isHunk = line.startsWith("@@")
+            const isAdd = !isMeta && line.startsWith("+")
+            const isDel = !isMeta && line.startsWith("-")
+            return (
+              <div
+                key={`${idx}-${line.slice(0, 12)}`}
+                className={clsx(
+                  "whitespace-pre px-3",
+                  isAdd && "bg-emerald-500/12 text-emerald-300",
+                  isDel && "bg-red-500/12 text-red-300",
+                  isHunk && "bg-blue-500/10 text-blue-300",
+                  isMeta && "text-fg-5",
+                  !isAdd && !isDel && !isHunk && !isMeta && "text-fg-3",
+                )}
+              >
+                {line || " "}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ChangedFilesSection({
+  files,
+  repoId,
+  sessionId,
+}: {
+  files: ChangedFileItem[]
+  repoId?: string
+  sessionId?: string
+}) {
   const [showAll, setShowAll] = useState(false)
+  const [selectedPath, setSelectedPath] = useState<string | null>(null)
+  const [diffCache, setDiffCache] = useState<Record<string, SessionFileDiff>>({})
+  const [loadingPath, setLoadingPath] = useState<string | null>(null)
+  const [errorPath, setErrorPath] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    setSelectedPath(null)
+    setDiffCache({})
+    setErrorPath({})
+  }, [sessionId])
+
+  const canInspectDiff = Boolean(repoId && sessionId)
+
+  const fetchDiff = useCallback(
+    async (file: ChangedFileItem) => {
+      if (!repoId || !sessionId) return
+      const key = file.displayPath
+      setLoadingPath(key)
+      setErrorPath((prev) => {
+        if (!(key in prev)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+      try {
+        const res = await getSessionFileDiff(repoId, sessionId, file.displayPath)
+        setDiffCache((prev) => ({ ...prev, [key]: res }))
+      } catch (err) {
+        setErrorPath((prev) => ({
+          ...prev,
+          [key]: err instanceof Error ? err.message : "加载文件 Diff 失败",
+        }))
+      } finally {
+        setLoadingPath((cur) => (cur === key ? null : cur))
+      }
+    },
+    [repoId, sessionId],
+  )
+
+  const handleToggleFile = (file: ChangedFileItem) => {
+    if (!canInspectDiff) return
+    const key = file.displayPath
+    if (selectedPath === key) {
+      setSelectedPath(null)
+      return
+    }
+    setSelectedPath(key)
+    if (!diffCache[key]) {
+      void fetchDiff(file)
+    }
+  }
+
   if (files.length === 0) return null
 
   const MAX_VISIBLE = 6
   const visible = showAll ? files : files.slice(0, MAX_VISIBLE)
   const hiddenCount = files.length - visible.length
+  const selectedFile = selectedPath ? (files.find((f) => f.displayPath === selectedPath) ?? null) : null
 
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-[11px] text-fg-4">
         <span className="flex items-center gap-1.5 font-medium text-fg-3">
-          <FileCode2 className="h-3.5 w-3.5 text-blue-400" />
+          <FileCode2 className="h-3.5 w-3.5 text-accent" />
           修改文件
-          <span className="font-mono text-[10px] text-fg-5">({files.length})</span>
+          <span className="font-mono text-[10px] tabular-nums text-fg-4">({files.length})</span>
+          {canInspectDiff && (
+            <span className="hidden text-[10px] font-normal text-fg-5 sm:inline">· 点击预览 Diff</span>
+          )}
         </span>
         {files.length > MAX_VISIBLE && (
           <button
@@ -153,21 +324,59 @@ function ChangedFilesSection({ files }: { files: ChangedFileItem[] }) {
         )}
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {visible.map((f) => (
-          <span
-            key={f.displayPath}
-            title={f.rawPath}
-            className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-line bg-base/80 px-2 py-1 font-mono text-[11px] text-fg-2"
-          >
-            <span className="truncate">{f.displayPath}</span>
-            <span className="shrink-0 text-[10px] text-fg-5">
-              {f.lastAction === "write" && f.edits === 1 ? "新建" : f.edits > 1 ? `×${f.edits}` : "编辑"}
+        {visible.map((f) => {
+          const isOpen = selectedPath === f.displayPath
+          const cached = diffCache[f.displayPath]
+          return canInspectDiff ? (
+            <button
+              key={f.displayPath}
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() => handleToggleFile(f)}
+              title={`${f.rawPath}（点击查看 Diff）`}
+              className={clsx(
+                "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[11px] transition-colors",
+                isOpen
+                  ? "border-blue-500/60 bg-blue-500/12 text-fg"
+                  : "border-line bg-base/80 text-fg-2 hover:border-blue-500/40 hover:text-fg",
+              )}
+            >
+              {isOpen ? (
+                <ChevronDown className="h-3 w-3 shrink-0 text-blue-400" />
+              ) : (
+                <ChevronRight className="h-3 w-3 shrink-0 text-fg-5" />
+              )}
+              <span className="truncate">{f.displayPath}</span>
+              {cached && !cached.empty ? (
+                <span className="flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums">
+                  {cached.additions > 0 && <span className="text-emerald-400">+{cached.additions}</span>}
+                  {cached.deletions > 0 && <span className="text-red-400">-{cached.deletions}</span>}
+                </span>
+              ) : (
+                <span className="shrink-0 text-[10px] text-fg-5">
+                  {f.lastAction === "write" && f.edits === 1 ? "新建" : f.edits > 1 ? `×${f.edits}` : "编辑"}
+                </span>
+              )}
+              {f.touchedInLatestTurn && (
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" title="本轮修改" aria-hidden="true" />
+              )}
+            </button>
+          ) : (
+            <span
+              key={f.displayPath}
+              title={f.rawPath}
+              className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line/80 bg-base px-2.5 py-1 font-mono text-[11px] text-fg-2 shadow-2xs"
+            >
+              <span className="truncate">{f.displayPath}</span>
+              <span className="shrink-0 text-[10px] text-fg-5">
+                {f.lastAction === "write" && f.edits === 1 ? "新建" : f.edits > 1 ? `×${f.edits}` : "编辑"}
+              </span>
+              {f.touchedInLatestTurn && (
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" title="本轮修改" aria-hidden="true" />
+              )}
             </span>
-            {f.touchedInLatestTurn && (
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" title="本轮修改" aria-hidden="true" />
-            )}
-          </span>
-        ))}
+          )
+        })}
         {hiddenCount > 0 && (
           <button
             type="button"
@@ -178,18 +387,33 @@ function ChangedFilesSection({ files }: { files: ChangedFileItem[] }) {
           </button>
         )}
       </div>
+
+      {selectedFile && (
+        <InlineDiffBlock
+          filePath={selectedFile.displayPath}
+          diff={diffCache[selectedFile.displayPath] ?? null}
+          loading={loadingPath === selectedFile.displayPath}
+          error={errorPath[selectedFile.displayPath] ?? null}
+          onRefresh={() => void fetchDiff(selectedFile)}
+          onClose={() => setSelectedPath(null)}
+        />
+      )}
     </div>
   )
 }
 
 function ArtifactsCard({
   snapshot,
+  repoId,
+  sessionId,
   sessionLinks,
   onNavigateIssue,
   onNavigatePr,
   onOpenTodoPanel,
 }: {
   snapshot: DecisionSnapshot
+  repoId?: string
+  sessionId?: string
   sessionLinks?: SessionLinks
   onNavigateIssue?: (issueId: string) => void
   onNavigatePr?: (prId: string) => void
@@ -205,7 +429,7 @@ function ArtifactsCard({
   if (!snapshot.hasArtifacts) return null
 
   return (
-    <section aria-label="变更与产物" className="space-y-3 rounded-xl border border-line bg-surface/60 px-4 py-3">
+    <section aria-label="变更与产物" className="space-y-3 rounded-xl border border-line/80 bg-surface/65 px-4 py-3.5">
       {/* Linked PRs & Issues */}
       {hasLinks && (
         <div className="flex flex-wrap items-center gap-2">
@@ -254,7 +478,7 @@ function ArtifactsCard({
       )}
 
       {/* Changed files */}
-      <ChangedFilesSection files={changedFiles} />
+      <ChangedFilesSection files={changedFiles} repoId={repoId} sessionId={sessionId} />
 
       {/* Commands & Todo compact footer row */}
       {(commands.total > 0 || todoSummary.total > 0) && (
@@ -343,7 +567,7 @@ function TurnAccordionRow({
   const ts = turn.timestamp ?? null
 
   return (
-    <div className="rounded-lg border border-line/80 bg-base/60">
+    <div className="rounded-lg border border-line/80 bg-base/80 transition-colors hover:border-line-hard">
       <div className="flex items-center gap-2 px-3 py-2">
         <button
           type="button"
@@ -464,7 +688,7 @@ function ExecutionTrailAccordion({
   if (snapshot.totalThinkingBlocks > 0) summaryParts.push(`${snapshot.totalThinkingBlocks} 次思考`)
 
   return (
-    <section aria-label="执行轨迹" className="rounded-xl border border-line bg-surface/40">
+    <section aria-label="执行轨迹" className="rounded-xl border border-line/80 bg-base/60">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
         <button
           type="button"
@@ -523,6 +747,7 @@ function ExecutionTrailAccordion({
 export function SessionDecisionView({
   repoId,
   sessionId,
+  useDirectQuestionApi = false,
   messages,
   todos,
   sessionLinks,
@@ -578,9 +803,9 @@ export function SessionDecisionView({
       {pendingQuestions.length > 0 && (
         <section
           aria-label="待处理确认"
-          className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3.5"
+          className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-500/8 p-4 shadow-xs"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+          <div className="flex items-center gap-2 text-xs font-semibold text-warn">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>需要你的确认（{pendingQuestions.length}）</span>
           </div>
@@ -589,8 +814,8 @@ export function SessionDecisionView({
               key={item.key}
               part={item.part}
               messageId={item.messageId}
-              repoId={repoId}
-              sessionId={sessionId}
+              repoId={useDirectQuestionApi ? repoId : undefined}
+              sessionId={useDirectQuestionApi ? sessionId : undefined}
               messagesOverride={messages}
               onResolved={onQuestionResolved}
             />
@@ -602,10 +827,10 @@ export function SessionDecisionView({
       {isAbnormal && !isStreaming && (
         <section
           aria-label="执行异常提示"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/35 bg-red-500/5 px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/8 px-4 py-3 shadow-xs"
         >
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-red-400">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-danger">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span>{abnormalTitle}</span>
             </div>
@@ -637,9 +862,9 @@ export function SessionDecisionView({
       {isStreaming && pendingQuestions.length === 0 && (
         <section
           aria-label="实时运行状态"
-          className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5"
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/8 px-4 py-2.5 shadow-xs"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-amber-300">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-warn">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             {activeTool ? (
               <span className="truncate font-mono">
@@ -662,10 +887,10 @@ export function SessionDecisionView({
       )}
 
       {/* 2. Latest delivery summary */}
-      <section aria-label="最新交付摘要" className="rounded-xl border border-line bg-surface/70">
+      <section aria-label="最新交付摘要" className="fs-card overflow-hidden rounded-xl">
         {/* Prompt anchor */}
         {latestDelivery.userPrompt && (
-          <div className="flex items-start justify-between gap-2 border-b border-line/70 px-4 py-2.5">
+          <div className="flex items-start justify-between gap-2 border-b border-line/80 bg-base/45 px-4 py-2.5">
             <button
               type="button"
               onClick={() => setPromptExpanded((v) => !v)}
@@ -745,6 +970,8 @@ export function SessionDecisionView({
       {/* 3. Artifacts & changes */}
       <ArtifactsCard
         snapshot={snapshot}
+        repoId={repoId}
+        sessionId={sessionId}
         sessionLinks={sessionLinks}
         onNavigateIssue={onNavigateIssue}
         onNavigatePr={onNavigatePr}

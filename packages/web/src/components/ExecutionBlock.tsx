@@ -1,5 +1,5 @@
 import clsx from "clsx"
-import { AlertTriangle, Brain, ChevronDown, ChevronRight, Paperclip, Pause, Play, Square, Volume2 } from "lucide-react"
+import { AlertTriangle, Brain, ChevronRight, Paperclip, Pause, Play, Square, Volume2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
@@ -17,18 +17,18 @@ import { ToolCallPanel } from "./ToolCallPanel"
 function ThinkingBlock({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="my-1">
+    <div className="my-1.5 rounded-lg border border-line/70 bg-surface/50">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="flex items-center gap-1.5 font-mono text-xs text-fg-5 transition-colors hover:text-fg-3"
+        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs text-fg-4 transition-colors hover:text-fg-2"
       >
-        {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
-        <Brain className="h-3 w-3 shrink-0" />
+        <ChevronRight className={clsx("h-3 w-3 shrink-0 transition-transform duration-150", open && "rotate-90")} />
+        <Brain className="h-3 w-3 shrink-0 text-purple" />
         <span>thinking</span>
       </button>
       {open && (
-        <div className="ml-1.5 mt-1 whitespace-pre-wrap border-l border-line pl-3 text-xs italic leading-relaxed text-fg-4">
+        <div className="border-t border-line/60 px-3 py-2 font-mono text-xs italic leading-relaxed whitespace-pre-wrap text-fg-3">
           {text}
         </div>
       )}
@@ -47,10 +47,10 @@ function ThinkingIndicator() {
   }, [])
 
   return (
-    <div className="my-1 flex items-center gap-1.5 font-mono text-xs text-fg-5">
-      <Brain className="h-3 w-3 shrink-0 animate-pulse" />
+    <div className="my-1.5 inline-flex items-center gap-1.5 rounded-lg border border-line/70 bg-surface/60 px-2.5 py-1 font-mono text-xs text-fg-4">
+      <Brain className="h-3 w-3 shrink-0 animate-pulse text-purple" />
       <span>thinking</span>
-      {elapsed > 0 && <span className="text-fg-6">{elapsed}s</span>}
+      {elapsed > 0 && <span className="tabular-nums text-fg-5">{elapsed}s</span>}
     </div>
   )
 }
@@ -140,7 +140,7 @@ function PartView({
   }
 }
 
-const SPEECH_CONTROL_CLASS = "flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors"
+const SPEECH_CONTROL_CLASS = "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors"
 
 function SpeechButton({ messageId, text, disabled }: { messageId: string; text: string; disabled?: boolean }) {
   const { supported, playing, paused, play, pause, resume, stop } = useSpeechPlayback({
@@ -161,7 +161,7 @@ function SpeechButton({ messageId, text, disabled }: { messageId: string; text: 
           aria-pressed={paused}
           title={paused ? "继续朗读" : "暂停朗读"}
           onClick={paused ? resume : pause}
-          className={clsx(SPEECH_CONTROL_CLASS, "text-emerald-400 hover:text-emerald-300")}
+          className={clsx(SPEECH_CONTROL_CLASS, "text-success hover:bg-emerald-500/10")}
         >
           {paused ? <Play className="h-3 w-3 fill-current" /> : <Pause className="h-3 w-3 fill-current" />}
           <span>{paused ? "继续" : "暂停"}</span>
@@ -171,7 +171,7 @@ function SpeechButton({ messageId, text, disabled }: { messageId: string; text: 
           aria-label="停止朗读"
           title="停止朗读"
           onClick={stop}
-          className={clsx(SPEECH_CONTROL_CLASS, "text-emerald-400 hover:text-emerald-300")}
+          className={clsx(SPEECH_CONTROL_CLASS, "text-success hover:bg-emerald-500/10")}
         >
           <Square className="h-3 w-3 fill-current" />
           <span>停止</span>
@@ -191,7 +191,7 @@ function SpeechButton({ messageId, text, disabled }: { messageId: string; text: 
       className={clsx(
         "ml-auto",
         SPEECH_CONTROL_CLASS,
-        "text-fg-5 hover:bg-elevated hover:text-fg-2",
+        "text-fg-4 hover:bg-elevated hover:text-fg",
         disabled && "cursor-not-allowed opacity-40 hover:bg-transparent",
       )}
     >
@@ -231,28 +231,30 @@ export function ExecutionBlock({
       ? new Date(createdAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       : null
     return (
-      <div className="fs-fade-in rounded-r-md border-l-2 border-emerald-500/40 bg-emerald-500/[0.04] px-3 py-2 font-mono">
-        <div className="mb-1 flex items-center gap-2 text-[11px]">
-          <span className="font-medium text-emerald-400">You</span>
+      <div className="fs-fade-in relative overflow-hidden rounded-xl border border-line/80 bg-surface/85 px-4 py-3 shadow-2xs">
+        <span aria-hidden="true" className="absolute left-0 top-2.5 bottom-2.5 w-0.5 rounded-r bg-emerald-500" />
+        <div className="mb-1.5 flex items-center gap-2 font-mono text-[11px]">
+          <span className="font-semibold text-success">You</span>
           {timeStr && (
             <>
-              <span className="text-fg-6">·</span>
-              <span className="text-fg-5">{timeStr}</span>
+              <span className="text-fg-5">·</span>
+              <span className="tabular-nums text-fg-4">{timeStr}</span>
             </>
           )}
           {queued && (
-            <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 px-1.5 py-0.5 text-xs text-amber-400">
-              <span className="leading-none">○</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-warn ring-1 ring-inset ring-amber-500/20">
               <span>queued</span>
             </span>
           )}
         </div>
         <div className="flex items-start gap-2 text-sm">
-          <span className="shrink-0 select-none text-emerald-400">❯</span>
-          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-fg">{prompt || "…"}</span>
+          <span className="shrink-0 select-none font-mono text-success">❯</span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed text-fg">
+            {prompt || "…"}
+          </span>
         </div>
         {attachments.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-2 pl-5">
+          <div className="mt-2.5 flex flex-wrap gap-2 pl-5">
             {attachments.map((part, index) => (
               <AttachmentView key={part.id ?? index} part={part} className="max-h-40" />
             ))}
@@ -269,16 +271,16 @@ export function ExecutionBlock({
   const msgFinish = message.info?.finish
 
   return (
-    <div className="fs-fade-in font-mono">
+    <div className="fs-fade-in rounded-xl border border-line/60 bg-base/60 px-4 py-3">
       {(agent || model || createdAt || speakable) && (
-        <div className="mb-1 flex min-w-0 items-center gap-1.5 text-[11px] sm:gap-2 sm:text-xs">
-          {agent && <span className="min-w-0 truncate text-fg-3">{agent}</span>}
-          {agent && model && <span className="shrink-0 text-fg-6">·</span>}
-          {model && <span className="min-w-0 truncate text-fg-5">{model}</span>}
-          {(agent || model) && createdAt && <span className="shrink-0 text-fg-6">·</span>}
+        <div className="mb-2 flex min-w-0 items-center gap-1.5 font-mono text-[11px] sm:gap-2">
+          {agent && <span className="min-w-0 truncate font-medium text-fg-2">{agent}</span>}
+          {agent && model && <span className="shrink-0 text-fg-5">·</span>}
+          {model && <span className="min-w-0 truncate text-fg-4">{model}</span>}
+          {(agent || model) && createdAt && <span className="shrink-0 text-fg-5">·</span>}
           {createdAt && (
             <span
-              className="shrink-0 whitespace-nowrap text-fg-5"
+              className="shrink-0 whitespace-nowrap text-fg-4"
               title={epochToDate(createdAt).toLocaleString("zh-CN")}
             >
               {relativeTime(createdAt)}
@@ -288,16 +290,16 @@ export function ExecutionBlock({
         </div>
       )}
       {msgError && (
-        <div className="my-1 flex items-start gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div className="my-1.5 flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2 text-xs text-danger">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <div className="min-w-0">
             <span className="font-semibold">{msgError.name ?? "Error"}</span>
-            {msgError.data?.message && <p className="mt-0.5 text-red-400/80">{msgError.data.message}</p>}
-            {msgFinish && msgFinish !== "end" && <p className="mt-0.5 text-red-400/60">finish: {msgFinish}</p>}
+            {msgError.data?.message && <p className="mt-0.5 opacity-85">{msgError.data.message}</p>}
+            {msgFinish && msgFinish !== "end" && <p className="mt-0.5 font-mono opacity-70">finish: {msgFinish}</p>}
           </div>
         </div>
       )}
-      <div className="space-y-2 text-sm text-fg">
+      <div className="space-y-2.5 text-sm text-fg">
         {renderable.length > 0
           ? renderable.map((part, index) => (
               <PartView
@@ -313,10 +315,10 @@ export function ExecutionBlock({
             ))
           : !msgError &&
             (isStreaming ? (
-              <span className="text-fg-5">…</span>
+              <span className="font-mono text-fg-4">…</span>
             ) : (
-              <div className="flex items-center gap-1.5 text-xs text-amber-400/80">
-                <AlertTriangle className="h-3 w-3 shrink-0" />
+              <div className="flex items-center gap-1.5 text-xs text-warn">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 <span>空响应 — Agent 未产出任何内容</span>
               </div>
             ))}

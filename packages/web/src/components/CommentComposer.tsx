@@ -118,16 +118,16 @@ export function CommentComposer({
               <Ellipsis className="h-3.5 w-3.5" />
             </button>
             {moreOpen && (
-              <div className="absolute right-0 bottom-full z-20 mb-1 min-w-[140px] overflow-hidden rounded-lg border border-line bg-elevated shadow-lg">
+              <div className="fs-popover absolute right-0 bottom-full z-20 mb-1.5 min-w-[144px] overflow-hidden rounded-xl py-1">
                 <button
                   type="button"
                   onClick={() => {
                     setMoreOpen(false)
                     void polish()
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-3 transition-colors hover:bg-base/60"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated hover:text-fg"
                 >
-                  <Sparkles className="h-3 w-3" />
+                  <Sparkles className="h-3 w-3 text-warn" />
                   重新润色
                 </button>
                 <button
@@ -136,7 +136,7 @@ export function CommentComposer({
                     setMoreOpen(false)
                     escalate()
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-3 transition-colors hover:bg-base/60"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated hover:text-fg"
                 >
                   转入深度对话
                 </button>
@@ -154,17 +154,17 @@ export function CommentComposer({
       <textarea
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        placeholder="写下你的评论..."
+        placeholder="写下你的评论…"
         rows={4}
         disabled={phase === "polishing"}
-        className="w-full resize-none rounded-lg border border-line bg-base px-3 py-2.5 text-sm text-fg placeholder:text-fg-6 focus:border-fg-5 focus:outline-none disabled:opacity-50"
+        className="fs-input w-full resize-none px-3.5 py-2.5 text-sm placeholder:text-fg-5 disabled:opacity-50"
       />
       <div className="mt-2.5 flex items-center gap-2">
         <button
           type="button"
           disabled={!draft.trim() || busy || phase === "polishing"}
           onClick={() => void handleDirectSend()}
-          className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-40"
         >
           <Send className="h-3.5 w-3.5" />
           {busy ? "发送中..." : "直接发送"}
@@ -173,7 +173,7 @@ export function CommentComposer({
           type="button"
           disabled={!draft.trim() || phase === "polishing"}
           onClick={() => void polish()}
-          className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/20 disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-warn transition-colors hover:bg-amber-500/18 disabled:opacity-40"
         >
           <Sparkles className="h-3.5 w-3.5" />
           {phase === "polishing" ? "润色中..." : "AI 润色"}

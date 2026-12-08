@@ -5,10 +5,13 @@ import { CSS } from "@dnd-kit/utilities"
 import clsx from "clsx"
 import {
   AlertTriangle,
+  Bot,
   Box,
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Clock,
   Edit3,
   GripVertical,
@@ -24,6 +27,7 @@ import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { AssignTaskModal } from "../components/AssignTaskModal"
 import { InlineConfirm } from "../components/InlineConfirm"
+import { Button, EmptyState, PageHeader, RuntimeBadge, StatusPill } from "../components/ui"
 import { useAsyncData } from "../hooks/use-async-data"
 import type {
   AgentOverviewItem,
@@ -81,13 +85,16 @@ function SortableAgentCard({
   return (
     <div ref={setNodeRef} style={style} className="group">
       <div
-        className="flex h-full cursor-pointer flex-col rounded-xl border border-line bg-surface transition-colors hover:border-blue-500/40"
+        className={clsx(
+          "fs-card-interactive flex h-full cursor-pointer flex-col rounded-xl",
+          isBusy && "border-blue-500/40 ring-1 ring-blue-500/15",
+        )}
         onClick={onClick}
       >
-        <div className="flex items-start gap-3 p-4 pb-3">
+        <div className="flex items-start gap-2.5 p-4 pb-3">
           <button
             type="button"
-            className="mt-0.5 flex h-9 w-4 shrink-0 cursor-grab items-center justify-center text-fg-6 hover:text-fg-4 active:cursor-grabbing"
+            className="mt-0.5 flex h-9 w-4 shrink-0 cursor-grab items-center justify-center text-fg-5 opacity-60 transition-opacity hover:text-fg-3 group-hover:opacity-100 active:cursor-grabbing"
             {...attributes}
             {...listeners}
             onClick={(e) => e.stopPropagation()}
@@ -96,7 +103,7 @@ function SortableAgentCard({
           </button>
           <div
             className={clsx(
-              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold",
+              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-semibold shadow-2xs",
               avatar.bg,
               avatar.text,
             )}
@@ -112,57 +119,34 @@ function SortableAgentCard({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-fg">{agent.name}</span>
-              {isSystem && (
-                <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                  系统
-                </span>
-              )}
-              {agent.runtimeType && (
-                <span
-                  className={clsx(
-                    "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
-                    agent.runtimeType === "antigravity"
-                      ? "bg-emerald-500/10 text-emerald-400"
-                      : agent.runtimeType === "claude-code"
-                        ? "bg-purple-500/10 text-purple-400"
-                        : "bg-blue-500/10 text-blue-400",
-                  )}
-                >
-                  {agent.runtimeType === "antigravity"
-                    ? "Antigravity"
-                    : agent.runtimeType === "claude-code"
-                      ? "Claude"
-                      : "OpenCode"}
-                </span>
-              )}
+              {isSystem && <StatusPill tone="warn">系统</StatusPill>}
+              <RuntimeBadge runtimeType={agent.runtimeType} />
             </div>
             <p className="mt-0.5 truncate text-[11px] text-fg-4">
               <span className="font-mono">
                 {agent.baseAgent || (agent.runtimeType === "antigravity" ? "default" : "")}
               </span>
-              {agent.mode && <span className="ml-1.5 text-emerald-400/80">· {agent.mode}</span>}
-              {agent.model && <span className="ml-1.5 text-fg-5">· {agent.model}</span>}
+              {agent.mode && <span className="ml-1.5 text-success">· {agent.mode}</span>}
+              {agent.model && <span className="ml-1.5 text-fg-4">· {agent.model}</span>}
             </p>
-            {agent.description && <p className="mt-1 line-clamp-2 text-xs text-fg-5">{agent.description}</p>}
+            {agent.description && <p className="mt-1 line-clamp-2 text-xs text-fg-4">{agent.description}</p>}
 
             {(stats.runningCount > 0 || stats.needsInputCount > 0 || stats.activeRepos.length > 0) && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {stats.runningCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] text-blue-400">
-                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
                     {stats.runningCount} 运行中
-                  </span>
+                  </StatusPill>
                 )}
                 {stats.needsInputCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-400">
-                    <AlertTriangle className="h-2.5 w-2.5" />
+                  <StatusPill tone="warn" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
                     {stats.needsInputCount} 待确认
-                  </span>
+                  </StatusPill>
                 )}
                 {stats.activeRepos.slice(0, 2).map((r) => (
                   <span
                     key={r.id}
-                    className="inline-flex max-w-[110px] items-center gap-1 truncate rounded bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-4"
+                    className="inline-flex max-w-[110px] items-center gap-1 truncate rounded-md border border-line/70 bg-base/80 px-1.5 py-0.5 font-mono text-[10px] text-fg-4"
                   >
                     <Box className="h-2.5 w-2.5 shrink-0" />
                     <span className="truncate">{shortRepo(r.name)}</span>
@@ -173,38 +157,39 @@ function SortableAgentCard({
           </div>
         </div>
 
-        <div className="mt-auto flex items-center gap-3 border-t border-line/60 px-4 py-2.5">
-          <span className="flex items-center gap-1 text-[11px] text-fg-5">
+        <div className="mt-auto flex items-center gap-3 border-t border-line/70 bg-base/35 px-4 py-2.5 rounded-b-xl">
+          <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-fg-4">
             <Clock className="h-3 w-3" />
             <span>{stats.totalSessions} 任务</span>
           </span>
-          <span className="flex items-center gap-1 text-[11px] text-fg-5">
+          <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-fg-4">
             <Brain className="h-3 w-3" />
             <span>{stats.memoryCount} 记忆</span>
           </span>
           {stats.totalCost > 0 && (
-            <span className="font-mono text-[10px] tabular-nums text-fg-5">${stats.totalCost.toFixed(2)}</span>
+            <span className="font-mono text-[10px] tabular-nums text-fg-4">${stats.totalCost.toFixed(2)}</span>
           )}
           <div className="flex-1" />
           {!isSystem && (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
               onClick={(e) => {
                 e.stopPropagation()
                 onAssign()
               }}
               title={`派发任务给 ${agent.name}`}
-              className="inline-flex items-center gap-1 rounded-md border border-line bg-base px-2 py-0.5 text-[11px] font-medium text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+              className="hover:border-blue-500/40 hover:text-accent"
             >
               <Send className="h-2.5 w-2.5" />
               派活
-            </button>
+            </Button>
           )}
           {!isSystem && (
             <InlineConfirm
               onConfirm={onDelete}
               stopPropagation
-              triggerClassName="text-fg-5 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100 [.group:hover_&]:opacity-100"
+              triggerClassName="text-fg-4 transition-opacity hover:text-danger md:opacity-0 md:group-hover:opacity-100"
             />
           )}
         </div>
@@ -546,20 +531,20 @@ function CustomAgentForm({
                       type="button"
                       onClick={() => moveItem(idx, -1)}
                       disabled={idx === 0}
-                      className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                      className="text-fg-4 hover:text-fg disabled:opacity-30"
                     >
-                      ▲
+                      <ChevronUp className="h-3 w-3" />
                     </button>
                     <button
                       type="button"
                       onClick={() => moveItem(idx, 1)}
                       disabled={idx === orderedItems.length - 1}
-                      className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                      className="text-fg-4 hover:text-fg disabled:opacity-30"
                     >
-                      ▼
+                      <ChevronDown className="h-3 w-3" />
                     </button>
                   </div>
-                  <span className="flex-1 truncate text-xs font-medium text-amber-400">✎ 补充指令</span>
+                  <span className="flex-1 truncate text-xs font-medium text-warn">补充指令</span>
                 </div>
               )
             }
@@ -575,17 +560,17 @@ function CustomAgentForm({
                     type="button"
                     onClick={() => moveItem(idx, -1)}
                     disabled={idx === 0}
-                    className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                    className="text-fg-4 hover:text-fg disabled:opacity-30"
                   >
-                    ▲
+                    <ChevronUp className="h-3 w-3" />
                   </button>
                   <button
                     type="button"
                     onClick={() => moveItem(idx, 1)}
                     disabled={idx === orderedItems.length - 1}
-                    className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                    className="text-fg-4 hover:text-fg disabled:opacity-30"
                   >
-                    ▼
+                    <ChevronDown className="h-3 w-3" />
                   </button>
                 </div>
                 <span className="flex-1 truncate text-xs text-fg">{frag.name}</span>
@@ -632,9 +617,10 @@ function CustomAgentForm({
           <button
             type="button"
             onClick={() => setShowPreview(!showPreview)}
-            className="flex items-center gap-1 text-xs font-medium text-fg-4 hover:text-fg-3"
+            className="flex items-center gap-1 text-xs font-medium text-fg-4 hover:text-fg-2"
           >
-            <span>{showPreview ? "▾" : "▸"}</span> 预览最终提示词
+            <ChevronRight className={clsx("h-3.5 w-3.5 transition-transform", showPreview && "rotate-90")} />
+            预览最终提示词
           </button>
           {showPreview && (
             <pre className="mt-1 max-h-48 overflow-auto rounded border border-line bg-elevated px-3 py-2 font-mono text-xs leading-relaxed text-fg-4">
@@ -1102,61 +1088,60 @@ export function AgentsPage() {
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-5xl space-y-6 p-6">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold text-fg">协作者团队</h1>
-            <p className="mt-0.5 text-xs text-fg-4">
-              全局通用的 AI 协作者，可跨所有仓库派发任务、积累经验记忆并相互转交协作。
-            </p>
-          </div>
-          <div data-guide="agents-header" className="flex flex-wrap items-center justify-end gap-2">
-            {repos.length > 0 && visibleAgents.some((a) => a.isSystem === 0) && (
-              <button
-                type="button"
+        <PageHeader
+          icon={<Bot className="h-4 w-4" />}
+          title="协作者团队"
+          description="全局通用的 AI 协作者，可跨所有仓库派发任务、积累经验记忆并相互转交协作。"
+          actions={
+            <div data-guide="agents-header" className="flex flex-wrap items-center justify-end gap-2">
+              {repos.length > 0 && visibleAgents.some((a) => a.isSystem === 0) && (
+                <Button
+                  variant="tint"
+                  size="md"
+                  onClick={() => {
+                    setAssignTargetAgentId(null)
+                    setAssignModalOpen(true)
+                  }}
+                >
+                  <Send className="h-3.5 w-3.5" /> 派发任务
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="md"
                 onClick={() => {
-                  setAssignTargetAgentId(null)
-                  setAssignModalOpen(true)
+                  setShowBaseConfig(true)
+                  setShowAgentForm(false)
+                  setShowImport(false)
                 }}
-                className="flex items-center gap-1.5 rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-500/20"
               >
-                <Send className="h-3.5 w-3.5" /> 派发任务
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setShowBaseConfig(true)
-                setShowAgentForm(false)
-                setShowImport(false)
-              }}
-              className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> 新增基础配置
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowImport(true)
-                setShowAgentForm(false)
-                setShowBaseConfig(false)
-              }}
-              className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
-            >
-              <Upload className="h-3.5 w-3.5" /> 导入
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAgentForm(true)
-                setShowImport(false)
-                setShowBaseConfig(false)
-              }}
-              className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-            >
-              <Plus className="h-3.5 w-3.5" /> 创建
-            </button>
-          </div>
-        </div>
+                <Sparkles className="h-3.5 w-3.5" /> 新增基础配置
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  setShowImport(true)
+                  setShowAgentForm(false)
+                  setShowBaseConfig(false)
+                }}
+              >
+                <Upload className="h-3.5 w-3.5" /> 导入
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  setShowAgentForm(true)
+                  setShowImport(false)
+                  setShowBaseConfig(false)
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" /> 创建
+              </Button>
+            </div>
+          }
+        />
 
         {/* Create / Import forms */}
         {showAgentForm && (
@@ -1190,15 +1175,23 @@ export function AgentsPage() {
 
         {/* Agent cards grid */}
         {loading ? (
-          <div className="flex flex-col items-center gap-2.5 py-16 text-fg-5">
-            <Loader2 className="h-5 w-5 fs-spin" />
+          <div className="flex flex-col items-center gap-2.5 py-16 text-fg-4">
+            <Loader2 className="h-5 w-5 animate-spin" />
             <p className="text-xs">加载中…</p>
           </div>
         ) : visibleAgents.length === 0 && !showAgentForm ? (
-          <div className="flex flex-col items-center gap-3 py-16 text-fg-5">
-            <Brain className="h-8 w-8 text-fg-6" />
-            <p className="text-sm">还没有协作者 Agent</p>
-            <p className="text-xs text-fg-5">点击上方「创建」打造你的第一位全局协作者。</p>
+          <div className="fs-card rounded-2xl border-dashed">
+            <EmptyState
+              icon={<Brain className="h-5 w-5" />}
+              title="还没有协作者 Agent"
+              description="点击下方按钮打造你的第一位全局协作者。"
+              action={
+                <Button variant="primary" size="md" onClick={() => setShowAgentForm(true)}>
+                  <Plus className="h-3.5 w-3.5" />
+                  创建协作者
+                </Button>
+              }
+            />
           </div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -1229,7 +1222,7 @@ export function AgentsPage() {
         />
 
         {/* Prompt Fragments (collapsible) */}
-        <section data-guide="agents-fragments" className="rounded-xl border border-line bg-surface">
+        <section data-guide="agents-fragments" className="fs-card overflow-hidden rounded-xl">
           <button
             type="button"
             onClick={() => setFragsOpen(!fragsOpen)}

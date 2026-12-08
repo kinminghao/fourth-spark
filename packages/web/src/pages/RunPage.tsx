@@ -1,12 +1,23 @@
 import clsx from "clsx"
-import { CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, Pin, Plus, Search, X } from "lucide-react"
+import { CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, Pin, Play, Plus, X } from "lucide-react"
 import { memo, useCallback, useEffect, useReducer, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
+import rehypeHighlight from "rehype-highlight"
 import remarkGfm from "remark-gfm"
 import { AgentBadge } from "../components/AgentBadge"
+import { MarkdownTable } from "../components/MarkdownTable"
 import { RunView } from "../components/RunView"
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
+import {
+  ActiveIndicator,
+  EmptyState,
+  IconButton,
+  PanelHeader,
+  RuntimeBadge,
+  SearchInput,
+  SegmentedControl,
+} from "../components/ui"
 import { useSwipeDrawer } from "../hooks/use-swipe-drawer"
 import type { RuntimeInfo, Session, Todo } from "../lib/api-client"
 import * as api from "../lib/api-client"
@@ -284,14 +295,15 @@ function SessionItemInner({
       <div
         ref={contentRef}
         className={clsx(
-          "group relative rounded-md border-l-2 will-change-transform",
-          isActive ? "border-blue-500 bg-elevated" : "border-transparent bg-surface hover:bg-elevated/50",
+          "group relative rounded-lg will-change-transform transition-colors duration-150",
+          isActive ? "bg-blue-500/10 shadow-2xs" : "bg-surface hover:bg-elevated/70",
         )}
         onTouchStart={onTS}
         onTouchMove={onTM}
         onTouchEnd={onTE}
         onContextMenu={(e) => e.preventDefault()}
       >
+        <ActiveIndicator active={isActive} />
         <button
           type="button"
           onClick={() => {
@@ -300,33 +312,20 @@ function SessionItemInner({
               closeSwipe()
             }
           }}
-          className={clsx("block w-full px-2 py-1.5 text-left", isCompleted && !isActive && "opacity-50")}
+          className={clsx("block w-full px-2.5 py-2 text-left", isCompleted && !isActive && "opacity-55")}
           style={{ pointerEvents: "auto" }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", statusDotClass(status))} />
             {agentLabel ? (
               <AgentBadge name={agentLabel} agentId={customAgentId} size="xs" clickable={false} className="min-w-0" />
             ) : (
               <span className="min-w-0 truncate font-mono text-xs text-fg-3">默认</span>
             )}
-            {session.runtimeType && (
-              <span
-                className={clsx(
-                  "shrink-0 rounded px-1 py-px font-mono text-[9px] font-medium leading-tight",
-                  session.runtimeType === "antigravity"
-                    ? "bg-emerald-500/10 text-emerald-400"
-                    : session.runtimeType === "claude-code"
-                      ? "bg-purple-500/10 text-purple-400"
-                      : "bg-blue-500/10 text-blue-400",
-                )}
-              >
-                {session.runtimeType === "antigravity" ? "AGY" : session.runtimeType === "claude-code" ? "CC" : "OC"}
-              </span>
-            )}
-            {isPinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
-            {isCompleted && <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />}
-            {when && <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-5">{when}</span>}
+            <RuntimeBadge runtimeType={session.runtimeType} compact />
+            {isPinned && <Pin className="h-3 w-3 shrink-0 text-warn" />}
+            {isCompleted && <CheckCircle2 className="h-3 w-3 shrink-0 text-success" />}
+            {when && <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-4">{when}</span>}
           </div>
           {editing ? (
             <input
@@ -424,32 +423,37 @@ function SessionItemInner({
           )}
         </button>
 
-        {/* Desktop hover buttons */}
-        <span className="absolute right-1.5 top-1.5 hidden items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 md:flex">
+        {/* Desktop hover buttons — frosted floating pill so timestamps never overlap */}
+        <span className="fs-glass absolute right-1.5 top-1.5 hidden items-center gap-0.5 rounded-lg border border-line/80 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100 md:flex">
           <button
             type="button"
             onClick={onTogglePin}
             title={isPinned ? "取消置顶" : "置顶"}
             className={clsx(
-              "rounded p-1",
-              isPinned ? "text-amber-400 hover:text-amber-300" : "text-fg-5 hover:text-amber-400",
+              "rounded-md p-1 transition-colors hover:bg-elevated",
+              isPinned ? "text-warn" : "text-fg-4 hover:text-warn",
             )}
           >
-            <Pin className="h-3.5 w-3.5" />
+            <Pin className="h-3 w-3" />
           </button>
           <button
             type="button"
             onClick={onToggleComplete}
             title={isCompleted ? "取消完成" : "标记完成"}
             className={clsx(
-              "rounded p-1",
-              isCompleted ? "text-emerald-400 hover:text-emerald-300" : "text-fg-5 hover:text-emerald-400",
+              "rounded-md p-1 transition-colors hover:bg-elevated",
+              isCompleted ? "text-success" : "text-fg-4 hover:text-success",
             )}
           >
-            <CheckCircle2 className="h-3.5 w-3.5" />
+            <CheckCircle2 className="h-3 w-3" />
           </button>
-          <button type="button" onClick={startEditing} title="重命名" className="rounded p-1 text-fg-5 hover:text-fg-2">
-            <Pencil className="h-3.5 w-3.5" />
+          <button
+            type="button"
+            onClick={startEditing}
+            title="重命名"
+            className="rounded-md p-1 text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+          >
+            <Pencil className="h-3 w-3" />
           </button>
           <button
             type="button"
@@ -457,9 +461,9 @@ function SessionItemInner({
               copyText(JSON.stringify({ id: session.id, name: session.title?.trim() || "" }, null, 2))
             }}
             title="复制 Session JSON"
-            className="rounded p-1 text-fg-5 hover:text-fg-2"
+            className="rounded-md p-1 text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
           >
-            <Copy className="h-3.5 w-3.5" />
+            <Copy className="h-3 w-3" />
           </button>
         </span>
       </div>
@@ -610,75 +614,55 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
   return (
     <div className="flex h-full w-full flex-col border-r border-line bg-surface">
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between gap-2 border-b border-line px-2.5 py-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="shrink-0 text-xs font-semibold tracking-wider text-fg-3">运行</span>
-            {activeRepoId && (
-              <div className="flex items-center rounded-md bg-elevated/70 p-0.5">
-                {(
-                  [
-                    ["active", "进行中"],
-                    ["all", "全部"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setSessionFilter(key)}
-                    className={clsx(
-                      "rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors",
-                      sessionFilter === key ? "bg-surface text-fg-2 shadow-xs" : "text-fg-5 hover:text-fg-3",
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {activeRepoId && (
-            <button
-              type="button"
-              onClick={() => {
-                useSessionStore.setState({ activeSessionId: null })
-                onClose?.()
-              }}
-              title="新建运行"
-              aria-label="新建运行"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600 text-white transition-colors hover:bg-blue-500"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-        {activeRepoId && (
-          <div className="hidden border-b border-line px-2.5 py-1.5 md:block">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-fg-5" />
-              <input
-                type="text"
-                value={sessionSearch}
-                onChange={(e) => setSessionSearch(e.target.value)}
-                placeholder="搜索运行记录..."
-                className="w-full rounded-md border border-line bg-base py-1 pl-6 pr-6 text-xs text-fg-2 placeholder:text-fg-5 outline-none focus:border-blue-500"
-              />
-              {sessionSearch && (
-                <button
-                  type="button"
-                  onClick={() => setSessionSearch("")}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-5 hover:text-fg-3"
+        <PanelHeader
+          title="运行"
+          icon={<Play className="h-3.5 w-3.5" />}
+          actions={
+            <div className="flex items-center gap-1.5">
+              {activeRepoId && (
+                <SegmentedControl
+                  ariaLabel="筛选运行记录"
+                  size="xs"
+                  value={sessionFilter}
+                  onChange={setSessionFilter}
+                  options={[
+                    { value: "active", label: "进行中" },
+                    { value: "all", label: "全部" },
+                  ]}
+                />
+              )}
+              {activeRepoId && (
+                <IconButton
+                  variant="primary"
+                  size="xs"
+                  onClick={() => {
+                    useSessionStore.setState({ activeSessionId: null })
+                    onClose?.()
+                  }}
+                  title="新建运行"
+                  aria-label="新建运行"
                 >
-                  <X className="h-3 w-3" />
-                </button>
+                  <Plus className="h-3.5 w-3.5" />
+                </IconButton>
               )}
             </div>
+          }
+        />
+        {activeRepoId && (
+          <div className="border-b border-line px-2.5 py-2">
+            <SearchInput value={sessionSearch} onChange={setSessionSearch} placeholder="搜索运行记录…" />
           </div>
         )}
         <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
           {!activeRepoId ? (
-            <p className="px-2 py-6 text-center font-mono text-xs text-fg-5">请先选择一个仓库</p>
+            <EmptyState compact icon={<Play className="h-4 w-4" />} title="请先选择一个仓库" />
           ) : topLevel.length === 0 ? (
-            <p className="px-2 py-6 text-center font-mono text-xs text-fg-5">暂无运行记录</p>
+            <EmptyState
+              compact
+              icon={<Play className="h-4 w-4" />}
+              title="暂无运行记录"
+              description="点击右上角 + 发起一次新的 Agent 运行"
+            />
           ) : (
             <div>{renderSessionList(topLevel)}</div>
           )}
@@ -739,8 +723,14 @@ function FilePreviewContent({ file }: { file: PreviewFileInfo }) {
   if (file.ext === MD_PREVIEW_EXT) {
     return (
       <div className="h-full overflow-y-auto">
-        <div className="prose prose-invert max-w-none p-6">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{textContent ?? ""}</ReactMarkdown>
+        <div className="markdown-body mx-auto max-w-4xl p-6 leading-relaxed">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeHighlight]}
+            components={{ table: MarkdownTable }}
+          >
+            {textContent ?? ""}
+          </ReactMarkdown>
         </div>
       </div>
     )
@@ -863,11 +853,11 @@ export function RunPage() {
       <div className="relative hidden shrink-0 md:flex">
         <div
           className={clsx(
-            "overflow-hidden transition-[width] duration-200 ease-in-out",
-            sessionPanelCollapsed ? "w-0" : "w-64",
+            "overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+            sessionPanelCollapsed ? "w-0" : "w-[272px]",
           )}
         >
-          <div className="h-full w-64">
+          <div className="h-full w-[272px]">
             <SessionPanel />
           </div>
         </div>
@@ -878,10 +868,8 @@ export function RunPage() {
           onClick={toggleSessionPanel}
           title={sessionPanelCollapsed ? "展开运行记录" : "收起运行记录"}
           className={clsx(
-            "absolute left-full top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border-y border-r border-line text-fg-5 transition-all duration-200 hover:bg-elevated hover:text-fg-3",
-            sessionPanelCollapsed
-              ? "bg-surface opacity-80 hover:w-5 hover:opacity-100"
-              : "bg-surface/80 opacity-40 hover:opacity-100",
+            "fs-glass absolute left-full top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 items-center justify-center rounded-r-lg border-y border-r border-line text-fg-4 shadow-xs transition-all duration-200 hover:w-5 hover:text-fg",
+            sessionPanelCollapsed ? "opacity-85 hover:opacity-100" : "opacity-45 hover:opacity-100",
           )}
         >
           {sessionPanelCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronLeft className="h-3 w-3" />}
@@ -911,15 +899,15 @@ export function RunPage() {
       {/* Main content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {preview.tabs.length > 0 && (
-          <div className="flex shrink-0 items-end gap-0 border-b border-line bg-surface">
+          <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2 py-1.5 scrollbar-none">
             <button
               type="button"
               onClick={() => preview.activate(null)}
               className={clsx(
-                "flex items-center gap-1.5 border-r border-line px-3 py-1.5 text-xs font-medium transition-colors",
+                "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
                 preview.activeIdx === null
-                  ? "border-b-2 border-b-blue-500 bg-base text-fg-2"
-                  : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  ? "bg-blue-500/12 text-accent shadow-2xs"
+                  : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
               )}
             >
               对话
@@ -928,16 +916,16 @@ export function RunPage() {
               <div
                 key={tab.url}
                 className={clsx(
-                  "group flex items-center gap-1 border-r border-line px-2 py-1.5 text-xs transition-colors",
+                  "group flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors",
                   preview.activeIdx === i
-                    ? "border-b-2 border-b-blue-500 bg-base text-fg-2"
-                    : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                    ? "bg-blue-500/12 text-accent shadow-2xs"
+                    : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
                 )}
               >
                 <button
                   type="button"
                   onClick={() => preview.activate(i)}
-                  className="min-w-0 max-w-[120px] truncate font-mono"
+                  className="min-w-0 max-w-[140px] truncate font-mono"
                   title={tab.name}
                 >
                   {tab.name}
@@ -948,7 +936,8 @@ export function RunPage() {
                     e.stopPropagation()
                     preview.close(i)
                   }}
-                  className="shrink-0 rounded p-0.5 text-fg-5 opacity-0 transition-opacity hover:bg-elevated hover:text-fg-2 group-hover:opacity-100"
+                  aria-label={`关闭 ${tab.name}`}
+                  className="shrink-0 rounded p-0.5 text-fg-4 opacity-60 transition-opacity hover:bg-elevated hover:text-fg group-hover:opacity-100"
                 >
                   <X className="h-3 w-3" />
                 </button>

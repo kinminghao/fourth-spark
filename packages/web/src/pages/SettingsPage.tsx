@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Settings,
   Sparkles,
   Trash2,
   User,
@@ -35,6 +36,7 @@ import { AntigravityBlacklistSection } from "../components/AntigravityBlacklistS
 import { AntigravityUsageSection } from "../components/AntigravityUsageSection"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { SpeechSettingsSection } from "../components/SpeechSettingsSection"
+import { Button, PageHeader, SectionCard } from "../components/ui"
 import type { AccountUsage, GitHost, ModelInfo, UsageResult, UsageWindow } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { getServerUrl, isNativePlatform, setServerUrl } from "../lib/config"
@@ -293,7 +295,7 @@ function ClaudeLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
@@ -493,7 +495,7 @@ function UsageSection() {
   )
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
@@ -600,7 +602,7 @@ function ApiKeyLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
@@ -744,7 +746,7 @@ function ProviderAccountSection({
   }
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
@@ -992,7 +994,7 @@ function OpenAiLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
       role="dialog"
       aria-modal="true"
       aria-labelledby="openai-login-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={close}
     >
       <div
@@ -1370,7 +1372,7 @@ function AgentsMdSection() {
   const dirty = content !== saved
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-fg">全局 {activeRuntime.fileName}</h2>
@@ -1454,7 +1456,7 @@ function GitHostSection() {
   }
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <h2 className="text-sm font-semibold text-fg">Git 源站管理</h2>
       <p className="mt-1 text-xs text-fg-4">
         为不同的 Git 托管平台配置访问凭证，用于同步 Issues。系统会根据仓库的 git URL 自动匹配对应的源站。
@@ -1577,7 +1579,7 @@ function ModelManagementSection() {
     : []
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
@@ -1731,7 +1733,7 @@ function ServerSection() {
   }
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
           <Wifi className="h-4 w-4" />
@@ -1892,7 +1894,7 @@ function AccountSwitchModal({ onClose, onSwitched }: { onClose: () => void; onSw
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
@@ -2070,7 +2072,7 @@ function CloudPoolSection({ onStatusChange }: { onStatusChange?: (s: api.CloudSt
   }
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
           <Cloud className="h-4 w-4" />
@@ -2265,7 +2267,7 @@ function QuickInputSection() {
   if (!loaded) return null
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-500">
           <Keyboard className="h-4 w-4" />
@@ -2369,22 +2371,21 @@ function DiagnosticsSection() {
   }, [])
 
   return (
-    <section className="space-y-4">
-      <div className="rounded-lg border border-line bg-surface p-4">
-        <p className="text-sm text-fg-3">
-          页面运行期间持续记录性能指标（SSE 频率、消息更新频率、内存占用等）。
-          遇到卡顿时点击下方按钮下载诊断文件，发给开发者排查。
-        </p>
-        <button
-          type="button"
-          onClick={handleDownload}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-        >
-          <Activity className="h-3.5 w-3.5" />
-          下载诊断数据
-        </button>
-      </div>
-    </section>
+    <SectionCard
+      title="性能与诊断数据"
+      description="记录运行期间的 SSE 频率、消息更新与内存指标，便于排查卡顿问题。"
+      icon={<Activity className="h-4 w-4" />}
+      iconTone="accent"
+    >
+      <p className="text-xs leading-relaxed text-fg-3">
+        页面运行期间持续记录性能指标（SSE
+        频率、消息更新频率、内存占用等）。遇到卡顿时点击下方按钮下载诊断文件，发给开发者排查。
+      </p>
+      <Button variant="primary" size="md" onClick={handleDownload} className="mt-4">
+        <Activity className="h-3.5 w-3.5" />
+        下载诊断数据
+      </Button>
+    </SectionCard>
   )
 }
 
@@ -2393,30 +2394,35 @@ export function SettingsPage() {
   const tabs = useMemo(() => (isNativePlatform() || getServerUrl() ? [...BASE_TABS, SERVER_TAB] : BASE_TABS), [])
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
-      <div className={clsx("mx-auto", tab === "repos" ? "max-w-4xl" : "max-w-2xl")}>
-        <h1 className="text-lg font-semibold text-fg">设置</h1>
-        <p className="mt-0.5 text-sm text-fg-4">全局配置</p>
+    <div className="flex-1 overflow-y-auto p-4 md:p-6">
+      <div className="mx-auto max-w-4xl space-y-5">
+        <PageHeader
+          icon={<Settings className="h-4 w-4" />}
+          title="系统设置"
+          description="管理账号池、模型偏好、Git 源站与全局运行参数"
+        />
 
-        <div className="mt-6 flex gap-1 overflow-x-auto rounded-lg border border-line bg-surface p-1 scrollbar-none">
+        <div className="flex gap-1 overflow-x-auto rounded-xl border border-line/80 bg-elevated/65 p-1 scrollbar-none">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
               className={clsx(
-                "flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                tab === t.id ? "bg-base text-fg shadow-sm" : "text-fg-4 hover:text-fg-3",
+                "flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                tab === t.id
+                  ? "bg-base text-fg shadow-xs ring-1 ring-line/60"
+                  : "text-fg-4 hover:bg-base/40 hover:text-fg-2",
               )}
             >
-              <t.icon className="h-3.5 w-3.5" />
+              <t.icon className={clsx("h-3.5 w-3.5", tab === t.id && "text-accent")} />
               {t.label}
             </button>
           ))}
         </div>
 
-        <div className="mt-4">
-          {tab === "repos" && <RepoListContent />}
+        <div>
+          {tab === "repos" && <RepoListContent embedded />}
           {tab === "usage" && <AccountSection />}
           {tab === "git" && <GitHostSection />}
           {tab === "models" && <ModelManagementSection />}

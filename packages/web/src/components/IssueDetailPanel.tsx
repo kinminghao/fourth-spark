@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import { useNavigate } from "react-router-dom"
+import rehypeHighlight from "rehype-highlight"
 import rehypeRaw from "rehype-raw"
 import remarkGfm from "remark-gfm"
 import type { CustomAgent } from "../lib/api-client"
@@ -30,6 +31,7 @@ import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
 import { AssignTaskModal } from "./AssignTaskModal"
 import { CommentComposer } from "./CommentComposer"
+import { MarkdownTable } from "./MarkdownTable"
 
 export function IssueDetailPanel({
   issue,
@@ -240,7 +242,7 @@ export function IssueDetailPanel({
                 type="button"
                 disabled={assigningAgentId !== null}
                 onClick={() => setAssignMenuOpen((v) => !v)}
-                className="flex h-8 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-50"
               >
                 {assigningAgentId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
                 <span className="hidden sm:inline">指派给 Agent</span>
@@ -250,7 +252,7 @@ export function IssueDetailPanel({
               <button
                 type="button"
                 onClick={handleStart}
-                className="flex h-8 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98]"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span className="hidden sm:inline">新建任务</span>
@@ -258,7 +260,7 @@ export function IssueDetailPanel({
             )}
 
             {assignMenuOpen && (
-              <div className="absolute right-0 top-full z-40 mt-1 w-60 overflow-hidden rounded-xl border border-line bg-surface shadow-xl">
+              <div className="fs-popover absolute right-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl">
                 <div className="border-b border-line px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-fg-5">
                   直接后台指派
                 </div>
@@ -343,32 +345,40 @@ export function IssueDetailPanel({
         <div className="mx-auto max-w-3xl px-4 py-6 md:px-6">
           {issue.body ? (
             <div className="markdown-body leading-relaxed">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeRaw, rehypeHighlight]}
+                components={{ table: MarkdownTable }}
+              >
                 {issue.body}
               </ReactMarkdown>
             </div>
           ) : (
-            <p className="py-10 text-center font-mono text-xs text-fg-5">该 Issue 没有描述内容</p>
+            <p className="py-10 text-center text-xs text-fg-4">该 Issue 没有描述内容</p>
           )}
 
           {loadingComments ? (
-            <p className="mt-8 text-center font-mono text-xs text-fg-6">加载评论…</p>
+            <p className="mt-8 text-center font-mono text-xs text-fg-4">加载评论…</p>
           ) : (
             comments.length > 0 && (
               <div className="mt-8 border-t border-line pt-6">
                 <h3 className="mb-4 text-xs font-semibold uppercase tracking-wider text-fg-4">
                   评论 ({comments.length})
                 </h3>
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {comments.map((c) => (
-                    <div key={c.id} className="rounded-lg border border-line bg-elevated/40 px-4 py-3">
+                    <div key={c.id} className="fs-card rounded-xl px-4 py-3">
                       <div className="flex items-center gap-2">
                         <img src={c.user.avatar_url} alt={c.user.login} className="h-5 w-5 rounded-full" />
-                        <span className="text-xs font-semibold text-fg-2">{c.user.login}</span>
-                        <span className="text-[10px] text-fg-6">{fmtDate(c.created_at)}</span>
+                        <span className="text-xs font-semibold text-fg">{c.user.login}</span>
+                        <span className="text-[11px] text-fg-4">{fmtDate(c.created_at)}</span>
                       </div>
-                      <div className="markdown-body mt-2 text-sm leading-relaxed text-fg-3">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+                      <div className="markdown-body mt-2.5 text-sm leading-relaxed text-fg-2">
+                        <ReactMarkdown
+                          remarkPlugins={[remarkGfm]}
+                          rehypePlugins={[rehypeRaw, rehypeHighlight]}
+                          components={{ table: MarkdownTable }}
+                        >
                           {c.body}
                         </ReactMarkdown>
                       </div>

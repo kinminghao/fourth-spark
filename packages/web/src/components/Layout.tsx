@@ -16,6 +16,7 @@ import {
   Moon,
   MoreVertical,
   Play,
+  Search,
   Settings,
   Sun,
   Zap,
@@ -29,6 +30,8 @@ import { useInboxStore } from "../stores/inbox-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { useThemeStore } from "../stores/theme-store"
+import { AssignTaskModal } from "./AssignTaskModal"
+import { CommandPalette } from "./CommandPalette"
 import { GuideTour } from "./GuideTour"
 import { sectionFromPath } from "./guide-steps"
 import { SpeechPlayer } from "./SpeechPlayer"
@@ -258,7 +261,7 @@ function BranchSwitcher({
       {open && (
         <div
           className={clsx(
-            "absolute top-full z-50 mt-1 w-56 overflow-hidden rounded-lg border border-line bg-surface shadow-lg",
+            "fs-popover absolute top-full z-50 mt-1.5 w-56 overflow-hidden rounded-xl",
             align === "left" ? "left-0" : "right-0",
           )}
         >
@@ -419,7 +422,7 @@ function RepoSwitcher({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-64 overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+        <div className="fs-popover absolute left-0 top-full z-50 mt-1.5 w-64 overflow-hidden rounded-xl">
           <div role="listbox" aria-label="仓库列表" className="max-h-64 overflow-y-auto py-1">
             {repos.map((r, i) => (
               <button
@@ -586,7 +589,7 @@ function RailRepoPopover({
       </button>
 
       {open && (
-        <div className="absolute left-full top-0 z-50 ml-3 w-72 rounded-xl border border-line bg-surface shadow-xl">
+        <div className="fs-popover absolute left-full top-0 z-50 ml-3 w-72 rounded-xl">
           {activeRepo && (
             <div className="border-b border-line px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-fg-5">
@@ -738,7 +741,7 @@ function RailBrandBadge({
       </button>
 
       {open && (
-        <div className="absolute left-full top-0 z-50 ml-3 w-60 rounded-xl border border-line bg-surface p-3 shadow-xl">
+        <div className="fs-popover absolute left-full top-0 z-50 ml-3 w-60 rounded-xl p-3">
           <div className="flex items-center gap-2">
             <Zap className="h-4 w-4 text-blue-500" />
             <span className="text-xs font-bold tracking-tight text-fg">Fourth Spark</span>
@@ -817,7 +820,7 @@ function HeaderOverflowMenu({
         <MoreVertical className="h-4 w-4" />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-40 overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+        <div className="fs-popover absolute right-0 top-full z-50 mt-1.5 w-44 overflow-hidden rounded-xl py-1">
           <button
             type="button"
             onClick={() => {
@@ -880,7 +883,13 @@ function HeaderOverflowMenu({
   )
 }
 
-function MobileHeader({ latestVersion }: { latestVersion: string | null }) {
+function MobileHeader({
+  latestVersion,
+  onOpenCommandPalette,
+}: {
+  latestVersion: string | null
+  onOpenCommandPalette: () => void
+}) {
   const navigate = useNavigate()
   const repos = useRepoStore((s) => s.repos)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
@@ -891,7 +900,7 @@ function MobileHeader({ latestVersion }: { latestVersion: string | null }) {
   const activeRepo = repos.find((r) => r.id === activeRepoId)
 
   return (
-    <header className="shrink-0 border-b border-line bg-surface pt-[var(--safe-top)] md:hidden">
+    <header className="fs-glass shrink-0 border-b border-line pt-[var(--safe-top)] md:hidden">
       <div className="flex h-11 items-center justify-between px-3">
         <div className="flex items-center gap-2">
           <Zap className="h-4 w-4 text-blue-500" />
@@ -906,6 +915,15 @@ function MobileHeader({ latestVersion }: { latestVersion: string | null }) {
               {activeRepo && <PullRepoButton repoId={activeRepo.id} />}
             </div>
           )}
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            aria-label="打开命令面板"
+            title="打开命令面板 (⌘K)"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2"
+          >
+            <Search className="h-4 w-4" />
+          </button>
           <HeaderOverflowMenu
             navigate={navigate}
             cycle={cycle}
@@ -926,7 +944,13 @@ function MobileHeader({ latestVersion }: { latestVersion: string | null }) {
   )
 }
 
-function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
+function DesktopIconRail({
+  latestVersion,
+  onOpenCommandPalette,
+}: {
+  latestVersion: string | null
+  onOpenCommandPalette: () => void
+}) {
   const repoName = useRepoStore(selectActiveRepoName)
   const location = useLocation()
   const preference = useThemeStore((s) => s.preference)
@@ -985,7 +1009,9 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
 
   const expanded = railHovered || railFocused || anyPopoverOpen
 
-  const dockIdxRepos = 2 + MAIN_NAV_ITEMS.length
+  const dockIdxSearch = 2
+  const dockIdxMainStart = 3
+  const dockIdxRepos = dockIdxMainStart + MAIN_NAV_ITEMS.length
   const dockIdxAnalytics = dockIdxRepos + 1
   const dockIdxTheme = dockIdxRepos + 2
   const dockIdxGuide = dockIdxRepos + 3
@@ -1044,6 +1070,42 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
             onHover={setHoveredIndex}
             onOpenChange={setRepoOpen}
           />
+          <button
+            type="button"
+            onClick={() => {
+              setRailHovered(false)
+              setRailFocused(false)
+              setHoveredIndex(null)
+              onOpenCommandPalette()
+            }}
+            onMouseEnter={() => setHoveredIndex(dockIdxSearch)}
+            onFocus={() => setHoveredIndex(dockIdxSearch)}
+            aria-label="打开命令面板"
+            title={expanded ? undefined : "命令面板 (⌘K)"}
+            className={clsx(
+              "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+              hoveredIndex === dockIdxSearch
+                ? "bg-elevated/90 text-fg"
+                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+            )}
+          >
+            <span
+              className={clsx(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                dockIconScale(dockIdxSearch, hoveredIndex),
+                hoveredIndex === dockIdxSearch && "bg-base/70 shadow-xs",
+              )}
+            >
+              <Search className="h-4 w-4" />
+            </span>
+            <RailLabel
+              expanded={expanded}
+              focused={hoveredIndex === dockIdxSearch}
+              label="快速跳转"
+              description="⌘K / Ctrl+K"
+              alwaysShowDescription
+            />
+          </button>
         </div>
 
         <div className={clsx("my-2 h-px bg-line transition-[margin] duration-200", expanded ? "mx-3" : "mx-2.5")} />
@@ -1051,7 +1113,7 @@ function DesktopIconRail({ latestVersion }: { latestVersion: string | null }) {
         {/* Main Nav Items */}
         <div className="flex flex-1 flex-col gap-1">
           {MAIN_NAV_ITEMS.map((item, i) => {
-            const dockIdx = 2 + i
+            const dockIdx = dockIdxMainStart + i
             const forceActive = isNavItemActive(item, location.pathname, repoName)
             const focused = hoveredIndex === dockIdx
             return (
@@ -1352,8 +1414,8 @@ function BottomBar() {
   const location = useLocation()
   const inboxUnread = useInboxStore((s) => s.counts.unread)
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-line bg-surface pb-[var(--safe-bottom)] md:hidden">
-      <div className="flex h-14 items-center justify-around">
+    <nav className="fs-glass fixed bottom-0 left-0 right-0 z-30 border-t border-line pb-[var(--safe-bottom)] md:hidden">
+      <div className="flex h-14 items-center justify-around px-2">
         {MAIN_NAV_ITEMS.map((item) => {
           const forceActive = isNavItemActive(item, location.pathname, repoName)
           return (
@@ -1363,10 +1425,10 @@ function BottomBar() {
               aria-label={item.label}
               className={({ isActive }) =>
                 clsx(
-                  "relative flex h-10 w-10 items-center justify-center rounded-md transition-colors",
+                  "relative flex h-10 w-12 items-center justify-center rounded-xl transition-all duration-150 active:scale-95",
                   isActive || forceActive
-                    ? "bg-blue-500/10 text-blue-600"
-                    : "text-fg-3 hover:bg-elevated hover:text-fg",
+                    ? "bg-blue-500/12 text-accent"
+                    : "text-fg-4 hover:bg-elevated/70 hover:text-fg",
                 )
               }
             >
@@ -1391,6 +1453,9 @@ export function Layout() {
   const isMd = useIsMd()
   const latestVersion = useLatestVersion()
   const reposCount = useRepoStore((s) => s.repos.length)
+  const [commandOpen, setCommandOpen] = useState(false)
+  const [assignModalOpen, setAssignModalOpen] = useState(false)
+  const [assignAgentId, setAssignAgentId] = useState<string | null>(null)
 
   useEffect(() => {
     if (reposCount === 0) return
@@ -1399,16 +1464,43 @@ export function Layout() {
     return store.startGlobalStream()
   }, [reposCount])
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        setCommandOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-base text-fg">
-      {!isMd && <MobileHeader latestVersion={latestVersion} />}
+      {!isMd && <MobileHeader latestVersion={latestVersion} onOpenCommandPalette={() => setCommandOpen(true)} />}
       <div className="flex min-h-0 flex-1">
-        {isMd && <DesktopIconRail latestVersion={latestVersion} />}
+        {isMd && <DesktopIconRail latestVersion={latestVersion} onOpenCommandPalette={() => setCommandOpen(true)} />}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(3.5rem_+_var(--safe-bottom))] md:pb-0">
           <Outlet />
         </main>
       </div>
       {!isMd && <BottomBar />}
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onOpenAssignTask={(agentId) => {
+          setAssignAgentId(agentId ?? null)
+          setAssignModalOpen(true)
+        }}
+      />
+      <AssignTaskModal
+        open={assignModalOpen}
+        onClose={() => {
+          setAssignModalOpen(false)
+          setAssignAgentId(null)
+        }}
+        defaultAgentId={assignAgentId}
+      />
       <GuideTour />
       <SpeechPlayer />
     </div>

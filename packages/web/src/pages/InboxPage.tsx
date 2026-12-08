@@ -14,6 +14,7 @@ import {
   Loader2,
   Mail,
   MailOpen,
+  PanelRight,
   Plus,
   RefreshCw,
   Square,
@@ -24,11 +25,24 @@ import { AgentBadge } from "../components/AgentBadge"
 import { AssignTaskModal, type HandoffSource } from "../components/AssignTaskModal"
 import { InputBar } from "../components/InputBar"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
+import { SidePanel } from "../components/SidePanel"
+import { SwipeDrawer } from "../components/SwipeDrawer"
+import {
+  ActiveIndicator,
+  Button,
+  CountBadge,
+  EmptyState,
+  IconButton,
+  PanelHeader,
+  SegmentedControl,
+  StatusPill,
+} from "../components/ui"
 import type { InboxBucket, InboxItem, RuntimeInfo } from "../lib/api-client"
 import * as api from "../lib/api-client"
-import { agentAvatar } from "../lib/constants"
+import { agentAvatar, HIGHLIGHT_DURATION_MS } from "../lib/constants"
 import { relativeTime } from "../lib/date-utils"
 import { deriveDecisionSnapshot } from "../lib/decision-summary"
+import { countCompletedTodos } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
@@ -67,33 +81,29 @@ function snoozePresets(): Array<{ label: string; until: () => number }> {
 function EventBadge({ item }: { item: InboxItem }) {
   if (item.liveStatus === "busy" || item.liveStatus === "retry" || item.eventType === "running") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
-        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+      <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
         运行中
-      </span>
+      </StatusPill>
     )
   }
   if (item.eventType === "needs_input") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-400">
-        <AlertTriangle className="h-2.5 w-2.5" />
+      <StatusPill tone="warn" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
         需确认
-      </span>
+      </StatusPill>
     )
   }
   if (item.eventType === "error") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-red-400">
-        <AlertTriangle className="h-2.5 w-2.5" />
+      <StatusPill tone="danger" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
         出错
-      </span>
+      </StatusPill>
     )
   }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">
-      <CheckCircle2 className="h-2.5 w-2.5" />
+    <StatusPill tone="success" icon={<CheckCircle2 className="h-2.5 w-2.5" />}>
       已交付
-    </span>
+    </StatusPill>
   )
 }
 
@@ -107,10 +117,11 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
         type="button"
         onClick={onSelect}
         className={clsx(
-          "group relative flex w-full flex-col gap-1 rounded-lg border-l-2 px-2.5 py-2 text-left transition-colors",
-          selected ? "border-blue-500 bg-elevated" : "border-transparent hover:bg-elevated/55",
+          "group relative flex w-full flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-all duration-150",
+          selected ? "bg-blue-500/10 shadow-2xs" : "hover:bg-elevated/70",
         )}
       >
+        <ActiveIndicator active={selected} />
         <div className="flex items-center gap-1.5">
           {unread ? (
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" aria-hidden="true" />
@@ -125,12 +136,14 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
           >
             {item.sessionTitle?.trim() || "未命名任务"}
           </span>
-          <span className="shrink-0 font-mono text-[10px] text-fg-5">{relativeTime(item.lastEventAt)}</span>
+          <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-4">
+            {relativeTime(item.lastEventAt)}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 pl-3">
           <EventBadge item={item} />
-          <span className="inline-flex max-w-[100px] items-center gap-1 truncate rounded bg-base/80 px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
+          <span className="inline-flex max-w-[100px] items-center gap-1 truncate rounded-md border border-line/70 bg-base/80 px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
             <Box className="h-2.5 w-2.5 shrink-0" />
             <span className="truncate">{shortRepo(item.repoName)}</span>
           </span>
@@ -178,17 +191,17 @@ function SnoozeMenu({
         onClick={onToggle}
         title="延后提醒 (H)"
         className={clsx(
-          "flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs transition-colors",
-          open ? "border-blue-500 bg-blue-500/10 text-blue-400" : "bg-base text-fg-3 hover:bg-elevated hover:text-fg",
+          "flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors",
+          open ? "bg-blue-500/12 text-accent" : "text-fg-3 hover:bg-elevated hover:text-fg",
         )}
       >
         <Clock className="h-3.5 w-3.5" />
         <span className="hidden sm:inline">延后</span>
-        <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-5 lg:inline">H</kbd>
+        <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-4 lg:inline">H</kbd>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-1 w-36 overflow-hidden rounded-lg border border-line bg-surface py-1 shadow-xl">
+        <div className="fs-popover absolute right-0 top-full z-40 mt-1.5 w-40 overflow-hidden rounded-xl py-1">
           {snoozePresets().map((preset) => (
             <button
               key={preset.label}
@@ -197,7 +210,7 @@ function SnoozeMenu({
                 onSelect(preset.until())
                 onToggle()
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated/80 hover:text-fg"
             >
               <Clock className="h-3 w-3 text-fg-4" />
               <span>{preset.label}</span>
@@ -236,14 +249,18 @@ export function InboxPage() {
   const sendReply = useInboxStore((s) => s.sendReply)
   const abortSelected = useInboxStore((s) => s.abortSelected)
   const revertSelected = useInboxStore((s) => s.revertSelected)
+  const subscribeSelectedSessionStream = useInboxStore((s) => s.subscribeSelectedSessionStream)
 
   const runViewMode = useLayoutStore((s) => s.runViewMode)
   const setRunViewMode = useLayoutStore((s) => s.setRunViewMode)
+  const sidePanelOpen = useLayoutStore((s) => s.sidePanelOpen)
+  const toggleSidePanel = useLayoutStore((s) => s.toggleSidePanel)
   const allAgents = useCustomAgentStore((s) => s.agents)
   const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
 
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [snoozeOpen, setSnoozeOpen] = useState(false)
+  const [mobileRightOpen, setMobileRightOpen] = useState(false)
   const [assignModalOpen, setAssignModalOpen] = useState(false)
   const [handoffSource, setHandoffSource] = useState<HandoffSource | null>(null)
   const replyInputRef = useRef<HTMLTextAreaElement>(null)
@@ -298,16 +315,51 @@ export function InboxPage() {
         ? detail.status.message
         : undefined
   const detailStopping = Boolean(detail?.stopping)
+  const detailStreamingConnected = Boolean(detail?.streamingConnected)
   const isSelectedBusy = detailStatus === "busy" || detailStatus === "retry"
   const isSelectedRetrying = detailStatus === "retry"
 
+  // Subscribe directly to session-scoped SSE when the selected session is actively running
+  // for real-time token/tool streaming instead of choppy snapshot polling.
+  const selectedRepoId = selectedItem?.repoId ?? null
   useEffect(() => {
-    if (!selectedSessionId || !isSelectedBusy) return
+    if (!selectedRepoId || !selectedSessionId || !isSelectedBusy) return
+    return subscribeSelectedSessionStream(selectedRepoId, selectedSessionId)
+  }, [selectedRepoId, selectedSessionId, isSelectedBusy, subscribeSelectedSessionStream])
+
+  // Gentle safety-net fallback poll only when busy AND live SSE stream is not connected.
+  useEffect(() => {
+    if (!selectedSessionId || !isSelectedBusy || detailStreamingConnected) return
     const timer = setInterval(() => {
       void refreshSelectedDetail()
-    }, 2_500)
+    }, 6_000)
     return () => clearInterval(timer)
-  }, [selectedSessionId, isSelectedBusy, refreshSelectedDetail])
+  }, [selectedSessionId, isSelectedBusy, detailStreamingConnected, refreshSelectedDetail])
+
+  const toggleRightPanel = useCallback(() => {
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {
+      setMobileRightOpen((v) => !v)
+    } else {
+      toggleSidePanel()
+    }
+  }, [toggleSidePanel])
+
+  const scrollToMessage = useCallback(
+    (messageId: string) => {
+      setRunViewMode("transcript")
+      setMobileRightOpen(false)
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const el = document.querySelector(`[data-message-id="${messageId}"]`)
+          if (!el) return
+          el.scrollIntoView({ behavior: "smooth", block: "center" })
+          el.classList.add("fs-highlight")
+          setTimeout(() => el.classList.remove("fs-highlight"), HIGHLIGHT_DURATION_MS)
+        })
+      })
+    },
+    [setRunViewMode],
+  )
 
   // Escape stops a running session when focus is not inside an input (matches RunView)
   useEffect(() => {
@@ -424,94 +476,77 @@ export function InboxPage() {
         )}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-          <div className="flex items-center gap-1.5">
-            <Inbox className="h-3.5 w-3.5 text-blue-500" />
-            <span className="text-xs font-semibold tracking-wider text-fg">收件箱</span>
-            {counts.unread > 0 && (
-              <span className="rounded-full bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-blue-400">
-                {counts.unread} 未读
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-0.5">
-            {repos.length > 0 && collaborators.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setHandoffSource(null)
-                  setAssignModalOpen(true)
-                }}
-                title="派发新任务给协作者"
-                aria-label="派发新任务"
-                className="flex h-6 items-center gap-1 rounded-md bg-blue-600 px-1.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500"
+        <PanelHeader
+          title="收件箱"
+          icon={<Inbox className="h-3.5 w-3.5" />}
+          badge={counts.unread > 0 ? <CountBadge count={`${counts.unread} 未读`} highlight /> : undefined}
+          actions={
+            <>
+              {repos.length > 0 && collaborators.length > 0 && (
+                <Button
+                  variant="primary"
+                  size="xs"
+                  onClick={() => {
+                    setHandoffSource(null)
+                    setAssignModalOpen(true)
+                  }}
+                  title="派发新任务给协作者"
+                  aria-label="派发新任务"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>派活</span>
+                </Button>
+              )}
+              {bucket === "inbox" && counts.unread > 0 && (
+                <IconButton
+                  size="xs"
+                  onClick={() => void batchAction("mark_all_read")}
+                  title="全部标为已读"
+                  aria-label="全部标为已读"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                </IconButton>
+              )}
+              <IconButton
+                size="xs"
+                onClick={() => void loadInbox()}
+                disabled={loading}
+                title="刷新收件箱"
+                aria-label="刷新收件箱"
               >
-                <Plus className="h-3 w-3" />
-                <span>派活</span>
-              </button>
-            )}
-            {bucket === "inbox" && counts.unread > 0 && (
-              <button
-                type="button"
-                onClick={() => void batchAction("mark_all_read")}
-                title="全部标为已读"
-                aria-label="全部标为已读"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => void loadInbox()}
-              disabled={loading}
-              title="刷新收件箱"
-              aria-label="刷新收件箱"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
-            >
-              <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} />
-            </button>
-          </div>
-        </div>
+                <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} />
+              </IconButton>
+            </>
+          }
+        />
 
         {/* Buckets */}
-        <div className="grid grid-cols-4 gap-0.5 border-b border-line px-2 py-1.5">
-          {BUCKETS.map((b) => {
-            const active = bucket === b.key
-            const cnt = bucketCount(b.key)
-            return (
-              <button
-                key={b.key}
-                type="button"
-                onClick={() => setBucket(b.key)}
-                className={clsx(
-                  "flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors",
-                  active ? "bg-elevated text-fg shadow-xs" : "text-fg-4 hover:bg-elevated/50 hover:text-fg-2",
-                )}
-              >
-                <span>{b.label}</span>
-                {cnt > 0 && (
-                  <span
-                    className={clsx(
-                      "font-mono text-[10px] tabular-nums",
-                      b.key === "running" && cnt > 0 ? "text-blue-400" : active ? "text-fg-3" : "text-fg-5",
-                    )}
-                  >
-                    {cnt}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+        <div className="border-b border-line px-2 py-2">
+          <SegmentedControl
+            ariaLabel="收件箱分类"
+            size="xs"
+            fullWidth
+            value={bucket}
+            onChange={setBucket}
+            options={BUCKETS.map((b) => {
+              const cnt = bucketCount(b.key)
+              return {
+                value: b.key,
+                label: b.label,
+                badge: cnt > 0 ? cnt : undefined,
+                badgeHighlight: b.key === "running" && cnt > 0,
+              }
+            })}
+          />
         </div>
 
         {/* Cross-repo filter + Collaborator avatar strip */}
-        <div className="space-y-1.5 border-b border-line px-2.5 py-1.5">
+        <div className="space-y-1.5 border-b border-line px-2.5 py-2">
           <select
             aria-label="按仓库筛选"
             value={repoFilter ?? ""}
             onChange={(e) => setRepoFilter(e.target.value || null)}
-            className="w-full truncate rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-2 outline-none focus:border-blue-500"
+            className="fs-input w-full truncate px-2.5 py-1 text-[11px] text-fg-2"
           >
             <option value="">全部仓库 ({repos.length})</option>
             {repos.map((r) => (
@@ -522,13 +557,15 @@ export function InboxPage() {
           </select>
 
           {(collaborators.length > 0 || availableAgents.length > 0) && (
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none">
               <button
                 type="button"
                 onClick={() => setAgentFilter(null)}
                 className={clsx(
                   "shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors",
-                  agentFilter === null ? "bg-elevated text-fg" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                  agentFilter === null
+                    ? "bg-blue-500/12 text-accent"
+                    : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
                 )}
               >
                 全部
@@ -545,8 +582,8 @@ export function InboxPage() {
                     className={clsx(
                       "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
                       active
-                        ? "border-blue-500 bg-blue-500/12 text-fg"
-                        : "border-transparent bg-base/70 text-fg-3 hover:border-line hover:text-fg",
+                        ? "border-blue-500/40 bg-blue-500/12 text-accent"
+                        : "border-transparent bg-base/80 text-fg-3 hover:border-line hover:text-fg",
                     )}
                   >
                     <span
@@ -570,24 +607,23 @@ export function InboxPage() {
         <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
           {loading && !loaded ? (
             <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-4 w-4 animate-spin text-fg-5" />
+              <Loader2 className="h-4 w-4 animate-spin text-fg-4" />
             </div>
           ) : items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 px-4 py-14 text-center">
-              <Inbox className="h-7 w-7 text-fg-6" />
-              <p className="text-xs font-medium text-fg-3">
-                {bucket === "inbox"
+            <EmptyState
+              compact
+              icon={<Inbox className="h-5 w-5" />}
+              title={
+                bucket === "inbox"
                   ? "收件箱已清空"
                   : bucket === "running"
                     ? "当前没有运行中的任务"
                     : bucket === "snoozed"
                       ? "暂无延后提醒"
-                      : "暂无已归档记录"}
-              </p>
-              <p className="text-[11px] text-fg-5">
-                {bucket === "inbox" ? "所有跨仓库 Agent 动态均已处理完毕" : "切换上方标签查看其他动态"}
-              </p>
-            </div>
+                      : "暂无已归档记录"
+              }
+              description={bucket === "inbox" ? "所有跨仓库 Agent 动态均已处理完毕" : "切换上方标签查看其他动态"}
+            />
           ) : (
             <ul className="space-y-0.5">
               {items.map((item) => (
@@ -606,31 +642,27 @@ export function InboxPage() {
       {/* Right column: triage workspace */}
       <div className={clsx("flex min-w-0 flex-1 flex-col bg-base", !selectedSessionId && "hidden md:flex")}>
         {!selectedItem ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-            <Inbox className="h-10 w-10 text-fg-6" />
-            <p className="text-sm font-medium text-fg-3">选择一条收件箱动态开始处理</p>
-            <p className="font-mono text-xs text-fg-5">快捷键：J / K 切换 · E 归档 · H 延后 · R 快速回复</p>
-          </div>
+          <EmptyState
+            className="flex-1"
+            icon={<Inbox className="h-5 w-5" />}
+            title="选择一条收件箱动态开始处理"
+            description="快捷键：J / K 切换 · E 归档 · H 延后 · R 快速回复"
+          />
         ) : (
           <>
             {/* Top Triage Bar */}
-            <header className="flex flex-wrap items-center gap-2 border-b border-line bg-base px-4 py-2">
-              <button
-                type="button"
-                onClick={() => void selectItem(null)}
-                aria-label="返回收件箱列表"
-                className="-ml-1 flex h-7 w-7 items-center justify-center rounded-md text-fg-4 hover:bg-elevated hover:text-fg md:hidden"
-              >
+            <header className="fs-glass-base flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-4 py-1.5">
+              <IconButton onClick={() => void selectItem(null)} aria-label="返回收件箱列表" className="-ml-1 md:hidden">
                 <ArrowLeft className="h-4 w-4" />
-              </button>
+              </IconButton>
 
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5 text-xs">
-                  <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                  <span className="shrink-0 rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3">
                     {shortRepo(selectedItem.repoName)}
                   </span>
-                  <span className="text-fg-6">/</span>
-                  <h2 className="min-w-0 truncate font-medium text-fg">
+                  <span className="text-fg-5">/</span>
+                  <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg">
                     {selectedItem.sessionTitle?.trim() || "未命名任务"}
                   </h2>
                   {(selectedItem.customAgentName ?? selectedItem.agent) && (
@@ -646,27 +678,26 @@ export function InboxPage() {
               </div>
 
               {/* Triage actions */}
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
+              <div className="flex shrink-0 items-center gap-1">
+                <IconButton
                   onClick={() => void performAction(selectedItem.sessionId, selectedItem.readAt ? "unread" : "read")}
                   title={selectedItem.readAt ? "标为未读" : "标为已读"}
                   aria-label={selectedItem.readAt ? "标为未读" : "标为已读"}
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-base text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
                 >
                   {selectedItem.readAt ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}
-                </button>
+                </IconButton>
 
                 {collaborators.length > 0 && detail && !detail.loading && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={handleOpenHandoff}
                     title="将当前交付摘要与改动转交给其他协作者接力"
-                    className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+                    className="hover:text-accent"
                   >
                     <ArrowRightLeft className="h-3.5 w-3.5" />
                     <span className="hidden xl:inline">转交</span>
-                  </button>
+                  </Button>
                 )}
 
                 <SnoozeMenu
@@ -676,27 +707,30 @@ export function InboxPage() {
                 />
 
                 {selectedItem.triageStatus === "archived" ? (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void performAction(selectedItem.sessionId, "unarchive")}
                     title="移回收件箱 (E)"
-                    className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
                   >
                     <ArchiveRestore className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">移回收件箱</span>
-                  </button>
+                  </Button>
                 ) : (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void performAction(selectedItem.sessionId, "archive")}
                     title="归档通知，不结束会话 (E)"
-                    className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-xs text-fg-3 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/10 hover:text-emerald-400"
+                    className="hover:bg-emerald-500/10 hover:text-success"
                   >
                     <Archive className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">归档</span>
-                    <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-5 lg:inline">E</kbd>
-                  </button>
+                    <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-4 lg:inline">E</kbd>
+                  </Button>
                 )}
+
+                <span className="mx-1 hidden h-4 w-px bg-line sm:inline-block" aria-hidden="true" />
 
                 {/* Shared Decision / Transcript toggle + Status + Stop */}
                 <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
@@ -707,81 +741,170 @@ export function InboxPage() {
                   reason={detailErrorReason}
                 />
                 {isSelectedBusy && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="danger"
+                    size="sm"
                     disabled={detailStopping}
                     aria-label={detailStopping ? "正在停止" : isSelectedRetrying ? "停止重试" : "停止运行"}
                     onClick={() => void abortSelected()}
-                    className="flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-1 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
                   >
                     <Square className="h-3 w-3 fill-current" />
                     <span className="hidden sm:inline">
-                      {detailStopping ? "stopping…" : isSelectedRetrying ? "stop retry" : "stop"}
+                      {detailStopping ? "停止中…" : isSelectedRetrying ? "停止重试" : "停止"}
                     </span>
-                  </button>
+                  </Button>
                 )}
 
-                <button
-                  type="button"
+                {(() => {
+                  const todos = detail?.todos ?? []
+                  const todoDone = todos.length > 0 ? countCompletedTodos(todos) : 0
+                  const linkCount = (detail?.links?.issues?.length ?? 0) + (detail?.links?.pullRequests?.length ?? 0)
+                  const parts: string[] = []
+                  if (todos.length > 0) parts.push(`${todoDone}/${todos.length}`)
+                  if (linkCount > 0) parts.push(`${linkCount}关联`)
+                  const showCapsule = !sidePanelOpen && parts.length > 0
+                  return (
+                    <button
+                      type="button"
+                      onClick={toggleRightPanel}
+                      aria-label={sidePanelOpen ? "关闭上下文抽屉" : "打开上下文抽屉"}
+                      title={sidePanelOpen ? "关闭右侧上下文面板" : "展开右侧上下文面板（待办/输入/关联/变更文件）"}
+                      className={clsx(
+                        "flex shrink-0 items-center justify-center gap-1.5 rounded-lg border transition-colors",
+                        showCapsule ? "px-2 py-1" : "p-1.5",
+                        sidePanelOpen
+                          ? "border-blue-500/30 bg-blue-500/12 text-accent hover:bg-blue-500/18"
+                          : "border-line bg-surface text-fg-4 hover:border-line-hard hover:bg-elevated hover:text-fg",
+                      )}
+                    >
+                      <PanelRight className="h-3.5 w-3.5 shrink-0" />
+                      {showCapsule && <span className="font-mono text-[11px] tabular-nums">{parts.join(" · ")}</span>}
+                    </button>
+                  )
+                })()}
+
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => handleOpenWorkspace(selectedItem)}
                   title="在完整运行面板中打开"
-                  className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
                 >
                   <span className="hidden lg:inline">工作区</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
-                </button>
+                </Button>
               </div>
             </header>
 
-            {/* Shared Conversation Body (100% parity with RunView) */}
-            <SessionConversationBody
-              repoId={selectedItem.repoId}
-              sessionId={selectedItem.sessionId}
-              session={detail?.session ?? null}
-              messages={detail?.messages ?? []}
-              todos={detail?.todos ?? []}
-              sessionLinks={detail?.links}
-              projectRoot={selectedItem.repoLocalPath}
-              status={detailStatus}
-              outcome={detailOutcome}
-              errorReason={detailErrorReason}
-              sendError={detail?.sendError}
-              mode={runViewMode}
-              onModeChange={setRunViewMode}
-              hasMoreMessages={Boolean(detail?.hasMore)}
-              loadingMore={Boolean(detail?.loadingMore)}
-              initialLoading={!detail || detail.loading}
-              canRevert={selectedCapabilities?.revert === true}
-              showTodosInTranscript={selectedCapabilities?.todo !== false}
-              useDirectQuestionApi
-              onLoadMore={loadMoreDetailMessages}
-              onRevert={revertSelected}
-              onContinue={isSelectedBusy ? undefined : () => void sendReply("继续")}
-              onQuestionResolved={() => {
-                void refreshSelectedDetail()
-                void loadInbox({ silent: true })
-              }}
-              onNavigateIssue={(issueId) => {
-                setActiveRepo(selectedItem.repoId)
-                navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`)
-              }}
-              onNavigatePr={(prId) => {
-                setActiveRepo(selectedItem.repoId)
-                navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
-              }}
-            />
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                {/* Shared Conversation Body (100% parity with RunView) */}
+                <SessionConversationBody
+                  repoId={selectedItem.repoId}
+                  sessionId={selectedItem.sessionId}
+                  session={detail?.session ?? null}
+                  messages={detail?.messages ?? []}
+                  todos={detail?.todos ?? []}
+                  sessionLinks={detail?.links}
+                  projectRoot={selectedItem.repoLocalPath}
+                  status={detailStatus}
+                  outcome={detailOutcome}
+                  errorReason={detailErrorReason}
+                  sendError={detail?.sendError}
+                  mode={runViewMode}
+                  onModeChange={setRunViewMode}
+                  hasMoreMessages={Boolean(detail?.hasMore)}
+                  loadingMore={Boolean(detail?.loadingMore)}
+                  initialLoading={!detail || detail.loading}
+                  canRevert={selectedCapabilities?.revert === true}
+                  showTodosInTranscript={selectedCapabilities?.todo !== false}
+                  useDirectQuestionApi
+                  onLoadMore={loadMoreDetailMessages}
+                  onRevert={revertSelected}
+                  onContinue={isSelectedBusy ? undefined : () => void sendReply("继续")}
+                  onQuestionResolved={() => {
+                    void refreshSelectedDetail()
+                    void loadInbox({ silent: true })
+                  }}
+                  onNavigateIssue={(issueId) => {
+                    setActiveRepo(selectedItem.repoId)
+                    navigate(
+                      `/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`,
+                    )
+                  }}
+                  onNavigatePr={(prId) => {
+                    setActiveRepo(selectedItem.repoId)
+                    navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+                  }}
+                  onOpenTodoPanel={toggleRightPanel}
+                />
 
-            {/* Shared InputBar (full parity: attachments, voice, models/config, quick inputs, drafts) */}
-            <InputBar
-              capabilities={selectedCapabilities}
-              repoId={selectedItem.repoId}
-              sessionId={selectedItem.sessionId}
-              session={detail?.session ?? null}
-              messages={detail?.messages ?? []}
-              status={detailStatus}
-              onSend={sendReply}
-              textareaRef={replyInputRef}
-            />
+                {/* Shared InputBar (full parity: attachments, voice, models/config, quick inputs, drafts) */}
+                <InputBar
+                  capabilities={selectedCapabilities}
+                  repoId={selectedItem.repoId}
+                  sessionId={selectedItem.sessionId}
+                  session={detail?.session ?? null}
+                  messages={detail?.messages ?? []}
+                  status={detailStatus}
+                  onSend={sendReply}
+                  textareaRef={replyInputRef}
+                />
+              </div>
+
+              {sidePanelOpen && (
+                <div className="hidden h-full shrink-0 md:flex">
+                  <SidePanel
+                    todos={detail?.todos ?? []}
+                    messages={detail?.messages ?? []}
+                    sessionLinks={detail?.links}
+                    sessionId={selectedItem.sessionId}
+                    repoId={selectedItem.repoId}
+                    repoName={selectedItem.repoName}
+                    readOnlyLinks
+                    showSubtasks={false}
+                    capabilities={selectedCapabilities}
+                    onScrollToMessage={scrollToMessage}
+                    onNavigateIssue={(issueId) => {
+                      setActiveRepo(selectedItem.repoId)
+                      navigate(
+                        `/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`,
+                      )
+                    }}
+                    onNavigatePr={(prId) => {
+                      setActiveRepo(selectedItem.repoId)
+                      navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+                    }}
+                  />
+                </div>
+              )}
+
+              <SwipeDrawer side="right" open={mobileRightOpen} onClose={() => setMobileRightOpen(false)}>
+                <SidePanel
+                  todos={detail?.todos ?? []}
+                  messages={detail?.messages ?? []}
+                  sessionLinks={detail?.links}
+                  sessionId={selectedItem.sessionId}
+                  repoId={selectedItem.repoId}
+                  repoName={selectedItem.repoName}
+                  readOnlyLinks
+                  showSubtasks={false}
+                  capabilities={selectedCapabilities}
+                  onScrollToMessage={scrollToMessage}
+                  onNavigateIssue={(issueId) => {
+                    setMobileRightOpen(false)
+                    setActiveRepo(selectedItem.repoId)
+                    navigate(
+                      `/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`,
+                    )
+                  }}
+                  onNavigatePr={(prId) => {
+                    setMobileRightOpen(false)
+                    setActiveRepo(selectedItem.repoId)
+                    navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+                  }}
+                />
+              </SwipeDrawer>
+            </div>
           </>
         )}
       </div>

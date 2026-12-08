@@ -171,10 +171,10 @@ export function AntigravityBlacklistSection() {
   if (!loaded) return null
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
+    <section className="fs-card rounded-xl p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-warn ring-1 ring-inset ring-amber-500/20">
             <ShieldAlert className="h-4 w-4" />
           </div>
           <div className="min-w-0">
@@ -186,26 +186,26 @@ export function AntigravityBlacklistSection() {
             </p>
           </div>
         </div>
-        <span className="shrink-0 rounded-full border border-line bg-base px-2 py-0.5 font-mono text-[10px] text-fg-4">
+        <span className="shrink-0 rounded-full border border-line bg-base px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-4">
           {isCustom ? "自定义" : "默认"} · {rules.length} 条
         </span>
       </div>
 
       <div className="mt-4 flex flex-wrap gap-1.5">
         {rules.length === 0 ? (
-          <p className="text-xs text-fg-5">当前黑名单为空，Bypass 模式下将自动放行所有命令。</p>
+          <p className="text-xs text-fg-4">当前黑名单为空，Bypass 模式下将自动放行所有命令。</p>
         ) : (
           rules.map((rule, index) => (
             <span
               key={`${rule}-${index}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/5 px-2 py-1 font-mono text-xs text-fg-2"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/8 px-2.5 py-1 font-mono text-xs text-fg-2"
             >
               <span>{rule}</span>
               <button
                 type="button"
                 aria-label={`删除规则 ${rule}`}
                 onClick={() => handleRemove(index)}
-                className="rounded p-0.5 text-fg-5 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                className="rounded p-0.5 text-fg-4 transition-colors hover:bg-red-500/12 hover:text-danger"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -230,13 +230,13 @@ export function AntigravityBlacklistSection() {
             }
           }}
           placeholder="输入关键字或正则，如 git push --force 或 /\brm\s+-rf\b/i"
-          className="flex-1 rounded-lg border border-line bg-base px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none"
+          className="fs-input flex-1 px-3 py-1.5 font-mono text-xs placeholder:text-fg-5"
         />
         <button
           type="button"
           onClick={handleAdd}
           disabled={!newRule.trim()}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-base px-3 py-1.5 text-xs font-medium text-fg-2 transition-colors hover:bg-elevated disabled:opacity-40"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-base px-3 py-1.5 text-xs font-medium text-fg-2 transition-colors hover:border-line-hard hover:bg-elevated disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
           添加
@@ -244,18 +244,16 @@ export function AntigravityBlacklistSection() {
       </div>
 
       {error && (
-        <p className="mt-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs text-red-400">
-          {error}
-        </p>
+        <p className="mt-2 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-1.5 text-xs text-danger">{error}</p>
       )}
-      {statusMessage && !error && <p className="mt-2 text-xs text-emerald-400">{statusMessage}</p>}
+      {statusMessage && !error && <p className="mt-2 text-xs text-success">{statusMessage}</p>}
 
-      <div className="mt-4 flex items-center justify-between gap-2 border-t border-line/60 pt-3">
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-line/70 pt-3">
         <button
           type="button"
           onClick={() => void handleReset()}
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-base px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg disabled:opacity-50"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           恢复默认
@@ -264,7 +262,7 @@ export function AntigravityBlacklistSection() {
           type="button"
           onClick={() => void handleSave()}
           disabled={saving || !dirty}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-40"
         >
           <Save className="h-3.5 w-3.5" />
           {saving ? "保存中…" : "保存黑名单"}

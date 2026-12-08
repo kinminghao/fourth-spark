@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, FolderSearch, GitBranch, Loader2, X } from "lucide-react"
+import { AlertTriangle, Box, ChevronDown, FolderSearch, GitBranch, Loader2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { cloneRepo, listGitHosts, listRuntimes, type RuntimeInfo, resolveRepo } from "../lib/api-client"
@@ -6,6 +6,7 @@ import { DEBOUNCE_MS, DEBOUNCE_SLOW_MS } from "../lib/constants"
 import { extractHostFromGitUrl } from "../lib/git-url"
 import { useRepoStore } from "../stores/repo-store"
 import { DirectoryBrowser } from "./DirectoryBrowser"
+import { Button, ModalShell, SegmentedControl } from "./ui"
 
 type Mode = "browse" | "clone"
 
@@ -168,235 +169,224 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
-      <div
-        className="w-full max-w-lg rounded-xl border border-line bg-surface p-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-fg">添加仓库</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-fg-4 hover:bg-elevated hover:text-fg-2"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <ModalShell
+      open
+      onClose={onClose}
+      size="md"
+      title="添加仓库"
+      subtitle="选择本地已有仓库，或克隆远端 Git 仓库"
+      icon={<Box className="h-4 w-4" />}
+      footer={
+        <>
+          <Button variant="ghost" size="md" onClick={onClose}>
+            取消
+          </Button>
+          <Button variant="primary" size="md" onClick={handleSubmit} disabled={!canSubmit}>
+            添加仓库
+          </Button>
+        </>
+      }
+    >
+      <div className="mb-4">
+        <SegmentedControl
+          ariaLabel="添加仓库方式"
+          fullWidth
+          value={mode}
+          onChange={switchMode}
+          options={[
+            {
+              value: "browse",
+              label: (
+                <>
+                  <FolderSearch className="h-3.5 w-3.5" />
+                  已有仓库
+                </>
+              ),
+            },
+            {
+              value: "clone",
+              label: (
+                <>
+                  <GitBranch className="h-3.5 w-3.5" />
+                  克隆新仓库
+                </>
+              ),
+            },
+          ]}
+        />
+      </div>
 
-        <div className="mb-4 flex gap-1 rounded-lg border border-line bg-base p-1">
-          <button
-            type="button"
-            onClick={() => switchMode("browse")}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              mode === "browse" ? "bg-elevated text-fg shadow-sm" : "text-fg-4 hover:text-fg-2"
-            }`}
-          >
-            <FolderSearch className="h-3.5 w-3.5" />
-            已有仓库
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode("clone")}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              mode === "clone" ? "bg-elevated text-fg shadow-sm" : "text-fg-4 hover:text-fg-2"
-            }`}
-          >
-            <GitBranch className="h-3.5 w-3.5" />
-            克隆新仓库
-          </button>
-        </div>
-
-        <div className="flex flex-col gap-4">
-          {mode === "browse" ? (
-            <>
-              <DirectoryBrowser onSelect={handleBrowseSelect} />
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="m-path" className="text-xs font-medium text-fg-3">
-                  本地路径
-                </label>
-                <input
-                  id="m-path"
-                  value={localPath}
-                  onChange={(e) => setLocalPath(e.target.value)}
-                  onBlur={(e) => void handleResolvePath(e.target.value)}
-                  placeholder="/home/you/code/repo"
-                  className="w-full rounded-lg border border-line bg-base px-3 py-2 font-mono text-sm text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                />
-                <span className="text-[11px] text-fg-5">
-                  {resolving ? "正在读取 Git 信息…" : "点选目录或手动输入路径"}
-                </span>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="m-clone-url" className="text-xs font-medium text-fg-3">
-                  Git 仓库地址
-                </label>
-                <input
-                  id="m-clone-url"
-                  value={gitUrl}
-                  onChange={(e) => setGitUrl(e.target.value)}
-                  placeholder="https://github.com/org/repo.git"
-                  className="w-full rounded-lg border border-line bg-base px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-fg-3">目标目录</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    value={cloneTargetDir}
-                    onChange={(e) => setCloneTargetDir(e.target.value)}
-                    placeholder="默认: ~/.fourth-spark/repos/"
-                    className="min-w-0 flex-1 rounded-lg border border-line bg-base px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowCloneDirPicker((v) => !v)}
-                    className={`shrink-0 rounded-lg border px-2.5 py-2 text-sm transition-colors ${
-                      showCloneDirPicker
-                        ? "border-blue-500 bg-blue-500/10 text-blue-600"
-                        : "border-line bg-base text-fg-4 hover:bg-elevated hover:text-fg-2"
-                    }`}
-                  >
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform ${showCloneDirPicker ? "rotate-180" : ""}`}
-                    />
-                  </button>
-                </div>
-                {showCloneDirPicker && <DirectoryBrowser onSelect={handleCloneTargetSelect} />}
-                <span className="text-[11px] text-fg-5">留空则克隆到默认目录，选择目录后仓库将克隆到该目录下</span>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleClone}
-                disabled={cloning || !gitUrl.trim()}
-                className="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-fg-6 disabled:text-fg-4"
-              >
-                {cloning ? (
-                  <span className="flex items-center justify-center gap-1.5">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    正在克隆仓库…
-                  </span>
-                ) : (
-                  "克隆"
-                )}
-              </button>
-
-              {localPath && (
-                <div className="rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600">
-                  克隆完成: <span className="font-mono">{localPath}</span>
-                </div>
-              )}
-            </>
-          )}
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="m-name" className="text-xs font-medium text-fg-3">
-              名称
-            </label>
-            <input
-              id="m-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="my-project"
-              className="w-full rounded-lg border border-line bg-base px-3 py-2 text-sm text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            />
-          </div>
-
-          {mode === "browse" && (
+      <div className="flex flex-col gap-4">
+        {mode === "browse" ? (
+          <>
+            <DirectoryBrowser onSelect={handleBrowseSelect} />
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="m-git" className="text-xs font-medium text-fg-3">
-                Git 远程地址
+              <label htmlFor="m-path" className="text-xs font-medium text-fg-3">
+                本地路径
               </label>
               <input
-                id="m-git"
+                id="m-path"
+                value={localPath}
+                onChange={(e) => setLocalPath(e.target.value)}
+                onBlur={(e) => void handleResolvePath(e.target.value)}
+                placeholder="/home/you/code/repo"
+                className="fs-input w-full px-3 py-2 font-mono text-sm placeholder:text-fg-5"
+              />
+              <span className="text-[11px] text-fg-4">
+                {resolving ? "正在读取 Git 信息…" : "点选目录或手动输入路径"}
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="m-clone-url" className="text-xs font-medium text-fg-3">
+                Git 仓库地址
+              </label>
+              <input
+                id="m-clone-url"
                 value={gitUrl}
                 onChange={(e) => setGitUrl(e.target.value)}
                 placeholder="https://github.com/org/repo.git"
-                className="w-full rounded-lg border border-line bg-base px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="fs-input w-full px-3 py-2 font-mono text-xs placeholder:text-fg-5"
               />
             </div>
-          )}
 
-          {hostWarning && (
-            <div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-600">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>
-                源站 <strong>{hostWarning}</strong> 尚未配置访问凭证，Issue/PR 同步将不可用。
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-fg-3">目标目录</label>
+              <div className="flex items-center gap-2">
+                <input
+                  value={cloneTargetDir}
+                  onChange={(e) => setCloneTargetDir(e.target.value)}
+                  placeholder="默认: ~/.fourth-spark/repos/"
+                  className="fs-input min-w-0 flex-1 px-3 py-2 font-mono text-xs placeholder:text-fg-5"
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose()
-                    navigate("/settings")
-                  }}
-                  className="ml-1 font-medium underline hover:text-amber-700"
-                >
-                  去配置
-                </button>
-              </span>
-            </div>
-          )}
-
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-fg-3">运行时</span>
-            <div className="flex flex-wrap gap-2">
-              {runtimes.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={runtimeType === opt.id}
-                  onClick={() => setRuntimeType(opt.id)}
-                  className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                    runtimeType === opt.id
-                      ? "border-blue-500 bg-blue-500/10 text-blue-600"
-                      : "border-line bg-base text-fg-4 hover:bg-elevated hover:text-fg-2"
+                  onClick={() => setShowCloneDirPicker((v) => !v)}
+                  className={`shrink-0 rounded-lg border px-2.5 py-2 text-sm transition-colors ${
+                    showCloneDirPicker
+                      ? "border-blue-500/50 bg-blue-500/12 text-accent"
+                      : "border-line bg-base text-fg-4 hover:bg-elevated hover:text-fg"
                   }`}
                 >
-                  {opt.name}
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${showCloneDirPicker ? "rotate-180" : ""}`}
+                  />
                 </button>
-              ))}
+              </div>
+              {showCloneDirPicker && <DirectoryBrowser onSelect={handleCloneTargetSelect} />}
+              <span className="text-[11px] text-fg-4">留空则克隆到默认目录，选择目录后仓库将克隆到该目录下</span>
             </div>
-            <span className="text-[11px] text-fg-5" aria-live="polite">
-              {runtimesLoading
-                ? "正在加载运行时…"
-                : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "antigravity"
-                  ? "需要本地安装 Antigravity CLI (agy) 并完成登录"
-                  : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "claude-code"
-                    ? "需要本地安装 Claude Code CLI"
-                    : "需要本地安装 OpenCode CLI"}
-            </span>
-            {runtimesError && (
-              <span className="text-[11px] text-amber-600">
-                运行时列表暂不可用，仍可使用默认 OpenCode。{runtimesError}
-              </span>
+
+            <button
+              type="button"
+              onClick={handleClone}
+              disabled={cloning || !gitUrl.trim()}
+              className="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-all duration-150 hover:bg-emerald-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {cloning ? (
+                <span className="flex items-center justify-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  正在克隆仓库…
+                </span>
+              ) : (
+                "克隆"
+              )}
+            </button>
+
+            {localPath && (
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-success">
+                克隆完成: <span className="font-mono">{localPath}</span>
+              </div>
             )}
-          </div>
+          </>
+        )}
 
-          {error && <p className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-500">{error}</p>}
-
-          <div className="mt-1 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-line px-4 py-2 text-sm text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={!canSubmit}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-fg-6 disabled:text-fg-4"
-            >
-              添加仓库
-            </button>
-          </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="m-name" className="text-xs font-medium text-fg-3">
+            名称
+          </label>
+          <input
+            id="m-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="my-project"
+            className="fs-input w-full px-3 py-2 text-sm placeholder:text-fg-5"
+          />
         </div>
+
+        {mode === "browse" && (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="m-git" className="text-xs font-medium text-fg-3">
+              Git 远程地址
+            </label>
+            <input
+              id="m-git"
+              value={gitUrl}
+              onChange={(e) => setGitUrl(e.target.value)}
+              placeholder="https://github.com/org/repo.git"
+              className="fs-input w-full px-3 py-2 font-mono text-xs placeholder:text-fg-5"
+            />
+          </div>
+        )}
+
+        {hostWarning && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-warn">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              源站 <strong>{hostWarning}</strong> 尚未配置访问凭证，Issue/PR 同步将不可用。
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  navigate("/settings")
+                }}
+                className="ml-1 font-medium underline hover:opacity-80"
+              >
+                去配置
+              </button>
+            </span>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-fg-3">运行时</span>
+          <div className="flex flex-wrap gap-2">
+            {runtimes.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={runtimeType === opt.id}
+                onClick={() => setRuntimeType(opt.id)}
+                className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-all duration-150 ${
+                  runtimeType === opt.id
+                    ? "border-blue-500/50 bg-blue-500/12 text-accent shadow-2xs"
+                    : "border-line bg-base text-fg-3 hover:border-line-hard hover:bg-elevated hover:text-fg"
+                }`}
+              >
+                {opt.name}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-fg-4" aria-live="polite">
+            {runtimesLoading
+              ? "正在加载运行时…"
+              : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "antigravity"
+                ? "需要本地安装 Antigravity CLI (agy) 并完成登录"
+                : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "claude-code"
+                  ? "需要本地安装 Claude Code CLI"
+                  : "需要本地安装 OpenCode CLI"}
+          </span>
+          {runtimesError && (
+            <span className="text-[11px] text-warn">运行时列表暂不可用，仍可使用默认 OpenCode。{runtimesError}</span>
+          )}
+        </div>
+
+        {error && (
+          <p className="rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-danger">{error}</p>
+        )}
       </div>
-    </div>
+    </ModalShell>
   )
 }

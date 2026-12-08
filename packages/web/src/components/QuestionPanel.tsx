@@ -68,20 +68,20 @@ function QuestionCard({
                   onSelect(opt.label)
                 }}
                 className={clsx(
-                  "rounded-md border px-3 py-1.5 text-left text-xs transition-colors",
+                  "rounded-lg border px-3 py-1.5 text-left text-xs transition-all duration-150",
                   isSelected
-                    ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30"
+                    ? "border-emerald-500/55 bg-emerald-500/15 text-success ring-1 ring-emerald-500/25 shadow-2xs"
                     : pending
                       ? isPersistAllow
-                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                        : "border-blue-500/40 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20"
-                      : "border-line bg-surface/50 text-fg-5 cursor-default",
+                        ? "border-emerald-500/35 bg-emerald-500/8 text-success hover:border-emerald-500/55 hover:bg-emerald-500/15"
+                        : "border-blue-500/35 bg-blue-500/8 text-accent hover:border-blue-500/55 hover:bg-blue-500/15"
+                      : "cursor-default border-line bg-surface/60 text-fg-4",
                 )}
               >
                 {isSelected && <Check className="mr-1 inline h-3 w-3" />}
                 {!isSelected && isPersistAllow && <ShieldCheck className="mr-1 inline h-3 w-3" />}
                 <span className="font-medium">{opt.label}</span>
-                {opt.description && <span className="ml-1.5 text-fg-5">{opt.description}</span>}
+                {opt.description && <span className="ml-1.5 text-fg-4">{opt.description}</span>}
               </button>
             )
           })}
@@ -98,10 +98,10 @@ function QuestionCard({
                 }
               }}
               className={clsx(
-                "rounded-md border px-3 py-1.5 text-left text-xs transition-colors",
+                "rounded-lg border px-3 py-1.5 text-left text-xs transition-all duration-150",
                 isCustomActive
-                  ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30"
-                  : "border-dashed border-blue-500/40 text-blue-300 hover:bg-blue-500/10",
+                  ? "border-emerald-500/55 bg-emerald-500/15 text-success ring-1 ring-emerald-500/25"
+                  : "border-dashed border-blue-500/40 text-accent hover:bg-blue-500/10",
               )}
             >
               {isCustomActive && <Check className="mr-1 inline h-3 w-3" />}
@@ -125,7 +125,7 @@ function QuestionCard({
               }
             }}
             placeholder="输入自定义回复…"
-            className="flex-1 rounded-md border border-blue-500/40 bg-blue-500/5 px-3 py-1.5 text-xs text-fg-1 placeholder:text-fg-5 outline-none focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/30"
+            className="fs-input flex-1 px-3 py-1.5 text-xs placeholder:text-fg-5"
           />
           {isSingle && (
             <button
@@ -133,10 +133,10 @@ function QuestionCard({
               disabled={!customText.trim()}
               onClick={onSubmitCustom}
               className={clsx(
-                "flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                "flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150",
                 customText.trim()
-                  ? "bg-emerald-600 text-white hover:bg-emerald-500"
-                  : "bg-surface/50 text-fg-5 cursor-not-allowed",
+                  ? "bg-blue-600 text-white shadow-xs hover:bg-blue-500 active:scale-[0.98]"
+                  : "cursor-not-allowed bg-elevated text-fg-5",
               )}
             >
               <Send className="h-3 w-3" />
@@ -344,24 +344,24 @@ export function QuestionPanel({
   return (
     <div
       className={clsx(
-        "my-1 overflow-hidden rounded-md border bg-term/70",
-        active ? (blacklistRule ? "border-amber-500/60" : "border-blue-500/40") : "border-line",
+        "fs-card my-1 overflow-hidden rounded-xl",
+        active ? (blacklistRule ? "border-amber-500/50" : "border-blue-500/40") : "border-line",
       )}
     >
-      <div className="flex items-center gap-2 px-3 py-1.5 font-mono text-xs">
+      <div
+        className={clsx(
+          "flex items-center gap-2 px-3.5 py-2 font-mono text-xs",
+          active ? (blacklistRule ? "bg-amber-500/8" : "bg-blue-500/8") : "bg-base/40",
+        )}
+      >
         <MessageCircleQuestion
-          className={clsx(
-            "h-3.5 w-3.5 shrink-0",
-            active ? (blacklistRule ? "text-amber-400" : "text-blue-400") : "text-fg-4",
-          )}
+          className={clsx("h-3.5 w-3.5 shrink-0", active ? (blacklistRule ? "text-warn" : "text-accent") : "text-fg-4")}
         />
-        <span
-          className={clsx("font-medium", active ? (blacklistRule ? "text-amber-300" : "text-blue-300") : "text-fg-3")}
-        >
+        <span className={clsx("font-medium", active ? (blacklistRule ? "text-warn" : "text-accent") : "text-fg-3")}>
           {statusLabel}
         </span>
         {!isSingle && active && (
-          <span className="text-fg-5">
+          <span className="tabular-nums text-fg-4">
             ({answeredCount}/{questions.length})
           </span>
         )}
@@ -369,7 +369,7 @@ export function QuestionPanel({
           <button
             type="button"
             onClick={handleDismiss}
-            className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-fg-5 transition-colors hover:bg-red-500/10 hover:text-red-400"
+            className="ml-auto flex items-center gap-1 rounded-md px-2 py-0.5 text-fg-4 transition-colors hover:bg-red-500/10 hover:text-danger"
           >
             <X className="h-3 w-3" />
             <span>取消</span>
@@ -377,7 +377,7 @@ export function QuestionPanel({
         )}
       </div>
 
-      <div className="border-t border-line px-4 py-3 space-y-3">
+      <div className="space-y-3 border-t border-line/80 bg-base/60 px-4 py-3.5">
         {questions.map((q, i) => (
           <QuestionCard
             key={i}
@@ -399,10 +399,10 @@ export function QuestionPanel({
               disabled={!allAnswered}
               onClick={handleSubmitAll}
               className={clsx(
-                "flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-medium transition-colors",
+                "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-all duration-150",
                 allAnswered
-                  ? "bg-emerald-600 text-white hover:bg-emerald-500"
-                  : "bg-surface/50 text-fg-5 cursor-not-allowed",
+                  ? "bg-blue-600 text-white shadow-xs hover:bg-blue-500 active:scale-[0.98]"
+                  : "cursor-not-allowed bg-elevated text-fg-5",
               )}
             >
               <Send className="h-3 w-3" />

@@ -75,20 +75,20 @@ function ContextInfo({
     : 0
   const percentage = contextLength > 0 ? Math.min(Math.round((contextLength / contextLimit) * 100), 999) : 0
 
-  const percentColor = percentage >= 80 ? "text-red-400" : percentage >= 50 ? "text-amber-400" : "text-fg-5"
+  const percentColor = percentage >= 80 ? "text-danger" : percentage >= 50 ? "text-warn" : "text-fg-4"
 
   return (
-    <div className="flex items-center gap-2 font-mono text-[11px] text-fg-5">
+    <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-fg-4">
       {contextLength > 0 && (
         <>
           <span title={`当前上下文 = cache_read + cache_write + input (最近一次请求)`}>
             {formatTokens(contextLength)}
           </span>
-          <span className="text-fg-6">·</span>
+          <span className="text-fg-5">·</span>
           <span className={percentColor} title={`上下文占比 (${formatTokens(contextLimit)} 窗口)`}>
             {percentage}%
           </span>
-          {showCost && <span className="text-fg-6">·</span>}
+          {showCost && <span className="text-fg-5">·</span>}
         </>
       )}
       {showCost && <span title="会话累计费用">{formatCost(cost)}</span>}
@@ -389,11 +389,14 @@ function NewSessionInput({
       </button>
 
       <div className="w-full max-w-2xl px-6">
-        <div className="mb-8 text-center">
-          <div className="font-mono text-2xl text-fg-6">
-            <span className="text-emerald-500/60">❯</span>
-            <span className="fs-blink text-fg-4"> ▋</span>
+        <div className="mb-7 text-center">
+          <div className="mx-auto mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-line/80 bg-surface shadow-xs">
+            <span className="font-mono text-lg text-accent">❯</span>
           </div>
+          <h2 className="text-base font-semibold tracking-tight text-fg">
+            {activeRepo ? `在 ${activeRepo.name} 中启动新运行` : "选择仓库开始新运行"}
+          </h2>
+          <p className="mt-1 text-xs text-fg-4">选择协作者与执行引擎，输入你的目标指令</p>
         </div>
 
         <AttachmentStrip
@@ -407,8 +410,8 @@ function NewSessionInput({
         <div
           data-guide="run-new-input"
           className={clsx(
-            "relative rounded-xl border bg-base/80 shadow-sm transition-colors",
-            "border-line focus-within:border-fg-5",
+            "fs-card relative rounded-2xl transition-all duration-150",
+            "focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/15",
           )}
         >
           <VoiceOverlay
@@ -419,7 +422,7 @@ function NewSessionInput({
             onEditTextChange={voice.setEditText}
             onTextareaKeyDown={voice.handleTextareaKeyDown}
             textareaRef={voice.textareaRef}
-            wrapperClassName="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-line bg-surface/95 backdrop-blur-sm"
+            wrapperClassName="fs-popover absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl"
           />
 
           {visibleAgents.length > 0 && (
@@ -436,10 +439,10 @@ function NewSessionInput({
                       aria-pressed={customAgentId === a.id}
                       onClick={() => selectCustomAgent(a.id)}
                       className={clsx(
-                        "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                        "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
                         customAgentId === a.id
-                          ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
-                          : "text-fg-4 hover:bg-elevated hover:text-fg-3",
+                          ? "bg-blue-500/12 text-accent ring-1 ring-inset ring-blue-500/30 shadow-2xs"
+                          : "text-fg-4 hover:bg-elevated hover:text-fg-2",
                       )}
                     >
                       <span
@@ -457,10 +460,10 @@ function NewSessionInput({
                           className={clsx(
                             "rounded px-1 py-px font-mono text-[9px] leading-tight",
                             a.runtimeType === "antigravity"
-                              ? "bg-emerald-500/15 text-emerald-400"
+                              ? "bg-emerald-500/12 text-success"
                               : a.runtimeType === "claude-code"
-                                ? "bg-purple-500/15 text-purple-400"
-                                : "bg-blue-500/15 text-blue-400",
+                                ? "bg-purple-500/12 text-purple"
+                                : "bg-blue-500/12 text-accent",
                           )}
                         >
                           {tag}
@@ -470,20 +473,20 @@ function NewSessionInput({
                   )
                 })}
                 {visibleAgents.length > 1 && (
-                  <span className="hidden shrink-0 ml-auto font-mono text-[10px] text-fg-6 md:inline">Tab 切换</span>
+                  <span className="ml-auto hidden shrink-0 font-mono text-[10px] text-fg-5 md:inline">Tab 切换</span>
                 )}
               </div>
               {selectedAgentDesc && (
-                <p className="px-4 pb-1 text-[11px] leading-relaxed text-fg-5">{selectedAgentDesc}</p>
+                <p className="px-4 pb-1 text-[11px] leading-relaxed text-fg-4">{selectedAgentDesc}</p>
               )}
             </>
           )}
 
-          <div className="flex items-start gap-2 px-4 py-3">
-            <span className={clsx("select-none pt-px font-mono text-sm leading-6", "text-emerald-400")}>❯</span>
+          <div className="flex items-start gap-2.5 px-4 py-3">
+            <span className="select-none pt-px font-mono text-sm leading-6 text-success">❯</span>
             <textarea
               ref={textareaRef}
-              rows={1}
+              rows={2}
               value={draft}
               disabled={!activeRepoId}
               onChange={(e) => setDraft(e.target.value)}
@@ -492,7 +495,7 @@ function NewSessionInput({
               placeholder={
                 !activeRepoId ? "请先选择一个仓库" : issueId ? "输入补充指令，或直接发送" : "让 Agent 做什么？"
               }
-              className="flex-1 resize-none bg-transparent font-mono text-sm leading-6 text-fg placeholder:text-fg-6 focus:outline-none disabled:cursor-not-allowed"
+              className="flex-1 resize-none bg-transparent text-sm leading-6 text-fg placeholder:text-fg-5 focus:outline-none disabled:cursor-not-allowed"
             />
             {attachmentsSupported && (
               <AttachButton onFiles={(files) => void addFiles(files)} disabled={!activeRepoId} allowed />
@@ -512,17 +515,17 @@ function NewSessionInput({
                 (!draft.trim() && !hasContext && attachments.length === 0 && foldedTexts.length === 0)
               }
               aria-label="Start run"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-600 text-white transition-colors duration-150 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-fg-6/30 disabled:text-fg-5"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-fg-5 disabled:shadow-none"
             >
               <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-line/60 px-4 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 border-t border-line/70 bg-base/45 px-4 py-2 rounded-b-2xl">
             <div
               role="group"
               aria-label="选择执行引擎"
-              className="inline-flex shrink-0 items-center rounded-md border border-line bg-surface p-0.5"
+              className="inline-flex shrink-0 items-center rounded-lg border border-line/80 bg-elevated/65 p-0.5"
             >
               {RUNTIME_SWITCH_OPTIONS.map((rt) => {
                 const active = effectiveRuntime === rt.id
@@ -533,12 +536,12 @@ function NewSessionInput({
                     aria-pressed={active}
                     onClick={() => setRuntimeOverride(rt.id)}
                     className={clsx(
-                      "rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors",
+                      "rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-all duration-150",
                       active
                         ? rt.id === "antigravity"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : "bg-blue-500/15 text-blue-400"
-                        : "text-fg-5 hover:text-fg-3",
+                          ? "bg-base text-success shadow-xs ring-1 ring-line/60"
+                          : "bg-base text-accent shadow-xs ring-1 ring-line/60"
+                        : "text-fg-4 hover:text-fg-2",
                     )}
                   >
                     {rt.label}
@@ -548,14 +551,14 @@ function NewSessionInput({
             </div>
             {linkedIssueLabel && (
               <>
-                <span className="shrink-0 font-mono text-[11px] text-fg-5">关联</span>
-                <span className="min-w-0 truncate rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-[11px] text-blue-400">
+                <span className="shrink-0 font-mono text-[11px] text-fg-4">关联</span>
+                <span className="min-w-0 truncate rounded-md bg-blue-500/12 px-1.5 py-0.5 font-mono text-[11px] text-accent">
                   {linkedIssueLabel}
                 </span>
                 <button
                   type="button"
                   onClick={() => setIssueId("")}
-                  className="shrink-0 text-fg-5 hover:text-fg-3"
+                  className="shrink-0 text-fg-4 hover:text-fg"
                   aria-label="取消关联"
                 >
                   <X className="h-3 w-3" />
@@ -566,7 +569,7 @@ function NewSessionInput({
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 {defaultConfigControls.length > 0 ? (
                   defaultConfigControls.map((control) => (
-                    <div key={control.id} className="flex items-center gap-1.5 text-[11px] text-fg-5">
+                    <div key={control.id} className="flex items-center gap-1.5 text-[11px] text-fg-4">
                       <span>{control.label}</span>
                       {control.options.length > 0 && control.configId ? (
                         <select
@@ -577,7 +580,7 @@ function NewSessionInput({
                               setConfigOverrides((prev) => ({ ...prev, [control.configId!]: e.target.value }))
                             }
                           }}
-                          className="rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                          className="fs-input px-2 py-0.5 font-mono text-[11px] text-fg-2"
                         >
                           {control.options.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -586,25 +589,25 @@ function NewSessionInput({
                           ))}
                         </select>
                       ) : (
-                        <span className="rounded bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4">
+                        <span className="rounded-md bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-3">
                           {control.value}
                         </span>
                       )}
                     </div>
                   ))
                 ) : defaultConfigLoading ? (
-                  <span className="font-mono text-[11px] text-fg-5">正在读取模型与模式…</span>
+                  <span className="font-mono text-[11px] text-fg-4">正在读取模型与模式…</span>
                 ) : (
-                  <span className="font-mono text-[11px] text-fg-5">启动会话后可在输入框下方切换模型与模式</span>
+                  <span className="font-mono text-[11px] text-fg-4">启动会话后可在输入框下方切换模型与模式</span>
                 )}
               </div>
             ) : (
               <div className="ml-auto flex items-center gap-1.5">
-                <span className="font-mono text-[11px] text-fg-5">variant</span>
+                <span className="font-mono text-[11px] text-fg-4">variant</span>
                 <select
                   value={selectedVariant}
                   onChange={(e) => setSelectedVariant(e.target.value)}
-                  className="rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                  className="fs-input px-2 py-0.5 font-mono text-[11px] text-fg-2"
                 >
                   <option value="">默认</option>
                   <option value="max">max</option>
@@ -1068,7 +1071,7 @@ export function RunView({
       </header>
 
       {/* ── Desktop header (md+) ── */}
-      <header className="hidden items-center gap-2.5 border-b border-line bg-base px-4 py-2 md:flex">
+      <header className="fs-glass-base hidden h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:flex">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             {session?.parentID && (
@@ -1079,13 +1082,15 @@ export function RunView({
                 onClick={() =>
                   activeRepoId && void useSessionStore.getState().setActiveSession(activeRepoId, session.parentID!)
                 }
-                className="flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-blue-400"
+                className="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-accent"
               >
                 <ArrowLeft className="h-3 w-3" />
                 父会话
               </button>
             )}
-            <h2 className="min-w-0 truncate text-sm font-medium text-fg">{session?.title?.trim() || "untitled run"}</h2>
+            <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg">
+              {session?.title?.trim() || "未命名运行"}
+            </h2>
             {resolvedAgentName && (
               <AgentBadge
                 name={resolvedAgentName}
@@ -1108,14 +1113,12 @@ export function RunView({
             type="button"
             aria-label={`查看 Issue #${linkedIssue.number}: ${linkedIssue.title}`}
             onClick={() => navigate(`/${encodeURIComponent(repoName!)}/dev/issues?id=${linkedIssue.id}`)}
-            className="flex items-center gap-1 rounded-md border border-line px-2 py-1 font-mono text-xs text-fg-3 transition-colors hover:border-fg-5 hover:text-fg"
+            className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1 font-mono text-xs text-fg-3 transition-colors hover:border-line-hard hover:text-fg"
           >
             <span
               className={clsx(
                 "rounded px-1 py-0.5 text-[10px] font-semibold",
-                linkedIssue.state === "open"
-                  ? "bg-emerald-500/15 text-emerald-400"
-                  : "bg-purple-500/15 text-purple-400",
+                linkedIssue.state === "open" ? "bg-emerald-500/12 text-success" : "bg-purple-500/12 text-purple",
               )}
             >
               #{linkedIssue.number}
@@ -1128,7 +1131,7 @@ export function RunView({
             type="button"
             onClick={handleOpenHandoff}
             title="将当前结论与变更打包转交给另一位协作者"
-            className="flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/40 hover:bg-blue-500/5 hover:text-blue-400"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/40 hover:bg-blue-500/8 hover:text-accent"
           >
             <ArrowRightLeft className="h-3.5 w-3.5" />
             转交
@@ -1159,11 +1162,11 @@ export function RunView({
                 aria-label={rightPanelOpen ? "关闭侧边栏" : "打开侧边栏"}
                 title={rightPanelOpen ? "关闭右侧上下文面板" : "展开右侧上下文面板"}
                 className={clsx(
-                  "flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-line transition-colors",
+                  "flex shrink-0 items-center justify-center gap-1.5 rounded-lg border transition-colors",
                   showCapsule ? "px-2 py-1" : "p-1.5",
                   rightPanelOpen
-                    ? "bg-blue-500/10 text-blue-500 hover:bg-blue-500/20"
-                    : "text-fg-4 hover:bg-elevated hover:text-fg-2",
+                    ? "border-blue-500/30 bg-blue-500/12 text-accent hover:bg-blue-500/18"
+                    : "border-line bg-surface text-fg-4 hover:border-line-hard hover:bg-elevated hover:text-fg",
                 )}
               >
                 <PanelRight className="h-4 w-4 shrink-0" />
@@ -1177,10 +1180,10 @@ export function RunView({
             disabled={stopping}
             aria-label={stopping ? "正在停止" : retrying ? "停止重试" : "停止运行"}
             onClick={() => activeRepoId && void abortSession(activeRepoId)}
-            className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/8 px-2.5 py-1 text-xs font-medium text-danger transition-colors hover:border-red-500/50 hover:bg-red-500/15 disabled:opacity-50"
           >
             <Square className="h-3 w-3 fill-current" />
-            {stopping ? "stopping…" : retrying ? "stop retry" : "stop"}
+            {stopping ? "停止中…" : retrying ? "停止重试" : "停止"}
           </button>
         )}
       </header>
