@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import {
+  buildInboxListResponse,
   computeNextInboxRow,
   emitInboxChange,
   extractInboxEventFromSse,
   type InboxItemDto,
   type InboxStateRecord,
+  isInboxItemActivelyRunning,
   isSnoozeExpired,
   sortInboxItems,
   subscribeInboxEvents,
@@ -47,6 +49,13 @@ describe("inbox-service pure state machine", () => {
       eventType: "completed",
       previewText: "",
     })
+
+    expect(extractInboxEventFromSse("session.idle", { outcome: "interrupted", reason: "timeout" })).toEqual({
+      eventType: "error",
+      previewText: "执行已中断: timeout",
+    })
+
+    expect(extractInboxEventFromSse("session.idle", { outcome: "cancelled" })).toBeNull()
 
     expect(extractInboxEventFromSse("session.status", { status: { type: "busy" } })).toEqual({
       eventType: "running",
@@ -187,6 +196,75 @@ describe("inbox-service pure state machine", () => {
     expect(isSnoozeExpired({ triageStatus: "inbox", snoozedUntil: 1000 }, 2000)).toBe(false)
     expect(truncatePreview("  hello\n\nworld  ", 20)).toBe("hello world")
     expect(truncatePreview("abcdefghij", 5)).toBe("abcd…")
+  })
+
+  test("computeNextInboxRow marks freshly created running sessions as read so they do not flash unread", () => {
+    const running = computeNextInboxRow(
+      null,
+      { sessionId: "s-new", repoId: "repo-1", eventType: "running", previewText: "prompt" },
+      5_000,
+    )
+    expect(running.eventType).toBe("running")
+    expect(running.readAt).toBe(5_000)
+
+    const completed = computeNextInboxRow(
+      running,
+      { sessionId: "s-new", repoId: "repo-1", eventType: "completed", previewText: "answer", eventAt: 10_000 },
+      10_000,
+    )
+    expect(completed.eventType).toBe("completed")
+    expect(completed.readAt).toBeNull()
+    expect(completed.previewText).toBe("answer")
+  })
+
+  test("buildInboxListResponse keeps actively running sessions in running bucket and needs_input in inbox", () => {
+    const base = (overrides: Partial<InboxItemDto>): InboxItemDto => ({
+      itemKey: `session:${overrides.sessionId ?? "x"}`,
+      sessionId: overrides.sessionId ?? "x",
+      repoId: "r1",
+      repoName: "repo-1",
+      repoLocalPath: "/repo-1",
+      sessionTitle: "Task",
+      agent: "Coder",
+      customAgentId: null,
+      customAgentName: null,
+      runtimeType: "antigravity",
+      issueId: null,
+      triageStatus: "inbox",
+      eventType: "completed",
+      liveStatus: "idle",
+      previewText: "",
+      readAt: null,
+      archivedAt: null,
+      snoozedUntil: null,
+      lastEventAt: 1000,
+      linkCount: 0,
+      sessionCompletedAt: null,
+      ...overrides,
+    })
+
+    const all = [
+      base({ sessionId: "s-run", eventType: "running", liveStatus: "busy", readAt: 1000 }),
+      base({ sessionId: "s-q", eventType: "needs_input", liveStatus: "busy", readAt: null }),
+      base({ sessionId: "s-done", eventType: "completed", liveStatus: "idle", readAt: null }),
+      base({ sessionId: "s-arch", triageStatus: "archived", eventType: "completed", liveStatus: "idle", readAt: 1000 }),
+    ]
+
+    expect(isInboxItemActivelyRunning(all[0])).toBe(true)
+    expect(isInboxItemActivelyRunning(all[1])).toBe(false)
+
+    const inboxRes = buildInboxListResponse(all, "inbox")
+    expect(inboxRes.items.map((i) => i.sessionId)).toEqual(["s-q", "s-done"])
+    expect(inboxRes.counts).toEqual({
+      inbox: 2,
+      unread: 2,
+      running: 1,
+      snoozed: 0,
+      archived: 1,
+    })
+
+    const runningRes = buildInboxListResponse(all, "running")
+    expect(runningRes.items.map((i) => i.sessionId)).toEqual(["s-run"])
   })
 
   test("subscribeInboxEvents receives broadcast and stops after unsubscribe", () => {

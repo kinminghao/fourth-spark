@@ -212,4 +212,61 @@ describe("useInboxStore", () => {
     expect(useInboxStore.getState().detail?.status?.type).toBe("busy")
     expect(useInboxStore.getState().items[0]?.liveStatus).toBe("busy")
   })
+
+  test("keeps active detail open when replying moves a session from inbox to running bucket", async () => {
+    let inInbox = true
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString()
+      const method = init?.method ?? "GET"
+
+      if (url.startsWith("/api/inbox") && method === "GET") {
+        const items = inInbox ? [makeItem({ sessionId: "s-reply", liveStatus: "idle", readAt: 100 })] : []
+        return new Response(
+          JSON.stringify({
+            items,
+            counts: { inbox: items.length, unread: 0, running: inInbox ? 0 : 1, snoozed: 0, archived: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+
+      if (url.includes("/sessions/snapshot/")) {
+        return new Response(
+          JSON.stringify({
+            session: { id: "s-reply", title: "Task s-reply" },
+            todos: [],
+            status: { type: inInbox ? "idle" : "busy" },
+            links: { issues: [], pullRequests: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+
+      if (url.includes("/messages") && method === "GET") {
+        return new Response(JSON.stringify({ messages: [], total: 0, hasMore: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+
+      if (url.includes("/actions/prompt") && method === "POST") {
+        inInbox = false
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+
+      return new Response("{}", { status: 200 })
+    }) as typeof fetch
+
+    await useInboxStore.getState().loadInbox()
+    await useInboxStore.getState().selectItem("s-reply")
+    expect(useInboxStore.getState().selectedSessionId).toBe("s-reply")
+
+    const ok = await useInboxStore.getState().sendReply("follow up")
+    expect(ok).toBe(true)
+    expect(useInboxStore.getState().items).toHaveLength(0)
+    expect(useInboxStore.getState().selectedSessionId).toBe("s-reply")
+    expect(useInboxStore.getState().detail?.item.sessionId).toBe("s-reply")
+    expect(useInboxStore.getState().detail?.status?.type).toBe("busy")
+  })
 })

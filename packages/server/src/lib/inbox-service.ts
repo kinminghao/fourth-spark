@@ -1,5 +1,6 @@
-import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm"
 import { db } from "../db/index"
+import { fillDerivedSessionTitles } from "../db/query"
 import { customAgents, inboxStates, messages, parts, repos, sessionLinks, sessions } from "../db/schema"
 import { logger } from "../middleware/logger"
 import { runtimeManager } from "./process-manager"
@@ -79,7 +80,8 @@ export interface InboxListResponse {
 
 const MAX_PREVIEW_LEN = 160
 const EVENT_DEDUP_WINDOW_MS = 3_000
-const INITIAL_BACKFILL_LIMIT = 40
+const INITIAL_BACKFILL_LIMIT = 20
+const INITIAL_BACKFILL_WINDOW_MS = 3 * 24 * 60 * 60 * 1_000
 const QUESTION_TOOL_NAMES = new Set(["question", "mcp_question", "ask_question"])
 
 // ---------------------------------------------------------------------------
@@ -144,6 +146,20 @@ function extractQuestionPreview(part: Record<string, unknown>): string {
   return single ? truncatePreview(single) : "等待你的确认"
 }
 
+function classifyIdleOutcome(outcome: string, reason: string): IncomingInboxSignal | null {
+  if (outcome === "interrupted" || outcome === "truncated" || outcome === "permission_denied") {
+    const label = outcome === "truncated" ? "输出被截断" : outcome === "permission_denied" ? "权限被拒绝" : "执行已中断"
+    return {
+      eventType: "error",
+      previewText: truncatePreview(reason ? `${label}: ${reason}` : label),
+    }
+  }
+  if (outcome === "cancelled") {
+    return null
+  }
+  return { eventType: "completed", previewText: "" }
+}
+
 /**
  * Inspect a normalized SSE event and decide whether it represents a meaningful
  * inbox lifecycle signal (needs_input / error / completed / running).
@@ -181,10 +197,9 @@ export function extractInboxEventFromSse(
   }
 
   if (eventType === "session.idle") {
-    return {
-      eventType: "completed",
-      previewText: "",
-    }
+    const outcome = readStr(props.outcome).toLowerCase()
+    const reason = readStr(props.reason)
+    return classifyIdleOutcome(outcome, reason)
   }
 
   if (eventType === "session.status") {
@@ -200,18 +215,7 @@ export function extractInboxEventFromSse(
     if (stType === "idle") {
       const outcome = readStr(statusObj.outcome ?? props.outcome).toLowerCase()
       const reason = readStr(statusObj.reason ?? props.reason)
-      if (outcome === "interrupted" || outcome === "truncated" || outcome === "permission_denied") {
-        const label =
-          outcome === "truncated" ? "输出被截断" : outcome === "permission_denied" ? "权限被拒绝" : "执行已中断"
-        return {
-          eventType: "error",
-          previewText: truncatePreview(reason ? `${label}: ${reason}` : label),
-        }
-      }
-      if (outcome === "cancelled") {
-        return null
-      }
-      return { eventType: "completed", previewText: "" }
+      return classifyIdleOutcome(outcome, reason)
     }
   }
 
@@ -248,7 +252,8 @@ export function computeNextInboxRow(
       eventType: params.eventType,
       previewText: nextPreview,
       snoozedUntil: null,
-      readAt: null,
+      // A freshly started running task is not unread until it finishes, errors, or asks for input.
+      readAt: params.eventType === "running" ? now : null,
       archivedAt: null,
       lastEventAt: eventAt,
       createdAt: now,
@@ -393,15 +398,17 @@ export async function recordInboxEvent(params: {
     const [sessionRow] = await db
       .select({
         id: sessions.id,
+        title: sessions.title,
         repoId: sessions.repoId,
         parentId: sessions.parentId,
+        completedAt: sessions.completedAt,
       })
       .from(sessions)
       .where(eq(sessions.id, params.sessionId))
       .limit(1)
 
-    // Skip sub-sessions or orphan sessions without repo ownership.
-    if (!sessionRow || sessionRow.parentId) return
+    // Skip sub-sessions, internal sessions, or orphan sessions without repo ownership.
+    if (!sessionRow || sessionRow.parentId || sessionRow.title?.startsWith("[internal]")) return
     const repoId = params.repoId ?? sessionRow.repoId
     if (!repoId) return
 
@@ -444,6 +451,11 @@ export async function recordInboxEvent(params: {
         },
       })
 
+    // Reopen completed session when meaningful new activity resurfaces it into inbox.
+    if (next.triageStatus === "inbox" && params.eventType !== "running" && sessionRow.completedAt !== null) {
+      await db.update(sessions).set({ completedAt: null }).where(eq(sessions.id, params.sessionId))
+    }
+
     emitInboxChange({
       type: "inbox.changed",
       sessionId: params.sessionId,
@@ -469,10 +481,11 @@ export function handleSseInboxSignal(sessionId: string, eventType: string, props
 export async function applyInboxAction(
   sessionId: string,
   action: InboxAction,
-  opts?: { snoozedUntil?: number },
+  opts?: { snoozedUntil?: number; syncSession?: boolean },
 ): Promise<InboxStateRecord | null> {
   const key = inboxItemKey(sessionId)
   const now = Date.now()
+  const syncSession = opts?.syncSession !== false
 
   const [existingRow] = await db.select().from(inboxStates).where(eq(inboxStates.itemKey, key)).limit(1)
   let base: InboxStateRecord | null = existingRow ? toRecordFromDb(existingRow) : null
@@ -513,7 +526,6 @@ export async function applyInboxAction(
       updated = { ...base, readAt: null, updatedAt: now }
       break
     case "archive":
-      // Archiving an inbox item ONLY completes inbox triage; never marks sessions.completedAt.
       updated = {
         ...base,
         triageStatus: "archived",
@@ -560,6 +572,18 @@ export async function applyInboxAction(
       },
     })
 
+  // Keep workspace session completion state in sync with inbox completion / reopen.
+  if (syncSession) {
+    if (action === "archive") {
+      await db
+        .update(sessions)
+        .set({ completedAt: sql`COALESCE(${sessions.completedAt}, ${now})` })
+        .where(eq(sessions.id, sessionId))
+    } else if (action === "unarchive") {
+      await db.update(sessions).set({ completedAt: null }).where(eq(sessions.id, sessionId))
+    }
+  }
+
   emitInboxChange({
     type: "inbox.changed",
     sessionId,
@@ -571,6 +595,26 @@ export async function applyInboxAction(
   return updated
 }
 
+/**
+ * Mirror a workspace session completion toggle (`sessions.completedAt`) into `inbox_states`
+ * without looping back into `sessions`.
+ */
+export async function syncInboxWithSessionCompleted(sessionId: string, completed: boolean): Promise<void> {
+  try {
+    if (completed) {
+      await applyInboxAction(sessionId, "archive", { syncSession: false })
+      return
+    }
+    const key = inboxItemKey(sessionId)
+    const [existingRow] = await db.select().from(inboxStates).where(eq(inboxStates.itemKey, key)).limit(1)
+    if (existingRow && existingRow.triageStatus === "archived") {
+      await applyInboxAction(sessionId, "unarchive", { syncSession: false })
+    }
+  } catch (err) {
+    logger.debug({ err, sessionId, completed }, "syncInboxWithSessionCompleted skipped")
+  }
+}
+
 export async function batchApplyInboxAction(params: {
   action: "mark_all_read" | "archive_read" | "archive"
   sessionIds?: string[]
@@ -578,6 +622,7 @@ export async function batchApplyInboxAction(params: {
 }): Promise<number> {
   const now = Date.now()
   let affected = 0
+  let completedSessionIds: string[] = []
 
   if (params.action === "mark_all_read") {
     const conds = [eq(inboxStates.triageStatus, "inbox"), isNull(inboxStates.readAt)]
@@ -589,18 +634,30 @@ export async function batchApplyInboxAction(params: {
       .returning({ itemKey: inboxStates.itemKey })
     affected = rows.length
   } else if (params.action === "archive_read") {
+    const repoRows = params.repoId ? [{ id: params.repoId }] : await db.select({ id: repos.id }).from(repos)
+    const liveStatuses = await collectLiveStatusesAcrossRepos(repoRows.map((r) => r.id))
+    const runningIds = Array.from(liveStatuses.entries())
+      .filter(([, st]) => st === "busy" || st === "retry")
+      .map(([sid]) => sid)
+
     const conds = [
       eq(inboxStates.triageStatus, "inbox"),
       sql`${inboxStates.readAt} IS NOT NULL`,
       sql`${inboxStates.eventType} <> 'needs_input'`,
+      sql`${inboxStates.eventType} <> 'running'`,
     ]
     if (params.repoId) conds.push(eq(inboxStates.repoId, params.repoId))
+    if (runningIds.length > 0) {
+      const notRunning = or(isNull(inboxStates.sessionId), notInArray(inboxStates.sessionId, runningIds))
+      if (notRunning) conds.push(notRunning)
+    }
     const rows = await db
       .update(inboxStates)
       .set({ triageStatus: "archived", archivedAt: now, snoozedUntil: null, updatedAt: now })
       .where(and(...conds))
-      .returning({ itemKey: inboxStates.itemKey })
+      .returning({ itemKey: inboxStates.itemKey, sessionId: inboxStates.sessionId })
     affected = rows.length
+    completedSessionIds = rows.map((r) => r.sessionId).filter((id): id is string => Boolean(id))
   } else if (params.action === "archive" && params.sessionIds && params.sessionIds.length > 0) {
     const keys = params.sessionIds.map(inboxItemKey)
     const rows = await db
@@ -613,8 +670,16 @@ export async function batchApplyInboxAction(params: {
         updatedAt: now,
       })
       .where(inArray(inboxStates.itemKey, keys))
-      .returning({ itemKey: inboxStates.itemKey })
+      .returning({ itemKey: inboxStates.itemKey, sessionId: inboxStates.sessionId })
     affected = rows.length
+    completedSessionIds = rows.map((r) => r.sessionId).filter((id): id is string => Boolean(id))
+  }
+
+  if (completedSessionIds.length > 0) {
+    await db
+      .update(sessions)
+      .set({ completedAt: sql`COALESCE(${sessions.completedAt}, ${now})` })
+      .where(inArray(sessions.id, completedSessionIds))
   }
 
   if (affected > 0) {
@@ -652,6 +717,8 @@ async function backfillInitialInboxIfEmpty(): Promise<void> {
   const [existingCount] = await db.select({ count: sql<number>`count(*)::int` }).from(inboxStates)
   if ((existingCount?.count ?? 0) > 0) return
 
+  const now = Date.now()
+  const cutoff = now - INITIAL_BACKFILL_WINDOW_MS
   const recentSessions = await db
     .select({
       id: sessions.id,
@@ -660,13 +727,20 @@ async function backfillInitialInboxIfEmpty(): Promise<void> {
       timeUpdated: sessions.timeUpdated,
     })
     .from(sessions)
-    .where(and(isNull(sessions.parentId), sql`${sessions.repoId} IS NOT NULL`))
+    .where(
+      and(
+        isNull(sessions.parentId),
+        isNull(sessions.completedAt),
+        sql`${sessions.repoId} IS NOT NULL`,
+        sql`${sessions.title} NOT LIKE '[internal]%'`,
+        gte(sessions.timeUpdated, cutoff),
+      ),
+    )
     .orderBy(desc(sessions.timeUpdated))
     .limit(INITIAL_BACKFILL_LIMIT)
 
   if (recentSessions.length === 0) return
 
-  const now = Date.now()
   const rows: InboxStateRecord[] = []
   for (const s of recentSessions) {
     if (!s.repoId) continue
@@ -680,7 +754,7 @@ async function backfillInitialInboxIfEmpty(): Promise<void> {
       eventType: "completed",
       previewText: preview,
       snoozedUntil: null,
-      readAt: null,
+      readAt: now,
       archivedAt: null,
       lastEventAt: s.timeUpdated || s.timeCreated || now,
       createdAt: now,
@@ -746,11 +820,17 @@ export async function listInboxItems(params?: {
     .innerJoin(sessions, eq(inboxStates.sessionId, sessions.id))
     .innerJoin(repos, eq(inboxStates.repoId, repos.id))
     .leftJoin(customAgents, eq(sessions.customAgentId, customAgents.id))
-    .where(isNull(sessions.parentId))
+    .where(and(isNull(sessions.parentId), sql`${sessions.title} NOT LIKE '[internal]%'`))
     .orderBy(desc(inboxStates.lastEventAt))
     .limit(200)
 
   const sessionIds = rows.map((r) => r.state.sessionId).filter((id): id is string => Boolean(id))
+  const derivedTargets = rows
+    .filter((r) => Boolean(r.state.sessionId))
+    .map((r) => ({ id: r.state.sessionId as string, title: r.sessionTitle }))
+  await fillDerivedSessionTitles(derivedTargets)
+  const derivedTitleMap = new Map(derivedTargets.map((t) => [t.id, t.title]))
+
   const linkCountMap = new Map<string, number>()
   if (sessionIds.length > 0) {
     const linkRows = await db
@@ -771,12 +851,15 @@ export async function listInboxItems(params?: {
     .map((r) => {
       const sid = r.state.sessionId as string
       const liveStatus = liveStatuses.get(sid) ?? "idle"
-      const isLiveRunning = liveStatus === "busy" || liveStatus === "retry"
-      const effectiveEventType: InboxEventType = isLiveRunning
-        ? "running"
-        : r.state.eventType === "running"
-          ? "completed"
-          : (r.state.eventType as InboxEventType) || "completed"
+      const isNeedsInput = r.state.eventType === "needs_input"
+      const isActiveRuntime = liveStatus === "busy" || liveStatus === "retry"
+      const effectiveEventType: InboxEventType = isNeedsInput
+        ? "needs_input"
+        : isActiveRuntime
+          ? "running"
+          : r.state.eventType === "running"
+            ? "completed"
+            : (r.state.eventType as InboxEventType) || "completed"
 
       return {
         itemKey: r.state.itemKey,
@@ -784,7 +867,7 @@ export async function listInboxItems(params?: {
         repoId: r.state.repoId,
         repoName: r.repoName,
         repoLocalPath: r.repoLocalPath,
-        sessionTitle: r.sessionTitle,
+        sessionTitle: derivedTitleMap.get(sid) || r.sessionTitle,
         agent: r.agent,
         customAgentId: r.customAgentId,
         customAgentName: r.customAgentName,
@@ -803,6 +886,21 @@ export async function listInboxItems(params?: {
       }
     })
 
+  return buildInboxListResponse(allItems, bucket, {
+    repoId: params?.repoId,
+    agent: params?.agent,
+  })
+}
+
+export function isInboxItemActivelyRunning(item: Pick<InboxItemDto, "liveStatus" | "eventType">): boolean {
+  return (item.liveStatus === "busy" || item.liveStatus === "retry") && item.eventType !== "needs_input"
+}
+
+export function buildInboxListResponse(
+  allItems: InboxItemDto[],
+  bucket: InboxBucket,
+  filters?: { repoId?: string; agent?: string },
+): InboxListResponse {
   // Apply optional repo & agent filters before computing bucket items (counts stay global across repos)
   const counts: InboxCounts = {
     inbox: 0,
@@ -812,7 +910,11 @@ export async function listInboxItems(params?: {
     archived: 0,
   }
   for (const item of allItems) {
-    if (item.liveStatus === "busy" || item.liveStatus === "retry") counts.running += 1
+    const activelyRunning = isInboxItemActivelyRunning(item)
+    if (activelyRunning) {
+      counts.running += 1
+      continue
+    }
     if (item.triageStatus === "inbox") {
       counts.inbox += 1
       if (item.readAt === null) counts.unread += 1
@@ -824,19 +926,21 @@ export async function listInboxItems(params?: {
   }
 
   let filtered = allItems.filter((item) => {
-    if (bucket === "running") return item.liveStatus === "busy" || item.liveStatus === "retry"
+    const activelyRunning = isInboxItemActivelyRunning(item)
+    if (bucket === "running") return activelyRunning
+    if (activelyRunning) return false
     return item.triageStatus === bucket
   })
 
-  if (params?.repoId) {
-    filtered = filtered.filter((item) => item.repoId === params.repoId)
+  if (filters?.repoId) {
+    filtered = filtered.filter((item) => item.repoId === filters.repoId)
   }
 
-  if (params?.agent) {
-    const target = params.agent.toLowerCase()
+  if (filters?.agent) {
+    const target = filters.agent.toLowerCase()
     filtered = filtered.filter((item) => {
       const name = (item.customAgentName ?? item.agent ?? "").toLowerCase()
-      return name === target || item.customAgentId === params.agent
+      return name === target || item.customAgentId === filters.agent
     })
   }
 

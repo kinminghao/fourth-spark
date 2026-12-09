@@ -26,7 +26,7 @@ import {
 import { syncSessionsList } from "../../db/sync"
 import { resolveAgent } from "../../lib/agent-validator"
 import { DEFAULT_VARIANT } from "../../lib/config"
-import { recordInboxEvent, truncatePreview } from "../../lib/inbox-service"
+import { recordInboxEvent, syncInboxWithSessionCompleted, truncatePreview } from "../../lib/inbox-service"
 import { paginatedResponse, parsePagination } from "../../lib/pagination"
 import { runtimeManager } from "../../lib/process-manager"
 import { getSessionClient } from "../../lib/session-runtime"
@@ -610,6 +610,9 @@ export function registerCrudRoutes(app: Hono): void {
     if ("pinnedAt" in body) updates.pinnedAt = body.pinnedAt ?? null
     if (Object.keys(updates).length > 0) {
       await db.update(sessionsTable).set(updates).where(eq(sessionsTable.id, sessionId))
+    }
+    if ("completedAt" in body) {
+      await syncInboxWithSessionCompleted(sessionId, Boolean(body.completedAt))
     }
     return c.json({ ok: true })
   })

@@ -10,9 +10,15 @@
 
 export type NotificationVariant = "info" | "success" | "warning" | "error"
 
+export interface NotificationAction {
+  label: string
+  onClick: () => void
+}
+
 export interface NotificationOpts {
   id?: string
   persistent?: boolean
+  action?: NotificationAction
 }
 
 type AddHandler = (message: string, variant: NotificationVariant, sessionId?: string, opts?: NotificationOpts) => void
