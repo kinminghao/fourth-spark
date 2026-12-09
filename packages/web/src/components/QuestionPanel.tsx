@@ -29,7 +29,8 @@ function QuestionCard({
   isSingle: boolean
 }) {
   const [showCustomInput, setShowCustomInput] = useState(false)
-  const isCustomActive = showCustomInput || customText.length > 0
+  const isPermission = q.header === "Permission"
+  const isCustomActive = !isPermission && (showCustomInput || customText.length > 0)
 
   return (
     <div className="space-y-2">
@@ -64,7 +65,7 @@ function QuestionCard({
               </button>
             )
           })}
-          {pending && (
+          {pending && !isPermission && (
             <button
               type="button"
               onClick={() => {
@@ -229,6 +230,7 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
   }
 
   const active = pending && !resolved
+  const isPermission = questions.some((question) => question.header === "Permission")
 
   return (
     <div
@@ -247,7 +249,7 @@ export function QuestionPanel({ part }: { part: MessagePart }) {
             ({answeredCount}/{questions.length})
           </span>
         )}
-        {active && (
+        {active && !isPermission && (
           <button
             type="button"
             onClick={handleDismiss}

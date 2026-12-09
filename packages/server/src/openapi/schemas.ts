@@ -78,6 +78,8 @@ export const Session = z
     agent: z.string().nullable(),
     model: ModelRefSchema.nullable(),
     directory: z.string().nullable(),
+    runtimeType: z.string(),
+    runtimeSessionId: z.string().nullable(),
     cost: z.number(),
     tokensInput: z.number(),
     tokensOutput: z.number(),

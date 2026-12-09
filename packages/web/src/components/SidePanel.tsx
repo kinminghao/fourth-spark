@@ -2,7 +2,7 @@ import clsx from "clsx"
 import { ChevronDown, ChevronUp, FileText, GripHorizontal, Image, Link2, Plus, Search, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import type { Message, Session, SessionFile, SessionLinks, Todo } from "../lib/api-client"
+import type { Message, RuntimeCapabilities, Session, SessionFile, SessionLinks, Todo } from "../lib/api-client"
 import { getSessionFiles, getSessionFileUrl } from "../lib/api-client"
 import { normalizeTodoStatus, type TodoStatus } from "../lib/message-parts"
 import { useIssueStore } from "../stores/issue-store"
@@ -754,6 +754,7 @@ export function SidePanel({
   messages,
   sessionLinks,
   sessionId,
+  capabilities,
   onScrollToMessage,
   onPreviewFile,
 }: {
@@ -761,12 +762,20 @@ export function SidePanel({
   messages: readonly Message[]
   sessionLinks?: SessionLinks
   sessionId: string | null
+  capabilities?: RuntimeCapabilities
   onScrollToMessage?: (messageId: string) => void
   onPreviewFile?: (info: PreviewFileInfo) => void
 }) {
   const [activeTab, setActiveTab] = useState<Tab>("todo")
   const containerRef = useRef<HTMLDivElement>(null)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const todoAvailable = capabilities?.todo === true
+  const subtasksAvailable = capabilities?.subSessions === true
+  const activeTabHidden = (activeTab === "todo" && !todoAvailable) || (activeTab === "subtasks" && !subtasksAvailable)
+
+  useEffect(() => {
+    if (activeTabHidden) setActiveTab("prompts")
+  }, [activeTabHidden])
 
   const allSessions = useSessionStore((s) => s.sessions)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
@@ -780,17 +789,19 @@ export function SidePanel({
     <div ref={containerRef} className="flex h-full w-72 shrink-0 flex-col border-l border-line bg-surface">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div data-guide="run-side-tabs" className="flex items-center border-b border-line">
-          <button
-            type="button"
-            onClick={() => setActiveTab("todo")}
-            className={clsx(
-              "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
-              activeTab === "todo" ? "border-blue-500 text-blue-500" : "border-transparent text-fg-4 hover:text-fg-2",
-            )}
-          >
-            待办
-            {todos.length > 0 && <span className="font-mono text-[10px] text-fg-5">{todos.length}</span>}
-          </button>
+          {capabilities?.todo && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("todo")}
+              className={clsx(
+                "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
+                activeTab === "todo" ? "border-blue-500 text-blue-500" : "border-transparent text-fg-4 hover:text-fg-2",
+              )}
+            >
+              待办
+              {todos.length > 0 && <span className="font-mono text-[10px] text-fg-5">{todos.length}</span>}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab("prompts")}
@@ -815,19 +826,21 @@ export function SidePanel({
             关联
             {linkCount > 0 && <span className="font-mono text-[10px] text-fg-5">{linkCount}</span>}
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("subtasks")}
-            className={clsx(
-              "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
-              activeTab === "subtasks"
-                ? "border-blue-500 text-blue-500"
-                : "border-transparent text-fg-4 hover:text-fg-2",
-            )}
-          >
-            子任务
-            {subtaskCount > 0 && <span className="font-mono text-[10px] text-fg-5">{subtaskCount}</span>}
-          </button>
+          {capabilities?.subSessions && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("subtasks")}
+              className={clsx(
+                "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
+                activeTab === "subtasks"
+                  ? "border-blue-500 text-blue-500"
+                  : "border-transparent text-fg-4 hover:text-fg-2",
+              )}
+            >
+              子任务
+              {subtaskCount > 0 && <span className="font-mono text-[10px] text-fg-5">{subtaskCount}</span>}
+            </button>
+          )}
         </div>
 
         {activeTab === "todo" ? (

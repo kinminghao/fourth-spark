@@ -24,6 +24,10 @@ export interface RuntimeProvider {
    */
   readonly accountProvider?: ProviderId
 
+  /** False for human-driven-only runtimes that must not receive automatic
+   *  continuation, retry, account switching, or memory-extraction prompts. */
+  readonly automationAllowed?: boolean
+
   /** Re-read the shared credential store into live instance state. Only
    *  account-store runtimes implement it; callers treat it as best-effort. */
   refreshCredentials?(): Promise<void>

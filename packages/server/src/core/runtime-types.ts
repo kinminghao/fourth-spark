@@ -12,14 +12,29 @@ export type Session = {
   parentID?: string
   createdAt?: string
   updatedAt?: string
+  /** Runtime-assigned session id when it differs from the internal id. */
+  runtimeSessionId?: string
 }
 
 export type MessagePart = {
+  id?: string
   type: string
   content?: string
+  text?: string
   toolName?: string
+  tool?: string
+  callID?: string
   input?: unknown
   output?: unknown
+  state?: {
+    status?: string
+    input?: unknown
+    output?: unknown
+    title?: string
+    error?: string
+    metadata?: Record<string, unknown>
+    time?: { start?: number; end?: number }
+  }
   // url must be a data: URL — OpenCode's validateMedia rejects anything else
   mime?: string
   url?: string
@@ -73,13 +88,32 @@ export type ProviderListResponse = {
 
 export type SessionStatus = { type: "idle" | "busy" | "retry" }
 
+export type TurnOutcome = "completed" | "truncated" | "cancelled" | "failed" | "permission_denied" | "unknown"
+
+export type TurnUsage = {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+  total?: number
+}
+
+export type SessionConfig = {
+  configOptions: unknown[]
+  models?: unknown
+  modes?: unknown
+}
+
 export type PendingQuestion = {
   id: string
+  requestId?: string
   sessionID: string
+  kind?: "question" | "permission"
   questions: Array<{
     question: string
     header?: string
-    options: Array<{ label: string; description?: string }>
+    options: Array<{ id?: string; label: string; description?: string; kind?: string }>
     multiple?: boolean
   }>
   tool?: { messageID: string; callID: string }
@@ -117,4 +151,6 @@ export interface CredentialWriter {
 //     writes directly; credentials must NOT be pushed to it.
 //   * "runtime-push" — the runtime owns a separate credential store and
 //     receives tokens through its CredentialWriter.
-export type RuntimeCredentialChannel = "account-store" | "runtime-push"
+//   * "external" — the runtime owns authentication end to end (official CLI
+//     login/keyring); fourth-spark must never read or push credentials.
+export type RuntimeCredentialChannel = "account-store" | "runtime-push" | "external"

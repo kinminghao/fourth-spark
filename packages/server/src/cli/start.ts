@@ -79,7 +79,7 @@ async function resolvePgPort(): Promise<number> {
 }
 
 export async function startCommand(args: string[]): Promise<void> {
-  ensureDependencies()
+  await ensureDependencies({ checkRuntimes: false })
   ensureDataDir()
 
   if (existsSync(PID_FILE)) {

@@ -4,6 +4,7 @@ import { basename, join, resolve } from "node:path"
 import { eq } from "drizzle-orm"
 import { Hono } from "hono"
 import { z } from "zod"
+import { capabilitiesFor } from "../core/runtime-capabilities"
 import { db } from "../db/index"
 import { repos } from "../db/schema"
 import {
@@ -159,7 +160,7 @@ repoRoutes.post("/", async (c) => {
   }
 
   const [repo] = await db.select().from(repos).where(eq(repos.id, id))
-  return c.json(repo, 201)
+  return c.json({ ...repo, capabilities: capabilitiesFor(repo.runtimeType) }, 201)
 })
 
 // GET /api/repos — list all repos.
@@ -171,6 +172,7 @@ repoRoutes.get("/", async (c) => {
     worktreeEnabled: Boolean(r.worktreeEnabled),
     running: runtimeManager.isRunning(r.id),
     branch: getBranch(r.localPath),
+    capabilities: capabilitiesFor(r.runtimeType),
   }))
   return c.json(result)
 })
@@ -187,6 +189,7 @@ repoRoutes.get("/:id", async (c) => {
     worktreeEnabled: Boolean(repo.worktreeEnabled),
     running: runtimeManager.isRunning(repo.id),
     branch: getBranch(repo.localPath),
+    capabilities: capabilitiesFor(repo.runtimeType),
   })
 })
 

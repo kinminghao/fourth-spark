@@ -39,6 +39,7 @@ const DEDUP_COOLDOWN_MS = 30_000
 
 type ManagedEntry = {
   repoId: string
+  runtimeType: string
   client: RuntimeClient
 }
 
@@ -83,6 +84,10 @@ const pendingExtractions = new Map<
   Array<{ sourceSessionId: string; customAgentId: string; mode: ExtractionClaimMode }>
 >()
 const extractingRepos = new Set<string>()
+
+function allowsAutomation(client: RuntimeClient): boolean {
+  return client.automationAllowed !== false
+}
 
 function dedup(key: string): boolean {
   const ts = handled.get(key)
@@ -152,6 +157,7 @@ async function detectEmptyResponse(client: RuntimeClient, sessionId: string): Pr
 }
 
 async function autoRetryEmptyResponse(client: RuntimeClient, sessionId: string): Promise<void> {
+  if (!allowsAutomation(client)) return
   const count = (emptyRetryCounts.get(sessionId) ?? 0) + 1
   emptyRetryCounts.set(sessionId, count)
   const _sid = sessionId.slice(-8)
@@ -170,6 +176,7 @@ async function autoRetryEmptyResponse(client: RuntimeClient, sessionId: string):
 
 /** Returns true if auto-retry was triggered (caller should `continue`). */
 async function handleEmptyResponse(client: RuntimeClient, sessionId: string): Promise<boolean> {
+  if (!allowsAutomation(client)) return false
   const isEmpty = await detectEmptyResponse(client, sessionId)
   if (!isEmpty) return false
 
@@ -344,6 +351,7 @@ async function detectTruncation(client: RuntimeClient, sessionId: string): Promi
 }
 
 async function autoContinueSession(client: RuntimeClient, sessionId: string): Promise<void> {
+  if (!allowsAutomation(client)) return
   const count = (autoContinueCounts.get(sessionId) ?? 0) + 1
   autoContinueCounts.set(sessionId, count)
   const _sid = sessionId.slice(-8)
@@ -390,6 +398,7 @@ function hasSubstantialProgress(messages: Message[]): boolean {
 }
 
 async function repromptSession(client: RuntimeClient, sessionId: string): Promise<void> {
+  if (!allowsAutomation(client)) return
   if (repromptInFlight.has(sessionId)) return
   repromptInFlight.add(sessionId)
   try {
@@ -461,6 +470,11 @@ async function startExtraction(
   customAgentId: string,
   mode: ExtractionClaimMode = "scheduled",
 ): Promise<void> {
+  if (!allowsAutomation(client)) {
+    pendingExtractions.delete(repoId)
+    extractingRepos.delete(repoId)
+    return
+  }
   let claim: ExtractionClaim | null
   try {
     claim = await claimExtractionAttempt(sourceSessionId, mode)
@@ -563,7 +577,8 @@ async function startExtraction(
         ? await settleExtractionSuccess(sourceSessionId, claim.leaseUntil)
         : await settleExtractionFailure(sourceSessionId, claim.attempts, claim.leaseUntil)
     settled = true
-    if (!owned) logger.warn({ sourceSessionId, outcome: outcome.kind }, "memory extraction settle skipped: claim superseded")
+    if (!owned)
+      logger.warn({ sourceSessionId, outcome: outcome.kind }, "memory extraction settle skipped: claim superseded")
 
     await writeExtractionLog(customAgentId, {
       type: "extraction_run",
@@ -649,6 +664,7 @@ async function pollOnce(): Promise<void> {
     pollCount++
     if (pollCount <= 3 || pollCount % 20 === 0) logger.info({ pollCount, repos: entries.length }, "poll tick")
     for (const { repoId, client } of entries) {
+      if (!allowsAutomation(client)) continue
       let statuses: Record<string, SessionStatus>
       try {
         statuses = await client.getSessionStatus()
@@ -772,6 +788,7 @@ async function runExtractionScan(): Promise<void> {
     for (const { id: sessionId } of due) {
       if (enqueued >= EXTRACTION_MAX_PER_SCAN) break
       for (const { repoId, client } of entries) {
+        if (!allowsAutomation(client)) continue
         try {
           await client.getSession(sessionId)
           triggerMemoryExtraction(repoId, client, sessionId).catch((err) =>
@@ -800,6 +817,7 @@ export const sessionMonitor = {
   extractMemory(sourceSessionId: string): void {
     const tryAll = async () => {
       for (const { repoId, client } of entries) {
+        if (!allowsAutomation(client)) continue
         try {
           await client.getSession(sourceSessionId)
           await triggerMemoryExtraction(repoId, client, sourceSessionId, "manual")
@@ -811,15 +829,23 @@ export const sessionMonitor = {
     tryAll().catch((err) => logger.warn({ err, sourceSessionId }, "manual memory extraction failed"))
   },
 
-  register(repoId: string, client: RuntimeClient): void {
-    if (entries.some((e) => e.repoId === repoId)) return
-    entries.push({ repoId, client })
-    logger.info({ repoId }, "session monitor: registered")
+  register(repoId: string, runtimeType: string, client: RuntimeClient): void {
+    if (!allowsAutomation(client)) {
+      logger.info({ repoId, runtimeType }, "session monitor: automation disabled for runtime")
+      return
+    }
+    if (entries.some((e) => e.repoId === repoId && e.runtimeType === runtimeType)) return
+    entries.push({ repoId, runtimeType, client })
+    logger.info({ repoId, runtimeType }, "session monitor: registered")
   },
 
-  unregister(repoId: string): void {
-    const idx = entries.findIndex((e) => e.repoId === repoId)
-    if (idx >= 0) entries.splice(idx, 1)
+  unregister(repoId: string, runtimeType?: string): void {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]
+      if (entry.repoId === repoId && (!runtimeType || entry.runtimeType === runtimeType)) {
+        entries.splice(i, 1)
+      }
+    }
   },
 
   start(): void {
