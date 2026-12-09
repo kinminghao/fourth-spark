@@ -88,21 +88,21 @@
   --t-scrollbar-hover: #a1a1aa;
 
   --t-hl-comment: #8c8fa1;
-  --t-hl-keyword: #c645a6;
-  --t-hl-string: #c27803;
-  --t-hl-number: #0e7490;
-  --t-hl-attr: #0284c7;
-  --t-hl-meta: #dc2626;
-  --t-link: #2563eb;
+  --t-hl-keyword: #ea76cb;
+  --t-hl-string: #df8e1d;
+  --t-hl-number: #179299;
+  --t-hl-attr: #04a5e5;
+  --t-hl-meta: #d20f39;
+  --t-link: #04a5e5;
 
-  --t-heading: #6d28d9;
-  --t-strong: #c2410c;
-  --t-emph: #b45309;
-  --t-marker: #2563eb;
-  --t-th: #4c1d95;
-  --t-blockquote: #b45309;
-  --t-code-inline: #15803d;
-  --t-hr: #d4d4d8;
+  --t-heading: #8839ef;
+  --t-strong: #fe640b;
+  --t-emph: #df8e1d;
+  --t-marker: #1e66f5;
+  --t-th: #8839ef;
+  --t-blockquote: #df8e1d;
+  --t-code-inline: #40a02b;
+  --t-hr: #9ca0b0;
 }
 
 /* ── Dark palette — system preference ──────────────────────────────────── */
@@ -152,7 +152,7 @@
     --t-hl-number: #94e2d5;
     --t-hl-attr: #89dceb;
     --t-hl-meta: #f38ba8;
-    --t-link: #60a5fa;
+    --t-link: #89dceb;
 
     --t-heading: #cba6f7;
     --t-strong: #fab387;
@@ -209,7 +209,7 @@
   --t-hl-number: #94e2d5;
   --t-hl-attr: #89dceb;
   --t-hl-meta: #f38ba8;
-  --t-link: #60a5fa;
+  --t-link: #89dceb;
 
   --t-heading: #cba6f7;
   --t-strong: #fab387;
@@ -446,7 +446,7 @@ body {
   border-left: 3px solid var(--t-blockquote);
   border-radius: 0 0.5rem 0.5rem 0;
   background-color: color-mix(in srgb, var(--t-blockquote) 7%, transparent);
-  color: var(--t-fg-2);
+  color: var(--t-blockquote);
 }
 
 .markdown-body em {
