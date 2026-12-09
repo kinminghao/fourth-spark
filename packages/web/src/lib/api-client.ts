@@ -1307,8 +1307,12 @@ export async function updateRepoAgentsMd(repoId: string, content: string): Promi
 }
 
 // ---------------------------------------------------------------------------
-// SSE URL builder — global repo event stream
+// Realtime event stream URL builders (WebSocket primary + SSE fallback)
 // ---------------------------------------------------------------------------
+
+export function inboxEventsUrl(): string {
+  return `${getApiBaseUrl()}/api/inbox/events`
+}
 
 export function repoEventsUrl(repoId: string): string {
   return `${getApiBaseUrl()}${repoBase(repoId)}/events`
@@ -1316,6 +1320,19 @@ export function repoEventsUrl(repoId: string): string {
 
 export function sessionEventsUrl(repoId: string, sessionId: string): string {
   return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/events`
+}
+
+export function eventsWsUrl(): string {
+  const base = getApiBaseUrl()
+  if (base) {
+    const wsBase = base.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:")
+    return `${wsBase}/api/ws`
+  }
+  if (typeof window !== "undefined" && window.location?.host) {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
+    return `${protocol}//${window.location.host}/api/ws`
+  }
+  return "ws://localhost:3000/api/ws"
 }
 
 export async function getAllSessionStatuses(repoId: string): Promise<Record<string, SessionStatus>> {

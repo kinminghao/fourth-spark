@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import type { InboxItem, InboxListResponse } from "../../src/lib/api-client"
+import { eventTransport } from "../../src/lib/event-transport"
 import { useInboxStore } from "../../src/stores/inbox-store"
 
 const originalFetch = globalThis.fetch
@@ -268,5 +269,127 @@ describe("useInboxStore", () => {
     expect(useInboxStore.getState().selectedSessionId).toBe("s-reply")
     expect(useInboxStore.getState().detail?.item.sessionId).toBe("s-reply")
     expect(useInboxStore.getState().detail?.status?.type).toBe("busy")
+  })
+
+  test("multiplexes inbox global stream and selected session stream over one WebSocket and resyncs on reconnect", async () => {
+    const origWs = globalThis.WebSocket
+    const sockets: Array<{
+      readyState: number
+      sent: Array<Record<string, unknown>>
+      closed: boolean
+      onopen: (() => void) | null
+      onmessage: ((e: { data: string }) => void) | null
+      onerror: (() => void) | null
+      onclose: (() => void) | null
+      close: () => void
+    }> = []
+
+    class MockWs {
+      readyState = 0
+      sent: Array<Record<string, unknown>> = []
+      closed = false
+      onopen: (() => void) | null = null
+      onmessage: ((e: { data: string }) => void) | null = null
+      onerror: (() => void) | null = null
+      onclose: (() => void) | null = null
+      constructor(_url: string) {
+        sockets.push(this)
+      }
+      send(raw: string) {
+        this.sent.push(JSON.parse(raw) as Record<string, unknown>)
+      }
+      close() {
+        this.closed = true
+        this.readyState = 3
+      }
+    }
+
+    ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWs
+    eventTransport.dispose()
+
+    let inboxFetchCount = 0
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString()
+      if (url.startsWith("/api/inbox")) {
+        inboxFetchCount += 1
+        return new Response(
+          JSON.stringify({
+            items: [makeItem({ sessionId: "s-live", repoId: "r1", liveStatus: "busy", readAt: 100 })],
+            counts: { inbox: 1, unread: 0, running: 1, snoozed: 0, archived: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      if (url.includes("/sessions/snapshot/")) {
+        return new Response(
+          JSON.stringify({
+            session: { id: "s-live", title: "Live Task" },
+            todos: [],
+            status: { type: "busy" },
+            links: { issues: [], pullRequests: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify({ messages: [], total: 0, hasMore: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response("{}", { status: 200 })
+    }) as typeof fetch
+
+    try {
+      await useInboxStore.getState().loadInbox()
+      await useInboxStore.getState().selectItem("s-live")
+      inboxFetchCount = 0
+
+      const unsubGlobal = useInboxStore.getState().startGlobalStream()
+      const unsubSession = useInboxStore.getState().subscribeSelectedSessionStream("r1", "s-live")
+
+      // Both inbox and session streams share ONE WebSocket
+      expect(sockets).toHaveLength(1)
+      const ws = sockets[0]
+      ws.readyState = 1
+      ws.onopen?.()
+      ws.onmessage?.({ data: JSON.stringify({ type: "subscribed", key: "inbox" }) })
+      ws.onmessage?.({ data: JSON.stringify({ type: "subscribed", key: "session:r1:s-live" }) })
+
+      expect(useInboxStore.getState().detail?.streamingConnected).toBe(true)
+
+      // Live delta arrives over the multiplexed WS
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: "event",
+          key: "session:r1:s-live",
+          event: "message.part.delta",
+          data: { properties: { messageID: "m1", partID: "p1", field: "text", delta: "Hello live" } },
+        }),
+      })
+      expect(useInboxStore.getState().detail?.messages[0]?.parts?.[0]?.text).toBe("Hello live")
+
+      // Inbox change triggers debounced refresh
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: "event",
+          key: "inbox",
+          event: "inbox.changed",
+          data: { sessionId: "s-live" },
+        }),
+      })
+      await new Promise((r) => setTimeout(r, 300))
+      expect(inboxFetchCount).toBe(1)
+
+      unsubSession()
+      expect(useInboxStore.getState().detail?.streamingConnected).toBe(false)
+      expect(ws.closed).toBe(false)
+
+      unsubGlobal()
+      expect(ws.closed).toBe(true)
+    } finally {
+      eventTransport.dispose()
+      ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs
+    }
   })
 })

@@ -50,6 +50,7 @@ mock.module("../../src/stores/notifications", () => ({
 }))
 
 const { mergeSnapshotMessages, useSessionStore } = await import("../../src/stores/session-store")
+const { EventTransport } = await import("../../src/lib/event-transport")
 const { GlobalEventDispatcher } = await import("../../src/lib/global-event-dispatcher")
 
 function resetStore() {
@@ -401,6 +402,7 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
       close: () => void
     }> = []
     const origEventSource = globalThis.EventSource
+    const origWebSocket = globalThis.WebSocket
     class FakeEventSource {
       static readonly CLOSED = 2
       onopen: (() => void) | null = null
@@ -415,6 +417,7 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
         this.readyState = 2
       }
     }
+    ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = undefined
     ;(globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource
 
     try {
@@ -425,6 +428,7 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
         () => {
           reconnectCount += 1
         },
+        new EventTransport(),
       )
       dispatcher.start()
       expect(instances).toHaveLength(1)
@@ -440,6 +444,7 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
 
       dispatcher.stop()
     } finally {
+      ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = origWebSocket
       ;(globalThis as unknown as { EventSource: unknown }).EventSource = origEventSource
     }
   })

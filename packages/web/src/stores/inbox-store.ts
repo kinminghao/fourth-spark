@@ -14,6 +14,7 @@ import type {
   Todo,
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
+import { eventTransport } from "../lib/event-transport"
 import { dispatchSseEvent, parseEventData } from "../lib/sse-events"
 import { notify } from "./notifications"
 import { mergeSnapshotMessages } from "./session-store"
@@ -125,7 +126,7 @@ interface InboxStoreState {
 
 let detailRequestVersion = 0
 let listRequestVersion = 0
-let globalEventSource: EventSource | null = null
+let globalStreamUnsubscribe: (() => void) | null = null
 let globalSubscribers = 0
 let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let pendingRefreshSelected = false
@@ -717,32 +718,41 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
 
   startGlobalStream() {
     globalSubscribers += 1
-    if (typeof EventSource !== "undefined" && !globalEventSource) {
-      const es = new EventSource("/api/inbox/events")
-      globalEventSource = es
-      es.addEventListener("inbox.changed", (evt) => {
-        let changedSessionId = ""
-        try {
-          const parsed = JSON.parse((evt as MessageEvent).data) as { sessionId?: string }
-          changedSessionId = parsed.sessionId ?? ""
-        } catch {
-          // ignore
-        }
+    if ((typeof WebSocket !== "undefined" || typeof EventSource !== "undefined") && !globalStreamUnsubscribe) {
+      globalStreamUnsubscribe = eventTransport.subscribe(
+        { kind: "inbox" },
+        {
+          onEvent: (eventName, rawData) => {
+            if (eventName !== "inbox.changed") return
+            let changedSessionId = ""
+            const parsed = parseEventData(rawData)
+            if (parsed && typeof parsed === "object" && "sessionId" in parsed) {
+              const sid = (parsed as { sessionId?: unknown }).sessionId
+              if (typeof sid === "string") changedSessionId = sid
+            }
 
-        if (!changedSessionId || get().selectedSessionId === changedSessionId) {
-          pendingRefreshSelected = true
-        }
+            if (!changedSessionId || get().selectedSessionId === changedSessionId) {
+              pendingRefreshSelected = true
+            }
 
-        if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer)
-        refreshDebounceTimer = setTimeout(() => {
-          const shouldRefresh = pendingRefreshSelected
-          pendingRefreshSelected = false
-          void get().loadInbox({ silent: true })
-          if (shouldRefresh && get().selectedSessionId) {
-            void get().refreshSelectedDetail()
-          }
-        }, 250)
-      })
+            if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer)
+            refreshDebounceTimer = setTimeout(() => {
+              const shouldRefresh = pendingRefreshSelected
+              pendingRefreshSelected = false
+              void get().loadInbox({ silent: true })
+              if (shouldRefresh && get().selectedSessionId) {
+                void get().refreshSelectedDetail()
+              }
+            }, 250)
+          },
+          onReconnect: () => {
+            void get().loadInbox({ silent: true })
+            if (get().selectedSessionId) {
+              void get().refreshSelectedDetail()
+            }
+          },
+        },
+      )
     }
 
     return () => {
@@ -753,19 +763,19 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           clearTimeout(refreshDebounceTimer)
           refreshDebounceTimer = null
         }
-        if (globalEventSource) {
-          globalEventSource.close()
-          globalEventSource = null
+        if (globalStreamUnsubscribe) {
+          globalStreamUnsubscribe()
+          globalStreamUnsubscribe = null
         }
       }
     }
   },
 
   subscribeSelectedSessionStream(repoId, sessionId) {
-    if (typeof EventSource === "undefined") return () => {}
+    if (typeof WebSocket === "undefined" && typeof EventSource === "undefined") return () => {}
 
     let disposed = false
-    let source: EventSource | null = null
+    let unsubscribeChannel: (() => void) | null = null
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let attempts = 0
 
@@ -880,53 +890,52 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       },
     }
 
-    const KNOWN_EVENTS = [
-      "message.updated",
-      "message.part.updated",
-      "message.part.delta",
-      "todo.updated",
-      "session.status",
-      "session.idle",
-      "session.error",
-      "session.updated",
-    ]
-
     const connect = () => {
       if (disposed) return
-      const es = new EventSource(api.sessionEventsUrl(repoId, sessionId))
-      source = es
+      let unsub: (() => void) | null = null
+      unsub = eventTransport.subscribe(
+        { kind: "session", repoId, sessionId },
+        {
+          onOpen: () => {
+            if (disposed) return
+            attempts = 0
+            patchDetail((d) => ({ ...d, streamingConnected: true }))
+          },
+          onReconnect: () => {
+            if (disposed) return
+            void get().refreshSelectedDetail()
+          },
+          onEvent: (name, rawData) => {
+            if (disposed) return
+            const data = parseEventData(rawData)
+            if (data === undefined) return
+            dispatchSseEvent(name, data, sessionId, sseTarget)
+          },
+          onClose: (reason) => {
+            if (disposed) return
+            patchDetail((d) => ({ ...d, streamingConnected: false }))
+            if (reason !== "channel") return
 
-      es.onopen = () => {
-        attempts = 0
-        patchDetail((d) => ({ ...d, streamingConnected: true }))
-      }
+            if (unsubscribeChannel === unsub) {
+              unsubscribeChannel = null
+            }
+            unsub?.()
 
-      const handle = (name: string, evt: Event) => {
-        if (disposed || !(evt instanceof MessageEvent)) return
-        const data = parseEventData(evt.data)
-        if (data === undefined) return
-        dispatchSseEvent(name, data, sessionId, sseTarget)
-      }
-
-      es.onmessage = (evt) => handle("message", evt)
-      for (const evtName of KNOWN_EVENTS) {
-        es.addEventListener(evtName, (evt) => handle(evtName, evt))
-      }
-
-      es.onerror = () => {
-        if (disposed) return
-        patchDetail((d) => ({ ...d, streamingConnected: false }))
-        es.close()
-        if (source === es) source = null
-
-        const cur = get().detail
-        const stillBusy = cur?.sessionId === sessionId && (cur.status?.type === "busy" || cur.status?.type === "retry")
-        if (stillBusy && attempts < 4) {
-          const delay = Math.min(1_500 * 2 ** attempts, 12_000)
-          attempts += 1
-          reconnectTimer = setTimeout(connect, delay)
-        }
-      }
+            const cur = get().detail
+            const stillBusy =
+              cur?.sessionId === sessionId && (cur.status?.type === "busy" || cur.status?.type === "retry")
+            if (stillBusy && attempts < 4 && !reconnectTimer) {
+              const delay = Math.min(1_500 * 2 ** attempts, 12_000)
+              attempts += 1
+              reconnectTimer = setTimeout(() => {
+                reconnectTimer = null
+                connect()
+              }, delay)
+            }
+          },
+        },
+      )
+      unsubscribeChannel = unsub
     }
 
     connect()
@@ -937,8 +946,8 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         clearTimeout(reconnectTimer)
         reconnectTimer = null
       }
-      source?.close()
-      source = null
+      unsubscribeChannel?.()
+      unsubscribeChannel = null
       patchDetail((d) => (d.streamingConnected ? { ...d, streamingConnected: false } : d))
     }
   },

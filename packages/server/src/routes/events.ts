@@ -12,7 +12,7 @@ import { logger } from "../middleware/logger"
 export const events = new Hono()
 export const globalEvents = new Hono()
 
-type RawEvent = {
+export type RawEvent = {
   type?: string
   properties?: {
     sessionID?: string
@@ -28,9 +28,9 @@ type RawEvent = {
 // every session stream (OpenCode's `/event` is a single global stream).
 const GLOBAL_EVENT_TYPES = new Set(["file.edited"])
 const HEARTBEAT_MS = 30_000
-const SSE_DELIMITER = "\n\n"
+export const SSE_DELIMITER = "\n\n"
 
-function extractEventSessionId(event: RawEvent): string | undefined {
+export function extractEventSessionId(event: RawEvent): string | undefined {
   const props = event.properties
   if (!props) return undefined
   if (typeof props.sessionID === "string") return props.sessionID
@@ -40,13 +40,13 @@ function extractEventSessionId(event: RawEvent): string | undefined {
   return undefined
 }
 
-function shouldForward(event: RawEvent, sessionId: string, childIds: ReadonlySet<string>): boolean {
+export function shouldForward(event: RawEvent, sessionId: string, childIds: ReadonlySet<string>): boolean {
   const sid = extractEventSessionId(event)
   if (sid !== undefined) return sid === sessionId || childIds.has(sid)
   return event.type !== undefined && GLOBAL_EVENT_TYPES.has(event.type)
 }
 
-function parseBlock(block: string): { dataStr: string; parsed: RawEvent; eventName?: string } | null {
+export function parseBlock(block: string): { dataStr: string; parsed: RawEvent; eventName?: string } | null {
   const dataLines: string[] = []
   let eventName: string | undefined
   for (const line of block.split("\n")) {
@@ -62,7 +62,7 @@ function parseBlock(block: string): { dataStr: string; parsed: RawEvent; eventNa
   }
 }
 
-function learnChildSession(
+export function learnChildSession(
   resolvedType: string | undefined,
   event: RawEvent,
   parentId: string,
