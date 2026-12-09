@@ -2,6 +2,7 @@ import { useSessionStore } from "../stores/session-store"
 import * as api from "./api-client"
 
 const POLL_MS = 60_000
+const TICK_COALESCE_MS = 500
 
 type SupervisorCallbacks = {
   ensureWorker: (sessionId: string) => void
@@ -11,6 +12,7 @@ type SupervisorCallbacks = {
 export class SessionSupervisor {
   private timer: ReturnType<typeof setInterval> | null = null
   private paused = false
+  private lastTickAt = 0
   private repoId: string
   private callbacks: SupervisorCallbacks
 
@@ -47,6 +49,9 @@ export class SessionSupervisor {
   }
 
   private tick(): void {
+    const now = Date.now()
+    if (now - this.lastTickAt < TICK_COALESCE_MS) return
+    this.lastTickAt = now
     const repoId = this.repoId
 
     void useSessionStore.getState().loadSessions(repoId)

@@ -24,6 +24,7 @@ import { baseAgents } from "./routes/base-agents"
 import { cloudRoutes } from "./routes/cloud"
 import { globalCustomAgents, repoCustomAgents } from "./routes/custom-agents"
 import { events, globalEvents } from "./routes/events"
+import { eventWsHub, type WsClientData } from "./routes/events-ws"
 import { fsRoutes } from "./routes/fs"
 import { gitHostRoutes } from "./routes/git-hosts"
 import { health, repoHealth } from "./routes/health"
@@ -246,7 +247,7 @@ async function startup() {
   if (httpsReady) {
     const tls = getTlsPaths()
     try {
-      Bun.serve({
+      Bun.serve<WsClientData>({
         port: HTTPS_PORT,
         ...(BIND_HOST ? { hostname: BIND_HOST } : {}),
         idleTimeout: 0,
@@ -254,7 +255,12 @@ async function startup() {
           cert: Bun.file(tls.cert),
           key: Bun.file(tls.key),
         },
-        fetch: app.fetch,
+        fetch(req, server) {
+          const upgraded = eventWsHub.handleUpgrade(req, server)
+          if (upgraded !== null) return upgraded
+          return app.fetch(req)
+        },
+        websocket: eventWsHub.websocketHandler,
       })
       logger.info({ port: HTTPS_PORT, ips: [...localIPs] }, "HTTPS server started for LAN access")
     } catch (err) {
@@ -268,11 +274,11 @@ async function startup() {
     }
   }
 
-  Bun.serve({
+  Bun.serve<WsClientData>({
     port: PORT,
     ...(BIND_HOST ? { hostname: BIND_HOST } : {}),
     idleTimeout: 0,
-    fetch(req: Request, server: { requestIP(req: Request): { address: string } | null }) {
+    fetch(req, server) {
       const url = new URL(req.url)
       const hostname = url.hostname
 
@@ -286,8 +292,12 @@ async function startup() {
         }
       }
 
+      const upgraded = eventWsHub.handleUpgrade(req, server)
+      if (upgraded !== null) return upgraded
+
       return app.fetch(req)
     },
+    websocket: eventWsHub.websocketHandler,
   })
 
   logger.info({ port: PORT }, "HTTP server ready")
@@ -305,6 +315,7 @@ startup().catch(async (err) => {
 async function gracefulShutdown(signal: string) {
   logger.info({ signal }, "shutting down — stopping all opencode processes")
   stopSyncScheduler()
+  eventWsHub.closeAll()
   await Promise.race([runtimeManager.stopAll(), new Promise<void>((resolve) => setTimeout(resolve, 10_000))])
   await instanceLock.release().catch(() => undefined)
   process.exit(0)
