@@ -11,6 +11,7 @@ const mockSendMessage = mock(() => Promise.resolve())
 const mockReplyQuestion = mock(() => Promise.resolve())
 const mockRejectQuestion = mock(() => Promise.resolve())
 const mockAbortSession = mock(() => Promise.resolve())
+const mockGetSessionStatus = mock(() => Promise.resolve({ type: "busy" }))
 const mockRenameSession = mock(() => Promise.resolve())
 const mockUpdateSessionPinned = mock(() => Promise.resolve())
 const mockUpdateSessionCompleted = mock(() => Promise.resolve())
@@ -32,6 +33,7 @@ mock.module("../../src/lib/api-client", () => ({
   replyQuestion: mockReplyQuestion,
   rejectQuestion: mockRejectQuestion,
   abortSession: mockAbortSession,
+  getSessionStatus: mockGetSessionStatus,
   renameSession: mockRenameSession,
   updateSessionPinned: mockUpdateSessionPinned,
   updateSessionCompleted: mockUpdateSessionCompleted,
@@ -40,19 +42,15 @@ mock.module("../../src/lib/api-client", () => ({
   revertSession: mockRevertSession,
 }))
 
-// Mock message-parts
-mock.module("../../src/lib/message-parts", () => ({
-  isQuestionTool: () => false,
-  isQuestionPending: () => false,
-}))
-
 // Mock notifications
+const mockNotify = mock()
 mock.module("../../src/stores/notifications", () => ({
-  notify: mock(),
+  notify: mockNotify,
   removeNotification: mock(),
 }))
 
-const { useSessionStore } = await import("../../src/stores/session-store")
+const { mergeSnapshotMessages, useSessionStore } = await import("../../src/stores/session-store")
+const { GlobalEventDispatcher } = await import("../../src/lib/global-event-dispatcher")
 
 function resetStore() {
   useSessionStore.setState({
@@ -62,6 +60,8 @@ function resetStore() {
     messagesMeta: {},
     todos: {},
     sessionStatuses: {},
+    sessionOutcomes: {},
+    stoppingSessions: {},
     errorReasons: {},
     queuedMessageIds: {},
     sessionLinks: {},
@@ -242,6 +242,254 @@ describe("session-store — appendMessagePartDelta", () => {
     expect(parts).toHaveLength(1)
     expect(parts[0].id).toBe("p-new")
     expect(parts[0].text).toBe("start")
+  })
+})
+
+describe("FIX-10: turn outcome, stopping state, and error status preservation", () => {
+  beforeEach(() => {
+    resetStore()
+    mockNotify.mockClear()
+    mockAbortSession.mockClear()
+    mockGetSessionStatus.mockClear()
+    mockGetSessionStatus.mockImplementation(() => Promise.resolve({ type: "busy" }))
+  })
+
+  test("abortSession marks stopping without immediately forcing idle while backend is still busy", async () => {
+    useSessionStore.setState({
+      activeSessionId: "ses-1",
+      sessionStatuses: { "ses-1": "busy" },
+    })
+    await useSessionStore.getState().abortSession("repo-1")
+    const s = useSessionStore.getState()
+    expect(s.sessionStatuses["ses-1"]).toBe("busy")
+    expect(s.stoppingSessions["ses-1"]).toBe(true)
+  })
+
+  test("cancelled and interrupted outcomes do not display normal completion toast", () => {
+    useSessionStore.setState({
+      sessions: [{ id: "ses-1", title: "Task" }] as any,
+      sessionStatuses: { "ses-1": "busy" },
+    })
+    useSessionStore.getState().setSessionStatus("ses-1", "idle", undefined, "cancelled")
+    expect(useSessionStore.getState().sessionOutcomes["ses-1"]).toBe("cancelled")
+    expect(mockNotify).toHaveBeenCalledWith("Task — 已取消", "info", "ses-1")
+
+    mockNotify.mockClear()
+    useSessionStore.getState().setSessionStatus("ses-1", "busy")
+    mockNotify.mockClear()
+    useSessionStore.getState().setSessionStatus("ses-1", "idle", "force killed", "interrupted")
+    expect(useSessionStore.getState().sessionOutcomes["ses-1"]).toBe("interrupted")
+    expect(mockNotify).toHaveBeenCalledWith("Task — 已强制中断", "warning", "ses-1")
+  })
+
+  test("bulkSetStatuses preserves error status, outcome, and reason", () => {
+    useSessionStore.getState().bulkSetStatuses({
+      "ses-1": { type: "error", outcome: "failed", reason: "ACP process exited (code 1)" },
+    })
+    const s = useSessionStore.getState()
+    expect(s.sessionStatuses["ses-1"]).toBe("error")
+    expect(s.sessionOutcomes["ses-1"]).toBe("failed")
+    expect(s.errorReasons["ses-1"]).toBe("ACP process exited (code 1)")
+  })
+})
+
+describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
+  beforeEach(() => {
+    resetStore()
+    mockNotify.mockClear()
+    mockGetSessionSnapshot.mockClear()
+    mockGetMessages.mockClear()
+  })
+
+  test("preserves live SSE text/tool parts and new turns that arrived while snapshot was in-flight", () => {
+    const current = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [
+          { id: "p-t1", type: "text", content: "Hello world!" },
+          { id: "p-tool1", type: "tool-invocation", toolName: "read", state: { status: "completed", output: "ok" } },
+        ],
+      },
+      { id: "m-u2", role: "user", parts: [{ id: "p-u2", type: "text", content: "follow-up" }] },
+    ]
+    const staleSnapshot = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [{ id: "p-t1", type: "text", content: "Hello" }],
+      },
+    ]
+
+    const merged = mergeSnapshotMessages(current, staleSnapshot, { isBusy: true })
+    expect(merged.map((m) => m.id)).toEqual(["m-u1", "m-a1", "m-u2"])
+    expect(merged[1].parts).toHaveLength(2)
+    expect(merged[1].parts?.[0]?.content).toBe("Hello world!")
+    expect(merged[1].parts?.[1]?.id).toBe("p-tool1")
+  })
+
+  test("fills missed messages and completed tool calls after SSE disconnect without doubling deltas", () => {
+    const beforeDisconnect = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [
+          { id: "p-t1", type: "text", content: "Hello" },
+          { id: "p-tool1", type: "tool-invocation", toolName: "bash", state: { status: "running" } },
+        ],
+      },
+    ]
+    const afterReconnectSnapshot = [
+      { id: "m-u1", role: "user", parts: [{ id: "p-u1", type: "text", content: "hi" }] },
+      {
+        id: "m-a1",
+        role: "assistant",
+        parts: [
+          { id: "p-t1", type: "text", content: "Hello world, done." },
+          {
+            id: "p-tool1",
+            type: "tool-invocation",
+            toolName: "bash",
+            output: "exit 0",
+            state: { status: "completed" },
+          },
+          { id: "p-t2", type: "text", content: "Summary." },
+        ],
+      },
+    ]
+
+    const mergedBusy = mergeSnapshotMessages(beforeDisconnect, afterReconnectSnapshot, { isBusy: true })
+    expect(mergedBusy[1].parts?.map((p) => p.id)).toEqual(["p-t1", "p-tool1", "p-t2"])
+    expect(mergedBusy[1].parts?.[0]?.content).toBe("Hello world, done.")
+    expect(mergedBusy[1].parts?.[1]?.state?.status).toBe("completed")
+
+    const mergedIdle = mergeSnapshotMessages(beforeDisconnect, afterReconnectSnapshot, { isBusy: false })
+    expect(mergedIdle).toEqual(afterReconnectSnapshot)
+  })
+
+  test("refreshSessionData propagates status outcome/reason without firing historical completion toasts", async () => {
+    mockGetSessionSnapshot.mockImplementation(() =>
+      Promise.resolve({
+        status: { type: "idle", outcome: "cancelled", reason: "user cancelled" },
+      }),
+    )
+    mockGetMessages.mockImplementation(() =>
+      Promise.resolve({
+        messages: [{ id: "m-1", role: "user", parts: [{ id: "p-1", type: "text", content: "hi" }] }],
+        total: 1,
+        hasMore: false,
+      }),
+    )
+
+    await useSessionStore.getState().refreshSessionData("repo-1", "ses-1")
+    const s = useSessionStore.getState()
+    expect(s.sessionStatuses["ses-1"]).toBe("idle")
+    expect(s.sessionOutcomes["ses-1"]).toBe("cancelled")
+    expect(s.errorReasons["ses-1"]).toBe("user cancelled")
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  test("GlobalEventDispatcher triggers onReconnect after disconnect/error but not on initial open", () => {
+    const instances: Array<{
+      onopen: (() => void) | null
+      onerror: (() => void) | null
+      readyState: number
+      addEventListener: () => void
+      close: () => void
+    }> = []
+    const origEventSource = globalThis.EventSource
+    class FakeEventSource {
+      static readonly CLOSED = 2
+      onopen: (() => void) | null = null
+      onmessage: ((e: MessageEvent) => void) | null = null
+      onerror: (() => void) | null = null
+      readyState = 1
+      constructor(_url: string) {
+        instances.push(this)
+      }
+      addEventListener() {}
+      close() {
+        this.readyState = 2
+      }
+    }
+    ;(globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource
+
+    try {
+      let reconnectCount = 0
+      const dispatcher = new GlobalEventDispatcher(
+        "repo-1",
+        () => {},
+        () => {
+          reconnectCount += 1
+        },
+      )
+      dispatcher.start()
+      expect(instances).toHaveLength(1)
+
+      // Initial open should NOT trigger reconnect resync
+      instances[0].onopen?.()
+      expect(reconnectCount).toBe(0)
+
+      // Native EventSource reconnect (error -> open on same instance) MUST trigger resync
+      instances[0].onerror?.()
+      instances[0].onopen?.()
+      expect(reconnectCount).toBe(1)
+
+      dispatcher.stop()
+    } finally {
+      ;(globalThis as unknown as { EventSource: unknown }).EventSource = origEventSource
+    }
+  })
+
+  test("FIX-12: notifyConfigWarning surfaces explicit warning toast without silent success", () => {
+    useSessionStore.setState({
+      sessions: [{ id: "ses-1", title: "Restored Task" }] as any,
+    })
+    useSessionStore
+      .getState()
+      .notifyConfigWarning("ses-1", [{ configId: "thought_level", desired: "low", actual: "high", reason: "rejected" }])
+    expect(mockNotify).toHaveBeenCalledWith(
+      "Restored Task — 部分配置未恢复：thought_level(期望 low，当前 high)",
+      "warning",
+      "ses-1",
+    )
+  })
+
+  test("marks queued user messages even when SSE arrives before HTTP resolves and clears badges on idle/error", async () => {
+    let resolveSend!: () => void
+    mockSendMessage.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSend = resolve
+        }),
+    )
+
+    useSessionStore.setState({
+      activeSessionId: "ses-q",
+      sessions: [{ id: "ses-q", title: "Queue Test" }] as any,
+      sessionStatuses: { "ses-q": "busy" },
+      messages: { "ses-q": [] },
+      queuedMessageIds: {},
+    })
+
+    const sendPromise = useSessionStore.getState().sendMessage("repo-1", "queued prompt")
+    // Simulate SSE message.updated arriving BEFORE HTTP response finishes
+    useSessionStore.getState().updateMessage("ses-q", {
+      id: "antigravity-user-ses-2",
+      role: "user",
+      parts: [{ id: "p1", type: "text", content: "queued prompt" }],
+    })
+    expect(useSessionStore.getState().queuedMessageIds["ses-q"]).toEqual(["antigravity-user-ses-2"])
+
+    resolveSend()
+    expect(await sendPromise).toBe(true)
+
+    // When status moves to idle (e.g. abort/completion), remaining queued badges clear
+    useSessionStore.getState().setSessionStatus("ses-q", "idle", undefined, "cancelled")
+    expect(useSessionStore.getState().queuedMessageIds["ses-q"]).toBeUndefined()
   })
 })
 

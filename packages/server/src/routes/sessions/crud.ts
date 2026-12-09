@@ -1,8 +1,11 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
 import type { Hono } from "hono"
+import type { RuntimeClient } from "../../core/runtime-client"
 import type { PromptFile, Session, SessionStatus } from "../../core/runtime-types"
 import { db } from "../../db/index"
 import {
+  fillDerivedSessionTitles,
+  getFirstUserMessageTitles,
   getRepoDirectory,
   getSessionFromDB,
   getSessionLinksFromDB,
@@ -23,14 +26,67 @@ import {
 import { syncSessionsList } from "../../db/sync"
 import { resolveAgent } from "../../lib/agent-validator"
 import { DEFAULT_VARIANT } from "../../lib/config"
+import { recordInboxEvent, truncatePreview } from "../../lib/inbox-service"
 import { paginatedResponse, parsePagination } from "../../lib/pagination"
 import { runtimeManager } from "../../lib/process-manager"
 import { getSessionClient } from "../../lib/session-runtime"
+import { deriveSessionTitle } from "../../lib/session-title"
 import { parseBody } from "../../lib/validation"
 import { workspaceManager } from "../../lib/workspace-manager"
 import { logger } from "../../middleware/logger"
+import { resolveSessionWorkspace } from "./files"
 import { autoAssignIssue, buildIssueContext } from "./issue-context"
 import { CreateSessionBody, SessionLinkBody, UpdateSessionBody, validateFiles } from "./schemas"
+
+async function resolveLiveSessionStatus(
+  repoId: string | undefined,
+  sessionId: string,
+  primaryClient: RuntimeClient | null,
+): Promise<SessionStatus> {
+  const candidates: RuntimeClient[] = []
+  const seen = new Set<RuntimeClient>()
+  const add = (c: RuntimeClient | null | undefined) => {
+    if (!c || seen.has(c)) return
+    seen.add(c)
+    candidates.push(c)
+  }
+
+  add(primaryClient)
+  if (repoId) {
+    for (const c of runtimeManager.listClients(repoId)) {
+      add(c)
+    }
+  }
+
+  const ws = await resolveSessionWorkspace(sessionId).catch(() => null)
+  if (ws?.localPath) {
+    for (const c of [...candidates]) {
+      try {
+        add(c.withDirectory(ws.localPath))
+      } catch {
+        // Ignore runtimes without per-directory scoping
+      }
+    }
+  }
+
+  let fallback: SessionStatus = { type: "idle" }
+  for (const client of candidates) {
+    try {
+      const all = await client.getSessionStatus()
+      const found = all[sessionId]
+      if (!found) continue
+      if (found.type === "busy" || found.type === "retry") return found
+      if (found.type === "error") {
+        fallback = found
+      } else if (fallback.type === "idle" && ("outcome" in found || "reason" in found)) {
+        fallback = found
+      }
+    } catch {
+      // Ignore individual runtime polling errors
+    }
+  }
+  return fallback
+}
 
 export function registerCrudRoutes(app: Hono): void {
   app.post("/", async (c) => {
@@ -42,9 +98,6 @@ export function registerCrudRoutes(app: Hono): void {
     if (!repo) {
       return c.json({ error: "Repo not found" }, 404)
     }
-    const runtimeType = repo.runtimeType ?? "opencode"
-    const isAntigravity = runtimeType === "antigravity"
-
     const [body, err] = await parseBody(c, CreateSessionBody)
     if (err) return err
     const message = typeof body.message === "string" ? body.message.trim() : ""
@@ -64,15 +117,18 @@ export function registerCrudRoutes(app: Hono): void {
         400,
       )
     }
+
+    const customAgentRow = body.customAgentId
+      ? (await db.select().from(customAgents).where(eq(customAgents.id, body.customAgentId)))[0]
+      : undefined
+
+    // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default
+    const runtimeType = body.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? "opencode"
+    const isAntigravity = runtimeType === "antigravity"
+
     if (isAntigravity) {
-      if (body.customAgentId) {
-        return c.json({ error: "Custom agents are not supported by the Antigravity runtime" }, 400)
-      }
-      if (hasFiles) {
-        return c.json({ error: "Attachments are not supported by the Antigravity runtime" }, 400)
-      }
-      if (!message) {
-        return c.json({ error: "A non-empty message is required for the Antigravity runtime" }, 400)
+      if (!message && !customAgentRow && !hasFiles) {
+        return c.json({ error: "A non-empty message or image attachment is required for the Antigravity runtime" }, 400)
       }
     }
 
@@ -83,16 +139,25 @@ export function registerCrudRoutes(app: Hono): void {
     let customAgentId: string | null = null
     let memoryEnabled = false
 
-    if (body.customAgentId) {
-      const [ca] = await db.select().from(customAgents).where(eq(customAgents.id, body.customAgentId))
-      if (ca) {
-        customAgentId = ca.id
-        memoryEnabled = ca.memoryEnabled === 1
-        agent = ca.baseAgent
-        if (ca.model) model = ca.model
-        if (ca.systemPrompt) systemPrompt = ca.systemPrompt
-        systemPromptPosition = ca.systemPromptPosition
+    const requestedTitle = body.title?.trim() ?? ""
+    const fallbackFileTitle = hasFiles ? files[0]?.filename?.trim() || "图片对话" : ""
+    const initialTitle =
+      requestedTitle || (isAntigravity ? deriveSessionTitle(message || fallbackFileTitle) : "") || undefined
+
+    if (customAgentRow) {
+      customAgentId = customAgentRow.id
+      memoryEnabled = customAgentRow.memoryEnabled === 1
+      if (isAntigravity) {
+        // Only forward baseAgent as native `agy --agent <name>` when this Custom Agent is explicitly Antigravity-scoped.
+        if (customAgentRow.runtimeType === "antigravity" && customAgentRow.baseAgent?.trim()) {
+          agent = customAgentRow.baseAgent.trim()
+        }
+      } else {
+        if (customAgentRow.baseAgent?.trim()) agent = customAgentRow.baseAgent.trim()
+        if (customAgentRow.model && customAgentRow.runtimeType !== "antigravity") model = customAgentRow.model
       }
+      if (customAgentRow.systemPrompt) systemPrompt = customAgentRow.systemPrompt
+      systemPromptPosition = customAgentRow.systemPromptPosition
     }
 
     const parts: string[] = []
@@ -132,7 +197,10 @@ export function registerCrudRoutes(app: Hono): void {
     }
     if (message) parts.push(message)
 
-    const client = runtimeManager.requireClient(repoId, runtimeType)
+    const client = await runtimeManager.ensureRuntime(repoId, repo.localPath, runtimeType)
+    if (repo.status !== "active") {
+      await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repoId))
+    }
     if (!isAntigravity) {
       agent = await resolveAgent(client, agent)
     }
@@ -141,7 +209,7 @@ export function registerCrudRoutes(app: Hono): void {
     let cwd = repo.localPath
 
     if (repo.worktreeEnabled) {
-      const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, repo.runtimeType)
+      const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, runtimeType)
       workspaceId = workspace.id
       cwd = workspace.localPath
       if (!isAntigravity) {
@@ -155,7 +223,7 @@ export function registerCrudRoutes(app: Hono): void {
 
     let session: Session
     try {
-      session = await client.createSession({ agent, title: body.title, cwd })
+      session = await client.createSession({ agent, title: initialTitle, cwd })
     } catch (e) {
       if (workspaceId) await workspaceManager.remove(workspaceId).catch(() => {})
       throw e
@@ -166,12 +234,13 @@ export function registerCrudRoutes(app: Hono): void {
       .insert(sessionsTable)
       .values({
         id: session.id,
-        title: body.title ?? "",
+        title: requestedTitle,
         repoId,
         workspaceId,
         issueId: body.issueId ?? null,
         customAgentId,
         agent: agent ?? null,
+        model: session.model ?? null,
         directory: cwd,
         runtimeType,
         runtimeSessionId: session.runtimeSessionId ?? session.id,
@@ -182,11 +251,36 @@ export function registerCrudRoutes(app: Hono): void {
         target: sessionsTable.id,
         set: { repoId, workspaceId, issueId: body.issueId ?? null, customAgentId, timeUpdated: now },
       })
+    // Merge Antigravity Custom Agent config defaults with explicit request overrides
+    const effectiveConfigOptions: Array<{ configId: string; value: string }> = []
+    if (isAntigravity) {
+      const merged = new Map<string, string>()
+      if (customAgentRow?.runtimeType === "antigravity") {
+        if (customAgentRow.model?.trim()) merged.set("model", customAgentRow.model.trim())
+        if (customAgentRow.variant?.trim()) merged.set("thought_level", customAgentRow.variant.trim())
+        if (customAgentRow.mode?.trim()) merged.set("mode", customAgentRow.mode.trim())
+      }
+      for (const opt of body.configOptions ?? []) {
+        merged.set(opt.configId, opt.value)
+      }
+      for (const [configId, value] of merged) {
+        effectiveConfigOptions.push({ configId, value })
+      }
+    } else if (body.configOptions?.length) {
+      effectiveConfigOptions.push(...body.configOptions)
+    }
+
     try {
+      if (effectiveConfigOptions.length > 0 && client.setConfigOption) {
+        for (const opt of effectiveConfigOptions) {
+          await client.setConfigOption(session.id, opt.configId, opt.value)
+        }
+        session = await client.getSession(session.id).catch(() => session)
+      }
       await client.prompt(
         session.id,
         prompt,
-        isAntigravity ? {} : { agent, model, variant: body.variant ?? DEFAULT_VARIANT, files },
+        isAntigravity ? { files } : { agent, model, variant: body.variant ?? DEFAULT_VARIANT, files },
       )
     } catch (e) {
       logger.error({ err: e, sessionId: session.id, agent, model }, "prompt failed after session creation, cleaning up")
@@ -217,6 +311,13 @@ export function registerCrudRoutes(app: Hono): void {
       )
     }
 
+    void recordInboxEvent({
+      sessionId: session.id,
+      repoId,
+      eventType: "running",
+      previewText: truncatePreview(message || requestedTitle || ""),
+    })
+
     return c.json(
       {
         ...session,
@@ -238,36 +339,48 @@ export function registerCrudRoutes(app: Hono): void {
     const pg = parsePagination({ limit: c.req.query("limit"), offset: c.req.query("offset") })
     if (!directory) return c.json(paginatedResponse([], 0, pg))
 
-    const client = runtimeManager.getClient(repoId)
+    const clients = runtimeManager.listClients(repoId)
     let liveIds: Set<string> | undefined
     let liveResult: Array<Record<string, unknown>> | undefined
 
-    if (client) {
-      try {
-        const list = await client.listSessions()
-        syncSessionsList(list).catch((err) => {
-          logger.warn({ err, repoId }, "session list sync failed")
-        })
-        const ids = list.map((s) => s.id)
+    if (clients.length > 0) {
+      const combinedList: Session[] = []
+      const seenIds = new Set<string>()
+      for (const client of clients) {
+        try {
+          const list = await client.listSessions()
+          if (list.length > 0 && !client.selfPersistsEvents) {
+            syncSessionsList(list).catch((err) => {
+              logger.warn({ err, repoId }, "session list sync failed")
+            })
+          }
+          for (const item of list) {
+            if (seenIds.has(item.id)) continue
+            seenIds.add(item.id)
+            combinedList.push(item)
+          }
+        } catch (err) {
+          logger.warn({ err, repoId }, "runtime unavailable for listSessions, continuing")
+        }
+      }
+      if (combinedList.length > 0) {
+        const ids = combinedList.map((s) => s.id)
         liveIds = new Set(ids)
-        const dbRows =
-          ids.length > 0
-            ? await db
-                .select({
-                  id: sessionsTable.id,
-                  issueId: sessionsTable.issueId,
-                  title: sessionsTable.title,
-                  parentId: sessionsTable.parentId,
-                  completedAt: sessionsTable.completedAt,
-                  pinnedAt: sessionsTable.pinnedAt,
-                  runtimeType: sessionsTable.runtimeType,
-                  runtimeSessionId: sessionsTable.runtimeSessionId,
-                })
-                .from(sessionsTable)
-                .where(inArray(sessionsTable.id, ids))
-            : []
+        const dbRows = await db
+          .select({
+            id: sessionsTable.id,
+            issueId: sessionsTable.issueId,
+            title: sessionsTable.title,
+            parentId: sessionsTable.parentId,
+            completedAt: sessionsTable.completedAt,
+            pinnedAt: sessionsTable.pinnedAt,
+            runtimeType: sessionsTable.runtimeType,
+            runtimeSessionId: sessionsTable.runtimeSessionId,
+          })
+          .from(sessionsTable)
+          .where(inArray(sessionsTable.id, ids))
         const dbMap = new Map(dbRows.map((r) => [r.id, r]))
-        liveResult = list
+        liveResult = combinedList
           .filter((s) => {
             const row = dbMap.get(s.id)
             return !(row?.title?.startsWith("[internal]") || s.title?.startsWith("[internal]"))
@@ -285,8 +398,6 @@ export function registerCrudRoutes(app: Hono): void {
               runtimeSessionId: row?.runtimeSessionId ?? s.id,
             }
           })
-      } catch (err) {
-        logger.warn({ err, repoId }, "opencode unavailable for listSessions, falling back to DB")
       }
     }
 
@@ -296,6 +407,7 @@ export function registerCrudRoutes(app: Hono): void {
       : dbSessions.filter((s) => !s.title?.startsWith("[internal]"))
 
     const merged = [...(liveResult ?? []), ...dbOnly]
+    await fillDerivedSessionTitles(merged as Array<{ id: string; title?: string }>)
     merged.sort((a, b) => {
       const pa = typeof a.pinnedAt === "number" ? a.pinnedAt : undefined
       const pb = typeof b.pinnedAt === "number" ? b.pinnedAt : undefined
@@ -367,15 +479,11 @@ export function registerCrudRoutes(app: Hono): void {
     const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
 
-    const client = await getSessionClient(repoId, sessionId)
+    // Read-only snapshot must never spawn an unloaded per-session process.
+    const client = await getSessionClient(repoId, sessionId, { load: false })
 
     const liveSessionPromise = client ? client.getSession(sessionId).catch(() => null) : Promise.resolve(null)
-    const statusPromise = client
-      ? client
-          .getSessionStatus()
-          .then((all) => all[sessionId] ?? { type: "idle" })
-          .catch(() => ({ type: "idle" as const }))
-      : Promise.resolve({ type: "idle" as const })
+    const statusPromise = resolveLiveSessionStatus(repoId, sessionId, client)
     const liveTodosPromise = client ? client.getTodos(sessionId).catch(() => null) : Promise.resolve(null)
 
     const [dbSession, liveSession, liveTodos, status, links] = await Promise.all([
@@ -401,9 +509,37 @@ export function registerCrudRoutes(app: Hono): void {
             : {}),
         }
       : dbSession
+    let sessionWithTitle = session
+    if (session && !session.title?.trim()) {
+      const title = (await getFirstUserMessageTitles([sessionId])).get(sessionId)
+      if (title) sessionWithTitle = { ...session, title }
+    }
     const todos = liveTodos ?? (await getTodosFromDB(sessionId))
 
-    return c.json({ session, todos, status, links })
+    return c.json({ session: sessionWithTitle, todos, status, links })
+  })
+
+  app.get("/config-defaults", async (c) => {
+    const repoId = c.req.param("repoId")
+    const requestedRuntime = c.req.query("runtimeType") || undefined
+    let client = runtimeManager.getClient(repoId, requestedRuntime)
+    if (!client && repoId) {
+      const [repo] = await db
+        .select({ localPath: repos.localPath, runtimeType: repos.runtimeType })
+        .from(repos)
+        .where(eq(repos.id, repoId))
+      const targetRuntime = requestedRuntime ?? repo?.runtimeType ?? undefined
+      if (repo && targetRuntime === "antigravity") {
+        try {
+          client = await runtimeManager.ensureRuntime(repoId, repo.localPath, targetRuntime)
+        } catch {}
+      }
+    }
+    const defaults = (await client?.discoverDefaultConfig?.()) ?? client?.getDefaultConfig?.()
+    if (!defaults || defaults.configOptions.length === 0) {
+      return c.json({ configOptions: [], available: false })
+    }
+    return c.json({ ...defaults, available: true })
   })
 
   app.get("/status", async (c) => {
@@ -421,14 +557,17 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id", async (c) => {
     const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const client = await getSessionClient(repoId, sessionId)
+    const client = await getSessionClient(repoId, sessionId, { load: false })
     if (client) {
       try {
         const live = await client.getSession(sessionId)
         const dbSession = await getSessionFromDB(sessionId)
+        let title = dbSession?.title?.trim() || live.title?.trim()
+        if (!title) title = (await getFirstUserMessageTitles([sessionId])).get(sessionId)
         if (dbSession) {
           return c.json({
             ...live,
+            ...(title ? { title } : {}),
             cost: dbSession.cost,
             tokens: dbSession.tokens,
             model: dbSession.model,
@@ -436,7 +575,7 @@ export function registerCrudRoutes(app: Hono): void {
             runtimeSessionId: dbSession.runtimeSessionId ?? undefined,
           })
         }
-        return c.json(live)
+        return c.json(title ? { ...live, title } : live)
       } catch (err) {
         logger.warn({ err, repoId }, "opencode unavailable for getSession, falling back to DB")
       }
@@ -449,7 +588,7 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id/todos", async (c) => {
     const repoId = c.req.param("repoId")
     const id = c.req.param("id")
-    const client = await getSessionClient(repoId, id)
+    const client = await getSessionClient(repoId, id, { load: false })
     if (client) {
       try {
         return c.json(await client.getTodos(id))
@@ -524,16 +663,8 @@ export function registerCrudRoutes(app: Hono): void {
   app.get("/:id/status", async (c) => {
     const repoId = c.req.param("repoId")
     const id = c.req.param("id")
-    const client = await getSessionClient(repoId, id)
-    if (client) {
-      try {
-        const all = await client.getSessionStatus()
-        const status: SessionStatus = all[id] ?? { type: "idle" }
-        return c.json(status)
-      } catch {
-        // Process down → session is idle
-      }
-    }
-    return c.json({ type: "idle" } satisfies SessionStatus)
+    const client = await getSessionClient(repoId, id, { load: false })
+    const status = await resolveLiveSessionStatus(repoId, id, client)
+    return c.json(status)
   })
 }

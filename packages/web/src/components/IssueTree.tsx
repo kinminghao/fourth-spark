@@ -25,18 +25,18 @@ export function TreeNode({
         type="button"
         onClick={() => onSelect(issue.id)}
         className={clsx(
-          "group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-          isCurrent ? "bg-blue-500/10 text-blue-400" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+          "group flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+          isCurrent ? "bg-blue-500/12 font-medium text-accent" : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
         )}
         style={{ paddingLeft: `${depth * 18 + 8}px` }}
       >
         <span
           className={clsx(
             "h-1.5 w-1.5 shrink-0 rounded-full",
-            issue.state === "open" ? "bg-emerald-400" : "bg-purple-400",
+            issue.state === "open" ? "bg-emerald-500" : "bg-purple-500",
           )}
         />
-        <span className="shrink-0 font-mono text-[10px] text-fg-6">#{issue.number}</span>
+        <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-4">#{issue.number}</span>
         <span className="min-w-0 truncate">{issue.title}</span>
       </button>
 
@@ -95,21 +95,21 @@ export function IssueTreeSidebar({
     <div className="flex w-full flex-col">
       {/* Top half: subtask tree */}
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center gap-1.5 border-b border-line px-3 py-3">
-          <Network className="h-3.5 w-3.5 text-fg-5" />
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-4">子任务树</span>
+        <div className="flex h-11 items-center gap-1.5 border-b border-line px-3">
+          <Network className="h-3.5 w-3.5 text-accent" />
+          <span className="text-xs font-semibold text-fg">子任务树</span>
         </div>
 
         {total > 0 && (
           <div className="border-b border-line px-3 py-2">
-            <div className="h-1 overflow-hidden rounded-full bg-elevated">
+            <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-blue-500 transition-all"
+                className="h-full rounded-full bg-blue-500 transition-[width] duration-300"
                 style={{ width: `${pct}%` }}
               />
             </div>
-            <p className="mt-1 font-mono text-[10px] text-fg-6">
-              {closed} / {total} completed
+            <p className="mt-1 font-mono text-[10px] tabular-nums text-fg-4">
+              {closed} / {total} 已完成
             </p>
           </div>
         )}

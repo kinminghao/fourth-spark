@@ -128,11 +128,11 @@ function SwipeTooltip({
 }) {
   return (
     <div className="fixed inset-x-0 bottom-24 z-[10000] flex justify-center px-4">
-      <div className="w-72 rounded-xl border border-line bg-surface p-4 shadow-2xl">
+      <div className="fs-popover relative w-72 rounded-2xl p-4">
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-2 top-2 rounded-md p-1 text-fg-5 transition-colors hover:bg-elevated hover:text-fg-3"
+          className="absolute right-2.5 top-2.5 rounded-lg p-1 text-fg-5 transition-colors hover:bg-elevated hover:text-fg-2"
           aria-label="关闭引导"
         >
           <X className="h-3.5 w-3.5" />
@@ -143,12 +143,12 @@ function SwipeTooltip({
           <span className="font-mono text-[11px] tabular-nums text-fg-5">
             {stepIdx + 1} / {total}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {!isFirst && (
               <button
                 type="button"
                 onClick={onPrev}
-                className="rounded-md px-3 py-1 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+                className="rounded-lg px-2.5 py-1 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
               >
                 上一步
               </button>
@@ -156,7 +156,7 @@ function SwipeTooltip({
             <button
               type="button"
               onClick={onNext}
-              className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+              className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white shadow-sm shadow-blue-600/20 transition-colors hover:bg-blue-500"
             >
               {isLast ? "完成" : "下一步"}
             </button>
@@ -345,13 +345,13 @@ export function GuideTour() {
 
       <div
         ref={tooltipRef}
-        className="fixed z-[10000] w-72 rounded-xl border border-line bg-surface p-4 shadow-2xl"
+        className="fs-popover fixed z-[10000] w-72 rounded-2xl p-4"
         style={tooltipStyle(rect!, current.position)}
       >
         <button
           type="button"
           onClick={closeTour}
-          className="absolute right-2 top-2 rounded-md p-1 text-fg-5 transition-colors hover:bg-elevated hover:text-fg-3"
+          className="absolute right-2.5 top-2.5 rounded-lg p-1 text-fg-5 transition-colors hover:bg-elevated hover:text-fg-2"
           aria-label="关闭引导"
         >
           <X className="h-3.5 w-3.5" />
@@ -364,12 +364,12 @@ export function GuideTour() {
           <span className="font-mono text-[11px] tabular-nums text-fg-5">
             {step + 1} / {total}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {!isFirst && (
               <button
                 type="button"
                 onClick={prev}
-                className="rounded-md px-3 py-1 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+                className="rounded-lg px-2.5 py-1 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
               >
                 上一步
               </button>
@@ -377,7 +377,7 @@ export function GuideTour() {
             <button
               type="button"
               onClick={next}
-              className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+              className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white shadow-sm shadow-blue-600/20 transition-colors hover:bg-blue-500"
             >
               {isLast ? "完成" : "下一步"}
             </button>

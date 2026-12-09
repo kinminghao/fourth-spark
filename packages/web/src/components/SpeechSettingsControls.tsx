@@ -3,9 +3,6 @@ import { useSpeechVoices } from "../hooks/use-speech-voices"
 import { speechController } from "../lib/speech/speech-controller"
 import { SPEECH_RATES, useSpeechSettingsStore } from "../stores/speech-settings-store"
 
-const SELECT_CLASS =
-  "mt-1 w-full rounded-md border border-line bg-base px-3 py-2 text-xs text-fg focus:border-blue-500 focus:outline-none"
-
 function sortVoices(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
   return [...voices].sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
 }
@@ -18,7 +15,7 @@ export function SpeechSettingsControls() {
   const setRate = useSpeechSettingsStore((state) => state.setRate)
 
   if (!speechController.isSupported()) {
-    return <p className="text-xs text-fg-5">当前环境不支持语音朗读</p>
+    return <p className="text-xs text-fg-4">当前环境不支持语音朗读</p>
   }
 
   return (
@@ -28,7 +25,7 @@ export function SpeechSettingsControls() {
         <select
           value={voiceURI ?? ""}
           onChange={(event) => setVoiceURI(event.target.value || null)}
-          className={SELECT_CLASS}
+          className="fs-input mt-1 w-full px-3 py-2 text-xs"
         >
           <option value="">系统默认</option>
           {sortVoices(voices).map((voice) => (
@@ -41,15 +38,17 @@ export function SpeechSettingsControls() {
 
       <div>
         <span className="text-xs font-medium text-fg-3">语速</span>
-        <div className="mt-1 flex flex-wrap gap-1">
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
           {SPEECH_RATES.map((option) => (
             <button
               key={option}
               type="button"
               onClick={() => setRate(option)}
               className={clsx(
-                "rounded-md px-2.5 py-1 text-xs transition-colors",
-                rate === option ? "bg-blue-600 text-white" : "border border-line text-fg-3 hover:bg-elevated",
+                "rounded-lg border px-2.5 py-1 font-mono text-xs tabular-nums transition-all duration-150",
+                rate === option
+                  ? "border-blue-500/40 bg-blue-500/12 font-semibold text-accent shadow-2xs"
+                  : "border-line bg-base text-fg-3 hover:border-line-hard hover:bg-elevated hover:text-fg",
               )}
             >
               {`${option.toFixed(1)}x`}
@@ -58,7 +57,7 @@ export function SpeechSettingsControls() {
         </div>
       </div>
 
-      <p className="text-[11px] text-fg-5">音色由系统提供；调整将在下一句生效，且仅本设备生效。</p>
+      <p className="text-[11px] text-fg-4">音色由系统提供；调整将在下一句生效，且仅本设备生效。</p>
     </div>
   )
 }

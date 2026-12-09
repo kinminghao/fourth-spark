@@ -33,6 +33,11 @@ export interface RuntimeProvider {
   refreshCredentials?(): Promise<void>
 
   initialize(repoId: string, localPath: string): Promise<void>
+  /**
+   * Detect and adopt an already-running process for `repoId` without spawning
+   * a new process. Returns true when an existing live process was attached.
+   */
+  attachExisting?(repoId: string, localPath: string): Promise<boolean>
   teardown(repoId: string): Promise<void>
   isReady(repoId: string): boolean
   getClient(repoId: string): RuntimeClient | null

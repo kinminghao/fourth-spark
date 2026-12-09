@@ -154,6 +154,8 @@ repoRoutes.post("/", async (c) => {
 
   try {
     await runtimeManager.start(id, body.localPath, runtimeType)
+    await runtimeManager.startCompanionRuntimes(id, body.localPath, runtimeType)
+    await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, id))
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to start runtime"
     return c.json({ id, name: body.name, status: "error", error: msg }, 201)
@@ -171,6 +173,7 @@ repoRoutes.get("/", async (c) => {
     ...r,
     worktreeEnabled: Boolean(r.worktreeEnabled),
     running: runtimeManager.isRunning(r.id),
+    runningRuntimes: runtimeManager.listRunningRuntimes(r.id),
     branch: getBranch(r.localPath),
     capabilities: capabilitiesFor(r.runtimeType),
   }))
@@ -188,6 +191,7 @@ repoRoutes.get("/:id", async (c) => {
     ...repo,
     worktreeEnabled: Boolean(repo.worktreeEnabled),
     running: runtimeManager.isRunning(repo.id),
+    runningRuntimes: runtimeManager.listRunningRuntimes(repo.id),
     branch: getBranch(repo.localPath),
     capabilities: capabilitiesFor(repo.runtimeType),
   })
@@ -210,7 +214,17 @@ repoRoutes.post("/:id/start", async (c) => {
   if (!repo) return c.json({ error: "Repo not found" }, 404)
   try {
     await runtimeManager.start(repo.id, repo.localPath, repo.runtimeType ?? undefined)
-    return c.json({ status: "active" })
+    const companions = await runtimeManager.startCompanionRuntimes(
+      repo.id,
+      repo.localPath,
+      repo.runtimeType ?? undefined,
+    )
+    await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repo.id))
+    return c.json({
+      status: "active",
+      runningRuntimes: runtimeManager.listRunningRuntimes(repo.id),
+      companions,
+    })
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to start"
     return c.json({ error: msg }, 500)
@@ -219,7 +233,9 @@ repoRoutes.post("/:id/start", async (c) => {
 
 // POST /api/repos/:id/stop — manually stop a running repo.
 repoRoutes.post("/:id/stop", async (c) => {
-  await runtimeManager.stop(c.req.param("id"))
+  const id = c.req.param("id")
+  await runtimeManager.stop(id)
+  await db.update(repos).set({ status: "inactive", updatedAt: Date.now() }).where(eq(repos.id, id))
   return c.json({ status: "inactive" })
 })
 
@@ -362,11 +378,17 @@ repoRoutes.patch("/:id/runtime", async (c) => {
     return c.json({ runtimeType: body.runtimeType })
   }
 
-  const wasRunning = runtimeManager.isRunning(id)
-  if (wasRunning) await runtimeManager.stop(id)
+  const wasRunning = runtimeManager.isRunning(id) || repo.status === "active"
   await db.update(repos).set({ runtimeType: body.runtimeType, updatedAt: Date.now() }).where(eq(repos.id, id))
   if (wasRunning) {
-    await runtimeManager.start(id, repo.localPath, body.runtimeType)
+    try {
+      // Switch the repo's default runtime without tearing down previously
+      // active runtime instances so existing sessions keep running undisturbed.
+      await runtimeManager.start(id, repo.localPath, body.runtimeType)
+    } catch (err) {
+      await db.update(repos).set({ runtimeType: repo.runtimeType, updatedAt: Date.now() }).where(eq(repos.id, id))
+      throw err
+    }
   }
   return c.json({ runtimeType: body.runtimeType })
 })

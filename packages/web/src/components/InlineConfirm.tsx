@@ -43,14 +43,21 @@ export function InlineConfirm({
 
   const iconClass = size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4"
   const padClass = size === "sm" ? "p-1" : "p-1.5"
-  const roundClass = variant === "outlined" ? "rounded-md" : "rounded"
+  const roundClass = "rounded-lg"
   const gap = size === "sm" ? "gap-0.5" : "gap-1"
 
   const handleStop = stopPropagation ? (e: MouseEvent) => e.stopPropagation() : undefined
 
   if (confirming) {
     return (
-      <div className={clsx("flex items-center", gap)} onClick={handleStop}>
+      <div
+        className={clsx(
+          "flex items-center",
+          gap,
+          variant === "ghost" && "rounded-lg border border-line/70 bg-elevated/85 p-0.5",
+        )}
+        onClick={handleStop}
+      >
         <button
           type="button"
           onClick={() => {
@@ -58,10 +65,11 @@ export function InlineConfirm({
             setConfirming(false)
           }}
           disabled={disabled}
+          aria-label="确认"
           className={clsx(
             roundClass,
             padClass,
-            "text-red-400 hover:bg-red-500/10",
+            "text-danger transition-colors hover:bg-red-500/12",
             variant === "outlined" && "border border-red-500/30",
           )}
         >
@@ -70,10 +78,11 @@ export function InlineConfirm({
         <button
           type="button"
           onClick={() => setConfirming(false)}
+          aria-label="取消"
           className={clsx(
             roundClass,
             padClass,
-            "text-fg-4 hover:bg-elevated",
+            "text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2",
             variant === "outlined" && "border border-line",
           )}
         >
@@ -97,8 +106,9 @@ export function InlineConfirm({
         className={clsx(
           roundClass,
           padClass,
-          triggerClassName ?? "text-fg-5 hover:text-red-400",
-          variant === "outlined" && "border border-line transition-colors hover:border-red-500/30",
+          "transition-colors",
+          triggerClassName ?? "text-fg-5 hover:bg-red-500/10 hover:text-danger",
+          variant === "outlined" && "border border-line hover:border-red-500/30",
         )}
       >
         <Trash2 className={iconClass} />

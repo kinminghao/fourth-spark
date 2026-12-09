@@ -1,16 +1,30 @@
-import { and, asc, eq, inArray, isNull, or } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm"
 import { Hono } from "hono"
 import { z } from "zod"
 import { db } from "../db/index"
-import { customAgentFragments, customAgents, promptFragments } from "../db/schema"
+import {
+  agentMemories,
+  customAgentFragments,
+  customAgents,
+  inboxStates,
+  promptFragments,
+  repos,
+  sessions as sessionsTable,
+} from "../db/schema"
 import { validateBaseAgent } from "../lib/base-agents"
+import { runtimeManager } from "../lib/process-manager"
 import { MAX_CONTENT_LENGTH, MAX_NAME_LENGTH, parseBody } from "../lib/validation"
+
+const RuntimeTypeSchema = z.enum(["opencode", "antigravity", "claude-code"])
 
 const CreateCustomAgentBody = z.object({
   name: z.string().min(1).max(MAX_NAME_LENGTH),
-  baseAgent: z.string().min(1),
+  description: z.string().max(MAX_CONTENT_LENGTH).optional(),
+  runtimeType: RuntimeTypeSchema.nullable().optional(),
+  baseAgent: z.string().optional(),
   model: z.string().optional(),
   variant: z.string().optional(),
+  mode: z.string().max(64).nullable().optional(),
   systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   systemPromptPosition: z.number().int().optional(),
   fragmentIds: z.array(z.string()).optional(),
@@ -19,9 +33,11 @@ const CreateCustomAgentBody = z.object({
 const UpdateCustomAgentBody = z.object({
   name: z.string().max(MAX_NAME_LENGTH).optional(),
   description: z.string().max(MAX_CONTENT_LENGTH).optional(),
+  runtimeType: RuntimeTypeSchema.nullable().optional(),
   baseAgent: z.string().optional(),
   model: z.string().nullable().optional(),
   variant: z.string().nullable().optional(),
+  mode: z.string().max(64).nullable().optional(),
   memoryModel: z.string().nullable().optional(),
   systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   systemPromptPosition: z.number().int().optional(),
@@ -38,9 +54,11 @@ const ImportCustomAgentBody = z.object({
   type: z.literal("fourth-spark-custom-agent"),
   agent: z.object({
     name: z.string().min(1).max(MAX_NAME_LENGTH),
-    baseAgent: z.string().min(1),
+    runtimeType: RuntimeTypeSchema.nullable().optional(),
+    baseAgent: z.string().optional(),
     model: z.string().nullable().optional(),
     variant: z.string().nullable().optional(),
+    mode: z.string().max(64).nullable().optional(),
     systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   }),
   fragments: z
@@ -92,28 +110,159 @@ async function syncFragmentIds(agentId: string, fragmentIds: string[]) {
 export const globalCustomAgents = new Hono()
 
 globalCustomAgents.get("/", async (c) => {
-  const rows = await db
+  const rows = await db.select().from(customAgents).orderBy(asc(customAgents.sortOrder), asc(customAgents.createdAt))
+  return c.json(await attachFragments(rows))
+})
+
+globalCustomAgents.get("/overview", async (c) => {
+  const agentRows = await db
     .select()
     .from(customAgents)
-    .where(isNull(customAgents.repoId))
     .orderBy(asc(customAgents.sortOrder), asc(customAgents.createdAt))
-  return c.json(await attachFragments(rows))
+  const withFragments = await attachFragments(agentRows)
+
+  const repoRows = await db.select({ id: repos.id, name: repos.name }).from(repos)
+  const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
+
+  const liveStatusMap = new Map<string, string>()
+  await Promise.all(
+    repoRows.map(async (r) => {
+      for (const client of runtimeManager.listClients(r.id)) {
+        try {
+          const statuses = await client.getSessionStatus()
+          for (const [sid, st] of Object.entries(statuses)) {
+            if (st?.type) liveStatusMap.set(sid, st.type)
+          }
+        } catch {
+          // ignore per-runtime failure
+        }
+      }
+    }),
+  )
+
+  const sessionRows = await db
+    .select({
+      id: sessionsTable.id,
+      customAgentId: sessionsTable.customAgentId,
+      repoId: sessionsTable.repoId,
+      cost: sessionsTable.cost,
+      timeUpdated: sessionsTable.timeUpdated,
+      triageStatus: inboxStates.triageStatus,
+      eventType: inboxStates.eventType,
+      readAt: inboxStates.readAt,
+    })
+    .from(sessionsTable)
+    .leftJoin(inboxStates, eq(inboxStates.sessionId, sessionsTable.id))
+    .where(and(isNull(sessionsTable.parentId), sql`${sessionsTable.customAgentId} IS NOT NULL`))
+    .orderBy(desc(sessionsTable.timeUpdated))
+
+  const memCounts = await db
+    .select({
+      customAgentId: agentMemories.customAgentId,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(agentMemories)
+    .where(isNull(agentMemories.supersededBy))
+    .groupBy(agentMemories.customAgentId)
+  const memMap = new Map(memCounts.map((m) => [m.customAgentId, m.count]))
+
+  type AgentStatsAcc = {
+    runningCount: number
+    needsInputCount: number
+    unreadCount: number
+    totalSessions: number
+    totalCost: number
+    lastActiveAt: number | null
+    repoIds: string[]
+  }
+  const statsMap = new Map<string, AgentStatsAcc>()
+
+  for (const s of sessionRows) {
+    if (!s.customAgentId) continue
+    let acc = statsMap.get(s.customAgentId)
+    if (!acc) {
+      acc = {
+        runningCount: 0,
+        needsInputCount: 0,
+        unreadCount: 0,
+        totalSessions: 0,
+        totalCost: 0,
+        lastActiveAt: null,
+        repoIds: [],
+      }
+      statsMap.set(s.customAgentId, acc)
+    }
+    acc.totalSessions += 1
+    acc.totalCost += s.cost ?? 0
+    if (acc.lastActiveAt === null || s.timeUpdated > acc.lastActiveAt) {
+      acc.lastActiveAt = s.timeUpdated
+    }
+    const live = liveStatusMap.get(s.id)
+    if (live === "busy" || live === "retry") acc.runningCount += 1
+    if (s.triageStatus === "inbox") {
+      if (s.eventType === "needs_input") acc.needsInputCount += 1
+      if (s.readAt === null) acc.unreadCount += 1
+    }
+    if (s.repoId && !acc.repoIds.includes(s.repoId) && acc.repoIds.length < 4) {
+      acc.repoIds.push(s.repoId)
+    }
+  }
+
+  const overview = withFragments.map((agent) => {
+    const st = statsMap.get(agent.id)
+    return {
+      ...agent,
+      stats: {
+        runningCount: st?.runningCount ?? 0,
+        needsInputCount: st?.needsInputCount ?? 0,
+        unreadCount: st?.unreadCount ?? 0,
+        totalSessions: st?.totalSessions ?? 0,
+        totalCost: st?.totalCost ?? 0,
+        memoryCount: memMap.get(agent.id) ?? 0,
+        lastActiveAt: st?.lastActiveAt ?? null,
+        activeRepos: (st?.repoIds ?? [])
+          .map((id) => ({ id, name: repoNameMap.get(id) ?? "" }))
+          .filter((r) => Boolean(r.name)),
+      },
+    }
+  })
+
+  return c.json(overview)
+})
+
+globalCustomAgents.patch("/reorder", async (c) => {
+  const [body, err] = await parseBody(c, ReorderBody)
+  if (err) return err
+
+  const now = Date.now()
+  for (const item of body.items) {
+    await db.update(customAgents).set({ sortOrder: item.sortOrder, updatedAt: now }).where(eq(customAgents.id, item.id))
+  }
+  return c.json({ ok: true })
 })
 
 globalCustomAgents.post("/", async (c) => {
   const [body, err] = await parseBody(c, CreateCustomAgentBody)
   if (err) return err
 
-  const baseAgentError = await validateBaseAgent(body.baseAgent)
-  if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  const runtimeType = body.runtimeType ?? null
+  const baseAgent = body.baseAgent?.trim() ?? ""
+  if (runtimeType !== "antigravity") {
+    if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
+    const baseAgentError = await validateBaseAgent(baseAgent)
+    if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  }
 
   const now = Date.now()
   const row = {
     id: crypto.randomUUID(),
     name: body.name.trim(),
-    baseAgent: body.baseAgent,
+    description: body.description?.trim() ?? "",
+    runtimeType,
+    baseAgent,
     model: body.model?.trim() || null,
     variant: body.variant?.trim() || null,
+    mode: body.mode?.trim() || null,
     systemPrompt: body.systemPrompt ?? "",
     systemPromptPosition: body.systemPromptPosition ?? -1,
     repoId: null,
@@ -131,7 +280,7 @@ globalCustomAgents.put("/:id", async (c) => {
   const id = c.req.param("id")
 
   const [existing] = await db
-    .select({ isSystem: customAgents.isSystem })
+    .select({ isSystem: customAgents.isSystem, runtimeType: customAgents.runtimeType })
     .from(customAgents)
     .where(eq(customAgents.id, id))
   const isSystem = existing?.isSystem === 1
@@ -139,22 +288,28 @@ globalCustomAgents.put("/:id", async (c) => {
   const [body, err] = await parseBody(c, UpdateCustomAgentBody)
   if (err) return err
 
-  if (body.baseAgent) {
-    const baseAgentError = await validateBaseAgent(body.baseAgent)
+  const nextRuntimeType = body.runtimeType !== undefined ? body.runtimeType : (existing?.runtimeType ?? null)
+  if (body.baseAgent?.trim() && nextRuntimeType !== "antigravity") {
+    const baseAgentError = await validateBaseAgent(body.baseAgent.trim())
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
   }
 
   const updates: Record<string, unknown> = { updatedAt: Date.now() }
   if (isSystem) {
+    if (body.runtimeType !== undefined) updates.runtimeType = body.runtimeType
     if (body.model !== undefined) updates.model = body.model?.trim() || null
     if (body.variant !== undefined) updates.variant = body.variant?.trim() || null
+    if (body.mode !== undefined) updates.mode = body.mode?.trim() || null
     if (body.memoryModel !== undefined) updates.memoryModel = body.memoryModel?.trim() || null
     if (Object.keys(updates).length <= 1) return c.json({ error: "empty body" }, 400)
   } else {
     if (body.name !== undefined) updates.name = body.name.trim()
-    if (body.baseAgent !== undefined) updates.baseAgent = body.baseAgent
+    if (body.description !== undefined) updates.description = body.description.trim()
+    if (body.runtimeType !== undefined) updates.runtimeType = body.runtimeType
+    if (body.baseAgent !== undefined) updates.baseAgent = body.baseAgent.trim()
     if (body.model !== undefined) updates.model = body.model?.trim() || null
     if (body.variant !== undefined) updates.variant = body.variant?.trim() || null
+    if (body.mode !== undefined) updates.mode = body.mode?.trim() || null
     if (body.memoryModel !== undefined) updates.memoryModel = body.memoryModel?.trim() || null
     if (body.systemPrompt !== undefined) updates.systemPrompt = body.systemPrompt
     if (body.systemPromptPosition !== undefined) updates.systemPromptPosition = body.systemPromptPosition
@@ -218,9 +373,11 @@ globalCustomAgents.get("/:id/export", async (c) => {
     exportedAt: Date.now(),
     agent: {
       name: withFragments.name,
+      runtimeType: withFragments.runtimeType ?? null,
       baseAgent: withFragments.baseAgent,
       model: withFragments.model,
       variant: withFragments.variant,
+      mode: withFragments.mode ?? null,
       systemPrompt: withFragments.systemPrompt,
     },
     fragments: withFragments.fragments.map((f) => ({ name: f.name, content: f.content })),
@@ -236,8 +393,13 @@ globalCustomAgents.post("/import", async (c) => {
   if (err) return err
 
   const { agent: agentData, fragments: fragData = [] } = body
-  const baseAgentError = await validateBaseAgent(agentData.baseAgent)
-  if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  const importRuntimeType = agentData.runtimeType ?? null
+  const importBaseAgent = agentData.baseAgent?.trim() ?? ""
+  if (importRuntimeType !== "antigravity") {
+    if (!importBaseAgent) return c.json({ error: "baseAgent is required" }, 400)
+    const baseAgentError = await validateBaseAgent(importBaseAgent)
+    if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  }
 
   const now = Date.now()
 
@@ -274,9 +436,11 @@ globalCustomAgents.post("/import", async (c) => {
   const row = {
     id: crypto.randomUUID(),
     name: agentData.name.trim(),
-    baseAgent: agentData.baseAgent,
+    runtimeType: importRuntimeType,
+    baseAgent: importBaseAgent,
     model: agentData.model?.trim() || null,
     variant: agentData.variant?.trim() || null,
+    mode: agentData.mode?.trim() || null,
     systemPrompt: agentData.systemPrompt ?? "",
     repoId: null,
     sortOrder: 0,
@@ -293,48 +457,46 @@ globalCustomAgents.post("/import", async (c) => {
 export const repoCustomAgents = new Hono()
 
 repoCustomAgents.get("/", async (c) => {
-  const repoId = c.req.param("repoId")!
-  const rows = await db
-    .select()
-    .from(customAgents)
-    .where(or(isNull(customAgents.repoId), eq(customAgents.repoId, repoId)))
-    .orderBy(asc(customAgents.sortOrder), asc(customAgents.createdAt))
+  const rows = await db.select().from(customAgents).orderBy(asc(customAgents.sortOrder), asc(customAgents.createdAt))
   return c.json(await attachFragments(rows))
 })
 
 repoCustomAgents.patch("/reorder", async (c) => {
-  const repoId = c.req.param("repoId")!
   const [body, err] = await parseBody(c, ReorderBody)
   if (err) return err
 
   const now = Date.now()
   for (const item of body.items) {
-    await db
-      .update(customAgents)
-      .set({ sortOrder: item.sortOrder, updatedAt: now })
-      .where(and(eq(customAgents.id, item.id), or(isNull(customAgents.repoId), eq(customAgents.repoId, repoId))))
+    await db.update(customAgents).set({ sortOrder: item.sortOrder, updatedAt: now }).where(eq(customAgents.id, item.id))
   }
   return c.json({ ok: true })
 })
 
 repoCustomAgents.post("/", async (c) => {
-  const repoId = c.req.param("repoId")!
   const [body, err] = await parseBody(c, CreateCustomAgentBody)
   if (err) return err
 
-  const baseAgentError = await validateBaseAgent(body.baseAgent)
-  if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  const runtimeType = body.runtimeType ?? null
+  const baseAgent = body.baseAgent?.trim() ?? ""
+  if (runtimeType !== "antigravity") {
+    if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
+    const baseAgentError = await validateBaseAgent(baseAgent)
+    if (baseAgentError) return c.json({ error: baseAgentError }, 400)
+  }
 
   const now = Date.now()
   const row = {
     id: crypto.randomUUID(),
     name: body.name.trim(),
-    baseAgent: body.baseAgent,
+    description: body.description?.trim() ?? "",
+    runtimeType,
+    baseAgent,
     model: body.model?.trim() || null,
     variant: body.variant?.trim() || null,
+    mode: body.mode?.trim() || null,
     systemPrompt: body.systemPrompt ?? "",
     systemPromptPosition: body.systemPromptPosition ?? -1,
-    repoId,
+    repoId: null,
     sortOrder: 0,
     createdAt: now,
     updatedAt: now,

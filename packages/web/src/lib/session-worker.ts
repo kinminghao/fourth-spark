@@ -1,6 +1,6 @@
 import { useSessionStore } from "../stores/session-store"
 import { freezeMonitor } from "./freeze-monitor"
-import { dispatchSseEvent, extractPartDelta } from "./sse-events"
+import { dispatchSseEvent, extractPart, extractPartDelta } from "./sse-events"
 
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000
 const FLUSH_INTERVAL_MS = 200
@@ -10,7 +10,9 @@ export type WorkerPoolCallbacks = {
   onSessionIdle: (sessionId: string) => void
 }
 
-type BufferedEvent = { name: string; data: unknown }
+type PendingOp =
+  | { kind: "event"; name: string; data: unknown; partId?: string }
+  | { kind: "delta"; messageId: string; partId: string; text: string }
 
 export class SessionWorker {
   readonly sessionId: string
@@ -20,8 +22,7 @@ export class SessionWorker {
   private active = false
   private alive = true
   private callbacks: WorkerPoolCallbacks
-  private eventQueue: BufferedEvent[] = []
-  private deltaBuffer: Map<string, { messageId: string; text: string }> = new Map()
+  private queue: PendingOp[] = []
 
   constructor(sessionId: string, repoId: string, callbacks: WorkerPoolCallbacks) {
     this.sessionId = sessionId
@@ -36,7 +37,7 @@ export class SessionWorker {
     freezeMonitor.tick("sse")
 
     if (eventName === "message.part.delta") {
-      this.bufferDelta(data)
+      this.enqueueDelta(data)
       this.scheduleFlush()
       return
     }
@@ -53,7 +54,21 @@ export class SessionWorker {
       return
     }
 
-    this.eventQueue.push({ name: eventName, data })
+    if (eventName === "message.part.updated") {
+      const { part } = extractPart(data)
+      const partId = part?.id
+      if (partId) {
+        // A full snapshot supersedes ONLY earlier queued deltas for this same
+        // partId; deltas for other parts and any deltas arriving AFTER this
+        // snapshot are preserved in exact chronological order.
+        this.queue = this.queue.filter((op) => !(op.kind === "delta" && op.partId === partId))
+      }
+      this.queue.push({ kind: "event", name: eventName, data, partId })
+      this.scheduleFlush()
+      return
+    }
+
+    this.queue.push({ kind: "event", name: eventName, data })
     this.scheduleFlush()
   }
 
@@ -69,6 +84,10 @@ export class SessionWorker {
 
   refreshOnIdle(): void {
     void useSessionStore.getState().refreshSessionData(this.repoId, this.sessionId)
+  }
+
+  flushNow(): void {
+    this.flush()
   }
 
   stop(): void {
@@ -93,35 +112,37 @@ export class SessionWorker {
     }
   }
 
-  private bufferDelta(data: unknown): void {
+  private enqueueDelta(data: unknown): void {
     const props = extractPartDelta(data)
     if (!props) return
-    const existing = this.deltaBuffer.get(props.partId)
-    if (existing) {
-      existing.text += props.delta
-    } else {
-      this.deltaBuffer.set(props.partId, { messageId: props.messageId, text: props.delta })
+    // Coalesce with the most recent queued delta for this partId as long as no
+    // snapshot for this partId intervened between them.
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const op = this.queue[i]
+      if (op.kind === "delta" && op.partId === props.partId) {
+        op.text += props.delta
+        return
+      }
+      if (op.kind === "event" && op.name === "message.part.updated" && op.partId === props.partId) {
+        break
+      }
     }
+    this.queue.push({ kind: "delta", messageId: props.messageId, partId: props.partId, text: props.delta })
   }
 
   private flush(): void {
-    if (this.eventQueue.length === 0 && this.deltaBuffer.size === 0) return
+    if (this.queue.length === 0) return
 
     const store = useSessionStore.getState()
-
-    const events = this.eventQueue
-    this.eventQueue = []
-    for (const e of events) {
-      dispatchSseEvent(e.name, e.data, this.sessionId, store)
-    }
-
-    if (this.deltaBuffer.size > 0) {
-      const deltas = this.deltaBuffer
-      this.deltaBuffer = new Map()
-      for (const [partId, { messageId, text }] of deltas) {
+    const ops = this.queue
+    this.queue = []
+    for (const op of ops) {
+      if (op.kind === "event") {
+        dispatchSseEvent(op.name, op.data, this.sessionId, store)
+      } else {
         freezeMonitor.tick("delta")
         freezeMonitor.tick("store")
-        store.appendMessagePartDelta(this.sessionId, messageId, partId, text)
+        store.appendMessagePartDelta(this.sessionId, op.messageId, op.partId, op.text)
       }
     }
   }

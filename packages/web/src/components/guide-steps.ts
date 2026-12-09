@@ -90,6 +90,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     padding: 6,
     mockScope: "run",
     setupFn: "selectMockSession",
+    triggerClick: '[data-guide="run-right-toggle"]',
     mobileSwipeHint: "left",
   },
   // ---- dev: DevPage (Issues + PRs) ----
@@ -144,7 +145,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     position: "bottom-right",
     section: "agents",
     padding: 6,
-    route: "agents",
+    route: "/agents",
     mockScope: "agent",
   },
   {
@@ -165,7 +166,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     position: "bottom-right",
     section: "agents",
     padding: 4,
-    route: "agents/__MOCK_AGENT__",
+    route: "/agents/__MOCK_AGENT__",
     mockScope: "agent",
   },
   {
@@ -197,6 +198,7 @@ export function stepsForSection(section: GuideSection | null): GuideStep[] {
 
 export function sectionFromPath(pathname: string): GuideSection | null {
   if (pathname === "/repos" || pathname === "/settings") return "repos"
+  if (pathname === "/agents" || pathname.startsWith("/agents/")) return "agents"
   const sub = pathname.replace(/^\/[^/]+\//, "")
   if (sub.startsWith("run")) return "run"
   if (sub.startsWith("dev")) return "dev"

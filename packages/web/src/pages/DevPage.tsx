@@ -1,6 +1,6 @@
-import clsx from "clsx"
 import { CircleDot, GitPullRequest } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
+import { SegmentedControl } from "../components/ui"
 import { useIssueStore } from "../stores/issue-store"
 import { usePrStore } from "../stores/pr-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
@@ -28,47 +28,34 @@ export function DevPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-3 py-2">
-        <div className="flex items-center rounded-lg bg-elevated/60 p-0.5">
-          <button
-            type="button"
-            onClick={() => navigate(pathForSegment(repoName, "issues"))}
-            className={clsx(
-              "flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors",
-              segment === "issues" ? "bg-surface text-fg shadow-sm" : "text-fg-4 hover:text-fg-2",
-            )}
-          >
-            <CircleDot className="h-3.5 w-3.5" />
-            Issues
-            <span
-              className={clsx(
-                "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
-                segment === "issues" ? "bg-blue-500/10 text-blue-500" : "text-fg-5",
-              )}
-            >
-              {openIssueCount}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate(pathForSegment(repoName, "pulls"))}
-            className={clsx(
-              "flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors",
-              segment === "pulls" ? "bg-surface text-fg shadow-sm" : "text-fg-4 hover:text-fg-2",
-            )}
-          >
-            <GitPullRequest className="h-3.5 w-3.5" />
-            PRs
-            <span
-              className={clsx(
-                "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
-                segment === "pulls" ? "bg-blue-500/10 text-blue-500" : "text-fg-5",
-              )}
-            >
-              {openPrCount}
-            </span>
-          </button>
-        </div>
+      <div className="flex h-11 shrink-0 items-center border-b border-line bg-surface px-3">
+        <SegmentedControl
+          ariaLabel="研发视图切换"
+          value={segment}
+          onChange={(next) => navigate(pathForSegment(repoName, next))}
+          options={[
+            {
+              value: "issues",
+              label: (
+                <>
+                  <CircleDot className="h-3.5 w-3.5" />
+                  Issues
+                </>
+              ),
+              badge: openIssueCount,
+            },
+            {
+              value: "pulls",
+              label: (
+                <>
+                  <GitPullRequest className="h-3.5 w-3.5" />
+                  PRs
+                </>
+              ),
+              badge: openPrCount,
+            },
+          ]}
+        />
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">

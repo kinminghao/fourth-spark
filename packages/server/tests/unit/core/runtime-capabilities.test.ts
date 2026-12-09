@@ -10,19 +10,40 @@ describe("runtime capabilities", () => {
       subSessions: false,
       models: true,
       mcp: false,
-      customAgents: false,
-      multiSession: false,
+      customAgents: true,
+      multiSession: true,
       questions: true,
       permission: true,
-      systemPrompt: false,
+      systemPrompt: true,
       automation: false,
       instructionFile: false,
+      attachments: true,
+      queueing: true,
+      sessionConfig: true,
+      costTracking: false,
+      issueContext: false,
     })
   })
 
   test("keeps the existing runtime defaults", () => {
-    expect(capabilitiesFor("opencode")).toMatchObject({ revert: true, automation: true, mcp: true })
-    expect(capabilitiesFor("claude-code")).toMatchObject({ revert: false, automation: true, mcp: true })
+    expect(capabilitiesFor("opencode")).toMatchObject({
+      revert: true,
+      automation: true,
+      mcp: true,
+      attachments: true,
+      queueing: true,
+      sessionConfig: false,
+      costTracking: true,
+    })
+    expect(capabilitiesFor("claude-code")).toMatchObject({
+      revert: false,
+      automation: true,
+      mcp: true,
+      attachments: true,
+      queueing: true,
+      sessionConfig: false,
+      costTracking: true,
+    })
     expect(capabilitiesFor(undefined).revert).toBe(true)
     expect(capabilitiesFor("unknown").automation).toBe(true)
   })

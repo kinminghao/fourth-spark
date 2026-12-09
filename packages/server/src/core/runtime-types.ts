@@ -10,8 +10,12 @@ export type Session = {
   id: string
   title?: string
   parentID?: string
+  directory?: string
   createdAt?: string
   updatedAt?: string
+  time?: { created: number; updated: number }
+  model?: { providerID?: string; modelID?: string; variant?: string; mode?: string }
+  mode?: string
   /** Runtime-assigned session id when it differs from the internal id. */
   runtimeSessionId?: string
 }
@@ -32,6 +36,7 @@ export type MessagePart = {
     output?: unknown
     title?: string
     error?: string
+    resolution?: string
     metadata?: Record<string, unknown>
     time?: { start?: number; end?: number }
   }
@@ -86,23 +91,42 @@ export type ProviderListResponse = {
   connected?: unknown
 }
 
-export type SessionStatus = { type: "idle" | "busy" | "retry" }
+export type SessionStatus = {
+  type: "idle" | "busy" | "retry" | "error"
+  outcome?: TurnOutcome
+  reason?: string
+}
 
-export type TurnOutcome = "completed" | "truncated" | "cancelled" | "failed" | "permission_denied" | "unknown"
+export type TurnOutcome =
+  | "completed"
+  | "truncated"
+  | "cancelled"
+  | "interrupted"
+  | "failed"
+  | "permission_denied"
+  | "unknown"
 
 export type TurnUsage = {
-  input: number
-  output: number
-  reasoning: number
-  cacheRead: number
-  cacheWrite: number
+  input?: number
+  output?: number
+  reasoning?: number
+  cacheRead?: number
+  cacheWrite?: number
   total?: number
+}
+
+export type ConfigRestoreWarning = {
+  configId: string
+  desired: string
+  actual?: string
+  reason: string
 }
 
 export type SessionConfig = {
   configOptions: unknown[]
   models?: unknown
   modes?: unknown
+  configRestoreWarnings?: ConfigRestoreWarning[]
 }
 
 export type PendingQuestion = {

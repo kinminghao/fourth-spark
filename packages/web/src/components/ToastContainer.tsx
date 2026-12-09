@@ -1,3 +1,4 @@
+import { AlertTriangle, Check, Info, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { TOAST_DURATION_MS, TOAST_EXIT_MS } from "../lib/constants"
@@ -7,20 +8,24 @@ import { type Toast, type ToastVariant, useToastStore } from "../stores/toast-st
 
 type RenderToast = Toast & { exiting?: boolean }
 
-type VariantConfig = {
-  /** Text-presentation glyph shown inside the icon badge. */
-  icon: string
-  /** Badge tint + icon colour classes. */
-  badge: string
-  /** Progress-bar accent colour class. */
-  bar: string
+function ToastIcon({ variant }: { variant: ToastVariant }) {
+  switch (variant) {
+    case "success":
+      return <Check className="h-3 w-3" strokeWidth={2.5} />
+    case "warning":
+      return <AlertTriangle className="h-3 w-3" />
+    case "error":
+      return <X className="h-3 w-3" strokeWidth={2.5} />
+    default:
+      return <Info className="h-3 w-3" />
+  }
 }
 
-const variantConfig: Record<ToastVariant, VariantConfig> = {
-  info: { icon: "ℹ", badge: "bg-fg/10 text-fg-2", bar: "bg-fg-4" },
-  success: { icon: "✓", badge: "bg-emerald-500/10 text-emerald-500", bar: "bg-emerald-500" },
-  warning: { icon: "⚠", badge: "bg-amber-500/10 text-amber-500", bar: "bg-amber-500" },
-  error: { icon: "✕", badge: "bg-red-500/10 text-red-500", bar: "bg-red-500" },
+const VARIANT_CLASSES: Record<ToastVariant, { badge: string; bar: string }> = {
+  info: { badge: "bg-blue-500/12 text-accent", bar: "bg-blue-500" },
+  success: { badge: "bg-emerald-500/12 text-success", bar: "bg-emerald-500" },
+  warning: { badge: "bg-amber-500/12 text-warn", bar: "bg-amber-500" },
+  error: { badge: "bg-red-500/12 text-danger", bar: "bg-red-500" },
 }
 
 export function ToastContainer() {
@@ -43,7 +48,6 @@ export function ToastContainer() {
   const [rendered, setRendered] = useState<RenderToast[]>([])
   const exitTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
-  // Sync store → local: append newcomers, flag departures as `exiting`.
   useEffect(() => {
     const liveIds = new Set(toasts.map((t) => t.id))
     setRendered((prev) => {
@@ -55,7 +59,6 @@ export function ToastContainer() {
     })
   }, [toasts])
 
-  // Schedule unmount once a toast has been flagged as exiting.
   useEffect(() => {
     const timers = exitTimers.current
     for (const r of rendered) {
@@ -71,7 +74,6 @@ export function ToastContainer() {
     }
   }, [rendered])
 
-  // Clear any pending timers on unmount.
   useEffect(() => {
     const timers = exitTimers.current
     return () => timers.forEach(clearTimeout)
@@ -87,7 +89,7 @@ export function ToastContainer() {
       aria-atomic="false"
     >
       {rendered.map((t) => {
-        const cfg = variantConfig[t.variant]
+        const cfg = VARIANT_CLASSES[t.variant]
         return (
           <div
             key={t.id}
@@ -99,17 +101,17 @@ export function ToastContainer() {
                 role="status"
                 onClick={() => handleClick(t)}
                 style={{
-                  animation: `${t.exiting ? "toast-out" : "toast-in"} 0.3s ease-out forwards`,
+                  animation: `${t.exiting ? "toast-out" : "toast-in"} 0.25s cubic-bezier(0.22,1,0.36,1) forwards`,
                 }}
-                className="pointer-events-auto relative mb-2 flex cursor-pointer items-start gap-3 overflow-hidden rounded-xl border border-line bg-surface/80 px-3.5 py-3 shadow-lg shadow-black/5 backdrop-blur-md transition-colors hover:border-line-hard hover:bg-surface/90"
+                className="fs-popover pointer-events-auto relative mb-2 flex cursor-pointer items-start gap-2.5 overflow-hidden rounded-xl px-3.5 py-3 transition-colors hover:border-line-hard"
               >
                 <span
-                  aria-hidden
-                  className={`mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${cfg.badge}`}
+                  aria-hidden="true"
+                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-lg ${cfg.badge}`}
                 >
-                  {cfg.icon}
+                  <ToastIcon variant={t.variant} />
                 </span>
-                <p className="min-w-0 flex-1 text-sm leading-snug break-words text-fg">{t.message}</p>
+                <p className="min-w-0 flex-1 text-xs leading-relaxed break-words text-fg">{t.message}</p>
                 {t.persistent && !t.exiting && (
                   <button
                     type="button"
@@ -118,14 +120,14 @@ export function ToastContainer() {
                       e.stopPropagation()
                       removeToast(t.id)
                     }}
-                    className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-fg-4 transition-colors hover:bg-fg/10 hover:text-fg"
+                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
                   >
-                    ✕
+                    <X className="h-3 w-3" />
                   </button>
                 )}
                 {!t.exiting && !t.persistent && (
                   <span
-                    aria-hidden
+                    aria-hidden="true"
                     className={`absolute bottom-0 left-0 h-0.5 w-full origin-left ${cfg.bar}`}
                     style={{ animation: `toast-progress ${TOAST_DURATION_MS}ms linear forwards` }}
                   />

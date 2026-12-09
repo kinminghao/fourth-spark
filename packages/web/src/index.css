@@ -1,18 +1,18 @@
 @import "tailwindcss";
 
 /*
- * Fourth Spark — semantic theme layer.
+ * Fourth Spark — semantic theme layer (Linear / macOS frosted glass aesthetic).
  * Tailwind v4 CSS-first config; no tailwind.config.js / postcss.config.js.
  *
- * All structural colors go through --t-* CSS custom properties so surfaces,
- * text, and borders flip cleanly between light and dark.  Accent colours
- * (emerald, amber, red, blue …) stay on the Tailwind scale.
+ * All structural and semantic accent colors go through --t-* CSS custom
+ * properties so surfaces, text, borders, and status indicators stay crisp
+ * and WCAG-readable in both light and dark modes.
  */
 
 /* ── Tailwind v4 design tokens ─────────────────────────────────────────── */
 @theme {
   --font-sans:
-    system-ui, -apple-system, "Segoe UI", Roboto, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
   --font-mono:
     "JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -33,6 +33,14 @@
   --color-fg-4: var(--t-fg-4);
   --color-fg-5: var(--t-fg-5);
   --color-fg-6: var(--t-fg-6);
+
+  /* Adaptive semantic accents (auto-flip contrast between light & dark) */
+  --color-accent: var(--t-accent);
+  --color-accent-solid: var(--t-accent-solid);
+  --color-success: var(--t-success);
+  --color-warn: var(--t-warn);
+  --color-danger: var(--t-danger);
+  --color-purple: var(--t-purple);
 }
 
 /* ── Light palette (default) ───────────────────────────────────────────── */
@@ -44,18 +52,37 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
   --t-base: #ffffff;
-  --t-surface: #f4f4f5;
-  --t-elevated: #e4e4e7;
-  --t-term: #f9fafb;
-  --t-line: #e4e4e7;
-  --t-line-hard: #d4d4d8;
+  --t-surface: #f7f7f9;
+  --t-elevated: #ececf0;
+  --t-term: #fafafa;
+  --t-line: #e4e4e8;
+  --t-line-hard: #d1d1d8;
 
-  --t-fg: #18181b;
-  --t-fg-2: #3f3f46;
+  --t-fg: #141418;
+  --t-fg-2: #36363e;
   --t-fg-3: #52525b;
-  --t-fg-4: #71717a;
-  --t-fg-5: #a1a1aa;
-  --t-fg-6: #d4d4d8;
+  --t-fg-4: #6e6e78;
+  --t-fg-5: #8e8e98;
+  --t-fg-6: #b8b8c2;
+
+  /* Semantic accents — light mode (high readability) */
+  --t-accent: #2563eb;
+  --t-accent-solid: #2563eb;
+  --t-success: #059669;
+  --t-warn: #d97706;
+  --t-danger: #dc2626;
+  --t-purple: #7c3aed;
+
+  /* Shadows & glass */
+  --t-glass-bg: rgba(247, 247, 249, 0.88);
+  --t-glass-base: rgba(255, 255, 255, 0.86);
+  --t-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --t-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+  --t-shadow-card-hover: 0 8px 24px -8px rgba(15, 23, 42, 0.12), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --t-shadow-popover: 0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 4px 10px -4px rgba(15, 23, 42, 0.08);
+  --t-shadow-modal: 0 24px 64px -12px rgba(15, 23, 42, 0.24), 0 8px 20px -8px rgba(15, 23, 42, 0.1);
+  --t-diff-del: rgba(220, 38, 38, 0.08);
+  --t-diff-add: rgba(5, 150, 105, 0.08);
 
   --t-scrollbar: #d4d4d8;
   --t-scrollbar-hover: #a1a1aa;
@@ -84,21 +111,40 @@
     color-scheme: dark;
 
     --t-base: #09090b;
-    --t-surface: #18181b;
-    --t-elevated: #27272a;
-    --t-term: #0a0a0c;
-    --t-line: #202024;
-    --t-line-hard: #27272a;
+    --t-surface: #131316;
+    --t-elevated: #1f1f24;
+    --t-term: #0c0c0f;
+    --t-line: #232329;
+    --t-line-hard: #32323b;
 
-    --t-fg: #f4f4f5;
-    --t-fg-2: #d4d4d8;
-    --t-fg-3: #a1a1aa;
-    --t-fg-4: #71717a;
-    --t-fg-5: #52525b;
-    --t-fg-6: #3f3f46;
+    --t-fg: #f4f4f6;
+    --t-fg-2: #d4d4dc;
+    --t-fg-3: #a1a1ad;
+    --t-fg-4: #767683;
+    --t-fg-5: #5c5c68;
+    --t-fg-6: #45454f;
 
-    --t-scrollbar: #3f3f46;
-    --t-scrollbar-hover: #52525b;
+    /* Semantic accents — dark mode (luminous & legible) */
+    --t-accent: #60a5fa;
+    --t-accent-solid: #3b82f6;
+    --t-success: #34d399;
+    --t-warn: #fbbf24;
+    --t-danger: #f87171;
+    --t-purple: #c084fc;
+
+    /* Shadows & glass */
+    --t-glass-bg: rgba(19, 19, 22, 0.88);
+    --t-glass-base: rgba(9, 9, 11, 0.84);
+    --t-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    --t-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+    --t-shadow-card-hover: 0 12px 30px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(59, 130, 246, 0.14);
+    --t-shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.6), 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+    --t-shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    --t-diff-del: rgba(248, 113, 113, 0.09);
+    --t-diff-add: rgba(52, 211, 153, 0.09);
+
+    --t-scrollbar: #32323b;
+    --t-scrollbar-hover: #4e4e5a;
 
     --t-hl-comment: #7f849c;
     --t-hl-keyword: #f5c2e7;
@@ -115,7 +161,7 @@
     --t-th: #cba6f7;
     --t-blockquote: #f9e2af;
     --t-code-inline: #a6e3a1;
-    --t-hr: #6c7086;
+    --t-hr: #32323b;
   }
 }
 
@@ -124,21 +170,38 @@
   color-scheme: dark;
 
   --t-base: #09090b;
-  --t-surface: #18181b;
-  --t-elevated: #27272a;
-  --t-term: #0a0a0c;
-  --t-line: #202024;
-  --t-line-hard: #27272a;
+  --t-surface: #131316;
+  --t-elevated: #1f1f24;
+  --t-term: #0c0c0f;
+  --t-line: #232329;
+  --t-line-hard: #32323b;
 
-  --t-fg: #f4f4f5;
-  --t-fg-2: #d4d4d8;
-  --t-fg-3: #a1a1aa;
-  --t-fg-4: #71717a;
-  --t-fg-5: #52525b;
-  --t-fg-6: #3f3f46;
+  --t-fg: #f4f4f6;
+  --t-fg-2: #d4d4dc;
+  --t-fg-3: #a1a1ad;
+  --t-fg-4: #767683;
+  --t-fg-5: #5c5c68;
+  --t-fg-6: #45454f;
 
-  --t-scrollbar: #3f3f46;
-  --t-scrollbar-hover: #52525b;
+  --t-accent: #60a5fa;
+  --t-accent-solid: #3b82f6;
+  --t-success: #34d399;
+  --t-warn: #fbbf24;
+  --t-danger: #f87171;
+  --t-purple: #c084fc;
+
+  --t-glass-bg: rgba(19, 19, 22, 0.88);
+  --t-glass-base: rgba(9, 9, 11, 0.84);
+  --t-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --t-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --t-shadow-card-hover: 0 12px 30px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(59, 130, 246, 0.14);
+  --t-shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.6), 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+  --t-shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --t-diff-del: rgba(248, 113, 113, 0.09);
+  --t-diff-add: rgba(52, 211, 153, 0.09);
+
+  --t-scrollbar: #32323b;
+  --t-scrollbar-hover: #4e4e5a;
 
   --t-hl-comment: #7f849c;
   --t-hl-keyword: #f5c2e7;
@@ -155,7 +218,7 @@
   --t-th: #cba6f7;
   --t-blockquote: #f9e2af;
   --t-code-inline: #a6e3a1;
-  --t-hr: #6c7086;
+  --t-hr: #32323b;
 }
 
 /* ── Base element styles ───────────────────────────────────────────────── */
@@ -172,9 +235,107 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   background-color: var(--color-base);
   color: var(--color-fg);
+}
+
+::selection {
+  background-color: rgba(59, 130, 246, 0.22);
+}
+
+/* ── Shared Design System Surfaces & Utilities ─────────────────────────── */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.fs-glass {
+  background-color: var(--t-glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.fs-glass-base {
+  background-color: var(--t-glass-base);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.fs-card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--t-shadow-card), var(--t-inner-highlight);
+}
+
+.fs-card-interactive {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--t-shadow-card), var(--t-inner-highlight);
+  transition:
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease;
+}
+
+.fs-card-interactive:hover {
+  border-color: rgba(59, 130, 246, 0.38);
+  box-shadow: var(--t-shadow-card-hover), var(--t-inner-highlight);
+  transform: translateY(-1px);
+}
+
+.fs-popover {
+  background-color: var(--t-glass-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--t-shadow-popover), var(--t-inner-highlight);
+  animation: fs-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fs-modal {
+  background-color: var(--t-glass-bg);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--t-shadow-modal), var(--t-inner-highlight);
+  animation: fs-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fs-backdrop {
+  animation: fs-backdrop-in 160ms ease-out;
+}
+
+.fs-drawer-right {
+  animation: fs-drawer-right-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fs-input {
+  border: 1px solid var(--color-line);
+  background-color: var(--color-base);
+  color: var(--color-fg);
+  border-radius: 0.5rem;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background-color 150ms ease;
+}
+
+.fs-input:hover:not(:disabled) {
+  border-color: var(--color-line-hard);
+}
+
+.fs-input:focus,
+.fs-input:focus-within {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.7);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
 }
 
 /* ── Scrollbar ─────────────────────────────────────────────────────────── */
@@ -184,8 +345,8 @@ body {
 }
 
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 *::-webkit-scrollbar-track {
@@ -210,7 +371,7 @@ body {
 }
 
 .markdown-body p {
-  margin: 0 0 0.6rem;
+  margin: 0 0 0.65rem;
 }
 
 .markdown-body p:last-child {
@@ -224,7 +385,7 @@ body {
 }
 
 .markdown-body li {
-  margin: 0.125rem 0;
+  margin: 0.15rem 0;
 }
 
 .markdown-body ul {
@@ -241,12 +402,19 @@ body {
 
 .markdown-body strong {
   color: var(--t-strong);
+  font-weight: 600;
 }
 
 .markdown-body a {
   color: var(--t-link);
   text-decoration: underline;
   text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--t-link) 45%, transparent);
+  transition: text-decoration-color 150ms ease;
+}
+
+.markdown-body a:hover {
+  text-decoration-color: var(--t-link);
 }
 
 .markdown-body h1,
@@ -255,26 +423,29 @@ body {
 .markdown-body h4 {
   margin: 1rem 0 0.5rem;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
   color: var(--t-heading);
 }
 
 .markdown-body h1 {
-  font-size: 1.35em;
+  font-size: 1.32em;
 }
 
 .markdown-body h2 {
-  font-size: 1.2em;
+  font-size: 1.18em;
 }
 
 .markdown-body h3 {
-  font-size: 1.1em;
+  font-size: 1.08em;
 }
 
 .markdown-body blockquote {
   margin: 0 0 0.75rem;
-  padding-left: 0.75rem;
+  padding: 0.4rem 0.85rem;
   border-left: 3px solid var(--t-blockquote);
+  border-radius: 0 0.5rem 0.5rem 0;
+  background-color: color-mix(in srgb, var(--t-blockquote) 7%, transparent);
   color: var(--t-blockquote);
 }
 
@@ -283,12 +454,13 @@ body {
 }
 
 .markdown-body code {
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.9em;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
 }
 
 .markdown-body :not(pre) > code {
   background-color: var(--color-elevated);
+  border: 1px solid var(--color-line);
   padding: 0.1rem 0.35rem;
   border-radius: 0.375rem;
   color: var(--t-code-inline);
@@ -296,15 +468,17 @@ body {
 
 .markdown-body pre {
   margin: 0 0 0.75rem;
-  padding: 0.75rem 1rem;
+  padding: 0.85rem 1rem;
   background-color: var(--color-surface);
-  border: 1px solid var(--color-line-hard);
-  border-radius: 0.5rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.75rem;
+  box-shadow: var(--t-shadow-card);
   overflow-x: auto;
 }
 
 .markdown-body pre code {
   background: transparent;
+  border: 0;
   padding: 0;
   color: inherit;
 }
@@ -312,33 +486,39 @@ body {
 /* ── Table wrapper (MarkdownTable component) ──────────────────────────── */
 .md-table-wrap {
   position: relative;
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.85rem;
 }
 
 .md-table-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  margin-bottom: 0.375rem;
-  padding: 0.175rem 0.5rem;
+  gap: 0.3rem;
+  margin-bottom: 0.4rem;
+  padding: 0.2rem 0.55rem;
   border: 1px solid var(--color-line);
-  border-radius: 0.25rem;
+  border-radius: 0.5rem;
   background: var(--color-surface);
-  color: var(--t-fg-5, #71717a);
+  color: var(--t-fg-4);
   font-size: 0.7rem;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   cursor: pointer;
   transition:
-    color 0.15s,
-    border-color 0.15s;
+    color 150ms ease,
+    border-color 150ms ease,
+    background-color 150ms ease;
 }
+
 .md-table-toggle:hover {
-  color: var(--t-fg-3, #a1a1aa);
+  color: var(--t-fg-2);
   border-color: var(--color-line-hard);
+  background: var(--color-elevated);
 }
 
 .md-table-scroll {
   overflow-x: auto;
+  border: 1px solid var(--color-line);
+  border-radius: 0.625rem;
+  background-color: var(--color-base);
 }
 
 /* ── Fit mode: table constrained to container ─────────────────────────── */
@@ -352,23 +532,43 @@ body {
   width: max-content;
   min-width: 100%;
 }
+
 .md-table-wide .md-table-scroll {
-  max-width: calc(100vw - 4rem);
+  max-width: calc(100vw - 6rem);
 }
 
 /* ── Shared table styles ──────────────────────────────────────────────── */
 .markdown-body table {
   border-collapse: collapse;
-  font-size: 0.95em;
+  font-size: 0.92em;
 }
 
 .markdown-body th,
 .markdown-body td {
-  border: 1px solid var(--color-line-hard);
+  border-bottom: 1px solid var(--color-line);
+  border-right: 1px solid var(--color-line);
   padding: 0.5rem 0.75rem;
   text-align: left;
   white-space: nowrap;
 }
+
+.markdown-body th:last-child,
+.markdown-body td:last-child {
+  border-right: 0;
+}
+
+.markdown-body tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown-body tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.markdown-body tbody tr:hover td {
+  background-color: color-mix(in srgb, var(--color-elevated) 45%, transparent);
+}
+
 .md-table-fit td {
   white-space: normal;
   word-break: break-word;
@@ -453,7 +653,49 @@ body {
 }
 
 .fs-fade-in {
-  animation: fs-fade-in 0.2s ease-out;
+  animation: fs-fade-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes fs-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fs-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fs-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fs-drawer-right-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 @keyframes fs-spin {
@@ -486,11 +728,11 @@ body {
 }
 
 .fs-diff-del {
-  background-color: rgba(248, 113, 113, 0.06);
+  background-color: var(--t-diff-del);
 }
 
 .fs-diff-add {
-  background-color: rgba(52, 211, 153, 0.06);
+  background-color: var(--t-diff-add);
 }
 
 @keyframes toast-in {
@@ -529,7 +771,7 @@ body {
   15% {
     outline: 2px solid var(--color-blue-500, #3b82f6);
     outline-offset: 2px;
-    border-radius: 6px;
+    border-radius: 8px;
   }
   100% {
     outline: 2px solid transparent;
@@ -582,4 +824,19 @@ body {
 
 .fs-swipe-right {
   animation: fs-swipe-right-anim 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fs-fade-in,
+  .fs-popover,
+  .fs-modal,
+  .fs-backdrop,
+  .fs-drawer-right {
+    animation: none;
+  }
+
+  .fs-card-interactive,
+  .fs-input {
+    transition: none;
+  }
 }

@@ -1,15 +1,26 @@
 import clsx from "clsx"
-import { ArrowLeft, CircleDot, GitPullRequest, Link2, RefreshCw, Search, X } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { ArrowLeft, CircleDot, GitPullRequest, Link2, RefreshCw, X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { IssueDetailPanel } from "../components/IssueDetailPanel"
 import { LinkedIssueList } from "../components/LinkedIssueList"
 import { PrDetailPanel } from "../components/PrDetailPanel"
-import { CompactPrRow, FullWidthPrRow } from "../components/PrRow"
+import { CompactPrRow, FullWidthPrRow, type PrActiveAgent } from "../components/PrRow"
+import {
+  ActiveIndicator,
+  Button,
+  EmptyState,
+  IconButton,
+  PanelHeader,
+  SearchInput,
+  SegmentedControl,
+} from "../components/ui"
 import { type Issue, listPrLinkedIssues, type PersistentPullRequest } from "../lib/api-client"
+import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
 import { usePrStore } from "../stores/pr-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
+import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
 
 type PrDetailTab = "pr" | "issue"
@@ -30,24 +41,23 @@ function IssueMatchRow({ issue, linked, onToggle }: { issue: Issue; linked: bool
         type="button"
         onClick={onToggle}
         className={clsx(
-          "group flex w-full items-start gap-2 rounded-md px-3 py-2.5 text-left transition-colors",
-          linked
-            ? "border-l-2 border-emerald-500 bg-emerald-500/5"
-            : "border-l-2 border-transparent hover:bg-elevated/50",
+          "group relative flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left transition-colors",
+          linked ? "bg-emerald-500/10" : "hover:bg-elevated/70",
         )}
       >
+        <ActiveIndicator active={linked} className="bg-emerald-500" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span
               className={clsx(
-                "shrink-0 rounded px-1.5 py-0.5 font-mono text-xs font-medium",
-                issue.state === "open" ? "bg-emerald-500/15 text-emerald-400" : "bg-purple-500/15 text-purple-400",
+                "shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold",
+                issue.state === "open" ? "bg-emerald-500/12 text-success" : "bg-purple-500/12 text-purple",
               )}
             >
               #{issue.number}
             </span>
-            <span className="min-w-0 truncate text-sm font-medium text-fg-2">{issue.title}</span>
-            {linked && <Link2 className="ml-auto h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+            <span className="min-w-0 truncate text-xs font-medium text-fg-2">{issue.title}</span>
+            {linked && <Link2 className="ml-auto h-3.5 w-3.5 shrink-0 text-success" />}
           </div>
         </div>
       </button>
@@ -294,53 +304,63 @@ export function PullRequestsPage() {
   const selectedPr = pulls.find((p) => p.id === selectedId) ?? null
   const showDetail = activeRepoId ? (matchingPr ?? selectedPr) : null
 
+  const sessions = useSessionStore((s) => s.sessions)
+  const sessionStatuses = useSessionStore((s) => s.sessionStatuses)
+  const allSessionLinks = useSessionStore((s) => s.allSessionLinks)
+  const customAgents = useCustomAgentStore((s) => s.agents)
+
+  const prAgentMap = useMemo(() => {
+    const customMap = new Map(customAgents.map((a) => [a.id, a]))
+    const byPr = new Map<string, PrActiveAgent>()
+    for (const session of sessions) {
+      if (session.parentID) continue
+      const links = allSessionLinks[session.id]
+      if (!links?.pullRequests?.length) continue
+      const ca = session.customAgentId ? customMap.get(session.customAgentId) : undefined
+      const name = ca?.name ?? session.agent?.trim()
+      if (!name) continue
+      const st = sessionStatuses[session.id]
+      const running = st === "busy" || st === "retry"
+      for (const linkedPr of links.pullRequests) {
+        const existing = byPr.get(linkedPr.id)
+        if (!existing || (running && !existing.running)) {
+          byPr.set(linkedPr.id, { id: ca?.id ?? session.customAgentId, name, running })
+        }
+      }
+    }
+    return byPr
+  }, [sessions, sessionStatuses, allSessionLinks, customAgents])
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div
         className={clsx(
           "shrink-0 flex-col bg-surface",
-          showDetail ? "hidden md:flex md:w-80 border-r border-line" : "flex w-full",
+          showDetail ? "hidden md:flex md:w-[272px] border-r border-line" : "flex w-full",
         )}
       >
         {matchingPrId ? (
           <>
-            <div className="flex items-center justify-between border-b border-line px-3 py-3">
-              <span className="text-xs font-semibold uppercase tracking-wider text-blue-400">选择 Issue 关联</span>
-              <button
-                type="button"
-                onClick={exitMatchMode}
-                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2"
-              >
-                <X className="h-3.5 w-3.5" />
-                完成
-              </button>
+            <PanelHeader
+              title="选择 Issue 关联"
+              icon={<Link2 className="h-3.5 w-3.5" />}
+              actions={
+                <Button variant="ghost" size="xs" onClick={exitMatchMode}>
+                  <X className="h-3.5 w-3.5" />
+                  完成
+                </Button>
+              }
+            />
+            <div className="border-b border-line px-2.5 py-2">
+              <SearchInput value={issueSearchQuery} onChange={setIssueSearchQuery} placeholder="搜索 Issue…" />
             </div>
-            <div className="border-b border-line px-3 py-2">
-              <div className="flex items-center gap-2 rounded-md border border-line bg-base px-2 py-1">
-                <Search className="h-3.5 w-3.5 shrink-0 text-fg-5" />
-                <input
-                  type="text"
-                  value={issueSearchQuery}
-                  onChange={(e) => setIssueSearchQuery(e.target.value)}
-                  placeholder="搜索 issue..."
-                  className="min-w-0 flex-1 bg-transparent font-mono text-xs text-fg placeholder:text-fg-6 focus:outline-none"
-                />
-                {issueSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setIssueSearchQuery("")}
-                    className="shrink-0 text-fg-5 hover:text-fg-3"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto px-2 py-2">
+            <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
               {filteredIssues.length === 0 ? (
-                <p className="px-2 py-8 text-center font-mono text-xs text-fg-5">
-                  {allIssues.length === 0 ? "暂无 Issue，请先同步" : "无匹配 Issue"}
-                </p>
+                <EmptyState
+                  compact
+                  icon={<CircleDot className="h-4 w-4" />}
+                  title={allIssues.length === 0 ? "暂无 Issue，请先同步" : "无匹配 Issue"}
+                />
               ) : (
                 <ul className="space-y-0.5">
                   {filteredIssues.map((issue) => (
@@ -356,95 +376,64 @@ export function PullRequestsPage() {
             </div>
           </>
         ) : !showDetail ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line px-4 py-2.5">
-            {/* Title */}
-            <span className="shrink-0 text-sm font-semibold text-fg md:order-1">Pull Requests</span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-base/45 px-4 py-2.5">
             {/* Sync: right-aligned on mobile, end of row on desktop */}
-            <button
-              type="button"
+            <IconButton
+              size="md"
+              variant="secondary"
               onClick={() => activeRepoId && void syncPulls(activeRepoId)}
               disabled={syncing || !activeRepoId}
               title="同步 PR"
-              className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2 disabled:opacity-40 md:order-last md:ml-0"
+              aria-label="同步 PR"
+              className="ml-auto md:order-last md:ml-0"
             >
-              <RefreshCw className={clsx("h-4 w-4", syncing && "animate-spin")} />
-            </button>
-            {/* State filters: new row on mobile */}
-            <div className="w-full md:order-2 md:w-auto">
-              <div className="flex shrink-0 items-center rounded-lg bg-elevated/60 p-0.5">
-                {STATE_FILTERS.map(({ key, label }) => {
-                  const count =
+              <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
+            </IconButton>
+            {/* State filters */}
+            <div className="w-full md:order-1 md:w-auto">
+              <SegmentedControl
+                ariaLabel="按状态筛选 PR"
+                value={stateFilter}
+                onChange={setStateFilter}
+                options={STATE_FILTERS.map(({ key, label }) => ({
+                  value: key,
+                  label,
+                  badge:
                     key === "open"
                       ? openCount
                       : key === "merged"
                         ? mergedCount
                         : key === "closed"
                           ? closedCount
-                          : pulls.length
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setStateFilter(key)}
-                      className={clsx(
-                        "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                        stateFilter === key ? "bg-surface text-fg shadow-sm" : "text-fg-4 hover:text-fg-2",
-                      )}
-                    >
-                      {label}
-                      <span
-                        className={clsx(
-                          "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
-                          stateFilter === key ? "bg-blue-500/10 text-blue-500" : "text-fg-5",
-                        )}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+                          : pulls.length,
+                }))}
+              />
             </div>
-            {/* Search: new row on mobile, inline on desktop */}
-            <div className="w-full md:order-3 md:w-auto md:min-w-0 md:flex-1 md:px-1">
-              <div className="flex items-center gap-2 rounded-md border border-line bg-base px-2.5 py-1.5">
-                <Search className="h-3.5 w-3.5 shrink-0 text-fg-5" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索 PR..."
-                  className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-6 focus:outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="shrink-0 text-fg-5 hover:text-fg-3"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
+            {/* Search */}
+            <div className="w-full md:order-2 md:w-auto md:min-w-0 md:flex-1 md:px-1">
+              <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="搜索 PR…" />
             </div>
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between border-b border-line px-3 py-3">
-              <span className="text-xs font-semibold uppercase tracking-wider text-fg-3">Pull Requests</span>
-              {activeRepoId && (
-                <button
-                  type="button"
-                  onClick={() => activeRepoId && void syncPulls(activeRepoId)}
-                  disabled={syncing}
-                  title="同步"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
-                >
-                  <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
-                </button>
-              )}
-            </div>
-            <div className="flex border-b border-line">
+            <PanelHeader
+              title="Pull Requests"
+              icon={<GitPullRequest className="h-3.5 w-3.5" />}
+              actions={
+                activeRepoId ? (
+                  <IconButton
+                    size="xs"
+                    onClick={() => activeRepoId && void syncPulls(activeRepoId)}
+                    disabled={syncing}
+                    title="同步"
+                    aria-label="同步 PR"
+                  >
+                    <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
+                  </IconButton>
+                ) : undefined
+              }
+            />
+            <div className="grid grid-cols-2 gap-1 border-b border-line px-2 py-2">
               {STATE_FILTERS.map(({ key, label }) => {
                 const count =
                   key === "open"
@@ -454,62 +443,57 @@ export function PullRequestsPage() {
                       : key === "closed"
                         ? closedCount
                         : pulls.length
+                const active = stateFilter === key
                 return (
                   <button
                     key={key}
                     type="button"
                     onClick={() => setStateFilter(key)}
                     className={clsx(
-                      "flex flex-1 items-center justify-center gap-1.5 py-2 text-xs font-medium transition-colors",
-                      stateFilter === key ? "border-b-2 border-blue-500 text-blue-500" : "text-fg-4 hover:text-fg-2",
+                      "flex items-center justify-between rounded-lg px-2 py-1 text-[11px] font-medium transition-colors",
+                      active
+                        ? "bg-blue-500/12 text-accent shadow-2xs"
+                        : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
                     )}
                   >
-                    {label}
-                    <span
-                      className={clsx(
-                        "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
-                        stateFilter === key ? "bg-blue-500/10 text-blue-500" : "bg-elevated text-fg-5",
-                      )}
-                    >
-                      {count}
-                    </span>
+                    <span>{label}</span>
+                    <span className="font-mono text-[10px] tabular-nums opacity-80">{count}</span>
                   </button>
                 )
               })}
             </div>
-            <div className="border-b border-line px-3 py-2">
-              <div className="flex items-center gap-2 rounded-md border border-line bg-base px-2 py-1">
-                <Search className="h-3.5 w-3.5 shrink-0 text-fg-5" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索 PR..."
-                  className="min-w-0 flex-1 bg-transparent font-mono text-xs text-fg placeholder:text-fg-6 focus:outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="shrink-0 text-fg-5 hover:text-fg-3"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
+            <div className="border-b border-line px-2.5 py-2">
+              <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="搜索 PR…" />
             </div>
           </>
         )}
 
         {!matchingPrId && (
-          <div className={clsx("flex-1 overflow-y-auto", showDetail ? "px-2 py-2" : "px-3 py-3")}>
+          <div className={clsx("flex-1 overflow-y-auto", showDetail ? "px-1.5 py-1.5" : "px-3 py-2.5")}>
             {!activeRepoId ? (
-              <p className="px-2 py-8 text-center font-mono text-xs text-fg-5">请先选择一个仓库</p>
+              <EmptyState compact icon={<GitPullRequest className="h-4 w-4" />} title="请先选择一个仓库" />
             ) : filtered.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-16 text-fg-5">
-                <GitPullRequest className="h-8 w-8" />
-                <p className="font-mono text-xs">{pulls.length === 0 ? "点击 ↻ 同步 PR" : "没有匹配的 PR"}</p>
-              </div>
+              <EmptyState
+                compact
+                icon={<GitPullRequest className="h-4 w-4" />}
+                title={pulls.length === 0 ? "暂无 Pull Request" : "没有匹配的 PR"}
+                description={
+                  pulls.length === 0 ? "同步远端仓库的 Pull Requests 后即可查看与审查" : "尝试切换状态或搜索词"
+                }
+                action={
+                  pulls.length === 0 && activeRepoId ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={syncing}
+                      onClick={() => void syncPulls(activeRepoId)}
+                    >
+                      <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
+                      立即同步
+                    </Button>
+                  ) : undefined
+                }
+              />
             ) : (
               <ul className={clsx(showDetail ? "space-y-0.5" : "space-y-1")}>
                 {filtered.map((pr) =>
@@ -518,10 +502,16 @@ export function PullRequestsPage() {
                       key={pr.id}
                       pr={pr}
                       isActive={pr.id === (selectedId ?? matchingPrId)}
+                      activeAgent={prAgentMap.get(pr.id)}
                       onSelect={() => openPr(pr.id)}
                     />
                   ) : (
-                    <FullWidthPrRow key={pr.id} pr={pr} onSelect={() => openPr(pr.id)} />
+                    <FullWidthPrRow
+                      key={pr.id}
+                      pr={pr}
+                      activeAgent={prAgentMap.get(pr.id)}
+                      onSelect={() => openPr(pr.id)}
+                    />
                   ),
                 )}
               </ul>
@@ -530,35 +520,30 @@ export function PullRequestsPage() {
         )}
       </div>
 
-      {showDetail ? (
-        <PrDetailWithTabs
-          key={`${showDetail.id}-${matchingPrId ?? "view"}`}
-          pr={showDetail}
-          tab={tab}
-          issueId={issueId}
-          onTabChange={changeTab}
-          onSelectIssue={openIssueTab}
-          onBackToIssueList={backToIssueList}
-          onBack={() => {
-            closePr()
-            if (matchingPrId) exitMatchMode()
-          }}
-          onClose={() => {
-            closePr()
-            if (matchingPrId) exitMatchMode()
-          }}
-          onEnterMatch={() => enterMatchMode(showDetail.id)}
-          onNavigateToIssue={(iid) => {
-            if (!repoName) return
-            navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(iid)}`)
-          }}
-        />
-      ) : (
-        <div className="hidden flex-1 items-center justify-center md:flex">
-          <div className="text-center text-fg-5">
-            <GitPullRequest className="mx-auto h-12 w-12 opacity-20" />
-            <p className="mt-3 font-mono text-xs">选择一个 PR 查看详情</p>
-          </div>
+      {showDetail && (
+        <div className="flex min-w-0 flex-1 flex-col bg-base">
+          <PrDetailWithTabs
+            key={`${showDetail.id}-${matchingPrId ?? "view"}`}
+            pr={showDetail}
+            tab={tab}
+            issueId={issueId}
+            onTabChange={changeTab}
+            onSelectIssue={openIssueTab}
+            onBackToIssueList={backToIssueList}
+            onBack={() => {
+              closePr()
+              if (matchingPrId) exitMatchMode()
+            }}
+            onClose={() => {
+              closePr()
+              if (matchingPrId) exitMatchMode()
+            }}
+            onEnterMatch={() => enterMatchMode(showDetail.id)}
+            onNavigateToIssue={(iid) => {
+              if (!repoName) return
+              navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(iid)}`)
+            }}
+          />
         </div>
       )}
     </div>

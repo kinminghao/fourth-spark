@@ -7,12 +7,21 @@ import type { PromptFile } from "../../core/runtime-types"
 
 export const CreateSessionBody = z.object({
   message: z.string().optional(),
+  runtimeType: z.enum(["opencode", "antigravity", "claude-code"]).optional(),
   agent: z.string().optional(),
   model: z.string().optional(),
   variant: z.string().optional(),
   title: z.string().optional(),
   issueId: z.string().optional(),
   customAgentId: z.string().optional(),
+  configOptions: z
+    .array(
+      z.object({
+        configId: z.string().min(1),
+        value: z.string().min(1),
+      }),
+    )
+    .optional(),
   files: z
     .array(
       z.object({
@@ -52,6 +61,11 @@ export const SessionConfigBody = z.object({
 
 export const QuestionReplyBody = z.object({
   answers: z.array(z.array(z.string())),
+  requestId: z.string().min(1).optional(),
+})
+
+export const QuestionRejectBody = z.object({
+  requestId: z.string().min(1).optional(),
 })
 
 export const UpdateSessionBody = z.object({

@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test"
 import {
   applySessionConfig,
   beginTurn,
+  computeMaxTurnIndex,
   createSessionState,
   finishTurn,
   getMessages,
+  hydrateMessages,
+  mergeReplayedMessages,
   resetForReplay,
   updateToSseBlocks,
 } from "../../../../src/runtimes/antigravity/event-adapter"
@@ -136,6 +139,11 @@ describe("Antigravity event adapter", () => {
     const blocks = parseBlocks(finishTurn(state, { stopReason: "end_turn" }))
     const idle = blocks.find((block) => block.event === "session.idle")
     expect(props(idle!)).toMatchObject({ outcome: "permission_denied", stopReason: "end_turn" })
+
+    // Explicit cancel stopReason must take precedence over permissionDenied (e.g. abort during permission wait)
+    const cancelBlocks = parseBlocks(finishTurn(state, { stopReason: "cancelled" }))
+    const cancelIdle = cancelBlocks.find((block) => block.event === "session.idle")
+    expect(props(cancelIdle!)).toMatchObject({ outcome: "cancelled", stopReason: "cancelled" })
   })
 
   test("maps usage, model and mode config updates", () => {
@@ -157,6 +165,7 @@ describe("Antigravity event adapter", () => {
       providerID: "antigravity",
       modelID: "gemini-4-neon",
       variant: "high",
+      mode: "default",
     })
 
     const changed = parseBlocks(
@@ -173,13 +182,18 @@ describe("Antigravity event adapter", () => {
       providerID: "antigravity",
       modelID: "gemini-3.8-flash",
       variant: "medium",
+      mode: "default",
     })
 
-    const modeBlocks = updateToSseBlocks(state, {
-      sessionUpdate: "current_mode_update",
-      currentModeId: "plan",
-    })
-    expect(modeBlocks).toEqual([])
+    const modeBlocks = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "current_mode_update",
+        currentModeId: "plan",
+      }),
+    )
+    expect(modeBlocks).toHaveLength(1)
+    expect(modeBlocks[0].event).toBe("session.updated")
+    expect(props(modeBlocks[0]).mode).toBe("plan")
     expect(state.mode).toBe("plan")
 
     const usageBlocks = parseBlocks(
@@ -198,9 +212,23 @@ describe("Antigravity event adapter", () => {
       input: 13316,
       output: 27,
       reasoning: 25,
-      cache: { read: 0, write: 0 },
     })
     expect(props(usageUpdate!)).not.toHaveProperty("cost")
+
+    const explicitZeroBlocks = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "usage_update",
+        usage: {
+          inputTokens: 100,
+          cachedReadTokens: 0,
+        },
+      }),
+    )
+    const explicitZero = explicitZeroBlocks.find((block) => block.event === "session.updated")
+    expect(props(explicitZero!).tokens).toEqual({
+      input: 100,
+      cache: { read: 0 },
+    })
   })
 
   test("emits completed/cancelled/truncated outcomes", () => {
@@ -274,5 +302,236 @@ describe("Antigravity event adapter", () => {
       }),
     ).toEqual([])
     expect(updateToSseBlocks(state, { sessionUpdate: "unknown" })).toEqual([])
+  })
+
+  test("merges chunked user_message_chunk notifications into one user turn", () => {
+    const state = createSessionState(SESSION_ID)
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Hello " } })
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "world" } })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi!" } })
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Second " } })
+    updateToSseBlocks(state, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "turn" } })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } })
+
+    const messages = getMessages(state)
+    expect(messages).toHaveLength(4)
+    expect(messages.map((m) => m.id)).toEqual([
+      `antigravity-user-${SHORT}-1`,
+      `antigravity-assistant-${SHORT}-1`,
+      `antigravity-user-${SHORT}-2`,
+      `antigravity-assistant-${SHORT}-2`,
+    ])
+    expect(messages[0].parts?.[0]?.content).toBe("Hello world")
+    expect(messages[2].parts?.[0]?.content).toBe("Second turn")
+    expect(state.turnIndex).toBe(2)
+  })
+
+  test("hydrateMessages preserves persisted history and monotonic turnIndex", () => {
+    const state = createSessionState(SESSION_ID)
+    const persisted = [
+      { id: `antigravity-user-${SHORT}-1`, role: "user", parts: [{ id: "p1", type: "text", content: "q1" }] },
+      { id: `antigravity-assistant-${SHORT}-1`, role: "assistant", parts: [{ id: "p2", type: "text", content: "a1" }] },
+      { id: `antigravity-user-${SHORT}-2`, role: "user", parts: [{ id: "p3", type: "text", content: "q2" }] },
+    ]
+    hydrateMessages(state, persisted)
+    expect(state.turnIndex).toBe(2)
+    expect(computeMaxTurnIndex(persisted)).toBe(2)
+
+    beginTurn(state, "q3")
+    expect(getMessages(state).map((m) => m.id)).toContain(`antigravity-user-${SHORT}-3`)
+  })
+
+  test("FIX-08: preserves chronological order for interleaved thinking, tool calls, and text segments", () => {
+    const state = createSessionState(SESSION_ID)
+    beginTurn(state, "inspect and edit")
+
+    updateToSseBlocks(state, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "first thought" } })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_1",
+      name: "read_file",
+      status: "pending",
+      rawInput: { path: "a.ts" },
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_1",
+      status: "completed",
+      rawOutput: "file contents",
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "second thought" },
+    })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "first text" } })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_2",
+      title: "run tests",
+      status: "running",
+    })
+    updateToSseBlocks(state, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_2",
+      name: "run_command",
+      status: "completed",
+      rawOutput: "ok",
+    })
+    updateToSseBlocks(state, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "final text" } })
+
+    const assistant = getMessages(state)[1]
+    const summary = (assistant.parts ?? []).map((p) => ({
+      type: p.type,
+      content: p.content,
+      toolName: p.toolName,
+      status: p.state?.status,
+    }))
+    expect(summary).toEqual([
+      { type: "thinking", content: "first thought", toolName: undefined, status: undefined },
+      { type: "tool-invocation", content: undefined, toolName: "read_file", status: "completed" },
+      { type: "thinking", content: "second thought", toolName: undefined, status: undefined },
+      { type: "text", content: "first text", toolName: undefined, status: undefined },
+      { type: "tool-invocation", content: undefined, toolName: "run_command", status: "completed" },
+      { type: "text", content: "final text", toolName: undefined, status: undefined },
+    ])
+  })
+
+  test("CHECK-03: mergeReplayedMessages safely enriches partial last turn without overwriting or losing baseline history", () => {
+    const baseline = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "turn one" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-1-text`, type: "text", content: "complete answer one" }],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "turn two" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-2`,
+        role: "assistant",
+        parts: [
+          { id: `antigravity-${SHORT}-2-text`, type: "text", content: "partial" },
+          {
+            id: `antigravity-${SHORT}-2-tool-c1`,
+            type: "tool-invocation",
+            toolName: "read",
+            callID: "c1",
+            state: { status: "running" },
+          },
+        ],
+      },
+    ]
+
+    // Replay is compacted (starts at turn two numbered as turn 1) + enriches partial turn two + adds a new turn three
+    const replayed = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "turn two" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [
+          { id: `antigravity-${SHORT}-1-text`, type: "text", content: "partial + finished" },
+          {
+            id: `antigravity-${SHORT}-1-tool-c1`,
+            type: "tool-invocation",
+            toolName: "read",
+            callID: "c1",
+            output: "file ok",
+            state: { status: "completed", output: "file ok" },
+          },
+          { id: `antigravity-${SHORT}-1-text-2`, type: "text", content: "after tool" },
+        ],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "turn three" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-2`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-2-text`, type: "text", content: "answer three" }],
+      },
+    ]
+
+    const merged = mergeReplayedMessages(SHORT, baseline, replayed)
+    // Turn 1 preserved untouched, turn 2 enriched in-place, turn 3 appended at turn index 3 (no ID collision)
+    expect(merged.messages.map((m) => m.id)).toEqual([
+      `antigravity-user-${SHORT}-1`,
+      `antigravity-assistant-${SHORT}-1`,
+      `antigravity-user-${SHORT}-2`,
+      `antigravity-assistant-${SHORT}-2`,
+      `antigravity-user-${SHORT}-3`,
+      `antigravity-assistant-${SHORT}-3`,
+    ])
+    expect(merged.messages[1].parts?.[0]?.content).toBe("complete answer one")
+    expect(merged.messages[3].parts?.[0]?.content).toBe("partial + finished")
+    expect(merged.messages[3].parts?.[1]?.state?.status).toBe("completed")
+    expect(merged.messages[3].parts?.[2]?.content).toBe("after tool")
+    expect(merged.maxTurnIndex).toBe(3)
+    expect(merged.changed.map((m) => m.id)).toEqual([
+      `antigravity-assistant-${SHORT}-2`,
+      `antigravity-user-${SHORT}-3`,
+      `antigravity-assistant-${SHORT}-3`,
+    ])
+  })
+
+  test("CHECK-03: mergeReplayedMessages fills missing assistant for persisted last user turn and never shrinks valid text", () => {
+    const baseline = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "q1" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-1-text`, type: "text", content: "full original answer" }],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "q2" }],
+      },
+    ]
+    const replayed = [
+      {
+        id: `antigravity-user-${SHORT}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-1-text`, type: "text", content: "q1" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-1-text`, type: "text", content: "full" }],
+      },
+      {
+        id: `antigravity-user-${SHORT}-2`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${SHORT}-2-text`, type: "text", content: "q2" }],
+      },
+      {
+        id: `antigravity-assistant-${SHORT}-2`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${SHORT}-2-text`, type: "text", content: "recovered answer two" }],
+      },
+    ]
+
+    const merged = mergeReplayedMessages(SHORT, baseline, replayed)
+    expect(merged.messages).toHaveLength(4)
+    expect(merged.messages[1].parts?.[0]?.content).toBe("full original answer")
+    expect(merged.messages[3].id).toBe(`antigravity-assistant-${SHORT}-2`)
+    expect(merged.messages[3].parts?.[0]?.content).toBe("recovered answer two")
+    expect(merged.changed.map((m) => m.id)).toEqual([`antigravity-assistant-${SHORT}-2`])
   })
 })

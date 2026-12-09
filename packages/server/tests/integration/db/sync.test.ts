@@ -2,12 +2,15 @@ import { beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { execSync } from "node:child_process"
 import { eq } from "drizzle-orm"
 import { db } from "../../../src/db/index"
+import { getMessagesFromDB } from "../../../src/db/query"
 import { messages, parts, sessions, todos } from "../../../src/db/schema"
 import { syncMessagesList, syncSessionsList, syncSseEvent } from "../../../src/db/sync"
 import {
   beginTurn,
   createSessionState,
   finishTurn,
+  mergeReplayedMessages,
+  messageToSseBlocks,
   resetForReplay,
   updateToSseBlocks,
 } from "../../../src/runtimes/antigravity/event-adapter"
@@ -230,5 +233,226 @@ describe("Antigravity event adapter persistence", () => {
     expect(replayMessages).toHaveLength(2)
     const replayParts = await db.select().from(parts).where(eq(parts.sessionId, "ses-agy"))
     expect(replayParts).toHaveLength(2)
+  })
+
+  test("FIX-01: partial session.updated and syncSessionsList preserve model, directory, tokens, and cost", async () => {
+    await syncSessionsList([
+      {
+        id: "ses-meta",
+        title: "Meta Session",
+        directory: "/tmp/worktree-1",
+        model: { providerID: "antigravity", modelID: "gemini-4-neon", variant: "high" },
+        cost: 0.42,
+        tokens: { input: 500, output: 120, reasoning: 40, cache: { read: 100, write: 10 } },
+        time: { created: now, updated: now },
+      },
+    ])
+
+    // Model switch (no tokens / directory / cost)
+    await syncSseEvent(
+      "ses-meta",
+      "session.updated",
+      JSON.stringify({
+        properties: {
+          id: "ses-meta",
+          model: { providerID: "antigravity", modelID: "gemini-3.8-flash", variant: "medium" },
+        },
+      }),
+    )
+
+    // Repeated SessionSupervisor list polling (sparse payload without tokens / cost)
+    await syncSessionsList([
+      {
+        id: "ses-meta",
+        title: "Meta Session",
+        directory: "/tmp/worktree-1",
+        time: { created: now, updated: now + 500 },
+      },
+    ])
+
+    // Title-only session_info_update
+    await syncSseEvent(
+      "ses-meta",
+      "session.updated",
+      JSON.stringify({
+        properties: { id: "ses-meta", title: "Ignored Overwrite" },
+      }),
+    )
+
+    const [row] = await db.select().from(sessions).where(eq(sessions.id, "ses-meta"))
+    expect(row.directory).toBe("/tmp/worktree-1")
+    expect(row.model).toEqual({ providerID: "antigravity", modelID: "gemini-3.8-flash", variant: "medium" })
+    expect(row.cost).toBeCloseTo(0.42)
+    expect(row.tokensInput).toBe(500)
+    expect(row.tokensOutput).toBe(120)
+    expect(row.tokensReasoning).toBe(40)
+    expect(row.tokensCacheRead).toBe(100)
+    expect(row.tokensCacheWrite).toBe(10)
+    expect(row.title).toBe("Meta Session")
+  })
+
+  test("Section 3: distinguishes unknown tokens/cost from genuine 0, persists tool events idempotently, and protects history on restore", async () => {
+    // 1. Unknown tokens & cost stay null/default while genuine 0 is persisted explicitly
+    await syncSseEvent(
+      "ses-zero",
+      "session.updated",
+      JSON.stringify({
+        properties: {
+          id: "ses-zero",
+          title: "Zero Cost Session",
+          cost: 0,
+          tokens: { input: 100, output: 0 },
+        },
+      }),
+    )
+    // Subsequent partial update omitting cost & tokens must NOT overwrite genuine 0 or existing tokens
+    await syncSseEvent(
+      "ses-zero",
+      "session.updated",
+      JSON.stringify({
+        properties: { id: "ses-zero", mode: "code" },
+      }),
+    )
+    const [zeroRow] = await db.select().from(sessions).where(eq(sessions.id, "ses-zero"))
+    expect(zeroRow.cost).toBe(0)
+    expect(zeroRow.tokensInput).toBe(100)
+    expect(zeroRow.tokensOutput).toBe(0)
+
+    // 2. Tool call + update persisted and idempotent under duplicate SSE delivery
+    const state = createSessionState("ses-restore-pg")
+    const turn1 = [
+      ...beginTurn(state, "read package.json"),
+      ...updateToSseBlocks(state, {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-1",
+        name: "read_file",
+        status: "running",
+        rawInput: { path: "package.json" },
+      }),
+      ...updateToSseBlocks(state, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-1",
+        status: "completed",
+        rawOutput: "{ name: 'app' }",
+      }),
+      ...updateToSseBlocks(state, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Done reading." },
+      }),
+      ...finishTurn(state, { stopReason: "end_turn" }),
+    ]
+    await applySseBlocks("ses-restore-pg", turn1)
+    // Deliver exact same events a second time -> must stay idempotent
+    await applySseBlocks("ses-restore-pg", turn1)
+
+    // Partial turn 2 persisted before crash (user + partial assistant text)
+    const turn2Partial = [
+      ...beginTurn(state, "edit file"),
+      ...updateToSseBlocks(state, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Working" },
+      }),
+      // Flush partial part explicitly
+      ...messageToSseBlocks(state, {
+        id: `antigravity-assistant-${state.sessionShort}-2`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${state.sessionShort}-2-text`, type: "text", content: "Working" }],
+      }),
+    ]
+    await applySseBlocks("ses-restore-pg", turn2Partial)
+
+    const baselineFromDb = await getMessagesFromDB("ses-restore-pg")
+    expect(baselineFromDb).toHaveLength(4)
+
+    // Simulated compacted replay containing only completed turn 2
+    const replayed = [
+      {
+        id: `antigravity-user-${state.sessionShort}-1`,
+        role: "user",
+        parts: [{ id: `antigravity-user-${state.sessionShort}-1-text`, type: "text", content: "edit file" }],
+      },
+      {
+        id: `antigravity-assistant-${state.sessionShort}-1`,
+        role: "assistant",
+        parts: [{ id: `antigravity-${state.sessionShort}-1-text`, type: "text", content: "Working — finished!" }],
+      },
+    ]
+    const merged = mergeReplayedMessages(state.sessionShort, baselineFromDb, replayed)
+    for (const msg of merged.changed) {
+      await applySseBlocks("ses-restore-pg", messageToSseBlocks(state, msg))
+    }
+
+    const finalDbMessages = await getMessagesFromDB("ses-restore-pg")
+    expect(finalDbMessages).toHaveLength(4)
+    expect(finalDbMessages[0].parts?.[0]?.content).toBe("read package.json")
+    const toolParts = (finalDbMessages[1].parts ?? []).filter((p) => p.type === "tool-invocation")
+    expect(toolParts).toHaveLength(1)
+    expect(toolParts[0].state?.status).toBe("completed")
+    expect(finalDbMessages[3].parts?.[0]?.content).toBe("Working — finished!")
+  })
+
+  test("Section 3: OpenCode and Claude Code common DB sync regression", async () => {
+    // OpenCode style session + message sync
+    await syncSessionsList([
+      {
+        id: "ses-oc",
+        title: "OpenCode Task",
+        agent: "build",
+        directory: "/tmp/oc",
+        cost: 0.15,
+        tokens: { input: 200, output: 50, reasoning: 10, cache: { read: 20, write: 5 } },
+        time: { created: now, updated: now },
+      },
+    ])
+    await syncMessagesList("ses-oc", [
+      {
+        id: "oc-m1",
+        role: "assistant",
+        agent: "build",
+        parts: [{ id: "oc-p1", type: "text", text: "opencode reply" }],
+        time: { created: now, updated: now },
+      },
+    ])
+    // Claude Code style SSE persistence
+    await syncSseEvent(
+      "ses-cc",
+      "session.updated",
+      JSON.stringify({
+        properties: {
+          id: "ses-cc",
+          title: "Claude Task",
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+          cost: 0.08,
+          tokens: { input: 300, output: 80 },
+        },
+      }),
+    )
+    await syncSseEvent(
+      "ses-cc",
+      "message.updated",
+      JSON.stringify({
+        properties: { id: "cc-m1", role: "assistant", parts: [] },
+      }),
+    )
+    await syncSseEvent(
+      "ses-cc",
+      "message.part.updated",
+      JSON.stringify({
+        properties: {
+          messageID: "cc-m1",
+          part: { id: "cc-p1", type: "tool", tool: "Bash", state: { status: "completed", output: "ok" } },
+        },
+      }),
+    )
+
+    const [ocRow] = await db.select().from(sessions).where(eq(sessions.id, "ses-oc"))
+    const [ccRow] = await db.select().from(sessions).where(eq(sessions.id, "ses-cc"))
+    expect(ocRow.agent).toBe("build")
+    expect(ocRow.tokensInput).toBe(200)
+    expect(ccRow.model).toEqual({ providerID: "anthropic", modelID: "claude-sonnet-4" })
+    expect(ccRow.cost).toBeCloseTo(0.08)
+    const ccMsgs = await getMessagesFromDB("ses-cc")
+    expect(ccMsgs).toHaveLength(1)
+    expect(ccMsgs[0].parts).toHaveLength(1)
   })
 })

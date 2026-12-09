@@ -1,5 +1,19 @@
 import clsx from "clsx"
-import { ChevronDown, ChevronUp, FileText, GripHorizontal, Image, Link2, Plus, Search, X } from "lucide-react"
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  FileText,
+  GripHorizontal,
+  Image,
+  Link2,
+  Loader2,
+  Plus,
+  Search,
+  X,
+  XCircle,
+} from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import type { Message, RuntimeCapabilities, Session, SessionFile, SessionLinks, Todo } from "../lib/api-client"
@@ -10,12 +24,19 @@ import { usePrStore } from "../stores/pr-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 import { PreviewableImage } from "./Attachments"
+import { ActiveIndicator } from "./ui"
 
-const MARK: Record<TodoStatus, { glyph: string; color: string; spin: boolean }> = {
-  completed: { glyph: "✓", color: "text-emerald-400", spin: false },
-  in_progress: { glyph: "◌", color: "text-amber-400", spin: true },
-  cancelled: { glyph: "✗", color: "text-fg-5", spin: false },
-  pending: { glyph: "○", color: "text-fg-4", spin: false },
+function SideTodoIcon({ status }: { status: TodoStatus }) {
+  switch (status) {
+    case "completed":
+      return <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+    case "in_progress":
+      return <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-warn" />
+    case "cancelled":
+      return <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-4" />
+    default:
+      return <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-4" />
+  }
 }
 
 type Tab = "todo" | "prompts" | "links" | "subtasks"
@@ -51,20 +72,29 @@ function TodoTab({ todos }: { todos: readonly Todo[] }) {
     return st === "completed" || st === "cancelled"
   }).length
 
+  const pct = todos.length > 0 ? Math.round((doneCount / todos.length) * 100) : 0
+
   return (
     <div className="flex-1 overflow-y-auto px-3 py-3">
-      <div className="mb-2 font-mono text-[10px] tabular-nums text-fg-5">
-        进度 {doneCount}/{todos.length}
+      <div className="mb-3 flex items-center gap-2">
+        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-elevated">
+          <span
+            className="block h-full rounded-full bg-emerald-500 transition-[width] duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </span>
+        <span className="font-mono text-[10px] tabular-nums text-fg-4">
+          {doneCount}/{todos.length}
+        </span>
       </div>
       <ul className="space-y-1.5">
         {todos.map((todo) => {
           const st = normalizeTodoStatus(todo.status)
-          const mark = MARK[st]
           const done = st === "completed" || st === "cancelled"
           return (
-            <li key={todo.id} className="flex items-start gap-2 font-mono text-xs">
-              <span className={clsx("shrink-0 leading-5", mark.color, mark.spin && "fs-spin")}>{mark.glyph}</span>
-              <span className={clsx("leading-5", done ? "text-fg-5 line-through" : "text-fg-2")}>{todo.content}</span>
+            <li key={todo.id} className="flex items-start gap-2 text-xs">
+              <SideTodoIcon status={st} />
+              <span className={clsx("leading-5", done ? "text-fg-4 line-through" : "text-fg-2")}>{todo.content}</span>
             </li>
           )
         })}
@@ -104,9 +134,11 @@ function PromptsTab({
                 className="group w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-elevated/60"
               >
                 <div className="flex items-center gap-2">
-                  <span className="shrink-0 font-mono text-[10px] text-emerald-400/60">❯</span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-5">#{index + 1}</span>
-                  {time && <span className="ml-auto shrink-0 font-mono text-[10px] text-fg-6">{time}</span>}
+                  <span className="shrink-0 font-mono text-[10px] text-success">❯</span>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-4">#{index + 1}</span>
+                  {time && (
+                    <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-5">{time}</span>
+                  )}
                 </div>
                 {preview && (
                   <p className="mt-0.5 line-clamp-2 pl-5 text-xs leading-relaxed text-fg-3 group-hover:text-fg-2">
@@ -175,9 +207,28 @@ function LinkMatchRow({
 
 type MatchMode = null | "issue" | "pr"
 
-function LinksTab({ links, sessionId }: { links?: SessionLinks; sessionId: string | null }) {
+function LinksTab({
+  links,
+  sessionId,
+  repoIdOverride,
+  repoNameOverride,
+  readOnly = false,
+  onNavigateIssue,
+  onNavigatePr,
+}: {
+  links?: SessionLinks
+  sessionId: string | null
+  repoIdOverride?: string | null
+  repoNameOverride?: string | null
+  readOnly?: boolean
+  onNavigateIssue?: (issueId: string) => void
+  onNavigatePr?: (prId: string) => void
+}) {
   const navigate = useNavigate()
-  const repoName = useRepoStore(selectActiveRepoName)
+  const storeRepoName = useRepoStore(selectActiveRepoName)
+  const storeRepoId = useRepoStore((s) => s.activeRepoId)
+  const repoName = repoNameOverride !== undefined ? repoNameOverride : storeRepoName
+  const activeRepoId = repoIdOverride !== undefined ? repoIdOverride : storeRepoId
   const [matchMode, setMatchMode] = useState<MatchMode>(null)
   const [query, setQuery] = useState("")
   const inputRef = useRef<HTMLInputElement>(null)
@@ -198,8 +249,6 @@ function LinksTab({ links, sessionId }: { links?: SessionLinks; sessionId: strin
     setMatchMode(null)
     setQuery("")
   }
-
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
 
   const handleToggle = async (type: "issue" | "pr", targetId: string, isLinked: boolean) => {
     if (!sessionId || !activeRepoId) return
@@ -293,22 +342,26 @@ function LinksTab({ links, sessionId }: { links?: SessionLinks; sessionId: strin
         <span className="flex-1 font-mono text-[10px] text-fg-5">
           {issueCount + prCount > 0 ? `${issueCount + prCount} 项关联` : "暂无关联"}
         </span>
-        <button
-          type="button"
-          onClick={() => setMatchMode("issue")}
-          className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
-        >
-          <Plus className="h-3 w-3" />
-          <span className="text-[10px] font-medium">Issue</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMatchMode("pr")}
-          className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-blue-500/50 hover:text-blue-400"
-        >
-          <Plus className="h-3 w-3" />
-          <span className="text-[10px] font-medium">PR</span>
-        </button>
+        {!readOnly && (
+          <>
+            <button
+              type="button"
+              onClick={() => setMatchMode("issue")}
+              className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
+            >
+              <Plus className="h-3 w-3" />
+              <span className="text-[10px] font-medium">Issue</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMatchMode("pr")}
+              className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+            >
+              <Plus className="h-3 w-3" />
+              <span className="text-[10px] font-medium">PR</span>
+            </button>
+          </>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-3">
@@ -322,9 +375,11 @@ function LinksTab({ links, sessionId }: { links?: SessionLinks; sessionId: strin
                 <li key={issue.id} className="group flex items-start gap-1">
                   <button
                     type="button"
-                    onClick={() =>
-                      navigate(`/${encodeURIComponent(repoName!)}/dev/issues?id=${encodeURIComponent(issue.id)}`)
-                    }
+                    onClick={() => {
+                      if (onNavigateIssue) onNavigateIssue(issue.id)
+                      else if (repoName)
+                        navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(issue.id)}`)
+                    }}
                     className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-elevated/60"
                   >
                     <span
@@ -341,13 +396,15 @@ function LinksTab({ links, sessionId }: { links?: SessionLinks; sessionId: strin
                       {issue.title}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggle("issue", issue.id, true)}
-                    className="mt-1.5 hidden shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-red-500/15 hover:text-red-400 group-hover:block"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggle("issue", issue.id, true)}
+                      className="mt-1.5 hidden shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-red-500/15 hover:text-red-400 group-hover:block"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -363,9 +420,11 @@ function LinksTab({ links, sessionId }: { links?: SessionLinks; sessionId: strin
                 <li key={pr.id} className="group flex items-start gap-1">
                   <button
                     type="button"
-                    onClick={() =>
-                      navigate(`/${encodeURIComponent(repoName!)}/dev/pulls?id=${encodeURIComponent(pr.id)}`)
-                    }
+                    onClick={() => {
+                      if (onNavigatePr) onNavigatePr(pr.id)
+                      else if (repoName)
+                        navigate(`/${encodeURIComponent(repoName)}/dev/pulls?id=${encodeURIComponent(pr.id)}`)
+                    }}
                     className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-elevated/60"
                   >
                     <span
@@ -496,12 +555,11 @@ function SubtasksTab() {
                   if (!isCurrent && activeRepoId) void setActiveSession(activeRepoId, child.id)
                 }}
                 className={clsx(
-                  "group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
-                  isCurrent
-                    ? "border-l-2 border-blue-500 bg-blue-500/5"
-                    : "border-l-2 border-transparent hover:bg-elevated/60",
+                  "group relative flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors",
+                  isCurrent ? "bg-blue-500/10" : "hover:bg-elevated/60",
                 )}
               >
+                <ActiveIndicator active={isCurrent} />
                 <span className={clsx("mt-1 h-2 w-2 shrink-0 rounded-full", subtaskStatusDot(status))} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
@@ -754,23 +812,36 @@ export function SidePanel({
   messages,
   sessionLinks,
   sessionId,
+  repoId: repoIdProp,
+  repoName: repoNameProp,
+  readOnlyLinks = false,
+  showSubtasks = true,
   capabilities,
   onScrollToMessage,
   onPreviewFile,
+  onNavigateIssue,
+  onNavigatePr,
 }: {
   todos: readonly Todo[]
   messages: readonly Message[]
   sessionLinks?: SessionLinks
   sessionId: string | null
+  repoId?: string | null
+  repoName?: string | null
+  readOnlyLinks?: boolean
+  showSubtasks?: boolean
   capabilities?: RuntimeCapabilities
   onScrollToMessage?: (messageId: string) => void
   onPreviewFile?: (info: PreviewFileInfo) => void
+  onNavigateIssue?: (issueId: string) => void
+  onNavigatePr?: (prId: string) => void
 }) {
   const [activeTab, setActiveTab] = useState<Tab>("todo")
   const containerRef = useRef<HTMLDivElement>(null)
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const storeRepoId = useRepoStore((s) => s.activeRepoId)
+  const effectiveRepoId = repoIdProp !== undefined ? repoIdProp : storeRepoId
   const todoAvailable = capabilities?.todo === true
-  const subtasksAvailable = capabilities?.subSessions === true
+  const subtasksAvailable = showSubtasks && capabilities?.subSessions === true
   const activeTabHidden = (activeTab === "todo" && !todoAvailable) || (activeTab === "subtasks" && !subtasksAvailable)
 
   useEffect(() => {
@@ -786,59 +857,61 @@ export function SidePanel({
   const subtaskCount = allSessions.filter((s) => s.parentID === subtaskParentId).length
 
   return (
-    <div ref={containerRef} className="flex h-full w-72 shrink-0 flex-col border-l border-line bg-surface">
+    <div ref={containerRef} className="flex h-full w-[272px] shrink-0 flex-col border-l border-line bg-surface">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div data-guide="run-side-tabs" className="flex items-center border-b border-line">
+        <div data-guide="run-side-tabs" className="flex h-12 items-center gap-0.5 border-b border-line px-1.5">
           {capabilities?.todo && (
             <button
               type="button"
               onClick={() => setActiveTab("todo")}
               className={clsx(
-                "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
-                activeTab === "todo" ? "border-blue-500 text-blue-500" : "border-transparent text-fg-4 hover:text-fg-2",
+                "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+                activeTab === "todo" ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
               )}
             >
               待办
-              {todos.length > 0 && <span className="font-mono text-[10px] text-fg-5">{todos.length}</span>}
+              {todos.length > 0 && (
+                <span className="font-mono text-[10px] tabular-nums opacity-75">{todos.length}</span>
+              )}
             </button>
           )}
           <button
             type="button"
             onClick={() => setActiveTab("prompts")}
             className={clsx(
-              "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
-              activeTab === "prompts"
-                ? "border-blue-500 text-blue-500"
-                : "border-transparent text-fg-4 hover:text-fg-2",
+              "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "prompts" ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
             )}
           >
             输入
-            {userCount > 0 && <span className="font-mono text-[10px] text-fg-5">{userCount}</span>}
+            {userCount > 0 && <span className="font-mono text-[10px] tabular-nums opacity-75">{userCount}</span>}
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("links")}
             className={clsx(
-              "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
-              activeTab === "links" ? "border-blue-500 text-blue-500" : "border-transparent text-fg-4 hover:text-fg-2",
+              "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "links" ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
             )}
           >
             关联
-            {linkCount > 0 && <span className="font-mono text-[10px] text-fg-5">{linkCount}</span>}
+            {linkCount > 0 && <span className="font-mono text-[10px] tabular-nums opacity-75">{linkCount}</span>}
           </button>
-          {capabilities?.subSessions && (
+          {subtasksAvailable && (
             <button
               type="button"
               onClick={() => setActiveTab("subtasks")}
               className={clsx(
-                "flex flex-1 items-center justify-center gap-1 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors",
+                "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
                 activeTab === "subtasks"
-                  ? "border-blue-500 text-blue-500"
-                  : "border-transparent text-fg-4 hover:text-fg-2",
+                  ? "bg-blue-500/12 text-accent"
+                  : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
               )}
             >
               子任务
-              {subtaskCount > 0 && <span className="font-mono text-[10px] text-fg-5">{subtaskCount}</span>}
+              {subtaskCount > 0 && (
+                <span className="font-mono text-[10px] tabular-nums opacity-75">{subtaskCount}</span>
+              )}
             </button>
           )}
         </div>
@@ -848,15 +921,23 @@ export function SidePanel({
         ) : activeTab === "prompts" ? (
           <PromptsTab messages={messages} onScrollToMessage={onScrollToMessage} />
         ) : activeTab === "links" ? (
-          <LinksTab links={sessionLinks} sessionId={sessionId} />
+          <LinksTab
+            links={sessionLinks}
+            sessionId={sessionId}
+            repoIdOverride={repoIdProp}
+            repoNameOverride={repoNameProp}
+            readOnly={readOnlyLinks}
+            onNavigateIssue={onNavigateIssue}
+            onNavigatePr={onNavigatePr}
+          />
         ) : (
           <SubtasksTab />
         )}
       </div>
 
-      {sessionId && activeRepoId && (
+      {sessionId && effectiveRepoId && (
         <FilesPanel
-          repoId={activeRepoId}
+          repoId={effectiveRepoId}
           sessionId={sessionId}
           containerRef={containerRef}
           onPreviewFile={onPreviewFile}

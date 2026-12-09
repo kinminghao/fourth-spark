@@ -3,6 +3,7 @@ import { DollarSign, MessageSquare, Zap } from "lucide-react"
 import type { AnalyticsGroup, AnalyticsSummary } from "../../lib/api-client"
 import { formatCost, formatTokens } from "../../lib/format"
 import { useAnalyticsStore } from "../../stores/analytics-store"
+import { IconTile, type TileTone } from "../ui"
 
 interface Split {
   user: AnalyticsSummary
@@ -38,28 +39,31 @@ function splitBySystem(groups: AnalyticsGroup[] | undefined): Split {
 
 interface CardProps {
   icon: LucideIcon
+  tone: TileTone
   label: string
   main: string
   userValue: string
   systemValue: string
 }
 
-function Card({ icon: Icon, label, main, userValue, systemValue }: CardProps) {
+function Card({ icon: Icon, tone, label, main, userValue, systemValue }: CardProps) {
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <div className="flex items-center gap-2 text-xs font-medium text-fg-3">
-        <Icon className="h-3.5 w-3.5 text-fg-4" />
-        <span>{label}</span>
+    <div className="fs-card rounded-xl p-4 transition-colors hover:border-line-hard">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-fg-3">{label}</span>
+        <IconTile tone={tone} size="sm">
+          <Icon className="h-3.5 w-3.5" />
+        </IconTile>
       </div>
-      <div className="mt-2 font-mono text-2xl font-bold text-fg">{main}</div>
-      <div className="mt-2 flex items-center gap-3 text-[11px]">
-        <span className="flex items-center gap-1 text-fg-3">
+      <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-fg">{main}</div>
+      <div className="mt-2.5 flex items-center gap-3.5 border-t border-line/60 pt-2 text-[11px]">
+        <span className="flex items-center gap-1.5 text-fg-4">
           <span className="h-2 w-2 rounded-full bg-blue-500" />
-          用户 <span className="font-mono text-fg-2">{userValue}</span>
+          用户 <span className="font-mono font-medium tabular-nums text-fg-2">{userValue}</span>
         </span>
-        <span className="flex items-center gap-1 text-fg-3">
+        <span className="flex items-center gap-1.5 text-fg-4">
           <span className="h-2 w-2 rounded-full bg-amber-500" />
-          系统 <span className="font-mono text-fg-2">{systemValue}</span>
+          系统 <span className="font-mono font-medium tabular-nums text-fg-2">{systemValue}</span>
         </span>
       </div>
     </div>
@@ -76,9 +80,10 @@ export function SummaryCards() {
   const systemTokens = system.tokensInput + system.tokensOutput
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
       <Card
         icon={DollarSign}
+        tone="accent"
         label="总花费"
         main={formatCost(total?.cost ?? 0)}
         userValue={formatCost(user.cost)}
@@ -86,6 +91,7 @@ export function SummaryCards() {
       />
       <Card
         icon={Zap}
+        tone="warn"
         label="Token 用量"
         main={formatTokens(totalTokens)}
         userValue={formatTokens(userTokens)}
@@ -93,6 +99,7 @@ export function SummaryCards() {
       />
       <Card
         icon={MessageSquare}
+        tone="success"
         label="会话数"
         main={String(total?.sessionCount ?? 0)}
         userValue={String(user.sessionCount)}

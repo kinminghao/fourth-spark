@@ -120,9 +120,11 @@ export const customAgents = pgTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     description: text("description").notNull().default(""),
+    runtimeType: text("runtime_type"),
     baseAgent: text("base_agent").notNull(),
     model: text("model"),
     variant: text("variant"),
+    mode: text("mode"),
     systemPrompt: text("system_prompt").notNull().default(""),
     systemPromptPosition: integer("system_prompt_position").notNull().default(-1),
     isSystem: integer("is_system").notNull().default(0),
@@ -161,7 +163,7 @@ export const sessions = pgTable(
     customAgentId: text("custom_agent_id").references(() => customAgents.id, { onDelete: "set null" }),
     title: text("title").notNull().default(""),
     agent: text("agent"),
-    model: jsonb("model").$type<{ providerID?: string; modelID?: string; variant?: string }>(),
+    model: jsonb("model").$type<{ providerID?: string; modelID?: string; variant?: string; mode?: string }>(),
     directory: text("directory"),
     runtimeType: text("runtime_type").notNull().default("opencode"),
     runtimeSessionId: text("runtime_session_id"),
@@ -413,4 +415,31 @@ export const todos = pgTable(
     timeUpdated: bigint("time_updated", { mode: "number" }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.sessionId, t.position] })],
+)
+
+export const inboxStates = pgTable(
+  "inbox_states",
+  {
+    itemKey: text("item_key").primaryKey(), // "session:<sessionId>"
+    itemType: text("item_type").notNull().default("session"),
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").references(() => sessions.id, { onDelete: "cascade" }),
+    triageStatus: text("triage_status").notNull().default("inbox"), // "inbox" | "snoozed" | "archived"
+    eventType: text("event_type").notNull().default("completed"), // "needs_input" | "error" | "completed" | "running"
+    previewText: text("preview_text").notNull().default(""),
+    snoozedUntil: bigint("snoozed_until", { mode: "number" }),
+    readAt: bigint("read_at", { mode: "number" }),
+    archivedAt: bigint("archived_at", { mode: "number" }),
+    lastEventAt: bigint("last_event_at", { mode: "number" }).notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("inbox_states_triage_idx").on(t.triageStatus, t.lastEventAt),
+    index("inbox_states_repo_idx").on(t.repoId, t.triageStatus),
+    index("inbox_states_session_idx").on(t.sessionId),
+    index("inbox_states_snoozed_idx").on(t.snoozedUntil),
+  ],
 )

@@ -4,6 +4,8 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import type { AnalyticsGroup } from "../../lib/api-client"
 import { formatCost } from "../../lib/format"
 import { useAnalyticsStore } from "../../stores/analytics-store"
+import { EmptyState } from "../ui"
+import { AnalyticsTooltip } from "./AnalyticsTooltip"
 
 interface AgentRow {
   label: string
@@ -33,45 +35,29 @@ function buildRows(groups: AnalyticsGroup[] | undefined): AgentRow[] {
     .sort((a, b) => b.userCost + b.systemCost - (a.userCost + a.systemCost))
 }
 
-interface BarTooltipProps {
-  active?: boolean
-  label?: string
-  payload?: Array<{ dataKey?: string; value?: number }>
-}
-
-function AgentTooltip({ active, label, payload }: BarTooltipProps) {
-  if (!active || !payload || payload.length === 0) return null
-  const userCost = payload.find((p) => p.dataKey === "userCost")?.value ?? 0
-  const systemCost = payload.find((p) => p.dataKey === "systemCost")?.value ?? 0
-  return (
-    <div className="rounded-lg border border-line bg-surface px-3 py-2 shadow-lg">
-      <div className="text-[11px] font-medium text-fg-3">{label}</div>
-      <div className="mt-1 flex items-center gap-1 text-[11px] text-fg-2">
-        <span className="h-2 w-2 rounded-full bg-blue-500" />
-        用户 <span className="font-mono">{formatCost(userCost)}</span>
-      </div>
-      <div className="flex items-center gap-1 text-[11px] text-fg-2">
-        <span className="h-2 w-2 rounded-full bg-amber-500" />
-        系统 <span className="font-mono">{formatCost(systemCost)}</span>
-      </div>
-    </div>
-  )
-}
-
 export function CostByAgentChart() {
   const agentData = useAnalyticsStore((s) => s.agentData)
   const rows = useMemo(() => buildRows(agentData?.groups), [agentData])
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <h2 className="text-sm font-semibold text-fg-2">按 Agent</h2>
-      {rows.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 py-16 text-fg-5">
-          <BarChart3 className="h-8 w-8 text-fg-6" />
-          <span className="text-sm">该时间范围内暂无消耗数据</span>
+    <div className="fs-card rounded-xl p-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-fg">按 Agent</h2>
+        <div className="flex items-center gap-3 text-[11px] text-fg-4">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-blue-500" />
+            用户
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            系统
+          </span>
         </div>
+      </div>
+      {rows.length === 0 ? (
+        <EmptyState compact icon={<BarChart3 className="h-4 w-4" />} title="该时间范围内暂无消耗数据" />
       ) : (
-        <div className="mt-3 h-[200px] md:h-[240px]">
+        <div className="mt-3 h-[210px] md:h-[240px]">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
               <CartesianGrid stroke="var(--t-line)" strokeDasharray="3 3" vertical={false} />
@@ -82,12 +68,12 @@ export function CostByAgentChart() {
                 interval={0}
                 angle={-20}
                 textAnchor="end"
-                height={50}
+                height={48}
               />
               <YAxis tick={{ fontSize: 11 }} stroke="var(--t-fg-4)" tickFormatter={(v: number) => formatCost(v)} />
-              <Tooltip content={<AgentTooltip />} cursor={{ fill: "var(--t-elevated)", opacity: 0.5 }} />
-              <Bar dataKey="userCost" stackId="cost" fill="#3b82f6" radius={[0, 0, 0, 0]} />
-              <Bar dataKey="systemCost" stackId="cost" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+              <Tooltip content={<AnalyticsTooltip />} cursor={{ fill: "var(--t-elevated)", opacity: 0.45 }} />
+              <Bar dataKey="userCost" stackId="cost" fill="#3b82f6" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="systemCost" stackId="cost" fill="#f59e0b" radius={[3, 3, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

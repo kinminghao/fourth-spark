@@ -13,8 +13,12 @@ interface SseDispatchTarget {
   updateMessagePart: (sessionId: string, messageId: string, part: MessagePart) => void
   appendMessagePartDelta: (sessionId: string, messageId: string, partId: string, delta: string) => void
   updateTodos: (sessionId: string, todos: Todo[]) => void
-  setSessionStatus: (sessionId: string, status: string, reason?: string) => void
+  setSessionStatus: (sessionId: string, status: string, reason?: string, outcome?: string) => void
   updateSessionInfo: (info: Partial<Session> & { id: string }) => void
+  notifyConfigWarning?: (
+    sessionId: string,
+    warnings: Array<{ configId: string; desired: string; actual?: string; reason: string }>,
+  ) => void
 }
 
 export function parseEventData(raw: unknown): unknown {
@@ -70,7 +74,7 @@ function extractMessage(data: unknown): Message | null {
   return null
 }
 
-function extractPart(data: unknown): { messageId?: string; part?: MessagePart } {
+export function extractPart(data: unknown): { messageId?: string; part?: MessagePart } {
   const props = asRecord(getProps(data))
   if (!props) {
     return {}
@@ -157,7 +161,20 @@ function extractSessionInfo(data: unknown): (Partial<Session> & { id: string }) 
     }
   }
 
+  if (typeof props.mode === "string") {
+    info.mode = props.mode
+  }
+
   return info
+}
+
+function extractOutcome(data: unknown): string | undefined {
+  const props = asRecord(getProps(data))
+  if (!props) return undefined
+  if (typeof props.outcome === "string") return props.outcome
+  const statusObj = asRecord(props.status)
+  if (typeof statusObj?.outcome === "string") return statusObj.outcome
+  return undefined
 }
 
 function extractErrorReason(data: unknown): string | null {
@@ -232,17 +249,41 @@ export function dispatchSseEvent(name: string, data: unknown, sessionId: string,
     case "session.status": {
       const status = extractStatus(data)
       if (status) {
-        target.setSessionStatus(sessionId, status)
+        const outcome = extractOutcome(data)
+        const reason = extractErrorReason(data)
+        target.setSessionStatus(sessionId, status, reason ?? undefined, outcome)
       }
       break
     }
     case "session.idle": {
-      target.setSessionStatus(sessionId, "idle")
+      const outcome = extractOutcome(data)
+      const reason = extractErrorReason(data)
+      target.setSessionStatus(sessionId, "idle", reason ?? undefined, outcome)
       break
     }
     case "session.error": {
       const reason = extractErrorReason(data)
-      target.setSessionStatus(sessionId, "error", reason ?? undefined)
+      const outcome = extractOutcome(data) ?? "failed"
+      target.setSessionStatus(sessionId, "error", reason ?? undefined, outcome)
+      break
+    }
+    case "session.config.warning": {
+      const props = asRecord(getProps(data))
+      const rawWarnings = Array.isArray(props?.warnings) ? props.warnings : []
+      const warnings = rawWarnings
+        .map((item) => asRecord(item))
+        .filter((item): item is Record<string, unknown> =>
+          Boolean(item && typeof item.configId === "string" && typeof item.desired === "string"),
+        )
+        .map((item) => ({
+          configId: item.configId as string,
+          desired: item.desired as string,
+          ...(typeof item.actual === "string" ? { actual: item.actual } : {}),
+          reason: typeof item.reason === "string" ? item.reason : "unknown",
+        }))
+      if (warnings.length > 0) {
+        target.notifyConfigWarning?.(sessionId, warnings)
+      }
       break
     }
     default:

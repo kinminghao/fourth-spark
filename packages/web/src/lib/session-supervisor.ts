@@ -5,6 +5,7 @@ const POLL_MS = 60_000
 
 type SupervisorCallbacks = {
   ensureWorker: (sessionId: string) => void
+  onMissedCompletion?: (sessionId: string) => void
 }
 
 export class SessionSupervisor {
@@ -41,6 +42,10 @@ export class SessionSupervisor {
     this.tick()
   }
 
+  syncNow(): void {
+    this.tick()
+  }
+
   private tick(): void {
     const repoId = this.repoId
 
@@ -49,15 +54,26 @@ export class SessionSupervisor {
     void api
       .getAllSessionStatuses(repoId)
       .then((statuses) => {
-        const mapped: Record<string, string> = {}
+        const prevStatuses = useSessionStore.getState().sessionStatuses
+        const mapped: Record<string, { type: string; outcome?: string; reason?: string }> = {}
         for (const [id, s] of Object.entries(statuses)) {
-          mapped[id] = s.type ?? "idle"
+          const entry = s as { type?: string; outcome?: string; reason?: string }
+          mapped[id] = {
+            type: entry.type ?? "idle",
+            ...(entry.outcome ? { outcome: entry.outcome } : {}),
+            ...(entry.reason ? { reason: entry.reason } : {}),
+          }
         }
         useSessionStore.getState().bulkSetStatuses(mapped)
 
         for (const [id, status] of Object.entries(mapped)) {
-          if (status === "busy" || status === "retry") {
+          if (status.type === "busy" || status.type === "retry") {
             this.callbacks.ensureWorker(id)
+          } else if (
+            (prevStatuses[id] === "busy" || prevStatuses[id] === "retry") &&
+            (status.type === "idle" || status.type === "error")
+          ) {
+            this.callbacks.onMissedCompletion?.(id)
           }
         }
       })

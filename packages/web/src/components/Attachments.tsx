@@ -63,9 +63,23 @@ function ImageLightbox({ url, label, onClose }: { url: string; label: string; on
       aria-modal="true"
       aria-label={label}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-8 backdrop-blur-sm"
+      className="fs-backdrop fixed inset-0 z-50 flex cursor-zoom-out flex-col items-center justify-center bg-black/75 p-6 backdrop-blur-md"
     >
-      <img src={url} alt={label} className="max-h-full max-w-full object-contain" />
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="fs-popover mb-3 flex items-center gap-3 rounded-full px-3.5 py-1.5 text-xs text-fg-2"
+      >
+        <span className="max-w-[260px] truncate font-mono">{label}</span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭预览"
+          className="flex h-5 w-5 items-center justify-center rounded-full text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <img src={url} alt={label} className="max-h-[85vh] max-w-full rounded-xl object-contain shadow-2xl" />
     </div>
   )
 }
@@ -209,23 +223,28 @@ function TextPreviewLightbox({ text, label, onClose }: { text: string; label: st
       aria-modal="true"
       aria-label={label}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm md:p-8"
+      className="fs-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm md:p-8"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-line bg-term"
+        className="fs-modal flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl"
       >
-        <div className="flex items-center justify-between border-b border-line px-4 py-2">
-          <span className="font-mono text-xs text-fg-3">{label}</span>
-          <button type="button" onClick={onClose} className="text-fg-5 hover:text-fg-2">
+        <div className="flex items-center justify-between border-b border-line/80 px-4 py-2.5">
+          <span className="font-mono text-xs text-fg-2">{label}</span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭预览"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <pre className="overflow-auto p-4 font-mono text-xs leading-relaxed text-fg-2">
+        <pre className="overflow-auto bg-base/60 p-4 font-mono text-xs leading-relaxed text-fg-2">
           {lines.map((line, i) => (
             <div key={i}>
               <span
-                className="mr-3 inline-block select-none text-right text-fg-6"
+                className="mr-3 inline-block select-none text-right tabular-nums text-fg-5"
                 style={{ width: `${gutterWidth}ch` }}
               >
                 {i + 1}
@@ -297,7 +316,7 @@ export function AttachButton({
         disabled={disabled || !allowed}
         aria-label="Attach image"
         title={allowed ? "附加图片" : "当前模型不支持图片"}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-5 transition-colors duration-150 hover:text-fg-3 disabled:cursor-not-allowed disabled:text-fg-6/40"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-4 transition-colors duration-150 hover:bg-elevated hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
       >
         <ImagePlus className="h-4 w-4" />
       </button>
@@ -339,7 +358,7 @@ export function AttachmentStrip({
                 type="button"
                 onClick={() => onRemove(file._id)}
                 aria-label="Remove attachment"
-                className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-line bg-term text-fg-4 opacity-0 transition-opacity duration-150 hover:text-fg-2 group-hover:opacity-100"
+                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface text-fg-3 shadow-xs transition-all duration-150 hover:border-red-500/40 hover:text-danger md:opacity-0 md:group-hover:opacity-100"
               >
                 <X className="h-2.5 w-2.5" strokeWidth={2.5} />
               </button>

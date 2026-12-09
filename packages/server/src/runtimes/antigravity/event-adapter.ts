@@ -1,4 +1,5 @@
-import type { Message, MessagePart, TurnOutcome, TurnUsage } from "../../core/runtime-types"
+import type { Message, MessagePart, PromptFile, TurnOutcome, TurnUsage } from "../../core/runtime-types"
+import { ALLOW_AND_PERSIST_OPTION_ID, ALLOW_AND_PERSIST_OPTION_LABEL, type DerivedPermissionRules } from "./permissions"
 
 const RUNTIME_ID = "antigravity"
 const TEXT_FLUSH_BYTES = 256
@@ -8,6 +9,10 @@ export type AntigravitySessionState = {
   sessionId: string
   sessionShort: string
   turnIndex: number
+  allocatedTurnIndex: number
+  segmentSeq: number
+  activeSegment: { type: "text" | "thinking"; key: string } | null
+  activeUserMessageId: string | null
   assistantMessageId: string | null
   messages: Map<string, Message>
   parts: Map<string, MessagePart>
@@ -21,10 +26,15 @@ export type AntigravitySessionState = {
 }
 
 export function createSessionState(sessionId: string, continueFrom?: { turnIndex: number }): AntigravitySessionState {
+  const initialTurn = continueFrom?.turnIndex ?? 0
   return {
     sessionId,
     sessionShort: sessionId.slice(0, 8),
-    turnIndex: continueFrom?.turnIndex ?? 0,
+    turnIndex: initialTurn,
+    allocatedTurnIndex: initialTurn,
+    segmentSeq: 0,
+    activeSegment: null,
+    activeUserMessageId: null,
     assistantMessageId: null,
     messages: new Map(),
     parts: new Map(),
@@ -36,6 +46,10 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
 
 export function resetForReplay(state: AntigravitySessionState): void {
   state.turnIndex = 0
+  state.allocatedTurnIndex = 0
+  state.segmentSeq = 0
+  state.activeSegment = null
+  state.activeUserMessageId = null
   state.assistantMessageId = null
   state.messages.clear()
   state.parts.clear()
@@ -43,6 +57,353 @@ export function resetForReplay(state: AntigravitySessionState): void {
   state.usage = undefined
   state.permissionDenied = false
   state.lastFlush.clear()
+}
+
+const TURN_ID_RE = /^antigravity-(?:user|assistant)-[^-]+-(\d+)$/
+
+export function extractTurnIndex(messageId: string): number | undefined {
+  const match = TURN_ID_RE.exec(messageId)
+  if (!match) return undefined
+  const parsed = Number(match[1])
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+export function computeMaxTurnIndex(messages: readonly Message[]): number {
+  let maxTurn = 0
+  let userCount = 0
+  for (const message of messages) {
+    if (message.role === "user") userCount += 1
+    const parsed = extractTurnIndex(message.id)
+    if (parsed !== undefined && parsed > maxTurn) maxTurn = parsed
+  }
+  return Math.max(maxTurn, userCount)
+}
+
+export function hydrateMessages(state: AntigravitySessionState, existing: readonly Message[]): void {
+  state.messages.clear()
+  state.parts.clear()
+  state.toolPartIds.clear()
+  state.lastFlush.clear()
+  state.segmentSeq = 0
+  state.activeSegment = null
+  state.activeUserMessageId = null
+  state.assistantMessageId = null
+  state.permissionDenied = false
+  for (const message of existing) {
+    state.messages.set(message.id, {
+      ...message,
+      parts: message.parts ? message.parts.map((part) => ({ ...part })) : [],
+    })
+  }
+  state.turnIndex = Math.max(state.turnIndex, computeMaxTurnIndex(existing))
+  state.allocatedTurnIndex = Math.max(state.allocatedTurnIndex, state.turnIndex)
+}
+
+export function messageToSseBlocks(state: AntigravitySessionState, message: Message): string[] {
+  const blocks: string[] = [messageUpdatedBlock(state, message)]
+  for (const part of message.parts ?? []) {
+    if (part.id && part.type) {
+      blocks.push(partUpdatedBlock(state, message.id, part))
+    }
+  }
+  return blocks
+}
+
+type TurnGroup = {
+  turnIndex?: number
+  user?: Message
+  assistant?: Message
+}
+
+function cloneMessage(message: Message): Message {
+  return {
+    ...message,
+    parts: message.parts
+      ? message.parts.map((part) => ({ ...part, ...(part.state ? { state: { ...part.state } } : {}) }))
+      : [],
+  }
+}
+
+function normalizeUserText(message: Message | undefined): string | undefined {
+  if (!message) return undefined
+  const text = (message.parts ?? [])
+    .map((part) => part.content ?? part.text ?? "")
+    .join("")
+    .trim()
+  return text || undefined
+}
+
+function groupIntoTurns(messages: readonly Message[]): TurnGroup[] {
+  const turns: TurnGroup[] = []
+  let current: TurnGroup | null = null
+  for (const raw of messages) {
+    const msg = cloneMessage(raw)
+    const turnIndex = extractTurnIndex(msg.id)
+    if (msg.role === "user") {
+      current = { turnIndex, user: msg }
+      turns.push(current)
+    } else if (
+      current &&
+      !current.assistant &&
+      (turnIndex === undefined || current.turnIndex === undefined || turnIndex === current.turnIndex)
+    ) {
+      current.assistant = msg
+      if (current.turnIndex === undefined) current.turnIndex = turnIndex
+    } else {
+      current = { turnIndex, assistant: msg }
+      turns.push(current)
+    }
+  }
+  return turns
+}
+
+function partText(part: MessagePart): string {
+  return part.content ?? part.text ?? ""
+}
+
+function isTerminalToolStatus(status: string | undefined): boolean {
+  return status === "completed" || status === "failed" || status === "error"
+}
+
+function toolKey(part: MessagePart): string | undefined {
+  if (part.type !== "tool-invocation" && part.type !== "tool_invocation" && part.type !== "tool") return undefined
+  return part.callID ?? part.id
+}
+
+function rekeyPart(part: MessagePart, sessionShort: string, turnIndex: number, fallbackIdx: number): MessagePart {
+  const cloned: MessagePart = { ...part, ...(part.state ? { state: { ...part.state } } : {}) }
+  if (cloned.id) {
+    const replaced = cloned.id.replace(
+      new RegExp(`^antigravity-${sessionShort}-\\d+-`),
+      `antigravity-${sessionShort}-${turnIndex}-`,
+    )
+    cloned.id = replaced === cloned.id ? `antigravity-${sessionShort}-${turnIndex}-part-${fallbackIdx}` : replaced
+  } else {
+    cloned.id = `antigravity-${sessionShort}-${turnIndex}-part-${fallbackIdx}`
+  }
+  return cloned
+}
+
+function rekeyMessage(message: Message, sessionShort: string, turnIndex: number): Message {
+  const rolePrefix = message.role === "user" ? "user" : "assistant"
+  const id = `antigravity-${rolePrefix}-${sessionShort}-${turnIndex}`
+  const parts = (message.parts ?? []).map((part, idx) =>
+    message.role === "user" && idx === 0
+      ? { ...part, id: `${id}-text` }
+      : rekeyPart(part, sessionShort, turnIndex, idx + 1),
+  )
+  return { ...message, id, parts }
+}
+
+/**
+ * Conservatively enrich a baseline assistant message with parts from a matched
+ * replayed assistant message. Never deletes, shrinks, or overwrites existing
+ * valid history: only upgrades monotonic prefix extensions of text/thinking,
+ * progresses non-terminal tool invocations to terminal/output-bearing states,
+ * and appends additional parts that were not yet persisted.
+ */
+function mergeAssistantMessage(
+  baseline: Message,
+  replayed: Message,
+  sessionShort: string,
+  turnIndex: number,
+): { message: Message; changed: boolean } {
+  const baseParts = (baseline.parts ?? []).map((part) => ({
+    ...part,
+    ...(part.state ? { state: { ...part.state } } : {}),
+  }))
+  const replayParts = replayed.parts ?? []
+  if (replayParts.length === 0) return { message: baseline, changed: false }
+
+  let changed = false
+  const usedBaseIndices = new Set<number>()
+  const existingIds = new Set(baseParts.map((part) => part.id).filter(Boolean))
+
+  for (let rIdx = 0; rIdx < replayParts.length; rIdx++) {
+    const rp = replayParts[rIdx]
+    const rToolKey = toolKey(rp)
+    let matchIdx = -1
+
+    if (rp.id) {
+      matchIdx = baseParts.findIndex((bp, idx) => !usedBaseIndices.has(idx) && bp.id === rp.id)
+    }
+    if (matchIdx === -1 && rToolKey) {
+      matchIdx = baseParts.findIndex((bp, idx) => !usedBaseIndices.has(idx) && toolKey(bp) === rToolKey)
+    }
+    if (matchIdx === -1 && (rp.type === "text" || rp.type === "thinking")) {
+      const rText = partText(rp)
+      matchIdx = baseParts.findIndex((bp, idx) => {
+        if (usedBaseIndices.has(idx) || bp.type !== rp.type) return false
+        const bText = partText(bp)
+        return (
+          rText === bText ||
+          (bText.length > 0 && rText.startsWith(bText)) ||
+          (rText.length > 0 && bText.startsWith(rText))
+        )
+      })
+    }
+
+    if (matchIdx >= 0) {
+      usedBaseIndices.add(matchIdx)
+      const bp = baseParts[matchIdx]
+      if (bp.type === "text" || bp.type === "thinking") {
+        const bText = partText(bp)
+        const rText = partText(rp)
+        if (rText.length > bText.length && rText.startsWith(bText)) {
+          baseParts[matchIdx] =
+            bp.content !== undefined ? { ...bp, content: rText } : { ...bp, content: rText, text: undefined }
+          changed = true
+        }
+      } else if (rToolKey) {
+        const bStatus = bp.state?.status
+        const rStatus = rp.state?.status
+        const hasNewOutput = rp.output !== undefined && bp.output === undefined
+        const statusProgressed = !isTerminalToolStatus(bStatus) && isTerminalToolStatus(rStatus)
+        if (statusProgressed || hasNewOutput) {
+          baseParts[matchIdx] = {
+            ...bp,
+            ...(rp.toolName && !bp.toolName ? { toolName: rp.toolName } : {}),
+            ...(rp.input !== undefined && bp.input === undefined ? { input: rp.input } : {}),
+            ...(rp.output !== undefined ? { output: rp.output } : {}),
+            state: {
+              ...(bp.state ?? {}),
+              ...(rp.state ?? {}),
+            },
+          }
+          changed = true
+        }
+      }
+    } else {
+      let candidate = rekeyPart(rp, sessionShort, turnIndex, baseParts.length + 1)
+      let suffix = 1
+      while (candidate.id && existingIds.has(candidate.id)) {
+        candidate = { ...candidate, id: `${candidate.id}-r${suffix++}` }
+      }
+      if (candidate.id) existingIds.add(candidate.id)
+      baseParts.push(candidate)
+      changed = true
+    }
+  }
+
+  return changed ? { message: { ...baseline, parts: baseParts }, changed: true } : { message: baseline, changed: false }
+}
+
+/**
+ * Safely merge ACP replayed messages into persisted baseline history.
+ * Protects against empty replay, partial/compacted replay, partially persisted
+ * last turns in DB, and mismatched turn numbering between ACP and local DB.
+ */
+export function mergeReplayedMessages(
+  sessionShort: string,
+  baseline: readonly Message[],
+  replayed: readonly Message[],
+): { messages: Message[]; changed: Message[]; maxTurnIndex: number } {
+  const baseMax = computeMaxTurnIndex(baseline)
+  if (replayed.length === 0) {
+    return { messages: baseline.map(cloneMessage), changed: [], maxTurnIndex: baseMax }
+  }
+  if (baseline.length === 0) {
+    const cloned = replayed.map(cloneMessage)
+    return { messages: cloned, changed: cloned, maxTurnIndex: computeMaxTurnIndex(cloned) }
+  }
+
+  const baseTurns = groupIntoTurns(baseline)
+  const replayTurns = groupIntoTurns(replayed)
+  const changed: Message[] = []
+  let nextTurnIndex = Math.max(baseMax, baseTurns.length)
+  let baseCursor = 0
+  let lastMatchedBaseIdx = -1
+
+  // Map each replay turn to a baseline turn monotonically by normalized user
+  // text (or exact message ID for assistant-only turns).
+  const matchedReplayIndices = new Map<number, number>()
+  for (let rIdx = 0; rIdx < replayTurns.length; rIdx++) {
+    const rTurn = replayTurns[rIdx]
+    const rUserText = normalizeUserText(rTurn.user)
+    let foundIdx = -1
+    for (let bIdx = baseCursor; bIdx < baseTurns.length; bIdx++) {
+      const bTurn = baseTurns[bIdx]
+      const bUserText = normalizeUserText(bTurn.user)
+      if (rUserText && bUserText && rUserText === bUserText) {
+        foundIdx = bIdx
+        break
+      }
+      if (!rUserText && !bUserText && rTurn.assistant?.id && rTurn.assistant.id === bTurn.assistant?.id) {
+        foundIdx = bIdx
+        break
+      }
+    }
+    if (foundIdx >= 0) {
+      matchedReplayIndices.set(rIdx, foundIdx)
+      baseCursor = foundIdx + 1
+      lastMatchedBaseIdx = foundIdx
+    }
+  }
+
+  // Enrich matched turns conservatively (e.g. DB only persisted user message or
+  // partial assistant text/tool state before a crash).
+  for (const [rIdx, bIdx] of matchedReplayIndices.entries()) {
+    const bTurn = baseTurns[bIdx]
+    const rTurn = replayTurns[rIdx]
+    const effectiveTurnIndex = bTurn.turnIndex ?? bIdx + 1
+    if (!bTurn.assistant && rTurn.assistant) {
+      const filled = rekeyMessage(rTurn.assistant, sessionShort, effectiveTurnIndex)
+      bTurn.assistant = filled
+      changed.push(filled)
+    } else if (bTurn.assistant && rTurn.assistant) {
+      const merged = mergeAssistantMessage(bTurn.assistant, rTurn.assistant, sessionShort, effectiveTurnIndex)
+      if (merged.changed) {
+        bTurn.assistant = merged.message
+        changed.push(merged.message)
+      }
+    }
+  }
+
+  // Append genuinely unseen trailing replay turns (appearing after the last
+  // matched baseline turn, or when replay contains turns strictly beyond
+  // baseline that are not duplicates of any baseline user text).
+  const knownUserTexts = new Set(baseTurns.map((t) => normalizeUserText(t.user)).filter((v): v is string => Boolean(v)))
+  const knownMessageIds = new Set(baseline.map((m) => m.id))
+  const trailingStart = matchedReplayIndices.size > 0 ? Math.max(...matchedReplayIndices.keys()) + 1 : 0
+  const allowUnmatchedAppend =
+    matchedReplayIndices.size === 0
+      ? replayTurns.length > baseTurns.length
+      : lastMatchedBaseIdx === baseTurns.length - 1
+
+  if (allowUnmatchedAppend) {
+    const startIdx = matchedReplayIndices.size === 0 ? baseTurns.length : trailingStart
+    for (let rIdx = startIdx; rIdx < replayTurns.length; rIdx++) {
+      const rTurn = replayTurns[rIdx]
+      const rUserText = normalizeUserText(rTurn.user)
+      if (rUserText && knownUserTexts.has(rUserText)) continue
+      if (!rTurn.user && rTurn.assistant && knownMessageIds.has(rTurn.assistant.id)) continue
+      nextTurnIndex += 1
+      const appendedTurn: TurnGroup = { turnIndex: nextTurnIndex }
+      if (rTurn.user) {
+        appendedTurn.user = rekeyMessage(rTurn.user, sessionShort, nextTurnIndex)
+        changed.push(appendedTurn.user)
+        if (rUserText) knownUserTexts.add(rUserText)
+      }
+      if (rTurn.assistant) {
+        appendedTurn.assistant = rekeyMessage(rTurn.assistant, sessionShort, nextTurnIndex)
+        changed.push(appendedTurn.assistant)
+      }
+      if (appendedTurn.user || appendedTurn.assistant) {
+        baseTurns.push(appendedTurn)
+      }
+    }
+  }
+
+  const messages: Message[] = []
+  for (const turn of baseTurns) {
+    if (turn.user) messages.push(turn.user)
+    if (turn.assistant) messages.push(turn.assistant)
+  }
+  return {
+    messages,
+    changed,
+    maxTurnIndex: Math.max(nextTurnIndex, computeMaxTurnIndex(messages)),
+  }
 }
 
 export function getMessages(state: AntigravitySessionState): Message[] {
@@ -69,24 +430,116 @@ export function applySessionConfig(state: AntigravitySessionState, result: unkno
   return changed ? [sessionUpdatedBlock(state)] : []
 }
 
-export function beginTurn(state: AntigravitySessionState, userText: string): string[] {
-  state.turnIndex += 1
+function buildUserMessage(
+  sessionShort: string,
+  turnIndex: number,
+  userText: string,
+  files?: readonly PromptFile[],
+): { message: Message; parts: MessagePart[] } {
+  const messageId = `antigravity-user-${sessionShort}-${turnIndex}`
+  const parts: MessagePart[] = []
+  if (userText || !files?.length) {
+    parts.push({
+      id: `${messageId}-text`,
+      type: "text",
+      content: userText,
+    })
+  }
+  for (let i = 0; i < (files?.length ?? 0); i++) {
+    const file = files?.[i]
+    if (!file) continue
+    parts.push({
+      id: `${messageId}-file-${i + 1}`,
+      type: "file",
+      mime: file.mime,
+      url: file.url,
+      ...(file.filename ? { filename: file.filename } : {}),
+    })
+  }
+  return { message: { id: messageId, role: "user", parts }, parts }
+}
+
+function resetActiveTurnStreaming(state: AntigravitySessionState): void {
+  state.segmentSeq = 0
+  state.activeSegment = null
   state.assistantMessageId = null
   state.parts.clear()
   state.toolPartIds.clear()
   state.usage = undefined
   state.permissionDenied = false
   state.lastFlush.clear()
+}
 
-  const messageId = `antigravity-user-${state.sessionShort}-${state.turnIndex}`
-  const part: MessagePart = {
-    id: `${messageId}-text`,
-    type: "text",
-    content: userText,
+export function beginTurn(state: AntigravitySessionState, userText: string, files?: readonly PromptFile[]): string[] {
+  const nextTurn = Math.max(state.turnIndex, state.allocatedTurnIndex) + 1
+  state.turnIndex = nextTurn
+  state.allocatedTurnIndex = nextTurn
+  resetActiveTurnStreaming(state)
+
+  const { message, parts } = buildUserMessage(state.sessionShort, nextTurn, userText, files)
+  state.activeUserMessageId = message.id
+  state.messages.set(message.id, message)
+  return [messageUpdatedBlock(state, message), ...parts.map((part) => partUpdatedBlock(state, message.id, part))]
+}
+
+/**
+ * Record and emit a queued user message without disturbing the currently
+ * streaming turn's turnIndex, assistantMessageId, or active parts.
+ */
+export function enqueueUserMessage(
+  state: AntigravitySessionState,
+  userText: string,
+  files?: readonly PromptFile[],
+): { turnIndex: number; messageId: string; blocks: string[] } {
+  const turnIndex = Math.max(state.turnIndex, state.allocatedTurnIndex) + 1
+  state.allocatedTurnIndex = turnIndex
+  const { message, parts } = buildUserMessage(state.sessionShort, turnIndex, userText, files)
+  state.messages.set(message.id, message)
+  const blocks = [
+    messageUpdatedBlock(state, message),
+    ...parts.map((part) => partUpdatedBlock(state, message.id, part)),
+  ]
+  return { turnIndex, messageId: message.id, blocks }
+}
+
+/**
+ * Activate a previously queued turn after the preceding turn completes.
+ * Reuses the already-emitted user message instead of creating a duplicate.
+ */
+export function beginQueuedTurn(state: AntigravitySessionState, turnIndex: number, userMessageId: string): void {
+  state.turnIndex = turnIndex
+  state.allocatedTurnIndex = Math.max(state.allocatedTurnIndex, turnIndex)
+  state.activeUserMessageId = userMessageId
+  resetActiveTurnStreaming(state)
+}
+
+function appendUserChunk(state: AntigravitySessionState, text: string, file?: PromptFile): string[] {
+  if (state.activeUserMessageId && state.assistantMessageId === null) {
+    const existing = state.messages.get(state.activeUserMessageId)
+    if (existing) {
+      if (file) {
+        const idx = (existing.parts?.filter((p) => p.type === "file").length ?? 0) + 1
+        const filePart: MessagePart = {
+          id: `${existing.id}-file-${idx}`,
+          type: "file",
+          mime: file.mime,
+          url: file.url,
+          ...(file.filename ? { filename: file.filename } : {}),
+        }
+        existing.parts = [...(existing.parts ?? []), filePart]
+        return [partUpdatedBlock(state, existing.id, filePart)]
+      }
+      const part = existing.parts?.find((p) => p.type === "text")
+      if (part) {
+        part.content = `${part.content ?? ""}${text}`
+        return [partUpdatedBlock(state, existing.id, part)]
+      }
+      const textPart: MessagePart = { id: `${existing.id}-text`, type: "text", content: text }
+      existing.parts = [textPart, ...(existing.parts ?? [])]
+      return [partUpdatedBlock(state, existing.id, textPart)]
+    }
   }
-  const message: Message = { id: messageId, role: "user", parts: [part] }
-  state.messages.set(messageId, message)
-  return [messageUpdatedBlock(state, message), partUpdatedBlock(state, messageId, part)]
+  return beginTurn(state, text, file ? [file] : undefined)
 }
 
 export function updateToSseBlocks(state: AntigravitySessionState, update: Record<string, unknown>): string[] {
@@ -94,11 +547,11 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
   switch (kind) {
     case "agent_message_chunk": {
       const text = extractText(update)
-      return text ? appendText(state, "text", "text", text) : []
+      return text ? appendText(state, "text", text) : []
     }
     case "agent_thought_chunk": {
       const text = extractText(update)
-      return text ? appendText(state, "thinking", "thinking", text) : []
+      return text ? appendText(state, "thinking", text) : []
     }
     case "tool_call":
     case "tool_call_update":
@@ -113,19 +566,34 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
     }
     case "current_mode_update": {
       const mode = asString(update.currentModeId)
-      if (mode) state.mode = mode
-      return []
+      if (!mode) return []
+      state.mode = mode
+      return [sessionUpdatedBlock(state)]
     }
     case "user_message_chunk": {
+      const content = isRecord(update.content) ? update.content : undefined
+      if (content?.type === "image") {
+        const mime = asString(content.mimeType) ?? asString(content.mime_type) ?? "image/png"
+        const data = asString(content.data)
+        if (data) {
+          return appendUserChunk(state, "", { mime, url: `data:${mime};base64,${data}` })
+        }
+      }
       const text = extractText(update) ?? ""
-      return beginTurn(state, text)
+      return appendUserChunk(state, text)
     }
     default:
       return []
   }
 }
 
-export function finishTurn(state: AntigravitySessionState, result: unknown): string[] {
+export function computeTurnOutcome(state: AntigravitySessionState, result: unknown): TurnOutcome {
+  const stopReason = readStopReason(result)
+  const mappedOutcome = mapStopReason(stopReason)
+  return mappedOutcome === "cancelled" ? "cancelled" : state.permissionDenied ? "permission_denied" : mappedOutcome
+}
+
+export function finishTurn(state: AntigravitySessionState, result: unknown, opts?: { emitIdle?: boolean }): string[] {
   const blocks: string[] = []
   flushParts(state, blocks)
   const usage = parseUsage(isRecord(result) ? result.usage : undefined) ?? state.usage
@@ -134,22 +602,35 @@ export function finishTurn(state: AntigravitySessionState, result: unknown): str
     blocks.push(sessionUpdatedBlock(state, usage))
   }
   const stopReason = readStopReason(result)
-  const outcome: TurnOutcome = state.permissionDenied ? "permission_denied" : mapStopReason(stopReason)
-  blocks.push(sessionStatusBlock(state, "idle"))
-  blocks.push(buildSseBlock("session.idle", { sessionID: state.sessionId, outcome, stopReason }))
+  const outcome = computeTurnOutcome(state, result)
+  if (opts?.emitIdle !== false) {
+    blocks.push(sessionStatusBlock(state, "idle", outcome))
+    blocks.push(buildSseBlock("session.idle", { sessionID: state.sessionId, outcome, stopReason }))
+  }
   return blocks
 }
 
 export function failTurn(state: AntigravitySessionState, message: string): string[] {
   const blocks: string[] = []
   flushParts(state, blocks)
-  blocks.push(buildSseBlock("session.error", { sessionID: state.sessionId, message }))
+  blocks.push(buildSseBlock("session.error", { sessionID: state.sessionId, message, outcome: "failed" }))
   return blocks
 }
 
-function appendText(state: AntigravitySessionState, key: string, type: "text" | "thinking", text: string): string[] {
+function appendText(state: AntigravitySessionState, type: "text" | "thinking", text: string): string[] {
   const assistant = ensureAssistant(state)
   const blocks = [...assistant.blocks]
+  let key: string
+  if (state.activeSegment?.type === type) {
+    key = state.activeSegment.key
+  } else {
+    state.segmentSeq += 1
+    // Preserve stable legacy key ("text" / "thinking") for the first segment of
+    // each type in a turn, and allocate sequential keys for later segments
+    // separated by tool calls or type switches so chronological order is intact.
+    key = state.parts.has(type) ? `${type}-${state.segmentSeq}` : type
+    state.activeSegment = { type, key }
+  }
   const ensured = ensurePart(state, assistant.message, key, type)
   blocks.push(...ensured.blocks)
   const part = ensured.part
@@ -162,6 +643,7 @@ function appendText(state: AntigravitySessionState, key: string, type: "text" | 
 function applyToolUpdate(state: AntigravitySessionState, update: Record<string, unknown>): string[] {
   const assistant = ensureAssistant(state)
   const blocks = [...assistant.blocks]
+  state.activeSegment = null
   const toolCallId = asString(update.toolCallId) ?? asString(update.tool_call_id) ?? asString(update.id) ?? "tool"
   const key = `tool:${toolCallId}`
   let part = state.parts.get(key)
@@ -174,13 +656,17 @@ function applyToolUpdate(state: AntigravitySessionState, update: Record<string, 
   }
 
   const name = asString(update.name) ?? asString(update.toolName)
-  if (name) part.toolName = name
+  const title = asString(update.title)
+  if (name) {
+    part.toolName = name
+  } else if (!part.toolName) {
+    part.toolName = title ?? "tool"
+  }
   const input = update.rawInput ?? update.args ?? update.input
   if (input !== undefined) part.input = input
   const output = update.rawOutput ?? update.output
   if (output !== undefined) part.output = output
   const status = asString(update.status)
-  const title = asString(update.title)
   if (status || input !== undefined || output !== undefined || title) {
     part.state = {
       ...(part.state ?? {}),
@@ -239,10 +725,12 @@ function applyConfigOptions(state: AntigravitySessionState, options: unknown[]):
 }
 
 function ensureAssistant(state: AntigravitySessionState): { message: Message; blocks: string[] } {
+  state.activeUserMessageId = null
   if (state.assistantMessageId) {
     const existing = state.messages.get(state.assistantMessageId)
     if (existing) return { message: existing, blocks: [] }
   }
+  if (state.turnIndex === 0) state.turnIndex = 1
   const id = `antigravity-assistant-${state.sessionShort}-${state.turnIndex}`
   state.assistantMessageId = id
   const message: Message = { id, role: "assistant", parts: [] }
@@ -321,14 +809,19 @@ function partDeltaBlock(state: AntigravitySessionState, messageID: string, part:
 export type PermissionOption = {
   optionId: string
   name?: string
+  description?: string
   kind?: string
 }
+
+export type PermissionResolution = "user" | "timeout" | "aborted" | "deleted" | "restored" | "process_exit"
 
 export function startPermission(
   state: AntigravitySessionState,
   requestId: string,
   toolCall: Record<string, unknown> | undefined,
   options: PermissionOption[],
+  allowRules?: DerivedPermissionRules,
+  blockedByBlacklistRule?: string,
 ): {
   blocks: string[]
   messageId: string
@@ -338,12 +831,14 @@ export function startPermission(
     header: string
     options: Array<{ id: string; label: string; description?: string; kind?: string }>
     multiple: boolean
+    blacklistRule?: string
   }
 } {
   const assistant = ensureAssistant(state)
   const blocks = [...assistant.blocks]
+  state.activeSegment = null
   const key = `permission:${requestId}`
-  const question = buildPermissionQuestion(toolCall, options)
+  const question = buildPermissionQuestion(toolCall, options, allowRules, blockedByBlacklistRule)
   const input = { questions: [question] }
   let part = state.parts.get(key)
   if (!part) {
@@ -361,7 +856,8 @@ export function startPermission(
     part.input = input
     part.callID = requestId
     part.toolName = "question"
-    part.state = { ...(part.state ?? {}), status: "pending", input }
+    part.output = undefined
+    part.state = { status: "pending", input }
   }
   blocks.push(partUpdatedBlock(state, assistant.message.id, part))
   return { blocks, messageId: assistant.message.id, partId: part.id ?? "", question }
@@ -371,6 +867,7 @@ export function finishPermission(
   state: AntigravitySessionState,
   requestId: string,
   outcome: Record<string, unknown>,
+  resolution: PermissionResolution = "user",
 ): string[] {
   const part = state.parts.get(`permission:${requestId}`)
   if (!part || !state.assistantMessageId) return []
@@ -379,15 +876,25 @@ export function finishPermission(
     ...(part.state ?? {}),
     status: error ? "error" : "completed",
     output: outcome,
+    resolution,
     ...(error ? { error } : {}),
   }
   part.output = outcome
   return [partUpdatedBlock(state, state.assistantMessageId, part)]
 }
 
+function hasAllowOption(options: PermissionOption[]): boolean {
+  return options.some((option) => {
+    const kind = option.kind ?? ""
+    return kind.includes("allow") || option.optionId.includes("allow") || (option.name ?? "").toLowerCase() === "allow"
+  })
+}
+
 function buildPermissionQuestion(
   toolCall: Record<string, unknown> | undefined,
   options: PermissionOption[],
+  allowRules?: DerivedPermissionRules,
+  blockedByBlacklistRule?: string,
 ): {
   question: string
   header: string
@@ -396,45 +903,79 @@ function buildPermissionQuestion(
 } {
   const toolName = asString(toolCall?.name) ?? asString(toolCall?.title) ?? "tool"
   const title = asString(toolCall?.title)
+  const mappedOptions = options.map((option) => ({
+    id: option.optionId,
+    label: option.name ?? option.optionId,
+    ...(option.description ? { description: option.description } : {}),
+    ...(option.kind ? { kind: option.kind } : {}),
+  }))
+
+  const hasNativeAllowAlways = options.some((option) => option.kind === "allow_always")
+  if (!blockedByBlacklistRule && allowRules && hasAllowOption(options) && !hasNativeAllowAlways) {
+    const firstAllowIdx = options.findIndex((option) => {
+      const kind = option.kind ?? ""
+      return (
+        kind.includes("allow") || option.optionId.includes("allow") || (option.name ?? "").toLowerCase() === "allow"
+      )
+    })
+    const insertAt = firstAllowIdx >= 0 ? firstAllowIdx + 1 : mappedOptions.length
+    mappedOptions.splice(insertAt, 0, {
+      id: ALLOW_AND_PERSIST_OPTION_ID,
+      label: ALLOW_AND_PERSIST_OPTION_LABEL,
+      description: `写入 settings.json：${allowRules.target}`,
+      kind: "allow_always",
+    })
+  }
+
+  const baseQuestion = title ? `Allow ${toolName}: ${title}?` : `Allow ${toolName}?`
   return {
-    question: title ? `Allow ${toolName}: ${title}?` : `Allow ${toolName}?`,
+    question: blockedByBlacklistRule
+      ? `[高危命令拦截] 命中黑名单规则「${blockedByBlacklistRule}」— ${baseQuestion}`
+      : baseQuestion,
     header: "Permission",
-    options: options.map((option) => ({
-      id: option.optionId,
-      label: option.name ?? option.optionId,
-      ...(option.kind ? { description: option.kind, kind: option.kind } : {}),
-    })),
+    options: mappedOptions,
     multiple: false,
+    ...(blockedByBlacklistRule ? { blacklistRule: blockedByBlacklistRule } : {}),
   }
 }
 
 function sessionUpdatedBlock(state: AntigravitySessionState, usage?: TurnUsage): string {
   const props: Record<string, unknown> = { id: state.sessionId, sessionID: state.sessionId }
   if (usage) {
-    props.tokens = {
-      input: usage.input,
-      output: usage.output,
-      reasoning: usage.reasoning,
-      cache: { read: usage.cacheRead, write: usage.cacheWrite },
+    const tokens: Record<string, unknown> = {}
+    if (usage.input !== undefined) tokens.input = usage.input
+    if (usage.output !== undefined) tokens.output = usage.output
+    if (usage.reasoning !== undefined) tokens.reasoning = usage.reasoning
+    if (usage.cacheRead !== undefined || usage.cacheWrite !== undefined) {
+      const cache: Record<string, number> = {}
+      if (usage.cacheRead !== undefined) cache.read = usage.cacheRead
+      if (usage.cacheWrite !== undefined) cache.write = usage.cacheWrite
+      tokens.cache = cache
     }
+    if (Object.keys(tokens).length > 0) props.tokens = tokens
   }
   const model = modelInfo(state)
   if (model) props.model = model
+  if (state.mode) props.mode = state.mode
   return buildSseBlock("session.updated", props)
 }
 
-function sessionStatusBlock(state: AntigravitySessionState, status: "idle" | "busy"): string {
-  return buildSseBlock("session.status", { sessionID: state.sessionId, status: { type: status } })
+function sessionStatusBlock(state: AntigravitySessionState, status: "idle" | "busy", outcome?: TurnOutcome): string {
+  return buildSseBlock("session.status", {
+    sessionID: state.sessionId,
+    status: { type: status, ...(outcome ? { outcome } : {}) },
+  })
 }
 
 function modelInfo(
   state: AntigravitySessionState,
-): { providerID: string; modelID: string; variant?: string } | undefined {
+): { providerID: string; modelID: string; variant?: string; mode?: string } | undefined {
   if (!state.modelId) return undefined
   return {
     providerID: RUNTIME_ID,
     modelID: state.modelId,
     ...(state.thoughtLevel ? { variant: state.thoughtLevel } : {}),
+    ...(state.mode ? { mode: state.mode } : {}),
   }
 }
 
@@ -458,11 +999,11 @@ function parseUsage(value: unknown): TurnUsage | undefined {
     return undefined
   }
   return {
-    input: input ?? 0,
-    output: output ?? 0,
-    reasoning: reasoning ?? 0,
-    cacheRead: cacheRead ?? 0,
-    cacheWrite: cacheWrite ?? 0,
+    ...(input !== undefined ? { input } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
     ...(total !== undefined ? { total } : {}),
   }
 }

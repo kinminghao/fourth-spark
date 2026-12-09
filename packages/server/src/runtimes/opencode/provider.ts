@@ -393,6 +393,21 @@ export function createOpenCodeProvider(serverPort: number): RuntimeProvider {
       await startRepo(repoId, localPath)
     },
 
+    async attachExisting(repoId: string, localPath: string): Promise<boolean> {
+      if (managed.has(repoId)) return true
+      const adopted = await ensureAdoption()
+      const record = adopted.get(repoId)
+      if (!record) return false
+      const baseUrl = `http://127.0.0.1:${record.port}`
+      const client = new HttpRuntimeClient(baseUrl, localPath)
+      const fakeProc: ProcessHandle = { pid: record.pid, kill: () => killPid(record.pid) }
+      const entry: ManagedRepo = { id: repoId, localPath, port: record.port, process: fakeProc, client }
+      managed.set(repoId, entry)
+      writePidFile()
+      logger.info({ repoId, port: record.port, pid: record.pid }, "attached existing live opencode process")
+      return true
+    },
+
     async teardown(repoId: string): Promise<void> {
       await stopRepo(repoId)
     },

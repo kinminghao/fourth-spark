@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { num, sanitizeForPg, str } from "../../../src/db/sync"
+import { buildSessionUpsert, num, sanitizeForPg, str } from "../../../src/db/sync"
 
 describe("sanitizeForPg", () => {
   test("passes clean strings through", () => {
@@ -106,5 +106,77 @@ describe("str", () => {
 
   test("returns empty string as-is", () => {
     expect(str("")).toBe("")
+  })
+})
+
+describe("buildSessionUpsert (FIX-01 partial metadata preservation)", () => {
+  test("omitted fields are excluded from updateSet so existing metadata is never overwritten", () => {
+    const { updateSet } = buildSessionUpsert(
+      {
+        id: "ses-1",
+        model: { providerID: "antigravity", modelID: "gemini-4-neon", variant: "high" },
+      },
+      1_700_000_000_000,
+    )
+    expect(updateSet).toEqual({
+      model: { providerID: "antigravity", modelID: "gemini-4-neon", variant: "high" },
+      timeUpdated: 1_700_000_000_000,
+    })
+    expect("directory" in updateSet).toBe(false)
+    expect("tokensInput" in updateSet).toBe(false)
+    expect("tokensOutput" in updateSet).toBe(false)
+    expect("tokensReasoning" in updateSet).toBe(false)
+    expect("tokensCacheRead" in updateSet).toBe(false)
+    expect("tokensCacheWrite" in updateSet).toBe(false)
+    expect("cost" in updateSet).toBe(false)
+    expect("agent" in updateSet).toBe(false)
+    expect("parentId" in updateSet).toBe(false)
+  })
+
+  test("distinguishes omitted fields, explicit null/empty, and genuine zero values", () => {
+    const { updateSet } = buildSessionUpsert(
+      {
+        id: "ses-1",
+        agent: null,
+        directory: "",
+        cost: 0,
+        tokens: { input: 0, output: 120 },
+      },
+      1_700_000_000_000,
+    )
+    expect(updateSet).toEqual({
+      agent: null,
+      directory: null,
+      cost: 0,
+      tokensInput: 0,
+      tokensOutput: 120,
+      timeUpdated: 1_700_000_000_000,
+    })
+    expect("tokensReasoning" in updateSet).toBe(false)
+    expect("tokensCacheRead" in updateSet).toBe(false)
+    expect("tokensCacheWrite" in updateSet).toBe(false)
+    expect("model" in updateSet).toBe(false)
+  })
+
+  test("title-only update produces an empty updateSet so manual titles and metadata stay untouched", () => {
+    const { insertValues, updateSet } = buildSessionUpsert({ id: "ses-1", title: "Renamed" }, 1_700_000_000_000)
+    expect(insertValues.title).toBe("Renamed")
+    expect(updateSet).toEqual({})
+  })
+
+  test("session list item with explicit time.updated preserves exact timestamp without zeroing tokens", () => {
+    const { updateSet } = buildSessionUpsert(
+      {
+        id: "ses-1",
+        title: "Work",
+        directory: "/tmp/repo",
+        time: { created: 1000, updated: 2000 },
+      },
+      9999,
+    )
+    expect(updateSet).toEqual({
+      directory: "/tmp/repo",
+      timeUpdated: 2000,
+    })
   })
 })

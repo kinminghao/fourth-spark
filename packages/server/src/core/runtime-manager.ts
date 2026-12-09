@@ -27,6 +27,8 @@ export interface RuntimeManager {
 
   start(repoId: string, localPath: string, runtimeId?: string): Promise<RuntimeClient>
   ensureRuntime(repoId: string, localPath: string, runtimeId?: string): Promise<RuntimeClient>
+  /** Best-effort initialize companion runtimes (e.g. opencode + antigravity) for a started repo. */
+  startCompanionRuntimes(repoId: string, localPath: string, primaryRuntimeId?: string): Promise<string[]>
   stop(repoId: string, runtimeId?: string): Promise<void>
   startAll(): Promise<void>
   stopAll(): Promise<void>
@@ -35,8 +37,10 @@ export interface RuntimeManager {
   getClient(repoId: string | undefined, runtimeId?: string): RuntimeClient | null
   requireClient(repoId: string | undefined, runtimeId?: string): RuntimeClient
   listClients(repoId: string): RuntimeClient[]
+  listRunningRuntimes(repoId: string): string[]
   isRunning(repoId: string, runtimeId?: string): boolean
   healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth>
+  onClientStarted?(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void
 
   getHeldAccountId(): string | undefined
   adoptHeldAccount(accountId: string): void
@@ -99,11 +103,13 @@ function createLeaseAccountPool(leaseClient: LeaseClient, keeper: LeaseKeeper): 
 // ---------------------------------------------------------------------------
 
 const DEFAULT_RUNTIME_ID = "opencode"
+const COMPANION_RUNTIMES = ["opencode", "antigravity"] as const
 
 export function createDefaultRuntimeManager(): RuntimeManager {
   const providers = new Map<string, RuntimeProvider>()
   const runtimeClients = new Map<string, { providerId: string; client: RuntimeClient }>()
   const repoDefaultRuntime = new Map<string, string>()
+  const clientStartedListeners = new Set<(repoId: string, providerId: string, client: RuntimeClient) => void>()
   let defaultProviderId: string | undefined
   let activeLeaseKeeper: LeaseKeeper | undefined
 
@@ -131,6 +137,26 @@ export function createDefaultRuntimeManager(): RuntimeManager {
   ): void {
     if (provider.automationAllowed === false) return
     sessionMonitor.register(repoId, providerId, client)
+  }
+
+  function registerClient(
+    repoId: string,
+    providerId: string,
+    provider: RuntimeProvider,
+    client: RuntimeClient,
+    setDefault: boolean,
+  ): RuntimeClient {
+    runtimeClients.set(clientKey(repoId, providerId), { providerId, client })
+    if (setDefault) repoDefaultRuntime.set(repoId, providerId)
+    registerWithMonitor(repoId, providerId, provider, client)
+    for (const listener of clientStartedListeners) {
+      try {
+        listener(repoId, providerId, client)
+      } catch (err) {
+        logger.warn({ err, repoId, providerId }, "runtime clientStarted listener failed")
+      }
+    }
+    return client
   }
 
   async function startRuntime(
@@ -186,10 +212,28 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       throw new Error(`Runtime provider "${providerId}" did not produce a client for repo ${repoId}`)
     }
 
-    runtimeClients.set(clientKey(repoId, providerId), { providerId, client })
-    if (setDefault) repoDefaultRuntime.set(repoId, providerId)
-    registerWithMonitor(repoId, providerId, provider, client)
-    return client
+    return registerClient(repoId, providerId, provider, client, setDefault)
+  }
+
+  async function attachExistingRuntime(
+    repoId: string,
+    localPath: string,
+    providerId: string,
+    setDefault: boolean,
+  ): Promise<boolean> {
+    const provider = providers.get(providerId)
+    if (!provider?.attachExisting) return false
+    const existing = runtimeClients.get(clientKey(repoId, providerId))
+    if (existing && provider.isReady(repoId)) {
+      if (setDefault) repoDefaultRuntime.set(repoId, providerId)
+      return true
+    }
+    const attached = await provider.attachExisting(repoId, localPath)
+    if (!attached) return false
+    const client = provider.getClient(repoId)
+    if (!client) return false
+    registerClient(repoId, providerId, provider, client, setDefault)
+    return true
   }
 
   async function stopRuntime(repoId: string, providerId: string): Promise<void> {
@@ -218,6 +262,22 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       const existing = manager.getClient(repoId, runtimeId)
       if (existing) return existing
       return startRuntime(repoId, localPath, runtimeId, false)
+    },
+
+    async startCompanionRuntimes(repoId: string, localPath: string, primaryRuntimeId?: string): Promise<string[]> {
+      const primary = resolveProviderId(primaryRuntimeId)
+      const started: string[] = []
+      for (const candidate of COMPANION_RUNTIMES) {
+        if (candidate === primary) continue
+        if (!providers.has(candidate)) continue
+        try {
+          await manager.ensureRuntime(repoId, localPath, candidate)
+          started.push(candidate)
+        } catch (err) {
+          logger.warn({ err, repoId, runtimeId: candidate }, "companion runtime failed to start (continuing)")
+        }
+      }
+      return started
     },
 
     async stop(repoId: string, runtimeId?: string): Promise<void> {
@@ -262,16 +322,35 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       return clients
     },
 
+    listRunningRuntimes(repoId: string): string[] {
+      const running: string[] = []
+      for (const provider of providers.values()) {
+        if (provider.isReady(repoId)) running.push(provider.id)
+      }
+      return running
+    },
+
     isRunning(repoId: string, runtimeId?: string): boolean {
-      const provider = providerFor(repoId, runtimeId)
-      if (!provider) return false
-      return provider.isReady(repoId)
+      if (runtimeId) {
+        return providers.get(runtimeId)?.isReady(repoId) ?? false
+      }
+      for (const provider of providers.values()) {
+        if (provider.isReady(repoId)) return true
+      }
+      return false
     },
 
     async healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth> {
       const provider = providerFor(repoId, runtimeId)
       if (!provider) return { reachable: false }
       return provider.healthCheck(repoId)
+    },
+
+    onClientStarted(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void {
+      clientStartedListeners.add(listener)
+      return () => {
+        clientStartedListeners.delete(listener)
+      }
     },
 
     async startAll(): Promise<void> {
@@ -292,15 +371,42 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       }
 
       const allRepos = await db.select().from(repos)
-      logger.info({ count: allRepos.length }, "starting runtime for all repos")
+      logger.info({ count: allRepos.length }, "checking already-running runtimes for repos (on-demand mode)")
+      let attachedCount = 0
       for (const repo of allRepos) {
-        try {
-          await manager.start(repo.id, repo.localPath, repo.runtimeType ?? undefined)
-        } catch (err) {
-          logger.error({ err, repoId: repo.id, localPath: repo.localPath }, "failed to start runtime for repo")
-          await db.update(repos).set({ status: "error", updatedAt: Date.now() }).where(eq(repos.id, repo.id))
+        const defaultId = repo.runtimeType ?? DEFAULT_RUNTIME_ID
+        let repoAttached = false
+        for (const provider of providers.values()) {
+          if (!provider.attachExisting) continue
+          try {
+            const attached = await attachExistingRuntime(
+              repo.id,
+              repo.localPath,
+              provider.id,
+              provider.id === defaultId,
+            )
+            if (attached) repoAttached = true
+          } catch (err) {
+            logger.warn({ err, repoId: repo.id, providerId: provider.id }, "failed to attach existing runtime for repo")
+          }
+        }
+        if (repoAttached) {
+          attachedCount += 1
+          // When an already-running OpenCode process is attached, also prepare
+          // zero-process Antigravity client if available on this machine.
+          if (providers.has("antigravity")) {
+            await manager.ensureRuntime(repo.id, repo.localPath, "antigravity").catch((err) => {
+              logger.warn({ err, repoId: repo.id }, "companion antigravity init failed on attach")
+            })
+          }
+          if (repo.status !== "active") {
+            await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repo.id))
+          }
+        } else if (repo.status === "active") {
+          await db.update(repos).set({ status: "inactive", updatedAt: Date.now() }).where(eq(repos.id, repo.id))
         }
       }
+      logger.info({ totalRepos: allRepos.length, attachedCount }, "startup runtime reconciliation complete")
       sessionMonitor.start()
     },
 

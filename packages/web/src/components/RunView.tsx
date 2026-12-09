@@ -1,56 +1,37 @@
 import clsx from "clsx"
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  Menu,
-  PanelRight,
-  Plus,
-  RotateCcw,
-  Square,
-  X,
-} from "lucide-react"
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { ArrowLeft, ArrowRightLeft, ArrowUp, Check, ChevronDown, Menu, PanelRight, Plus, Square, X } from "lucide-react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import remarkGfm from "remark-gfm"
 import { useVoiceInput } from "../hooks/use-voice-input"
-import type { Message as ApiMessage, ModelInfo, RuntimeCapabilities, Session } from "../lib/api-client"
-import { listModels } from "../lib/api-client"
+import type {
+  Message as ApiMessage,
+  ModelInfo,
+  RuntimeCapabilities,
+  RuntimeInfo,
+  Session,
+  SessionConfig,
+  SessionLinks,
+} from "../lib/api-client"
+import { getDefaultSessionConfig, listModels } from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
+import { deriveDecisionSnapshot } from "../lib/decision-summary"
+import { resolveCapabilities } from "../lib/runtime-capabilities"
+import { getConfigControls } from "../lib/session-config"
 import { orchestrator } from "../lib/session-orchestrator"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
+import { useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, EMPTY_QUEUE, EMPTY_TODOS, useSessionStore } from "../stores/session-store"
+import { AgentBadge } from "./AgentBadge"
+import { AssignTaskModal, type HandoffSource } from "./AssignTaskModal"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
-import { ExecutionBlock } from "./ExecutionBlock"
 import { InputBar } from "./InputBar"
-import { TodoProgressCompact } from "./TodoProgress"
+import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "./SessionConversationBody"
 import { VoiceButton } from "./VoiceButton"
 import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
-
-const STATUS_META: Record<string, { glyph: string; label: string; color: string; spin: boolean }> = {
-  idle: { glyph: "●", label: "ready", color: "text-emerald-400", spin: false },
-  busy: { glyph: "◌", label: "running", color: "text-amber-400", spin: true },
-  retry: { glyph: "◌", label: "retrying", color: "text-amber-400", spin: true },
-  error: { glyph: "✗", label: "error", color: "text-red-400", spin: false },
-}
-
-function StatusBadge({ status, reason }: { status: string | undefined; reason?: string }) {
-  const meta = STATUS_META[status ?? "idle"] ?? STATUS_META.idle
-  return (
-    <span
-      className={clsx("flex items-center gap-1.5 rounded border border-line px-2 py-0.5 font-mono text-xs", meta.color)}
-      title={status === "error" && reason ? reason : undefined}
-    >
-      <span className={clsx("leading-none", meta.spin && "fs-spin")}>{meta.glyph}</span>
-      <span>{meta.label}</span>
-    </span>
-  )
-}
 
 const DEFAULT_CONTEXT_LIMIT = 1_000_000
 
@@ -72,63 +53,94 @@ function ContextInfo({
   session,
   messages,
   contextLimit,
+  costTracking,
 }: {
   session: Session | null
   messages: readonly ApiMessage[]
   contextLimit: number
+  costTracking?: boolean
 }) {
-  const lastTokens = getLastAssistantTokens(messages)
+  const sessionTokens =
+    session?.tokens && (session.tokens.input > 0 || session.tokens.output > 0 || (session.tokens.cache?.read ?? 0) > 0)
+      ? session.tokens
+      : null
+  const lastTokens = getLastAssistantTokens(messages) ?? sessionTokens
+  const showCost =
+    costTracking !== false && typeof session?.cost === "number" && (session.cost > 0 || lastTokens !== null)
   const cost = session?.cost ?? 0
-  if (!lastTokens && !cost) return null
+  if (!lastTokens && !showCost) return null
 
   const contextLength = lastTokens
     ? lastTokens.input + (lastTokens.cache?.read ?? 0) + (lastTokens.cache?.write ?? 0)
     : 0
   const percentage = contextLength > 0 ? Math.min(Math.round((contextLength / contextLimit) * 100), 999) : 0
 
-  const percentColor = percentage >= 80 ? "text-red-400" : percentage >= 50 ? "text-amber-400" : "text-fg-5"
+  const percentColor = percentage >= 80 ? "text-danger" : percentage >= 50 ? "text-warn" : "text-fg-4"
 
   return (
-    <div className="flex items-center gap-2 font-mono text-[11px] text-fg-5">
+    <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-fg-4">
       {contextLength > 0 && (
         <>
           <span title={`当前上下文 = cache_read + cache_write + input (最近一次请求)`}>
             {formatTokens(contextLength)}
           </span>
-          <span className="text-fg-6">·</span>
+          <span className="text-fg-5">·</span>
           <span className={percentColor} title={`上下文占比 (${formatTokens(contextLimit)} 窗口)`}>
             {percentage}%
           </span>
-          <span className="text-fg-6">·</span>
+          {showCost && <span className="text-fg-5">·</span>}
         </>
       )}
-      <span title="会话累计费用">{formatCost(cost)}</span>
+      {showCost && <span title="会话累计费用">{formatCost(cost)}</span>}
     </div>
   )
 }
 
 const MAX_NEW_HEIGHT_PX = 144
-const STICK_TO_BOTTOM_THRESHOLD_PX = 64
+
+const RUNTIME_SWITCH_OPTIONS: Array<{ id: string; shortLabel: string; label: string }> = [
+  { id: "opencode", shortLabel: "OC", label: "OpenCode" },
+  { id: "antigravity", shortLabel: "AGY", label: "Antigravity" },
+]
+
+function runtimeShortTag(runtimeType: string | null | undefined): string | null {
+  if (runtimeType === "antigravity") return "AGY"
+  if (runtimeType === "opencode") return "OC"
+  if (runtimeType === "claude-code") return "CC"
+  return null
+}
 
 function NewSessionInput({
   onToggleSidebar,
   capabilities,
+  runtimes = [],
 }: {
   onToggleSidebar?: () => void
   capabilities?: RuntimeCapabilities
+  runtimes?: RuntimeInfo[]
 }) {
   const [draft, setDraft] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [customAgentId, setCustomAgentId] = useState("")
+  const [runtimeOverride, setRuntimeOverride] = useState<string | null>(null)
   const [selectedVariant, setSelectedVariant] = useState("")
   const [issueId, setIssueId] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [models, setModels] = useState<ModelInfo[]>([])
+  const [defaultConfig, setDefaultConfig] = useState<SessionConfig | null>(null)
+  const [defaultConfigLoading, setDefaultConfigLoading] = useState(false)
+  const [configOverrides, setConfigOverrides] = useState<Record<string, string>>({})
   const createSession = useSessionStore((state) => state.createSession)
   const sendError = useSessionStore((state) => state.sendError)
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
+  const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId))
   const customAgents = useCustomAgentStore((state) => state.agents)
   const visibleAgents = customAgents.filter((a) => a.isSystem < 2)
+  const selectedAgent = visibleAgents.find((a) => a.id === customAgentId)
+  const effectiveRuntime = runtimeOverride ?? selectedAgent?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
+  const effectiveCapabilities = resolveCapabilities(effectiveRuntime, activeRepo, runtimes) ?? capabilities
+  const usesSessionConfig = effectiveCapabilities?.sessionConfig === true || effectiveRuntime === "antigravity"
+  const attachmentsSupported = effectiveCapabilities?.attachments !== false
   const selectedIssueId = useIssueStore((state) => state.selectedIssueId)
   const linkedIssueLabel = useIssueStore((state) => {
     if (!issueId) return null
@@ -137,15 +149,38 @@ function NewSessionInput({
   })
   const [searchParams, setSearchParams] = useSearchParams()
 
-  useEffect(() => {
-    if (capabilities?.customAgents && visibleAgents.length > 0 && !customAgentId) {
-      setCustomAgentId(visibleAgents[0].id)
-    }
-    if (!capabilities?.customAgents && customAgentId) setCustomAgentId("")
-  }, [visibleAgents, customAgentId, capabilities?.customAgents])
+  const buildAgentConfigOverrides = useCallback((agent: typeof selectedAgent, runtime: string) => {
+    if (!agent || runtime !== "antigravity" || agent.runtimeType !== "antigravity") return {}
+    const next: Record<string, string> = {}
+    if (agent.model?.trim()) next.model = agent.model.trim()
+    if (agent.variant?.trim()) next.thought_level = agent.variant.trim()
+    if (agent.mode?.trim()) next.mode = agent.mode.trim()
+    return next
+  }, [])
+
+  const selectCustomAgent = useCallback(
+    (agentId: string) => {
+      setCustomAgentId(agentId)
+      setRuntimeOverride(null)
+      const picked = visibleAgents.find((a) => a.id === agentId)
+      const nextRuntime = picked?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
+      setConfigOverrides(buildAgentConfigOverrides(picked, nextRuntime))
+    },
+    [visibleAgents, activeRepo?.runtimeType, buildAgentConfigOverrides],
+  )
 
   useEffect(() => {
-    if (!activeRepoId || !capabilities?.models) {
+    setRuntimeOverride(null)
+  }, [activeRepoId])
+
+  useEffect(() => {
+    if (visibleAgents.length > 0 && !customAgentId) {
+      setCustomAgentId(visibleAgents[0].id)
+    }
+  }, [visibleAgents, customAgentId])
+
+  useEffect(() => {
+    if (!activeRepoId || !effectiveCapabilities?.models || usesSessionConfig) {
       setModels([])
       return
     }
@@ -160,9 +195,37 @@ function NewSessionInput({
     return () => {
       cancelled = true
     }
-  }, [activeRepoId, capabilities?.models])
+  }, [activeRepoId, effectiveCapabilities?.models, usesSessionConfig])
 
-  const imagesAllowed = models.length === 0 || models.some((m) => m.supportsImage !== false)
+  useEffect(() => {
+    if (!activeRepoId || !usesSessionConfig) {
+      setDefaultConfig(null)
+      setDefaultConfigLoading(false)
+      setConfigOverrides({})
+      return
+    }
+    let cancelled = false
+    setDefaultConfigLoading(true)
+    void getDefaultSessionConfig(activeRepoId, effectiveRuntime)
+      .then((cfg) => {
+        if (cancelled) return
+        setDefaultConfig(cfg.configOptions.length > 0 ? cfg : null)
+        setConfigOverrides(buildAgentConfigOverrides(selectedAgent, effectiveRuntime))
+      })
+      .catch(() => {
+        if (!cancelled) setDefaultConfig(null)
+      })
+      .finally(() => {
+        if (!cancelled) setDefaultConfigLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeRepoId, usesSessionConfig, effectiveRuntime, selectedAgent, buildAgentConfigOverrides])
+
+  const defaultConfigControls = defaultConfig ? getConfigControls(defaultConfig) : []
+
+  const imagesAllowed = attachmentsSupported && (models.length === 0 || models.some((m) => m.supportsImage !== false))
   const {
     attachments,
     foldedTexts,
@@ -204,7 +267,7 @@ function NewSessionInput({
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(event.clipboardData.files)
-    if (files.length > 0) {
+    if (files.length > 0 && attachmentsSupported) {
       imageOnPaste(event)
       return
     }
@@ -235,15 +298,22 @@ function NewSessionInput({
     if (!activeRepoId || (!text && !hasContext && attachments.length === 0)) return
     setSubmitting(true)
     try {
+      const initialConfigOptions = usesSessionConfig
+        ? Object.entries(configOverrides)
+            .filter(([, v]) => v.length > 0)
+            .map(([configId, value]) => ({ configId, value }))
+        : undefined
       const session = await createSession(
         activeRepoId!,
         text,
         undefined,
         undefined,
-        selectedVariant || undefined,
+        usesSessionConfig ? undefined : selectedVariant || undefined,
         issueId || undefined,
-        capabilities?.customAgents ? customAgentId || undefined : undefined,
-        promptFiles.length > 0 ? promptFiles : undefined,
+        customAgentId || undefined,
+        attachmentsSupported && promptFiles.length > 0 ? promptFiles : undefined,
+        initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
+        effectiveRuntime,
       )
       if (session) {
         setDraft("")
@@ -256,13 +326,13 @@ function NewSessionInput({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (capabilities?.customAgents && event.key === "Tab" && visibleAgents.length > 1) {
+    if (visibleAgents.length > 1 && event.key === "Tab") {
       event.preventDefault()
       const currentIdx = visibleAgents.findIndex((a) => a.id === customAgentId)
       const nextIdx = event.shiftKey
         ? (currentIdx - 1 + visibleAgents.length) % visibleAgents.length
         : (currentIdx + 1) % visibleAgents.length
-      setCustomAgentId(visibleAgents[nextIdx].id)
+      selectCustomAgent(visibleAgents[nextIdx].id)
       return
     }
     if (event.key === "Enter" && !event.shiftKey) {
@@ -274,18 +344,35 @@ function NewSessionInput({
   const handleVoiceSubmit = useCallback(
     (text: string): undefined => {
       if (!activeRepoId) return undefined
+      const initialConfigOptions = usesSessionConfig
+        ? Object.entries(configOverrides)
+            .filter(([, v]) => v.length > 0)
+            .map(([configId, value]) => ({ configId, value }))
+        : undefined
       createSession(
         activeRepoId,
         text,
         undefined,
         undefined,
-        selectedVariant || undefined,
+        usesSessionConfig ? undefined : selectedVariant || undefined,
         issueId || undefined,
-        capabilities?.customAgents ? customAgentId || undefined : undefined,
+        customAgentId || undefined,
+        undefined,
+        initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
+        effectiveRuntime,
       )
       return undefined
     },
-    [activeRepoId, createSession, issueId, customAgentId, selectedVariant, capabilities?.customAgents],
+    [
+      activeRepoId,
+      createSession,
+      issueId,
+      customAgentId,
+      selectedVariant,
+      usesSessionConfig,
+      configOverrides,
+      effectiveRuntime,
+    ],
   )
 
   const voice = useVoiceInput(handleVoiceSubmit)
@@ -302,11 +389,14 @@ function NewSessionInput({
       </button>
 
       <div className="w-full max-w-2xl px-6">
-        <div className="mb-8 text-center">
-          <div className="font-mono text-2xl text-fg-6">
-            <span className="text-emerald-500/60">❯</span>
-            <span className="fs-blink text-fg-4"> ▋</span>
+        <div className="mb-7 text-center">
+          <div className="mx-auto mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-line/80 bg-surface shadow-xs">
+            <span className="font-mono text-lg text-accent">❯</span>
           </div>
+          <h2 className="text-base font-semibold tracking-tight text-fg">
+            {activeRepo ? `在 ${activeRepo.name} 中启动新运行` : "选择仓库开始新运行"}
+          </h2>
+          <p className="mt-1 text-xs text-fg-4">选择协作者与执行引擎，输入你的目标指令</p>
         </div>
 
         <AttachmentStrip
@@ -320,8 +410,8 @@ function NewSessionInput({
         <div
           data-guide="run-new-input"
           className={clsx(
-            "relative rounded-xl border bg-base/80 shadow-sm transition-colors",
-            "border-line focus-within:border-fg-5",
+            "fs-card relative rounded-2xl transition-all duration-150",
+            "focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/15",
           )}
         >
           <VoiceOverlay
@@ -332,26 +422,27 @@ function NewSessionInput({
             onEditTextChange={voice.setEditText}
             onTextareaKeyDown={voice.handleTextareaKeyDown}
             textareaRef={voice.textareaRef}
-            wrapperClassName="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-line bg-surface/95 backdrop-blur-sm"
+            wrapperClassName="fs-popover absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl"
           />
 
-          {capabilities?.customAgents && visibleAgents.length > 0 && (
+          {visibleAgents.length > 0 && (
             <>
               <div className="flex items-center gap-1.5 overflow-x-auto px-4 pt-3 pb-1 scrollbar-none">
                 {visibleAgents.map((a) => {
                   const avatar = agentAvatar(a.name)
+                  const tag = runtimeShortTag(a.runtimeType)
                   return (
                     <button
                       key={a.id}
                       type="button"
                       aria-label={`选择代理 ${a.name}`}
                       aria-pressed={customAgentId === a.id}
-                      onClick={() => setCustomAgentId(a.id)}
+                      onClick={() => selectCustomAgent(a.id)}
                       className={clsx(
-                        "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                        "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
                         customAgentId === a.id
-                          ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
-                          : "text-fg-4 hover:bg-elevated hover:text-fg-3",
+                          ? "bg-blue-500/12 text-accent ring-1 ring-inset ring-blue-500/30 shadow-2xs"
+                          : "text-fg-4 hover:bg-elevated hover:text-fg-2",
                       )}
                     >
                       <span
@@ -364,24 +455,38 @@ function NewSessionInput({
                         {avatar.initial}
                       </span>
                       {a.name}
+                      {tag && (
+                        <span
+                          className={clsx(
+                            "rounded px-1 py-px font-mono text-[9px] leading-tight",
+                            a.runtimeType === "antigravity"
+                              ? "bg-emerald-500/12 text-success"
+                              : a.runtimeType === "claude-code"
+                                ? "bg-purple-500/12 text-purple"
+                                : "bg-blue-500/12 text-accent",
+                          )}
+                        >
+                          {tag}
+                        </span>
+                      )}
                     </button>
                   )
                 })}
                 {visibleAgents.length > 1 && (
-                  <span className="hidden shrink-0 ml-auto font-mono text-[10px] text-fg-6 md:inline">Tab 切换</span>
+                  <span className="ml-auto hidden shrink-0 font-mono text-[10px] text-fg-5 md:inline">Tab 切换</span>
                 )}
               </div>
               {selectedAgentDesc && (
-                <p className="px-4 pb-1 text-[11px] leading-relaxed text-fg-5">{selectedAgentDesc}</p>
+                <p className="px-4 pb-1 text-[11px] leading-relaxed text-fg-4">{selectedAgentDesc}</p>
               )}
             </>
           )}
 
-          <div className="flex items-start gap-2 px-4 py-3">
-            <span className={clsx("select-none pt-px font-mono text-sm leading-6", "text-emerald-400")}>❯</span>
+          <div className="flex items-start gap-2.5 px-4 py-3">
+            <span className="select-none pt-px font-mono text-sm leading-6 text-success">❯</span>
             <textarea
               ref={textareaRef}
-              rows={1}
+              rows={2}
               value={draft}
               disabled={!activeRepoId}
               onChange={(e) => setDraft(e.target.value)}
@@ -390,9 +495,11 @@ function NewSessionInput({
               placeholder={
                 !activeRepoId ? "请先选择一个仓库" : issueId ? "输入补充指令，或直接发送" : "让 Agent 做什么？"
               }
-              className="flex-1 resize-none bg-transparent font-mono text-sm leading-6 text-fg placeholder:text-fg-6 focus:outline-none disabled:cursor-not-allowed"
+              className="flex-1 resize-none bg-transparent text-sm leading-6 text-fg placeholder:text-fg-5 focus:outline-none disabled:cursor-not-allowed"
             />
-            <AttachButton onFiles={(files) => void addFiles(files)} disabled={!activeRepoId} allowed />
+            {attachmentsSupported && (
+              <AttachButton onFiles={(files) => void addFiles(files)} disabled={!activeRepoId} allowed />
+            )}
             <VoiceButton
               isListening={voice.stt.isListening}
               disabled={!activeRepoId}
@@ -408,41 +515,106 @@ function NewSessionInput({
                 (!draft.trim() && !hasContext && attachments.length === 0 && foldedTexts.length === 0)
               }
               aria-label="Start run"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-600 text-white transition-colors duration-150 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-fg-6/30 disabled:text-fg-5"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-fg-5 disabled:shadow-none"
             >
               <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
             </button>
           </div>
 
-          <div className="flex items-center gap-2 border-t border-line/60 px-4 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 border-t border-line/70 bg-base/45 px-4 py-2 rounded-b-2xl">
+            <div
+              role="group"
+              aria-label="选择执行引擎"
+              className="inline-flex shrink-0 items-center rounded-lg border border-line/80 bg-elevated/65 p-0.5"
+            >
+              {RUNTIME_SWITCH_OPTIONS.map((rt) => {
+                const active = effectiveRuntime === rt.id
+                return (
+                  <button
+                    key={rt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setRuntimeOverride(rt.id)}
+                    className={clsx(
+                      "rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-all duration-150",
+                      active
+                        ? rt.id === "antigravity"
+                          ? "bg-base text-success shadow-xs ring-1 ring-line/60"
+                          : "bg-base text-accent shadow-xs ring-1 ring-line/60"
+                        : "text-fg-4 hover:text-fg-2",
+                    )}
+                  >
+                    {rt.label}
+                  </button>
+                )
+              })}
+            </div>
             {linkedIssueLabel && (
               <>
-                <span className="shrink-0 font-mono text-[11px] text-fg-5">关联</span>
-                <span className="min-w-0 truncate rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-[11px] text-blue-400">
+                <span className="shrink-0 font-mono text-[11px] text-fg-4">关联</span>
+                <span className="min-w-0 truncate rounded-md bg-blue-500/12 px-1.5 py-0.5 font-mono text-[11px] text-accent">
                   {linkedIssueLabel}
                 </span>
                 <button
                   type="button"
                   onClick={() => setIssueId("")}
-                  className="shrink-0 text-fg-5 hover:text-fg-3"
+                  className="shrink-0 text-fg-4 hover:text-fg"
                   aria-label="取消关联"
                 >
                   <X className="h-3 w-3" />
                 </button>
               </>
             )}
-            <div className="ml-auto flex items-center gap-1.5">
-              <span className="font-mono text-[11px] text-fg-5">variant</span>
-              <select
-                value={selectedVariant}
-                onChange={(e) => setSelectedVariant(e.target.value)}
-                className="rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
-              >
-                <option value="">默认</option>
-                <option value="max">max</option>
-                <option value="high">high</option>
-              </select>
-            </div>
+            {usesSessionConfig ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {defaultConfigControls.length > 0 ? (
+                  defaultConfigControls.map((control) => (
+                    <div key={control.id} className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                      <span>{control.label}</span>
+                      {control.options.length > 0 && control.configId ? (
+                        <select
+                          aria-label={control.label}
+                          value={configOverrides[control.configId] ?? control.value}
+                          onChange={(e) => {
+                            if (control.configId) {
+                              setConfigOverrides((prev) => ({ ...prev, [control.configId!]: e.target.value }))
+                            }
+                          }}
+                          className="fs-input px-2 py-0.5 font-mono text-[11px] text-fg-2"
+                        >
+                          {control.options.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="rounded-md bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-3">
+                          {control.value}
+                        </span>
+                      )}
+                    </div>
+                  ))
+                ) : defaultConfigLoading ? (
+                  <span className="font-mono text-[11px] text-fg-4">正在读取模型与模式…</span>
+                ) : (
+                  <span className="font-mono text-[11px] text-fg-4">启动会话后可在输入框下方切换模型与模式</span>
+                )}
+              </div>
+            ) : (
+              <div className="ml-auto flex items-center gap-1.5">
+                <span className="font-mono text-[11px] text-fg-4">variant</span>
+                <select
+                  value={selectedVariant}
+                  onChange={(e) => setSelectedVariant(e.target.value)}
+                  className="fs-input px-2 py-0.5 font-mono text-[11px] text-fg-2"
+                >
+                  <option value="">默认</option>
+                  <option value="max">max</option>
+                  <option value="high">high</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
@@ -598,19 +770,35 @@ function IssueMatchView({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
   )
 }
 
+export interface RightPanelSummary {
+  todoDone: number
+  todoTotal: number
+  linkCount: number
+  subtaskCount: number
+}
+
 export function RunView({
   onToggleSidebar,
   onToggleRightPanel,
   rightPanelOpen,
+  rightPanelSummary,
+  sessionLinks,
   capabilities,
+  runtimes,
 }: {
   onToggleSidebar?: () => void
   onToggleRightPanel?: () => void
   rightPanelOpen?: boolean
+  rightPanelSummary?: RightPanelSummary
+  sessionLinks?: SessionLinks
   capabilities?: RuntimeCapabilities
+  runtimes?: RuntimeInfo[]
 }) {
   const navigate = useNavigate()
   const repoName = useRepoStore(selectActiveRepoName)
+  const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId) ?? null)
+  const runViewMode = useLayoutStore((state) => state.runViewMode)
+  const setRunViewMode = useLayoutStore((state) => state.setRunViewMode)
   const activeSessionId = useSessionStore((state) => state.activeSessionId)
   const session = useSessionStore((state) => state.sessions.find((item) => item.id === state.activeSessionId) ?? null)
   const messages = useSessionStore((state) => {
@@ -633,6 +821,14 @@ export function RunView({
     const id = state.activeSessionId
     return id ? state.errorReasons[id] : undefined
   })
+  const outcome = useSessionStore((state) => {
+    const id = state.activeSessionId
+    return id ? state.sessionOutcomes[id] : undefined
+  })
+  const stopping = useSessionStore((state) => {
+    const id = state.activeSessionId
+    return id ? Boolean(state.stoppingSessions[id]) : false
+  })
   const messagesMeta = useSessionStore((state) => {
     const id = state.activeSessionId
     return id ? state.messagesMeta[id] : undefined
@@ -643,8 +839,14 @@ export function RunView({
   const revertToMessage = useSessionStore((state) => state.revertToMessage)
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
   const canRevert = capabilities?.revert === true
-  const [revertingId, setRevertingId] = useState<string | null>(null)
   const [headerExpanded, setHeaderExpanded] = useState(false)
+  const [handoffSource, setHandoffSource] = useState<HandoffSource | null>(null)
+  const customAgents = useCustomAgentStore((state) => state.agents)
+  const resolvedCustomAgent = session?.customAgentId
+    ? customAgents.find((a) => a.id === session.customAgentId)
+    : undefined
+  const resolvedAgentName = resolvedCustomAgent?.name ?? (session?.agent?.trim() || null)
+  const hasCollaborators = customAgents.some((a) => a.isSystem !== 1)
   const linkedIssue = useIssueStore((state) =>
     session?.issueId ? state.issues.find((i) => i.id === session.issueId) : undefined,
   )
@@ -680,23 +882,6 @@ export function RunView({
     return () => orchestrator.deactivateSession(activeSessionId)
   }, [activeSessionId])
 
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
-
-  // Must fire before the scroll effect below — React runs effects in definition order
-  useEffect(() => {
-    stickToBottomRef.current = true
-    setShowScrollToBottom(false)
-  }, [activeSessionId])
-
-  useEffect(() => {
-    const element = scrollRef.current
-    if (element && stickToBottomRef.current) {
-      element.scrollTop = element.scrollHeight
-    }
-  }, [messages])
-
   useEffect(() => {
     if (status !== "busy" && status !== "retry") return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -714,12 +899,30 @@ export function RunView({
 
   if (!activeSessionId) {
     if (matchingParentId) return <IssueMatchView onToggleSidebar={onToggleSidebar} />
-    return <NewSessionInput onToggleSidebar={onToggleSidebar} capabilities={capabilities} />
+    return <NewSessionInput onToggleSidebar={onToggleSidebar} capabilities={capabilities} runtimes={runtimes} />
   }
 
   const busy = status === "busy"
   const retrying = status === "retry"
   const stoppable = busy || retrying
+
+  const handleOpenHandoff = () => {
+    const snapshot = deriveDecisionSnapshot({
+      messages,
+      todos,
+      sessionLinks,
+      projectRoot: activeRepo?.localPath ?? null,
+    })
+    setHandoffSource({
+      sourceAgentId: resolvedCustomAgent?.id ?? session?.customAgentId ?? null,
+      sourceAgentName: resolvedAgentName,
+      sessionTitle: session?.title ?? null,
+      deliverySummary: snapshot.latestDelivery.textBlocks.join("\n\n").trim() || null,
+      changedFiles: snapshot.changedFiles,
+      links: sessionLinks,
+      issueId: session?.issueId ?? null,
+    })
+  }
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-term">
@@ -786,19 +989,33 @@ export function RunView({
         >
           <div className="overflow-hidden">
             <div className="flex flex-col gap-2.5 border-t border-line/60 px-4 py-3">
-              {session?.agent && (
+              {resolvedAgentName && (
                 <div className="flex items-center gap-2 font-mono text-xs text-fg-4">
                   <span className="w-14 shrink-0 text-fg-5">Agent</span>
-                  <span className="truncate">{session.agent}</span>
+                  <AgentBadge
+                    name={resolvedAgentName}
+                    agentId={resolvedCustomAgent?.id ?? session?.customAgentId}
+                    size="xs"
+                    running={busy}
+                  />
                 </div>
               )}
               <div className="flex items-center gap-2">
+                <span className="w-14 shrink-0 font-mono text-xs text-fg-5">View</span>
+                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
+              </div>
+              <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">Status</span>
-                <StatusBadge status={status} reason={errorReason} />
+                <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">Context</span>
-                <ContextInfo session={session} messages={messages} contextLimit={contextLimit} />
+                <ContextInfo
+                  session={session}
+                  messages={messages}
+                  contextLimit={contextLimit}
+                  costTracking={capabilities?.costTracking}
+                />
               </div>
               {linkedIssue && (
                 <div className="flex items-center gap-2">
@@ -823,15 +1040,29 @@ export function RunView({
                   </button>
                 </div>
               )}
+              {messages.length > 0 && hasCollaborators && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderExpanded(false)
+                    handleOpenHandoff()
+                  }}
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-fg-2 transition-colors hover:border-blue-500/40 hover:text-blue-400"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  转交给其他协作者
+                </button>
+              )}
               {stoppable && (
                 <button
                   type="button"
-                  aria-label={retrying ? "停止重试" : "停止运行"}
+                  disabled={stopping}
+                  aria-label={stopping ? "正在停止" : retrying ? "停止重试" : "停止运行"}
                   onClick={() => activeRepoId && void abortSession(activeRepoId)}
-                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400"
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
                 >
                   <Square className="h-3 w-3 fill-current" />
-                  {retrying ? "stop retry" : "stop"}
+                  {stopping ? "stopping…" : retrying ? "stop retry" : "stop"}
                 </button>
               )}
             </div>
@@ -840,38 +1071,54 @@ export function RunView({
       </header>
 
       {/* ── Desktop header (md+) ── */}
-      <header className="hidden items-center gap-3 border-b border-line bg-base px-4 py-2.5 md:flex">
+      <header className="fs-glass-base hidden h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:flex">
         <div className="min-w-0 flex-1">
-          {session?.parentID && (
-            <button
-              type="button"
-              aria-label="返回父会话"
-              onClick={() =>
-                activeRepoId && void useSessionStore.getState().setActiveSession(activeRepoId, session.parentID!)
-              }
-              className="mb-0.5 flex items-center gap-1 text-[11px] text-fg-4 transition-colors hover:text-blue-400"
-            >
-              <ArrowLeft className="h-3 w-3" />
-              返回父会话
-            </button>
-          )}
-          <h2 className="truncate text-sm font-medium text-fg">{session?.title?.trim() || "untitled run"}</h2>
-          {session?.agent && <p className="truncate font-mono text-xs text-fg-4">{session.agent}</p>}
-          <ContextInfo session={session} messages={messages} contextLimit={contextLimit} />
+          <div className="flex min-w-0 items-center gap-2">
+            {session?.parentID && (
+              <button
+                type="button"
+                aria-label="返回父会话"
+                title="返回父会话"
+                onClick={() =>
+                  activeRepoId && void useSessionStore.getState().setActiveSession(activeRepoId, session.parentID!)
+                }
+                className="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-accent"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                父会话
+              </button>
+            )}
+            <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg">
+              {session?.title?.trim() || "未命名运行"}
+            </h2>
+            {resolvedAgentName && (
+              <AgentBadge
+                name={resolvedAgentName}
+                agentId={resolvedCustomAgent?.id ?? session?.customAgentId}
+                size="sm"
+                running={busy}
+                className="shrink-0"
+              />
+            )}
+          </div>
+          <ContextInfo
+            session={session}
+            messages={messages}
+            contextLimit={contextLimit}
+            costTracking={capabilities?.costTracking}
+          />
         </div>
         {linkedIssue && (
           <button
             type="button"
             aria-label={`查看 Issue #${linkedIssue.number}: ${linkedIssue.title}`}
             onClick={() => navigate(`/${encodeURIComponent(repoName!)}/dev/issues?id=${linkedIssue.id}`)}
-            className="flex items-center gap-1 rounded-md border border-line px-2 py-1 font-mono text-xs text-fg-3 transition-colors hover:border-fg-5 hover:text-fg"
+            className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1 font-mono text-xs text-fg-3 transition-colors hover:border-line-hard hover:text-fg"
           >
             <span
               className={clsx(
                 "rounded px-1 py-0.5 text-[10px] font-semibold",
-                linkedIssue.state === "open"
-                  ? "bg-emerald-500/15 text-emerald-400"
-                  : "bg-purple-500/15 text-purple-400",
+                linkedIssue.state === "open" ? "bg-emerald-500/12 text-success" : "bg-purple-500/12 text-purple",
               )}
             >
               #{linkedIssue.number}
@@ -879,161 +1126,119 @@ export function RunView({
             <span className="hidden max-w-[120px] truncate sm:inline">{linkedIssue.title}</span>
           </button>
         )}
-        <StatusBadge status={status} reason={errorReason} />
-        {onToggleRightPanel && (
+        {messages.length > 0 && hasCollaborators && (
           <button
             type="button"
-            onClick={onToggleRightPanel}
-            aria-label={rightPanelOpen ? "关闭侧边栏" : "打开侧边栏"}
-            className={clsx(
-              "flex items-center justify-center rounded-md border border-line p-1.5 transition-colors",
-              rightPanelOpen
-                ? "bg-blue-500/10 text-blue-500 hover:bg-blue-500/20"
-                : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-            )}
+            onClick={handleOpenHandoff}
+            title="将当前结论与变更打包转交给另一位协作者"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/40 hover:bg-blue-500/8 hover:text-accent"
           >
-            <PanelRight className="h-4 w-4" />
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            转交
           </button>
         )}
+        <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
+        <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
+        {onToggleRightPanel &&
+          (() => {
+            const parts: string[] = []
+            if (rightPanelSummary) {
+              if (rightPanelSummary.todoTotal > 0) {
+                parts.push(`${rightPanelSummary.todoDone}/${rightPanelSummary.todoTotal}`)
+              }
+              if (rightPanelSummary.linkCount > 0) {
+                parts.push(`${rightPanelSummary.linkCount}关联`)
+              }
+              if (rightPanelSummary.subtaskCount > 0) {
+                parts.push(`${rightPanelSummary.subtaskCount}子任务`)
+              }
+            }
+            const showCapsule = !rightPanelOpen && parts.length > 0
+            return (
+              <button
+                type="button"
+                data-guide="run-right-toggle"
+                onClick={onToggleRightPanel}
+                aria-label={rightPanelOpen ? "关闭侧边栏" : "打开侧边栏"}
+                title={rightPanelOpen ? "关闭右侧上下文面板" : "展开右侧上下文面板"}
+                className={clsx(
+                  "flex shrink-0 items-center justify-center gap-1.5 rounded-lg border transition-colors",
+                  showCapsule ? "px-2 py-1" : "p-1.5",
+                  rightPanelOpen
+                    ? "border-blue-500/30 bg-blue-500/12 text-accent hover:bg-blue-500/18"
+                    : "border-line bg-surface text-fg-4 hover:border-line-hard hover:bg-elevated hover:text-fg",
+                )}
+              >
+                <PanelRight className="h-4 w-4 shrink-0" />
+                {showCapsule && <span className="font-mono text-[11px] tabular-nums">{parts.join(" · ")}</span>}
+              </button>
+            )
+          })()}
         {stoppable && (
           <button
             type="button"
-            aria-label={retrying ? "停止重试" : "停止运行"}
+            disabled={stopping}
+            aria-label={stopping ? "正在停止" : retrying ? "停止重试" : "停止运行"}
             onClick={() => activeRepoId && void abortSession(activeRepoId)}
-            className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400"
+            className="flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/8 px-2.5 py-1 text-xs font-medium text-danger transition-colors hover:border-red-500/50 hover:bg-red-500/15 disabled:opacity-50"
           >
             <Square className="h-3 w-3 fill-current" />
-            {retrying ? "stop retry" : "stop"}
+            {stopping ? "停止中…" : retrying ? "停止重试" : "停止"}
           </button>
         )}
       </header>
 
-      <div className="relative min-h-0 flex-1">
-        <div
-          ref={scrollRef}
-          onScroll={() => {
-            const element = scrollRef.current
-            if (!element) return
-            const atBottom =
-              element.scrollHeight - element.clientHeight - element.scrollTop <= STICK_TO_BOTTOM_THRESHOLD_PX
-            stickToBottomRef.current = atBottom
-            setShowScrollToBottom(!atBottom)
-
-            if (element.scrollTop < 200 && activeSessionId && messagesMeta?.hasMore && !messagesMeta.loading) {
-              const prevHeight = element.scrollHeight
-              loadMoreMessages(activeRepoId!, activeSessionId).then(() => {
-                requestAnimationFrame(() => {
-                  if (scrollRef.current) {
-                    scrollRef.current.scrollTop = scrollRef.current.scrollHeight - prevHeight
-                  }
-                })
-              })
-            }
-          }}
-          className="h-full overflow-y-auto"
-        >
-          <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
-            {messagesMeta?.loading && (
-              <div className="flex justify-center py-2">
-                <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
-              </div>
-            )}
-            {messagesMeta && !messagesMeta.loading && messagesMeta.hasMore && (
-              <button
-                type="button"
-                aria-label="加载更早的消息"
-                onClick={() => activeSessionId && activeRepoId && loadMoreMessages(activeRepoId, activeSessionId)}
-                className="mx-auto rounded-md border border-line px-3 py-1 font-mono text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-2"
-              >
-                加载更早的消息
-              </button>
-            )}
-            {messages.length === 0 ? (
-              <p className="py-10 text-center font-mono text-xs text-fg-6">
-                <span className="text-emerald-500/60">❯</span> waiting for input
-                <span className="fs-blink"> ▋</span>
-              </p>
-            ) : (
-              messages.map((message, index) => (
-                <Fragment key={message.id}>
-                  {index > 0 && message.role === "user" && (
-                    <div className="group/revert relative border-t border-line py-2">
-                      {canRevert && !stoppable && (
-                        <button
-                          type="button"
-                          aria-label="回退到此处"
-                          disabled={revertingId !== null}
-                          onClick={async () => {
-                            const count = messages.length - index
-                            if (
-                              !window.confirm(`回退到此处？将移除后续 ${count} 条对话记录（不影响已产生的代码改动）。`)
-                            )
-                              return
-                            setRevertingId(message.id)
-                            await revertToMessage(activeRepoId!, activeSessionId!, message.id)
-                            setRevertingId(null)
-                          }}
-                          className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-line bg-base px-2.5 py-1 font-mono text-[11px] text-fg-4 opacity-60 shadow-sm transition-all duration-150 hover:border-amber-500/50 hover:text-amber-400 md:opacity-30 md:group-hover/revert:opacity-100 disabled:opacity-50"
-                        >
-                          {revertingId === message.id ? (
-                            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                          ) : (
-                            <RotateCcw className="h-3 w-3" />
-                          )}
-                          回退到此处
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <div data-message-id={message.id}>
-                    <ExecutionBlock
-                      message={message}
-                      isStreaming={busy && index === messages.length - 1}
-                      queued={queuedIds.includes(message.id)}
-                    />
-                  </div>
-                </Fragment>
-              ))
-            )}
-            {capabilities?.todo && todos.length > 0 && (
-              <TodoProgressCompact todos={[...todos]} onClick={onToggleRightPanel} />
-            )}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            const el = scrollRef.current
-            if (!el) return
-            el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
-            stickToBottomRef.current = true
-          }}
-          aria-label="滚动到底部"
-          className={clsx(
-            "absolute bottom-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface/90 text-fg-4 shadow-lg backdrop-blur transition-all duration-200",
-            "hover:bg-elevated hover:text-fg-2",
-            showScrollToBottom ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-2 opacity-0",
-          )}
-        >
-          <ChevronDown className="h-4 w-4" />
-        </button>
-      </div>
-
-      {status === "error" && errorReason && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{errorReason}</span>
-        </div>
-      )}
-      {sendError && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{sendError}</span>
-        </div>
-      )}
+      <SessionConversationBody
+        repoId={activeRepoId}
+        sessionId={activeSessionId}
+        session={session}
+        messages={messages}
+        todos={todos}
+        sessionLinks={sessionLinks}
+        projectRoot={activeRepo?.localPath ?? null}
+        status={status}
+        outcome={outcome}
+        errorReason={errorReason}
+        sendError={sendError}
+        mode={runViewMode}
+        onModeChange={setRunViewMode}
+        hasMoreMessages={Boolean(messagesMeta?.hasMore)}
+        loadingMore={Boolean(messagesMeta?.loading)}
+        queuedIds={queuedIds}
+        canRevert={canRevert}
+        showTodosInTranscript={Boolean(capabilities?.todo)}
+        onLoadMore={activeSessionId && activeRepoId ? () => loadMoreMessages(activeRepoId, activeSessionId) : undefined}
+        onRevert={
+          activeSessionId && activeRepoId
+            ? (messageId) => revertToMessage(activeRepoId, activeSessionId, messageId)
+            : undefined
+        }
+        onContinue={
+          activeRepoId && !stoppable
+            ? () => void useSessionStore.getState().sendMessage(activeRepoId, "继续")
+            : undefined
+        }
+        onNavigateIssue={
+          repoName
+            ? (issueId) => navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`)
+            : undefined
+        }
+        onNavigatePr={
+          repoName
+            ? (prId) => navigate(`/${encodeURIComponent(repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+            : undefined
+        }
+        onOpenTodoPanel={onToggleRightPanel}
+      />
 
       <InputBar capabilities={capabilities} />
+
+      <AssignTaskModal
+        open={Boolean(handoffSource)}
+        onClose={() => setHandoffSource(null)}
+        defaultRepoId={activeRepoId}
+        handoff={handoffSource}
+      />
     </div>
   )
 }

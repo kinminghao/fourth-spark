@@ -11,6 +11,11 @@ export type RuntimeCapabilities = {
   systemPrompt: boolean
   automation: boolean
   instructionFile: boolean
+  attachments: boolean
+  queueing: boolean
+  sessionConfig: boolean
+  costTracking: boolean
+  issueContext: boolean
 }
 
 export type RuntimeInfo = {
@@ -32,6 +37,11 @@ const OPENCODE: RuntimeCapabilities = {
   systemPrompt: true,
   automation: true,
   instructionFile: true,
+  attachments: true,
+  queueing: true,
+  sessionConfig: false,
+  costTracking: true,
+  issueContext: true,
 }
 
 const CLAUDE_CODE: RuntimeCapabilities = {
@@ -47,6 +57,11 @@ const CLAUDE_CODE: RuntimeCapabilities = {
   systemPrompt: true,
   automation: true,
   instructionFile: true,
+  attachments: true,
+  queueing: true,
+  sessionConfig: false,
+  costTracking: true,
+  issueContext: true,
 }
 
 const ANTIGRAVITY: RuntimeCapabilities = {
@@ -55,13 +70,18 @@ const ANTIGRAVITY: RuntimeCapabilities = {
   subSessions: false,
   models: true,
   mcp: false,
-  customAgents: false,
-  multiSession: false,
+  customAgents: true,
+  multiSession: true,
   questions: true,
   permission: true,
-  systemPrompt: false,
+  systemPrompt: true,
   automation: false,
   instructionFile: false,
+  attachments: true,
+  queueing: true,
+  sessionConfig: true,
+  costTracking: false,
+  issueContext: false,
 }
 
 export const RUNTIME_INFO: RuntimeInfo[] = [

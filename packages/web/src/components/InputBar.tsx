@@ -1,10 +1,11 @@
 import clsx from "clsx"
 import { ArrowUp } from "lucide-react"
-import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useVoiceInput } from "../hooks/use-voice-input"
-import type { ModelInfo, RuntimeCapabilities, SessionConfig } from "../lib/api-client"
+import type { Message, ModelInfo, PromptFile, RuntimeCapabilities, Session, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
-import { classifyPart, isQuestionPending } from "../lib/message-parts"
+import { classifyPart, getQuestions, isQuestionPendingInMessages } from "../lib/message-parts"
+import { getConfigControls } from "../lib/session-config"
 import { useDraftStore } from "../stores/draft-store"
 import { useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, useSessionStore } from "../stores/session-store"
@@ -14,164 +15,284 @@ import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
 
 const MAX_HEIGHT_PX = 200
 
-function useHasPendingQuestion(): boolean {
+function useHasPendingQuestion(sessionId: string | null | undefined, messagesOverride?: readonly Message[]): boolean {
   return useSessionStore((state) => {
-    const id = state.activeSessionId
-    if (!id) return false
-    const msgs = state.messages[id] ?? EMPTY_MESSAGES
+    const id = sessionId ?? state.activeSessionId
+    const msgs = messagesOverride ?? (id ? (state.messages[id] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES)
     for (let i = msgs.length - 1; i >= 0; i--) {
       const parts = msgs[i].parts
       if (!parts) continue
       for (const part of parts) {
-        if (classifyPart(part) === "tool" && isQuestionPending(part)) return true
+        if (classifyPart(part) === "tool" && isQuestionPendingInMessages(msgs, i, part)) return true
       }
     }
     return false
   })
 }
 
-interface ConfigChoice {
-  value: string
-  label: string
-}
-
-interface ConfigControl {
-  id: string
-  configId: string | null
-  label: string
-  value: string
-  options: ConfigChoice[]
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
-}
-
-function getChoices(value: unknown): ConfigChoice[] {
-  if (!Array.isArray(value)) return []
-  return value.flatMap((item) => {
-    if (typeof item === "string") return [{ value: item, label: item }]
-    const entry = record(item)
-    if (!entry) return []
-    const choiceValue = entry.value ?? entry.id
-    const label = entry.label ?? entry.name
-    return typeof choiceValue === "string" && typeof label === "string" ? [{ value: choiceValue, label }] : []
+function useHasPendingPermission(sessionId: string | null | undefined, messagesOverride?: readonly Message[]): boolean {
+  return useSessionStore((state) => {
+    const id = sessionId ?? state.activeSessionId
+    const msgs = messagesOverride ?? (id ? (state.messages[id] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES)
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const parts = msgs[i].parts
+      if (!parts) continue
+      for (const part of parts) {
+        if (classifyPart(part) !== "tool" || !isQuestionPendingInMessages(msgs, i, part)) continue
+        const questions = getQuestions(part)
+        if (questions?.some((question) => question.header === "Permission")) return true
+      }
+    }
+    return false
   })
 }
 
-function getConfigControls(config: SessionConfig): ConfigControl[] {
-  return config.configOptions.flatMap((option, index) => {
-    const entry = record(option)
-    if (!entry) return []
-    const rawId = entry.configId ?? entry.id ?? entry.key
-    const label = entry.label ?? entry.name ?? rawId
-    if (typeof label !== "string") return []
-    const configId = typeof rawId === "string" && rawId.trim() ? rawId : null
-    const options = getChoices(entry.options)
-    const name = String(entry.name ?? entry.id ?? "").toLowerCase()
-    const fallback = name.includes("model")
-      ? getChoices(config.models)
-      : name.includes("mode")
-        ? getChoices(config.modes)
-        : []
-    const current = entry.currentValue ?? entry.value ?? entry.selected
-    return [
-      {
-        id: configId ?? String(index),
-        configId,
-        label,
-        value: typeof current === "string" ? current : "",
-        options: options.length ? options : fallback,
-      },
-    ]
-  })
+export interface InputBarProps {
+  capabilities?: RuntimeCapabilities
+  /** Optional cross-repo overrides (e.g. Inbox triage view). Defaults to active repo/session stores. */
+  repoId?: string | null
+  sessionId?: string | null
+  session?: Session | null
+  messages?: readonly Message[]
+  status?: string
+  onSend?: (content: string, opts?: { model?: string; variant?: string; files?: PromptFile[] }) => Promise<boolean>
+  textareaRef?: RefObject<HTMLTextAreaElement | null>
 }
 
-export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities }) {
+export function InputBar({
+  capabilities,
+  repoId: repoIdProp,
+  sessionId: sessionIdProp,
+  session: sessionProp,
+  messages: messagesProp,
+  status: statusProp,
+  onSend,
+  textareaRef: externalTextareaRef,
+}: InputBarProps) {
   const [value, setValue] = useState("")
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
   const [quickInputs, setQuickInputs] = useState<Array<{ label: string; text: string; autoSend?: boolean }>>([])
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const internalTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const textareaRef = externalTextareaRef ?? internalTextareaRef
 
-  const activeSessionId = useSessionStore((state) => state.activeSessionId)
-  const activeRepoId = useRepoStore((state) => state.activeRepoId)
-  const activeSession = useSessionStore((state) =>
+  const storeSessionId = useSessionStore((state) => state.activeSessionId)
+  const storeRepoId = useRepoStore((state) => state.activeRepoId)
+  const storeSession = useSessionStore((state) =>
     state.sessions.find((session) => session.id === state.activeSessionId),
   )
-  const isAntigravitySession = activeSession?.runtimeType === "antigravity"
+  const activeSessionId = sessionIdProp !== undefined ? sessionIdProp : storeSessionId
+  const activeRepoId = repoIdProp !== undefined ? repoIdProp : storeRepoId
+  const activeSession = sessionProp !== undefined ? (sessionProp ?? undefined) : storeSession
+  const usesSessionConfig = capabilities?.sessionConfig ?? activeSession?.runtimeType === "antigravity"
+  const attachmentsSupported = capabilities?.attachments !== false
+  const queueingSupported = capabilities?.queueing !== false
   const [sessionConfig, setLoadedSessionConfig] = useState<SessionConfig | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [configLoading, setConfigLoading] = useState(false)
   const [configSaving, setConfigSaving] = useState(false)
+  const [queuedConfig, setQueuedConfig] = useState<Record<string, string>>({})
   const selectedModel = useSessionStore((state) => {
-    const id = state.activeSessionId
+    const id = activeSessionId
     return id ? (state.sessionModels[id] ?? "") : ""
   })
   const selectedVariant = useSessionStore((state) => {
-    const id = state.activeSessionId
+    const id = activeSessionId
     return id ? (state.sessionVariants[id] ?? "") : ""
   })
   const setSessionModel = useSessionStore((state) => state.setSessionModel)
   const setSessionVariant = useSessionStore((state) => state.setSessionVariant)
-  const status = useSessionStore((state) => {
-    const id = state.activeSessionId
+  const storeStatus = useSessionStore((state) => {
+    const id = activeSessionId
     return id ? state.sessionStatuses[id] : undefined
   })
+  const status = statusProp !== undefined ? statusProp : storeStatus
   const sendMessage = useSessionStore((state) => state.sendMessage)
   const setDraft = useDraftStore((s) => s.setDraft)
   const clearDraft = useDraftStore((s) => s.clearDraft)
-  const hasPendingQuestion = useHasPendingQuestion()
+  const hasPendingQuestion = useHasPendingQuestion(activeSessionId, messagesProp)
+  const hasPendingPermission = useHasPendingPermission(activeSessionId, messagesProp)
+
+  const dispatchMessage = useCallback(
+    async (content: string, model?: string, variant?: string, files?: PromptFile[]): Promise<boolean> => {
+      if (onSend) {
+        return onSend(content, { model, variant, files })
+      }
+      if (!activeRepoId) return false
+      return sendMessage(activeRepoId, content, model, variant, files)
+    },
+    [onSend, activeRepoId, sendMessage],
+  )
 
   const loadConfig = useCallback(async () => {
-    if (!activeRepoId || !activeSessionId || !isAntigravitySession || !capabilities?.models) {
+    if (!activeRepoId || !activeSessionId || !usesSessionConfig || !capabilities?.models) {
       setLoadedSessionConfig(null)
       return
     }
     setConfigLoading(true)
     try {
-      setLoadedSessionConfig(await getSessionConfig(activeRepoId, activeSessionId))
-      setConfigError(null)
+      const cfg = await getSessionConfig(activeRepoId, activeSessionId)
+      setLoadedSessionConfig(cfg)
+      if (cfg.configRestoreWarnings && cfg.configRestoreWarnings.length > 0) {
+        const summary = cfg.configRestoreWarnings
+          .map((w) => `${w.configId}(期望 ${w.desired}${w.actual ? `，当前 ${w.actual}` : ""})`)
+          .join("、")
+        setConfigError(`会话恢复后部分配置未能自动还原：${summary}`)
+      } else {
+        setConfigError(null)
+      }
     } catch (error) {
       setLoadedSessionConfig(null)
       setConfigError(error instanceof Error ? error.message : "加载会话配置失败")
     } finally {
       setConfigLoading(false)
     }
-  }, [activeRepoId, activeSessionId, isAntigravitySession, capabilities?.models])
+  }, [activeRepoId, activeSessionId, usesSessionConfig, capabilities?.models])
 
   useEffect(() => {
+    setQueuedConfig({})
     void loadConfig()
   }, [loadConfig])
 
+  // Refresh unloaded session config once the session transitions into an active
+  // or idle state so live ACP option catalogs replace any unloaded fallback.
+  const prevStatusRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const prev = prevStatusRef.current
+    prevStatusRef.current = status
+    if (sessionConfig?.loaded === false && prev === "busy" && status !== "busy") {
+      void loadConfig()
+    }
+  }, [sessionConfig?.loaded, status, loadConfig])
+
+  // Keep sessionConfig controls synchronized when SSE delivers server-side
+  // model, thought_level, or mode updates (e.g. current_mode_update).
+  const liveModelId = activeSession?.model?.modelID
+  const liveVariant = activeSession?.model?.variant
+  const liveMode = activeSession?.mode
+  useEffect(() => {
+    if (!usesSessionConfig) return
+    setLoadedSessionConfig((prev) => {
+      if (!prev) return prev
+      let changed = false
+      const nextOptions = prev.configOptions.map((item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item
+        const entry = item as Record<string, unknown>
+        const id = typeof entry.id === "string" ? entry.id : ""
+        if (id === "model" && liveModelId && entry.currentValue !== liveModelId) {
+          changed = true
+          return { ...entry, currentValue: liveModelId }
+        }
+        if (id === "thought_level" && liveVariant && entry.currentValue !== liveVariant) {
+          changed = true
+          return { ...entry, currentValue: liveVariant }
+        }
+        if (id === "mode" && liveMode && entry.currentValue !== liveMode) {
+          changed = true
+          return { ...entry, currentValue: liveMode }
+        }
+        return item
+      })
+      return changed ? { ...prev, configOptions: nextOptions } : prev
+    })
+  }, [usesSessionConfig, liveModelId, liveVariant, liveMode])
+
+  const turnBusy = status === "busy"
   const configControls = sessionConfig ? getConfigControls(sessionConfig) : []
-  const saveConfig = async (configId: string, nextValue: string) => {
-    if (!activeRepoId || !activeSessionId) return
+  const saveConfig = useCallback(
+    async (configId: string, nextValue: string) => {
+      if (!activeRepoId || !activeSessionId) return
+      const immediateBypass = configId === "mode" && nextValue === "bypass"
+      if (turnBusy && !immediateBypass) {
+        setConfigError(null)
+        setQueuedConfig((prev) => ({ ...prev, [configId]: nextValue }))
+        return
+      }
+      setConfigSaving(true)
+      setConfigError(null)
+      try {
+        await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
+        if (immediateBypass) {
+          setQueuedConfig((prev) => {
+            if (!("mode" in prev)) return prev
+            const next = { ...prev }
+            delete next.mode
+            return next
+          })
+        }
+        await loadConfig()
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          setQueuedConfig((prev) => ({ ...prev, [configId]: nextValue }))
+          setConfigError(null)
+          return
+        }
+        const message = error instanceof Error ? error.message : "更新会话配置失败"
+        await loadConfig()
+        setConfigError(message)
+      } finally {
+        setConfigSaving(false)
+      }
+    },
+    [activeRepoId, activeSessionId, turnBusy, loadConfig],
+  )
+
+  const sessionKeyRef = useRef("")
+  sessionKeyRef.current = `${activeRepoId ?? ""}:${activeSessionId ?? ""}`
+  const flushingQueueRef = useRef(false)
+
+  useEffect(() => {
+    return () => {
+      sessionKeyRef.current = ""
+    }
+  }, [])
+
+  useEffect(() => {
+    const entries = Object.entries(queuedConfig)
+    if (
+      turnBusy ||
+      configSaving ||
+      flushingQueueRef.current ||
+      entries.length === 0 ||
+      !activeRepoId ||
+      !activeSessionId
+    ) {
+      return
+    }
+    const expectedKey = `${activeRepoId}:${activeSessionId}`
+    flushingQueueRef.current = true
+    setQueuedConfig({})
     setConfigSaving(true)
     setConfigError(null)
-    try {
-      await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
-      await loadConfig()
-    } catch (error) {
-      const message =
-        error instanceof ApiError && error.status === 409
-          ? "当前运行正在处理，请稍后重试；配置已重新加载。"
-          : error instanceof Error
-            ? error.message
-            : "更新会话配置失败"
-      await loadConfig()
-      setConfigError(message)
-    } finally {
-      setConfigSaving(false)
-    }
-  }
+    void (async () => {
+      try {
+        for (const [configId, nextValue] of entries) {
+          if (sessionKeyRef.current !== expectedKey) return
+          await setSessionConfig(activeRepoId, activeSessionId, configId, nextValue)
+        }
+        if (sessionKeyRef.current === expectedKey) await loadConfig()
+      } catch (error) {
+        if (sessionKeyRef.current !== expectedKey) return
+        if (error instanceof ApiError && error.status === 409) {
+          setQueuedConfig((prev) => ({ ...Object.fromEntries(entries), ...prev }))
+          return
+        }
+        const message = error instanceof Error ? error.message : "更新会话配置失败"
+        await loadConfig()
+        setConfigError(message)
+      } finally {
+        flushingQueueRef.current = false
+        if (sessionKeyRef.current === expectedKey) setConfigSaving(false)
+      }
+    })()
+  }, [turnBusy, configSaving, queuedConfig, activeRepoId, activeSessionId, loadConfig])
 
   const handleVoiceSubmit = useCallback(
     async (text: string) => {
       if (!activeRepoId) return false
-      const ok = await sendMessage(activeRepoId, text, selectedModel || undefined, selectedVariant || undefined)
+      const ok = await dispatchMessage(text, selectedModel || undefined, selectedVariant || undefined)
       if (!ok) return false
     },
-    [activeRepoId, sendMessage, selectedModel, selectedVariant],
+    [activeRepoId, dispatchMessage, selectedModel, selectedVariant],
   )
 
   const voice = useVoiceInput(handleVoiceSubmit)
@@ -184,7 +305,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     let cancelled = false
     void (async () => {
       try {
-        if (!capabilities?.models || isAntigravitySession) {
+        if (!capabilities?.models || usesSessionConfig) {
           setPinnedModels([])
           return
         }
@@ -201,7 +322,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
     return () => {
       cancelled = true
     }
-  }, [activeRepoId, capabilities?.models, isAntigravitySession])
+  }, [activeRepoId, capabilities?.models, usesSessionConfig])
 
   useEffect(() => {
     let cancelled = false
@@ -230,6 +351,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const busy = status === "busy" && !hasPendingQuestion
   const disabled = !activeSessionId
+  const busyBlocked = busy && !queueingSupported
 
   useLayoutEffect(() => {
     const element = textareaRef.current
@@ -241,7 +363,8 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
   }, [value])
 
   // Unknown model (default / unpinned) stays permissive; only a hard false blocks
-  const imagesAllowed = pinnedModels.find((m) => m.id === selectedModel)?.supportsImage !== false
+  const imagesAllowed =
+    attachmentsSupported && pinnedModels.find((m) => m.id === selectedModel)?.supportsImage !== false
   const {
     attachments,
     foldedTexts,
@@ -264,7 +387,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(event.clipboardData.files)
-    if (files.length > 0) {
+    if (files.length > 0 && attachmentsSupported) {
       imageOnPaste(event)
       return
     }
@@ -300,15 +423,14 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const submit = async () => {
     const content = expandFoldedTexts(value.trim())
-    if (disabled || (!content && attachments.length === 0)) {
+    if (disabled || busyBlocked || hasPendingPermission || (!content && attachments.length === 0)) {
       return
     }
-    const ok = await sendMessage(
-      activeRepoId!,
+    const ok = await dispatchMessage(
       content,
       selectedModel || undefined,
       selectedVariant || undefined,
-      promptFiles.length > 0 ? promptFiles : undefined,
+      attachmentsSupported && promptFiles.length > 0 ? promptFiles : undefined,
     )
     if (ok) {
       setValue("")
@@ -327,22 +449,26 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
 
   const placeholder = !activeSessionId
     ? "select or start a run"
-    : hasPendingQuestion
-      ? "输入回复，或点击上方选项…"
-      : busy
-        ? "输入消息将排队等待处理…"
-        : "enter a command…"
+    : hasPendingPermission
+      ? "请在上方 Permission 中选择允许或拒绝"
+      : hasPendingQuestion
+        ? "输入回复，或点击上方选项…"
+        : busy
+          ? queueingSupported
+            ? "输入消息将排队等待处理…"
+            : "当前任务正在运行，请等待完成或点击停止…"
+          : "enter a command…"
 
   const promptColor = !activeSessionId
-    ? "text-fg-6"
+    ? "text-fg-5"
     : busy
-      ? "text-amber-400 fs-blink"
+      ? "text-warn fs-blink"
       : hasPendingQuestion
-        ? "text-blue-400"
-        : "text-emerald-400"
+        ? "text-accent"
+        : "text-success"
 
   return (
-    <div data-guide="run-input-bar" className="relative border-t border-line bg-term px-4 py-4">
+    <div data-guide="run-input-bar" className="relative border-t border-line bg-base/80 px-4 py-3.5 backdrop-blur-sm">
       <VoiceOverlay
         phase={voice.stt.phase}
         transcript={voice.stt.transcript}
@@ -351,7 +477,7 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
         onEditTextChange={voice.setEditText}
         onTextareaKeyDown={voice.handleTextareaKeyDown}
         textareaRef={voice.textareaRef}
-        wrapperClassName="absolute bottom-full left-0 right-0 z-20 border-t border-line bg-surface/95 backdrop-blur-sm"
+        wrapperClassName="fs-glass absolute bottom-full left-0 right-0 z-20 border-t border-line"
       />
 
       <AttachmentStrip
@@ -368,18 +494,18 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
             <button
               key={i}
               type="button"
-              disabled={disabled}
+              disabled={disabled || (qi.autoSend && (busyBlocked || hasPendingPermission))}
               onClick={() => {
                 if (qi.autoSend) {
                   if (activeRepoId)
-                    void sendMessage(activeRepoId, qi.text, selectedModel || undefined, selectedVariant || undefined)
+                    void dispatchMessage(qi.text, selectedModel || undefined, selectedVariant || undefined)
                 } else {
                   setValue(qi.text)
                   if (activeSessionId) setDraft(activeSessionId, qi.text)
                   textareaRef.current?.focus()
                 }
               }}
-              className="shrink-0 rounded-full border border-line bg-surface px-3 py-1 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
+              className="shrink-0 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-fg-3 shadow-2xs transition-all duration-150 hover:border-line-hard hover:bg-elevated hover:text-fg active:scale-[0.98] disabled:opacity-40"
             >
               {qi.label}
             </button>
@@ -388,8 +514,10 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
       )}
       <div
         className={clsx(
-          "mx-auto flex max-w-4xl items-start gap-2 rounded-lg border px-3 py-2 transition-colors duration-150",
-          disabled ? "border-line" : "border-fg-5 focus-within:border-fg-4",
+          "mx-auto flex max-w-4xl items-start gap-2 rounded-xl border bg-surface/90 px-3.5 py-2.5 shadow-xs transition-all duration-150",
+          disabled
+            ? "border-line opacity-70"
+            : "border-line hover:border-line-hard focus-within:border-blue-500/65 focus-within:bg-base focus-within:ring-2 focus-within:ring-blue-500/15",
         )}
       >
         <span className={clsx("select-none pt-px font-mono text-sm leading-6", promptColor)}>❯</span>
@@ -406,9 +534,11 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={placeholder}
-          className="flex-1 resize-none bg-transparent font-mono text-sm leading-6 text-fg placeholder:text-fg-6 focus:outline-none disabled:cursor-not-allowed"
+          className="flex-1 resize-none bg-transparent text-sm leading-6 text-fg placeholder:text-fg-5 focus:outline-none disabled:cursor-not-allowed"
         />
-        <AttachButton onFiles={(files) => void addFiles(files)} disabled={disabled} allowed={imagesAllowed} />
+        {attachmentsSupported && (
+          <AttachButton onFiles={(files) => void addFiles(files)} disabled={disabled} allowed={imagesAllowed} />
+        )}
         <VoiceButton
           isListening={voice.stt.isListening}
           disabled={disabled}
@@ -418,48 +548,64 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
         <button
           type="button"
           onClick={submit}
-          disabled={disabled || (value.trim().length === 0 && attachments.length === 0 && foldedTexts.length === 0)}
+          disabled={
+            disabled ||
+            busyBlocked ||
+            hasPendingPermission ||
+            (value.trim().length === 0 && attachments.length === 0 && foldedTexts.length === 0)
+          }
           aria-label="Send message"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-600 text-white transition-colors duration-150 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-fg-6/30 disabled:text-fg-5"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-fg-5 disabled:shadow-none"
         >
           <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
         </button>
       </div>
 
-      {isAntigravitySession && capabilities?.models && (
+      {usesSessionConfig && capabilities?.models && (
         <div className="mx-auto mt-2 flex max-w-4xl min-w-0 flex-wrap items-center gap-2">
-          {configLoading && <span className="text-[11px] text-fg-5">正在读取模型与模式…</span>}
-          {configControls.map((control) => (
-            <div key={control.id} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-fg-5">
-              <span className="shrink-0">{control.label}</span>
-              {control.options.length > 0 && control.configId ? (
-                <select
-                  aria-label={control.label}
-                  value={control.value}
-                  disabled={configSaving || configLoading}
-                  onChange={(event) => {
-                    if (control.configId) void saveConfig(control.configId, event.target.value)
-                  }}
-                  className="min-w-0 max-w-full rounded border border-line bg-surface px-2 py-0.5 text-fg-3 disabled:opacity-50"
-                >
-                  {control.value && !control.options.some((option) => option.value === control.value) && (
-                    <option value={control.value}>{control.value}</option>
-                  )}
-                  {control.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span className="max-w-48 truncate rounded bg-surface px-2 py-0.5 text-fg-3">
-                  {control.value || "当前值不可用"}
-                </span>
-              )}
-            </div>
-          ))}
+          {configLoading && <span className="text-[11px] text-fg-4">正在读取模型与模式…</span>}
+          {configControls.map((control) => {
+            const effectiveValue =
+              control.configId && queuedConfig[control.configId] !== undefined
+                ? queuedConfig[control.configId]
+                : control.value
+            return (
+              <div key={control.id} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-fg-4">
+                <span className="shrink-0">{control.label}</span>
+                {control.options.length > 0 && control.configId ? (
+                  <select
+                    aria-label={control.label}
+                    value={effectiveValue}
+                    disabled={configSaving || configLoading}
+                    onChange={(event) => {
+                      if (control.configId) void saveConfig(control.configId, event.target.value)
+                    }}
+                    className="fs-input min-w-0 max-w-full px-2 py-0.5 text-[11px] text-fg-2 disabled:opacity-50"
+                  >
+                    {effectiveValue && !control.options.some((option) => option.value === effectiveValue) && (
+                      <option value={effectiveValue}>{effectiveValue}</option>
+                    )}
+                    {control.options.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="max-w-48 truncate rounded-md bg-surface px-2 py-0.5 text-fg-3">
+                    {effectiveValue || "当前值不可用"}
+                  </span>
+                )}
+              </div>
+            )
+          })}
+          {Object.keys(queuedConfig).length > 0 && (
+            <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-warn">
+              本轮结束后自动生效
+            </span>
+          )}
           {configError && (
-            <span role="alert" className="basis-full text-[11px] text-red-500">
+            <span role="alert" className="basis-full text-[11px] text-danger">
               {configError}
             </span>
           )}
@@ -467,30 +613,30 @@ export function InputBar({ capabilities }: { capabilities?: RuntimeCapabilities 
       )}
 
       {voice.stt.phase === "idle" ? (
-        <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-5">
-          {voice.stt.error && <span className="font-mono text-[10px] text-red-400">{voice.stt.error}</span>}
-          <span className="font-mono text-[10px] text-fg-6">⏎ to run · shift+⏎ for newline</span>
+        <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-1">
+          {voice.stt.error && <span className="font-mono text-[10px] text-danger">{voice.stt.error}</span>}
+          <span className="font-mono text-[10px] text-fg-5">⏎ 发送 · shift+⏎ 换行</span>
           <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
-            {!isAntigravitySession && (
+            {!usesSessionConfig && (
               <select
                 value={selectedVariant}
                 onChange={(e) => {
                   if (activeSessionId) setSessionVariant(activeSessionId, e.target.value)
                 }}
-                className="w-16 min-w-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                className="fs-input w-18 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
               >
                 <option value="">默认</option>
                 <option value="max">max</option>
                 <option value="high">high</option>
               </select>
             )}
-            {capabilities?.models && !isAntigravitySession && pinnedModels.length > 0 && (
+            {capabilities?.models && !usesSessionConfig && pinnedModels.length > 0 && (
               <select
                 value={selectedModel}
                 onChange={(e) => {
                   if (activeSessionId) setSessionModel(activeSessionId, e.target.value)
                 }}
-                className="w-24 min-w-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-4 focus:border-fg-5 focus:outline-none"
+                className="fs-input w-28 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
               >
                 <option value="">默认模型</option>
                 {pinnedModels.map((m) => (

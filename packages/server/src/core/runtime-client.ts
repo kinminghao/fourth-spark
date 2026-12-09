@@ -22,9 +22,16 @@ export type CreateSessionOpts = {
   cwd?: string
 }
 
+export type SessionConfigTarget = {
+  model?: string
+  thought_level?: string
+  mode?: string
+}
+
 export type LoadSessionOpts = {
   runtimeSessionId?: string
   cwd?: string
+  desiredConfig?: SessionConfigTarget
 }
 
 export interface RuntimeClient {
@@ -32,11 +39,18 @@ export interface RuntimeClient {
   /** False for human-driven-only runtimes that must never receive automatic
    *  continuation, retry, account-switching, or memory-extraction prompts. */
   readonly automationAllowed?: boolean
+  /** True when the runtime persists its own SSE events directly on the server,
+   *  so SSE proxy routes skip redundant syncSseEvent calls. */
+  readonly selfPersistsEvents?: boolean
   withDirectory(directory: string): RuntimeClient
 
   listSessions(): Promise<Session[]>
   createSession(opts: CreateSessionOpts): Promise<Session>
   loadSession?(sessionId: string, opts: LoadSessionOpts): Promise<Session>
+  /** True when the session currently has live in-memory/process state. Used by
+   *  read-only routes to decide whether to query live runtime state or fall
+   *  back to persisted DB data without spawning a new process. */
+  hasLoadedSession?(sessionId: string): boolean
   getSession(sessionId: string): Promise<Session>
   deleteSession(sessionId: string): Promise<void>
   getMessages(sessionId: string): Promise<Message[]>
@@ -50,6 +64,8 @@ export interface RuntimeClient {
   rejectQuestion(requestID: string): Promise<void>
   listAgents(): Promise<Agent[]>
   getProviders(): Promise<ProviderListResponse>
+  getDefaultConfig?(): SessionConfig | null
+  discoverDefaultConfig?(): Promise<SessionConfig | null>
   getSessionConfig?(sessionId: string): Promise<SessionConfig>
   setConfigOption?(sessionId: string, configId: string, value: string): Promise<unknown>
   revert(sessionId: string, messageID: string, partID?: string): Promise<Session>

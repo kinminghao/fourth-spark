@@ -27,6 +27,7 @@ import { events, globalEvents } from "./routes/events"
 import { fsRoutes } from "./routes/fs"
 import { gitHostRoutes } from "./routes/git-hosts"
 import { health, repoHealth } from "./routes/health"
+import { inboxRoutes } from "./routes/inbox"
 import { issueRoutes } from "./routes/issues"
 import { mcpRoute } from "./routes/mcp"
 import { milestoneRoutes } from "./routes/milestones"
@@ -84,6 +85,7 @@ app.route("/api/health", health)
 app.route("/api/usage", usageRoutes)
 app.route("/api/cloud", cloudRoutes)
 app.route("/api/analytics", analyticsRoutes)
+app.route("/api/inbox", inboxRoutes)
 app.route("/api/transcribe", transcribeRoute)
 app.route("/api/agents-md", globalAgentsMd)
 app.route("/api/base-agents", baseAgents)

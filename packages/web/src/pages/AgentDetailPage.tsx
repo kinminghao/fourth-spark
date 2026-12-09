@@ -1,12 +1,35 @@
 import clsx from "clsx"
-import { ArrowLeft, Brain, Check, Clipboard, Clock, Download, Edit3, Loader2, X, Zap } from "lucide-react"
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUpRight,
+  Box,
+  Brain,
+  Briefcase,
+  Check,
+  CheckCircle2,
+  Clipboard,
+  Clock,
+  Download,
+  Edit3,
+  Inbox,
+  Loader2,
+  Send,
+  Sliders,
+  X,
+  Zap,
+} from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
+import { AssignTaskModal } from "../components/AssignTaskModal"
 import { GUIDE_AGENT_PREFIX, MOCK_MEMORIES } from "../components/guide-mock-data"
 import { InlineConfirm } from "../components/InlineConfirm"
+import { Button, IconButton, ModalShell, RuntimeBadge, SegmentedControl, StatusPill } from "../components/ui"
 import { useAsyncData } from "../hooks/use-async-data"
 import type {
   AgentMemory,
+  AgentSession,
   BaseAgentOption,
   ConsolidationStats,
   CustomAgent,
@@ -15,8 +38,11 @@ import type {
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { agentAvatar, COPY_FEEDBACK_MS } from "../lib/constants"
+import { getConfigControls } from "../lib/session-config"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
-import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
+import { useInboxStore } from "../stores/inbox-store"
+import { useRepoStore } from "../stores/repo-store"
+import { useSessionStore } from "../stores/session-store"
 
 const PINNED_MODELS_KEY = "pinned_models"
 const SP_KEY = "__system_prompt__"
@@ -59,11 +85,11 @@ function formatRelativeTime(ts: number): string {
 // ---------------------------------------------------------------------------
 
 const VERSION_ACTION_LABELS: Record<string, { label: string; color: string }> = {
-  create: { label: "首次提取", color: "text-green-400" },
-  update: { label: "重写", color: "text-blue-400" },
-  merge: { label: "合并", color: "text-purple-400" },
-  decay: { label: "衰减", color: "text-amber-400" },
-  reinforce: { label: "强化", color: "text-emerald-400" },
+  create: { label: "首次提取", color: "text-success" },
+  update: { label: "重写", color: "text-accent" },
+  merge: { label: "合并", color: "text-purple" },
+  decay: { label: "衰减", color: "text-warn" },
+  reinforce: { label: "强化", color: "text-success" },
   manual: { label: "手动编辑", color: "text-fg-3" },
 }
 
@@ -71,47 +97,47 @@ function VersionHistoryModal({ memory, onClose }: { memory: AgentMemory; onClose
   const versions = [...(memory.history ?? [])].reverse()
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div
-        className="mx-4 max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-fg">版本历史 ({versions.length + 1} 个版本)</h3>
-          <button type="button" onClick={onClose} className="rounded p-1 text-fg-4 hover:text-fg-3">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="space-y-3">
-          <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 p-3">
-            <div className="mb-1 flex items-center gap-2 text-[10px]">
-              <span className="font-medium text-blue-400">当前版本</span>
-              <span className="text-fg-5">{formatRelativeTime(memory.updatedAt)}</span>
-              <span className="text-fg-6">⚡ {memory.importance.toFixed(2)}</span>
-            </div>
-            <p className="text-xs leading-relaxed text-fg">{memory.content}</p>
+    <ModalShell
+      open
+      onClose={onClose}
+      size="md"
+      title={`版本历史 (${versions.length + 1} 个版本)`}
+      icon={<Clock className="h-4 w-4" />}
+    >
+      <div className="space-y-3">
+        <div className="rounded-xl border border-blue-500/25 bg-blue-500/8 p-3.5">
+          <div className="mb-1 flex items-center gap-2 text-[11px]">
+            <span className="font-semibold text-accent">当前版本</span>
+            <span className="text-fg-4">{formatRelativeTime(memory.updatedAt)}</span>
+            <span className="inline-flex items-center gap-0.5 font-mono tabular-nums text-fg-4">
+              <Zap className="h-2.5 w-2.5 text-warn" />
+              {memory.importance.toFixed(2)}
+            </span>
           </div>
-
-          {versions.map((v, i) => {
-            const style = VERSION_ACTION_LABELS[v.action] ?? { label: v.action, color: "text-fg-4" }
-            return (
-              <div key={i} className="rounded-lg border border-line bg-base p-3">
-                <div className="mb-1 flex items-center gap-2 text-[10px]">
-                  <span className={clsx("font-medium", style.color)}>{style.label}</span>
-                  <span className="text-fg-5">{formatRelativeTime(v.ts)}</span>
-                  <span className="text-fg-6">⚡ {v.importance.toFixed(2)}</span>
-                  {v.source && <span className="text-fg-6">· {v.source}</span>}
-                </div>
-                <p className="text-xs leading-relaxed text-fg-4">{v.content}</p>
-              </div>
-            )
-          })}
-
-          {versions.length === 0 && <div className="py-4 text-center text-xs text-fg-5">暂无历史版本</div>}
+          <p className="text-xs leading-relaxed text-fg">{memory.content}</p>
         </div>
+
+        {versions.map((v, i) => {
+          const style = VERSION_ACTION_LABELS[v.action] ?? { label: v.action, color: "text-fg-4" }
+          return (
+            <div key={i} className="rounded-xl border border-line bg-base p-3.5">
+              <div className="mb-1 flex items-center gap-2 text-[11px]">
+                <span className={clsx("font-medium", style.color)}>{style.label}</span>
+                <span className="text-fg-4">{formatRelativeTime(v.ts)}</span>
+                <span className="inline-flex items-center gap-0.5 font-mono tabular-nums text-fg-4">
+                  <Zap className="h-2.5 w-2.5 text-warn" />
+                  {v.importance.toFixed(2)}
+                </span>
+                {v.source && <span className="text-fg-4">· {v.source}</span>}
+              </div>
+              <p className="text-xs leading-relaxed text-fg-3">{v.content}</p>
+            </div>
+          )
+        })}
+
+        {versions.length === 0 && <div className="py-4 text-center text-xs text-fg-4">暂无历史版本</div>}
       </div>
-    </div>
+    </ModalShell>
   )
 }
 
@@ -643,68 +669,187 @@ function MemorySection({ agentId }: { agentId: string }) {
 // SessionList
 // ---------------------------------------------------------------------------
 
-function SessionList({ agentId }: { agentId: string }) {
-  const { data, loading } = useAsyncData(() => api.listAgentSessions(agentId), [agentId], {
-    errorMessage: "加载 Session 历史失败",
-  })
-  const sessions = data ?? []
+function shortRepoName(name: string): string {
+  const idx = name.lastIndexOf("/")
+  return idx >= 0 ? name.slice(idx + 1) : name
+}
+
+function CollaboratorWorkbench({
+  sessions,
+  loading,
+  onAssign,
+}: {
+  sessions: AgentSession[]
+  loading: boolean
+  onAssign: () => void
+}) {
+  const navigate = useNavigate()
+  const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
+
+  const activeSessions = sessions.filter(
+    (s) =>
+      s.liveStatus === "busy" ||
+      s.liveStatus === "retry" ||
+      (s.triageStatus === "inbox" && (s.eventType === "needs_input" || s.eventType === "error")),
+  )
+  const activeIds = new Set(activeSessions.map((s) => s.id))
+  const recentSessions = sessions.filter((s) => !activeIds.has(s.id))
+
+  const openInInbox = (s: AgentSession) => {
+    const inbox = useInboxStore.getState()
+    if (s.liveStatus === "busy" || s.liveStatus === "retry") {
+      inbox.setBucket("running")
+    } else if (s.triageStatus === "archived") {
+      inbox.setBucket("archived")
+    } else {
+      inbox.setBucket("inbox")
+    }
+    navigate("/inbox")
+    setTimeout(() => void useInboxStore.getState().selectItem(s.id), 150)
+  }
+
+  const openInWorkspace = (s: AgentSession) => {
+    if (!s.repoId || !s.repoName) return
+    setActiveRepo(s.repoId)
+    useSessionStore.setState({ activeSessionId: s.id })
+    navigate(`/${encodeURIComponent(s.repoName)}/run`)
+  }
+
+  const renderRow = (s: AgentSession) => {
+    const isRunning = s.liveStatus === "busy" || s.liveStatus === "retry"
+    const needsInput = !isRunning && s.eventType === "needs_input" && s.triageStatus === "inbox"
+    const isErr = !isRunning && s.eventType === "error" && s.triageStatus === "inbox"
+
+    return (
+      <div
+        key={s.id}
+        className="flex items-start gap-3 rounded-lg border border-line bg-base px-4 py-3 transition-colors hover:border-blue-500/40"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isRunning ? (
+              <span className="inline-flex items-center gap-1 rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                运行中
+              </span>
+            ) : needsInput ? (
+              <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+                <AlertTriangle className="h-2.5 w-2.5" />
+                需确认
+              </span>
+            ) : isErr ? (
+              <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] text-red-400">
+                <AlertTriangle className="h-2.5 w-2.5" />
+                出错
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">
+                <CheckCircle2 className="h-2.5 w-2.5" />
+                已交付
+              </span>
+            )}
+            {s.repoName && (
+              <span className="inline-flex items-center gap-1 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                <Box className="h-2.5 w-2.5 text-fg-5" />
+                {shortRepoName(s.repoName)}
+              </span>
+            )}
+            <span className="min-w-0 truncate text-xs font-medium text-fg">{s.title || s.id.slice(-8)}</span>
+          </div>
+
+          {s.previewText && <p className="mt-1 line-clamp-1 text-[11px] text-fg-4">{s.previewText}</p>}
+
+          <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-fg-5">
+            <span>{formatRelativeTime(s.timeUpdated || s.timeCreated)}</span>
+            {s.cost > 0 && <span>· ${s.cost.toFixed(4)}</span>}
+            {(s.tokensInput > 0 || s.tokensOutput > 0) && (
+              <span>· {Math.round((s.tokensInput + s.tokensOutput) / 1000)}K tokens</span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openInInbox(s)}
+            title="在收件箱中查看决策摘要"
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+          >
+            <Inbox className="h-3 w-3" />
+            <span className="hidden sm:inline">收件箱</span>
+          </button>
+          {s.repoId && s.repoName && (
+            <button
+              type="button"
+              onClick={() => openInWorkspace(s)}
+              title="打开完整运行面板"
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+            >
+              <span className="hidden sm:inline">工作区</span>
+              <ArrowUpRight className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="h-5 w-5 fs-spin text-fg-5" />
+      </div>
+    )
+  }
+
+  if (sessions.length === 0) {
+    return (
+      <section className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-line bg-surface/50 py-14 text-center">
+        <Briefcase className="h-8 w-8 text-fg-6" />
+        <div>
+          <p className="text-sm font-medium text-fg-3">还没有执行过任务</p>
+          <p className="mt-0.5 text-xs text-fg-5">点击下方按钮直接给这位协作者派发第一个跨仓库任务</p>
+        </div>
+        <button
+          type="button"
+          onClick={onAssign}
+          className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+        >
+          <Send className="h-3.5 w-3.5" />
+          立即派发任务
+        </button>
+      </section>
+    )
+  }
 
   return (
-    <section className="rounded-xl border border-line bg-surface p-5">
-      <div className="flex items-center gap-2">
-        <Clock className="h-4 w-4 text-fg-4" />
-        <h2 className="text-sm font-semibold text-fg">Session 历史</h2>
-        {!loading && (
-          <span className="rounded-full bg-elevated px-1.5 py-0.5 text-[10px] tabular-nums text-fg-4">
-            {sessions.length}
-          </span>
-        )}
-      </div>
+    <div className="space-y-4">
+      {activeSessions.length > 0 && (
+        <section className="fs-card space-y-2.5 rounded-xl border-blue-500/30 p-4">
+          <div className="flex items-center gap-2">
+            <Activity className="h-3.5 w-3.5 text-accent" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-2">
+              活跃 / 待处理 ({activeSessions.length})
+            </h2>
+          </div>
+          <div className="space-y-2">{activeSessions.map(renderRow)}</div>
+        </section>
+      )}
 
-      <div className="mt-3">
-        {loading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-4 w-4 fs-spin text-fg-5" />
-          </div>
-        ) : sessions.length === 0 ? (
-          <p className="py-8 text-center text-xs text-fg-5">暂无 Session 记录。</p>
+      <section className="fs-card space-y-2.5 rounded-xl p-4">
+        <div className="flex items-center gap-2">
+          <Clock className="h-3.5 w-3.5 text-fg-4" />
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-3">
+            跨仓库任务记录 ({recentSessions.length})
+          </h2>
+        </div>
+        {recentSessions.length === 0 ? (
+          <p className="py-4 text-center text-xs text-fg-4">暂无其他历史记录</p>
         ) : (
-          <div className="space-y-1">
-            {sessions.map((s) => (
-              <div key={s.id} className="flex items-center gap-3 rounded-lg border border-line bg-base px-4 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-medium text-fg">{s.title || s.id.slice(-8)}</span>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-fg-5">
-                    <span>{formatRelativeTime(s.timeCreated)}</span>
-                    {s.cost > 0 && (
-                      <>
-                        <span>·</span>
-                        <span>${s.cost.toFixed(4)}</span>
-                      </>
-                    )}
-                    {(s.tokensInput > 0 || s.tokensOutput > 0) && (
-                      <>
-                        <span>·</span>
-                        <span>{Math.round((s.tokensInput + s.tokensOutput) / 1000)}K tokens</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-                {s.completedAt ? (
-                  <span className="shrink-0 rounded-full bg-green-500/10 px-2 py-0.5 text-[10px] font-medium text-green-400">
-                    完成
-                  </span>
-                ) : (
-                  <span className="shrink-0 rounded-full bg-elevated px-2 py-0.5 text-[10px] font-medium text-fg-5">
-                    进行中
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
+          <div className="space-y-2">{recentSessions.map(renderRow)}</div>
         )}
-      </div>
-    </section>
+      </section>
+    </div>
   )
 }
 
@@ -724,9 +869,11 @@ function ConfigSection({
   onSave: (data: {
     name: string
     description?: string
-    baseAgent: string
-    model?: string
-    variant?: string
+    runtimeType?: string | null
+    baseAgent?: string
+    model?: string | null
+    variant?: string | null
+    mode?: string | null
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
@@ -737,14 +884,40 @@ function ConfigSection({
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(agent.name)
   const [description, setDescription] = useState(agent.description ?? "")
+  const [runtimeType, setRuntimeType] = useState(agent.runtimeType ?? "")
   const [baseAgent, setBaseAgent] = useState(agent.baseAgent)
   const [model, setModel] = useState(agent.model ?? "")
   const [variant, setVariant] = useState(agent.variant ?? "")
+  const [mode, setMode] = useState(agent.mode ?? "")
   const [memoryModel, setMemoryModel] = useState(agent.memoryModel ?? "")
   const [systemPrompt, setSystemPrompt] = useState(agent.systemPrompt)
   const [showPreview, setShowPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
+  const [agyModelChoices, setAgyModelChoices] = useState<Array<{ value: string; label: string }>>([])
+  const isAntigravity = runtimeType === "antigravity"
+
+  useEffect(() => {
+    if (!activeRepoId || !isAntigravity) {
+      setAgyModelChoices([])
+      return
+    }
+    let cancelled = false
+    void api
+      .getDefaultSessionConfig(activeRepoId, "antigravity")
+      .then((cfg) => {
+        if (cancelled) return
+        const controls = getConfigControls(cfg)
+        const modelCtrl = controls.find((c) => c.configId === "model")
+        setAgyModelChoices(modelCtrl?.options ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setAgyModelChoices([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeRepoId, isAntigravity])
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -811,15 +984,18 @@ function ConfigSection({
     .join("\n\n---\n\n")
 
   const submit = async () => {
-    if (!name.trim() || !baseAgent) return
+    if (!name.trim()) return
+    if (!isSystem && !isAntigravity && !baseAgent) return
     setSaving(true)
     try {
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
-        baseAgent,
-        model: model.trim() || undefined,
-        variant: variant.trim() || undefined,
+        runtimeType: runtimeType || null,
+        baseAgent: isAntigravity ? baseAgent.trim() : baseAgent,
+        model: model.trim() || null,
+        variant: variant.trim() || null,
+        mode: isAntigravity ? mode.trim() || null : null,
         memoryModel: memoryModel.trim() || null,
         systemPrompt,
         systemPromptPosition: spPosition,
@@ -851,17 +1027,39 @@ function ConfigSection({
         </div>
         <div className="mt-3 space-y-2.5">
           <div className="flex items-center gap-2 text-xs">
-            <span className="w-20 shrink-0 text-fg-5">Base Agent</span>
-            <span className="font-mono text-fg">{agent.baseAgent}</span>
+            <span className="w-20 shrink-0 text-fg-5">执行引擎</span>
+            <span className="font-mono text-fg">
+              {agent.runtimeType === "antigravity"
+                ? "Antigravity"
+                : agent.runtimeType === "opencode"
+                  ? "OpenCode"
+                  : agent.runtimeType === "claude-code"
+                    ? "Claude Code"
+                    : "跟随仓库默认"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="w-20 shrink-0 text-fg-5">
+              {agent.runtimeType === "antigravity" ? "AGY Agent" : "Base Agent"}
+            </span>
+            <span className="font-mono text-fg">{agent.baseAgent || "默认"}</span>
           </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-fg-5">模型</span>
             <span className="font-mono text-fg">{agent.model || "默认"}</span>
           </div>
           <div className="flex items-center gap-2 text-xs">
-            <span className="w-20 shrink-0 text-fg-5">Variant</span>
+            <span className="w-20 shrink-0 text-fg-5">
+              {agent.runtimeType === "antigravity" ? "Thinking" : "Variant"}
+            </span>
             <span className="font-mono text-fg">{agent.variant || "默认"}</span>
           </div>
+          {agent.runtimeType === "antigravity" && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="w-20 shrink-0 text-fg-5">默认模式</span>
+              <span className="font-mono text-fg">{agent.mode || "默认"}</span>
+            </div>
+          )}
           <div className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-fg-5">记忆模型</span>
             <span className="font-mono text-fg">{agent.memoryModel || "跟随主模型"}</span>
@@ -897,8 +1095,8 @@ function ConfigSection({
       <h2 className="text-sm font-semibold text-fg">编辑配置</h2>
       {!isSystem && (
         <>
-          <div className="flex gap-3">
-            <label className="flex-1">
+          <div className="flex flex-wrap gap-3">
+            <label className="min-w-44 flex-1">
               <span className="text-xs font-medium text-fg-3">名称</span>
               <input
                 type="text"
@@ -908,19 +1106,55 @@ function ConfigSection({
               />
             </label>
             <label className="w-36">
-              <span className="text-xs font-medium text-fg-3">Base Agent</span>
+              <span className="text-xs font-medium text-fg-3">执行引擎</span>
               <select
-                value={baseAgent}
-                onChange={(e) => setBaseAgent(e.target.value)}
+                value={runtimeType}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setRuntimeType(next)
+                  setModel("")
+                  setVariant("")
+                  if (next === "antigravity") {
+                    setBaseAgent("")
+                  } else if (!baseAgent && baseAgents.length > 0) {
+                    setBaseAgent(baseAgents[0].name)
+                  }
+                }}
                 className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
               >
-                {baseAgentOptions.map((a) => (
-                  <option key={a.name} value={a.name}>
-                    {a.name}
-                  </option>
-                ))}
+                <option value="">跟随仓库默认</option>
+                <option value="opencode">OpenCode</option>
+                <option value="antigravity">Antigravity</option>
+                <option value="claude-code">Claude Code</option>
               </select>
             </label>
+            {isAntigravity ? (
+              <label className="w-36">
+                <span className="text-xs font-medium text-fg-3">AGY Agent（可选）</span>
+                <input
+                  type="text"
+                  value={baseAgent}
+                  onChange={(e) => setBaseAgent(e.target.value)}
+                  placeholder="默认主 Agent"
+                  className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+                />
+              </label>
+            ) : (
+              <label className="w-36">
+                <span className="text-xs font-medium text-fg-3">Base Agent</span>
+                <select
+                  value={baseAgent}
+                  onChange={(e) => setBaseAgent(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+                >
+                  {baseAgentOptions.map((a) => (
+                    <option key={a.name} value={a.name}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
           <label className="block">
             <span className="text-xs font-medium text-fg-3">描述（可选）</span>
@@ -934,34 +1168,94 @@ function ConfigSection({
           </label>
         </>
       )}
-      <div className="flex gap-3">
-        <div className="flex-1">
-          <span className="text-xs font-medium text-fg-3">模型（可选）</span>
+      {isSystem && (
+        <label className="block w-44">
+          <span className="text-xs font-medium text-fg-3">执行引擎</span>
           <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            value={runtimeType}
+            onChange={(e) => setRuntimeType(e.target.value)}
+            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
-            <option value="">默认模型</option>
-            {pinnedModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name || m.id}
-              </option>
-            ))}
+            <option value="">跟随仓库默认</option>
+            <option value="opencode">OpenCode</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="claude-code">Claude Code</option>
           </select>
+        </label>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <div className="min-w-44 flex-1">
+          <span className="text-xs font-medium text-fg-3">模型（可选）</span>
+          {isAntigravity ? (
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认模型</option>
+              {model && !agyModelChoices.some((m) => m.value === model) && <option value={model}>{model}</option>}
+              {agyModelChoices.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认模型</option>
+              {pinnedModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || m.id}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="w-28">
-          <span className="text-xs font-medium text-fg-3">Variant</span>
+          <span className="text-xs font-medium text-fg-3">{isAntigravity ? "Thinking" : "Variant"}</span>
           <select
             value={variant}
             onChange={(e) => setVariant(e.target.value)}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">默认</option>
-            <option value="max">max</option>
-            <option value="high">high</option>
+            {isAntigravity ? (
+              <>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+                <option value="max">max</option>
+              </>
+            ) : (
+              <>
+                <option value="max">max</option>
+                <option value="high">high</option>
+              </>
+            )}
           </select>
         </div>
+        {isAntigravity && (
+          <div className="w-32">
+            <span className="text-xs font-medium text-fg-3">默认模式</span>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认</option>
+              <option value="bypass">bypass（免审）</option>
+              <option value="auto">auto</option>
+              <option value="plan">plan</option>
+              <option value="accept-edits">accept-edits</option>
+              <option value="default">default</option>
+            </select>
+          </div>
+        )}
       </div>
       <div>
         <span className="text-xs font-medium text-fg-3">记忆提取/整理模型</span>
@@ -1123,30 +1417,53 @@ function ConfigSection({
 export function AgentDetailPage() {
   const { agentId } = useParams<{ agentId: string }>()
   const navigate = useNavigate()
-  const repoName = useRepoStore(selectActiveRepoName)
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const repos = useRepoStore((s) => s.repos)
   const agents = useCustomAgentStore((s) => s.agents)
+  const agentsLoaded = useCustomAgentStore((s) => s.loaded)
   const agent = agents.find((a) => a.id === agentId)
+  const isMockAgent = Boolean(agentId?.startsWith(GUIDE_AGENT_PREFIX))
+
+  const [activeTab, setActiveTab] = useState<"workbench" | "memory" | "config">(isMockAgent ? "memory" : "workbench")
+  const [assignOpen, setAssignOpen] = useState(false)
+
   const { data: fragmentsData } = useAsyncData(() => api.listGlobalFragments(), [agentId], {
     errorMessage: "加载提示词片段失败",
   })
   const { data: baseAgentsData } = useAsyncData(() => api.listBaseAgents(), [], {
     errorMessage: "加载 Base Agent 列表失败",
   })
+  const {
+    data: sessionsData,
+    loading: sessionsLoading,
+    reload: reloadSessions,
+  } = useAsyncData(
+    () => (agentId && !isMockAgent ? api.listAgentSessions(agentId) : Promise.resolve([])),
+    [agentId, isMockAgent],
+    { errorMessage: "加载任务记录失败" },
+  )
+
   const fragments = fragmentsData ?? []
+  const agentSessions = sessionsData ?? []
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    if (agents.length > 0 && !agent) {
-      navigate(repoName ? `/${encodeURIComponent(repoName)}/agents` : "/repos", { replace: true })
+    if (isMockAgent) setActiveTab("memory")
+  }, [isMockAgent])
+
+  useEffect(() => {
+    if (agentsLoaded && agents.length > 0 && !agent) {
+      navigate("/agents", { replace: true })
     }
-  }, [agents, agent, navigate, repoName])
+  }, [agentsLoaded, agents, agent, navigate])
 
   const handleSave = async (data: {
     name: string
-    baseAgent: string
-    model?: string
-    variant?: string
+    description?: string
+    runtimeType?: string | null
+    baseAgent?: string
+    model?: string | null
+    variant?: string | null
+    mode?: string | null
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
@@ -1154,14 +1471,14 @@ export function AgentDetailPage() {
   }) => {
     if (!agentId) return
     await api.updateCustomAgent(agentId, data)
-    void useCustomAgentStore.getState().loadAgents(activeRepoId)
+    void useCustomAgentStore.getState().loadAgents()
   }
 
   const handleDelete = async () => {
     if (!agentId) return
     await api.deleteCustomAgent(agentId)
-    void useCustomAgentStore.getState().loadAgents(activeRepoId)
-    navigate(repoName ? `/${encodeURIComponent(repoName)}/agents` : "/repos", { replace: true })
+    void useCustomAgentStore.getState().loadAgents()
+    navigate("/agents", { replace: true })
   }
 
   const handleExportDownload = async () => {
@@ -1184,6 +1501,19 @@ export function AgentDetailPage() {
     setTimeout(() => setCopied(false), COPY_FEEDBACK_MS)
   }
 
+  const runningCount = useMemo(
+    () => agentSessions.filter((s) => s.liveStatus === "busy" || s.liveStatus === "retry").length,
+    [agentSessions],
+  )
+  const needsInputCount = useMemo(
+    () =>
+      agentSessions.filter(
+        (s) => s.liveStatus !== "busy" && s.triageStatus === "inbox" && s.eventType === "needs_input",
+      ).length,
+    [agentSessions],
+  )
+  const totalCost = useMemo(() => agentSessions.reduce((acc, s) => acc + (s.cost ?? 0), 0), [agentSessions])
+
   if (!agent || !agentId) {
     return (
       <div className="flex flex-1 items-center justify-center">
@@ -1197,81 +1527,138 @@ export function AgentDetailPage() {
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-3xl space-y-6 p-6">
-        {/* Header */}
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={() => navigate(repoName ? `/${encodeURIComponent(repoName)}/agents` : "/repos")}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line text-fg-4 transition-colors hover:bg-elevated hover:text-fg-3"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-          <div
-            className={clsx(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold",
-              avatar.bg,
-              avatar.text,
-            )}
-          >
-            {avatar.initial}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate text-lg font-bold text-fg">{agent.name}</h1>
-              {isSystem && (
-                <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                  系统
-                </span>
+      <div className="mx-auto max-w-4xl space-y-5 p-6">
+        {/* Collaborator Profile Header */}
+        <div className="fs-card rounded-2xl p-5">
+          <div className="flex flex-wrap items-center gap-3.5">
+            <IconButton variant="secondary" size="md" onClick={() => navigate("/agents")} aria-label="返回协作者列表">
+              <ArrowLeft className="h-4 w-4" />
+            </IconButton>
+            <div
+              className={clsx(
+                "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-base font-bold shadow-xs",
+                avatar.bg,
+                avatar.text,
               )}
-              {agent.repoId && (
-                <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-400">
-                  repo
-                </span>
+            >
+              {avatar.initial}
+              {runningCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-0.5 -right-0.5 h-3 w-3 animate-pulse rounded-full bg-blue-500 ring-2 ring-surface"
+                />
               )}
             </div>
-            <p className="mt-0.5 text-xs text-fg-4">
-              <span className="font-mono">{agent.baseAgent}</span>
-              {agent.model && <span className="ml-1.5 text-fg-5">· {agent.model}</span>}
-            </p>
-            {agent.description && <p className="mt-1 text-xs text-fg-4">{agent.description}</p>}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-lg font-semibold tracking-tight text-fg">{agent.name}</h1>
+                {isSystem && <StatusPill tone="warn">系统</StatusPill>}
+                <RuntimeBadge runtimeType={agent.runtimeType} />
+                {runningCount > 0 && (
+                  <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
+                    {runningCount} 运行中
+                  </StatusPill>
+                )}
+                {needsInputCount > 0 && (
+                  <StatusPill tone="warn" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
+                    {needsInputCount} 待确认
+                  </StatusPill>
+                )}
+              </div>
+              <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-fg-4">
+                <span className="font-mono">{agent.baseAgent || "default"}</span>
+                {agent.model && <span className="text-fg-4">· {agent.model}</span>}
+                <span className="tabular-nums text-fg-4">· {agentSessions.length} 个任务</span>
+                {totalCost > 0 && <span className="font-mono tabular-nums text-fg-4">· ${totalCost.toFixed(2)}</span>}
+              </p>
+              {agent.description && <p className="mt-1 text-xs text-fg-4">{agent.description}</p>}
+            </div>
+
+            <div data-guide="agent-detail-actions" className="flex shrink-0 items-center gap-1.5">
+              {!isSystem && repos.length > 0 && (
+                <Button variant="primary" size="md" onClick={() => setAssignOpen(true)}>
+                  <Send className="h-3.5 w-3.5" />
+                  派发任务
+                </Button>
+              )}
+              <IconButton variant="secondary" size="md" onClick={() => void handleExportDownload()} title="导出 JSON">
+                <Download className="h-4 w-4" />
+              </IconButton>
+              <IconButton variant="secondary" size="md" onClick={() => void handleExportCopy()} title="复制 JSON">
+                {copied ? <Check className="h-4 w-4 text-success" /> : <Clipboard className="h-4 w-4" />}
+              </IconButton>
+              {!isSystem && (
+                <InlineConfirm
+                  onConfirm={() => void handleDelete()}
+                  size="md"
+                  variant="outlined"
+                  triggerClassName="text-fg-4 transition-colors hover:text-danger"
+                />
+              )}
+            </div>
           </div>
-          <div data-guide="agent-detail-actions" className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleExportDownload()}
-              title="导出 JSON"
-              className="rounded-md border border-line p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg-3"
-            >
-              <Download className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleExportCopy()}
-              title="复制 JSON"
-              className="rounded-md border border-line p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg-3"
-            >
-              {copied ? <Check className="h-4 w-4 text-green-500" /> : <Clipboard className="h-4 w-4" />}
-            </button>
-            {!isSystem && (
-              <InlineConfirm
-                onConfirm={() => void handleDelete()}
-                size="md"
-                variant="outlined"
-                triggerClassName="text-fg-4 transition-colors hover:text-red-400"
-              />
-            )}
+
+          {/* 3-Tab bar */}
+          <div className="mt-4 border-t border-line/70 pt-3">
+            <SegmentedControl
+              ariaLabel="协作者视图"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                {
+                  value: "workbench",
+                  label: (
+                    <>
+                      <Briefcase className="h-3.5 w-3.5" />
+                      工作台
+                    </>
+                  ),
+                  badge: agentSessions.length,
+                },
+                {
+                  value: "memory",
+                  label: (
+                    <>
+                      <Brain className="h-3.5 w-3.5" />
+                      记忆
+                    </>
+                  ),
+                },
+                {
+                  value: "config",
+                  label: (
+                    <>
+                      <Sliders className="h-3.5 w-3.5" />
+                      能力配置
+                    </>
+                  ),
+                },
+              ]}
+            />
           </div>
         </div>
 
-        {/* Config */}
-        <ConfigSection agent={agent} fragments={fragments} baseAgents={baseAgentsData ?? []} onSave={handleSave} />
+        {/* Tab content */}
+        {activeTab === "workbench" && (
+          <CollaboratorWorkbench
+            sessions={agentSessions}
+            loading={sessionsLoading}
+            onAssign={() => setAssignOpen(true)}
+          />
+        )}
 
-        {/* Memory */}
-        <MemorySection agentId={agentId} />
+        {activeTab === "memory" && <MemorySection agentId={agentId} />}
 
-        {/* Sessions */}
-        <SessionList agentId={agentId} />
+        {activeTab === "config" && (
+          <ConfigSection agent={agent} fragments={fragments} baseAgents={baseAgentsData ?? []} onSave={handleSave} />
+        )}
+
+        <AssignTaskModal
+          open={assignOpen}
+          onClose={() => setAssignOpen(false)}
+          defaultAgentId={agent.id}
+          onDispatched={() => reloadSessions()}
+        />
       </div>
     </div>
   )

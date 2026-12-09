@@ -4,11 +4,21 @@
  * or the OpenCode dialect (text/tool/state{status,input,output}).
  */
 
-import type { MessagePart, Todo } from "./api-client"
+import type { Message, MessagePart, Todo } from "./api-client"
 
 type PartKind = "text" | "thinking" | "tool" | "file" | "other"
 
-const TOOL_TYPES = new Set(["tool", "tool-use", "tool_use", "tool-call", "tool_call", "tool-result", "tool_result"])
+const TOOL_TYPES = new Set([
+  "tool",
+  "tool-use",
+  "tool_use",
+  "tool-call",
+  "tool_call",
+  "tool-invocation",
+  "tool_invocation",
+  "tool-result",
+  "tool_result",
+])
 
 const THINKING_TYPES = new Set(["thinking", "reasoning", "reason"])
 
@@ -109,9 +119,11 @@ export function countCompletedTodos(todos: readonly Todo[]): number {
   return todos.filter((todo) => normalizeTodoStatus(todo.status) === "completed").length
 }
 
-interface QuestionOption {
+export interface QuestionOption {
+  id?: string
   label: string
   description?: string
+  kind?: string
 }
 
 export interface QuestionData {
@@ -119,27 +131,177 @@ export interface QuestionData {
   header?: string
   options: QuestionOption[]
   multiple?: boolean
+  blacklistRule?: string
+}
+
+export type PermissionResolutionStatus = "allowed" | "denied" | "timeout" | "cancelled" | "expired" | "error" | "ended"
+
+export interface PermissionResolution {
+  status: PermissionResolutionStatus
+  label: string
+  optionId?: string
+  optionLabel?: string
+}
+
+export function isAskQuestionTool(part: MessagePart): boolean {
+  return getToolName(part).toLowerCase() === "ask_question"
 }
 
 export function isQuestionTool(part: MessagePart): boolean {
   const name = getToolName(part).toLowerCase()
-  return name === "question" || name === "mcp_question"
+  return name === "question" || name === "mcp_question" || name === "ask_question"
+}
+
+function normalizeQuestionOption(raw: unknown): QuestionOption | null {
+  if (typeof raw === "string") {
+    const label = raw.trim()
+    return label ? { label } : null
+  }
+  const obj = asRecord(raw)
+  if (!obj) return null
+  const label = typeof obj.label === "string" ? obj.label : typeof obj.name === "string" ? obj.name : undefined
+  if (!label) return null
+  return {
+    ...(typeof obj.id === "string" ? { id: obj.id } : {}),
+    label,
+    ...(typeof obj.description === "string" ? { description: obj.description } : {}),
+    ...(typeof obj.kind === "string" ? { kind: obj.kind } : {}),
+  }
 }
 
 export function getQuestions(part: MessagePart): QuestionData[] | null {
   const input = getToolInput(part)
   if (!input || typeof input !== "object") return null
   const record = input as Record<string, unknown>
-  if (Array.isArray(record.questions)) {
-    return record.questions as QuestionData[]
+  if (!Array.isArray(record.questions)) return null
+  const normalized: QuestionData[] = []
+  for (const raw of record.questions) {
+    const item = asRecord(raw)
+    if (!item || typeof item.question !== "string" || !item.question.trim()) continue
+    const options = Array.isArray(item.options)
+      ? item.options.map(normalizeQuestionOption).filter((opt): opt is QuestionOption => opt !== null)
+      : []
+    const multiple =
+      typeof item.multiple === "boolean"
+        ? item.multiple
+        : typeof item.is_multi_select === "boolean"
+          ? item.is_multi_select
+          : false
+    normalized.push({
+      question: item.question,
+      ...(typeof item.header === "string" && item.header.trim() ? { header: item.header } : {}),
+      options,
+      multiple,
+      ...(typeof item.blacklistRule === "string" && item.blacklistRule.trim()
+        ? { blacklistRule: item.blacklistRule }
+        : {}),
+    })
   }
-  return null
+  return normalized.length > 0 ? normalized : null
 }
 
 export function isQuestionPending(part: MessagePart): boolean {
   if (!isQuestionTool(part)) return false
   const status = getToolStatus(part)
   return status === "pending" || status === "running"
+}
+
+export function hasSubsequentUserMessage(messages: readonly Message[], messageIndex: number): boolean {
+  if (messageIndex < 0) return false
+  for (let i = messageIndex + 1; i < messages.length; i++) {
+    if (messages[i].role === "user") return true
+  }
+  return false
+}
+
+/**
+ * Determine whether a question tool part is still awaiting user input within
+ * the full session transcript. Antigravity's `ask_question` tool stays in
+ * `queued`/`pending` status after ending the turn, so any subsequent user
+ * message marks it as already answered.
+ */
+export function isQuestionPendingInMessages(
+  messages: readonly Message[],
+  messageIndex: number,
+  part: MessagePart,
+): boolean {
+  if (!isQuestionPending(part)) return false
+  if (isAskQuestionTool(part) && hasSubsequentUserMessage(messages, messageIndex)) {
+    return false
+  }
+  return true
+}
+
+export function formatAskQuestionReply(questions: readonly QuestionData[], answers: readonly string[][]): string {
+  if (questions.length === 1) {
+    return (answers[0] ?? []).join("、")
+  }
+  return questions.map((q, i) => `${i + 1}. ${q.question}\n答：${(answers[i] ?? []).join("、")}`).join("\n\n")
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null
+}
+
+export function getPermissionResolution(part: MessagePart): PermissionResolution | null {
+  const questions = getQuestions(part)
+  if (!questions?.some((question) => question.header === "Permission")) return null
+
+  const status = getToolStatus(part)
+  if (status === "pending" || status === "running") return null
+  if (status === "error" || part.state?.error) {
+    return { status: "error", label: "失败" }
+  }
+
+  const outputRecord = asRecord(getToolOutput(part))
+  const outcome = asRecord(outputRecord?.outcome)
+  const result = typeof outcome?.outcome === "string" ? outcome.outcome : undefined
+  if (result === "cancelled" || result === "canceled") {
+    return { status: "cancelled", label: "已取消" }
+  }
+
+  const optionId = typeof outcome?.optionId === "string" ? outcome.optionId : undefined
+  const option = optionId ? questions[0]?.options.find((item) => item.id === optionId) : undefined
+  const optionLabel = option?.label ?? optionId
+  const reason = part.state?.resolution
+  const persistedToSettings = outputRecord?.persistedToSettings === true
+  const persistedTarget = typeof outputRecord?.persistedTarget === "string" ? outputRecord.persistedTarget : undefined
+
+  if (reason === "timeout") {
+    return {
+      status: "timeout",
+      label: `已超时（自动拒绝${optionLabel ? `：${optionLabel}` : ""}）`,
+      optionId,
+      optionLabel,
+    }
+  }
+  if (reason === "aborted") return { status: "cancelled", label: "已取消" }
+  if (reason === "deleted") return { status: "expired", label: "会话已删除" }
+  if (reason === "restored") return { status: "expired", label: "会话已重启，权限请求已失效" }
+  if (reason === "process_exit") return { status: "expired", label: "会话进程已退出" }
+
+  if (result === "selected") {
+    if (persistedToSettings) {
+      return {
+        status: "allowed",
+        label: persistedTarget ? `已允许并写入 settings.json（${persistedTarget}）` : "已允许并写入 settings.json",
+        optionId,
+        optionLabel,
+      }
+    }
+    const kind = option?.kind ?? ""
+    const denied = kind.includes("reject") || kind.includes("deny")
+    const allowed = kind.includes("allow")
+    const prefix = denied ? "已拒绝" : allowed ? "已允许" : "已回复"
+    return {
+      status: denied ? "denied" : allowed ? "allowed" : "ended",
+      label: optionLabel ? `${prefix}：${optionLabel}` : prefix,
+      optionId,
+      optionLabel,
+    }
+  }
+
+  return { status: "ended", label: "已结束" }
 }
 
 const SESSION_ID_RE = /\bses_[a-zA-Z0-9]+/

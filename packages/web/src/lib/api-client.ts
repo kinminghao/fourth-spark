@@ -9,7 +9,16 @@
 
 import { getApiBaseUrl } from "./config"
 
-export type SessionStatusValue = "idle" | "busy" | "retry"
+export type SessionStatusValue = "idle" | "busy" | "retry" | "error"
+
+export type TurnOutcome =
+  | "completed"
+  | "truncated"
+  | "cancelled"
+  | "interrupted"
+  | "failed"
+  | "permission_denied"
+  | "unknown"
 
 export interface RuntimeCapabilities {
   todo: boolean
@@ -24,6 +33,11 @@ export interface RuntimeCapabilities {
   systemPrompt: boolean
   automation: boolean
   instructionFile: boolean
+  attachments?: boolean
+  queueing?: boolean
+  sessionConfig?: boolean
+  costTracking?: boolean
+  issueContext?: boolean
 }
 
 export interface RuntimeInfo {
@@ -32,10 +46,19 @@ export interface RuntimeInfo {
   capabilities: RuntimeCapabilities
 }
 
+export interface ConfigRestoreWarning {
+  configId: string
+  desired: string
+  actual?: string
+  reason: string
+}
+
 export interface SessionConfig {
   configOptions: unknown[]
   models?: unknown
   modes?: unknown
+  configRestoreWarnings?: ConfigRestoreWarning[]
+  loaded?: boolean
 }
 
 export interface Repo {
@@ -46,6 +69,7 @@ export interface Repo {
   port: number | null
   status: string
   running: boolean
+  runningRuntimes?: string[]
   branch: string | null
   worktreeEnabled: boolean
   runtimeType?: string
@@ -65,6 +89,7 @@ export interface Session {
   id: string
   title?: string
   agent?: string
+  customAgentId?: string
   issueId?: string
   createdAt?: string
   time?: { created?: number; updated?: number }
@@ -74,6 +99,7 @@ export interface Session {
   cost?: number
   tokens?: SessionTokens
   model?: { providerID?: string; modelID?: string; variant?: string }
+  mode?: string
   completedAt?: number
   pinnedAt?: number
   revert?: { messageID: string }
@@ -104,6 +130,7 @@ export interface ToolState {
   output?: unknown
   title?: string
   error?: string
+  resolution?: string
   metadata?: Record<string, unknown>
   time?: { start?: number; end?: number }
 }
@@ -184,9 +211,11 @@ export interface CustomAgent {
   id: string
   name: string
   description: string
+  runtimeType?: string | null
   baseAgent: string
   model: string | null
   variant: string | null
+  mode?: string | null
   systemPrompt: string
   systemPromptPosition: number
   isSystem: number
@@ -448,6 +477,14 @@ export async function switchRuntime(repoId: string, runtimeType: string): Promis
   })
 }
 
+export async function getDefaultSessionConfig(
+  repoId: string,
+  runtimeType?: string,
+): Promise<SessionConfig & { available?: boolean }> {
+  const qs = runtimeType ? `?runtimeType=${encodeURIComponent(runtimeType)}` : ""
+  return apiFetch<SessionConfig & { available?: boolean }>(`${repoBase(repoId)}/sessions/config-defaults${qs}`)
+}
+
 export async function getSessionConfig(repoId: string, sessionId: string): Promise<SessionConfig> {
   return apiFetch<SessionConfig>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/config`)
 }
@@ -494,10 +531,22 @@ export async function createSession(
   issueId?: string,
   customAgentId?: string,
   files?: PromptFile[],
+  configOptions?: Array<{ configId: string; value: string }>,
+  runtimeType?: string,
 ): Promise<Session> {
   return apiFetch<Session>(`${repoBase(repoId)}/sessions`, {
     method: "POST",
-    body: JSON.stringify({ message, agent, model, variant, issueId, customAgentId, files }),
+    body: JSON.stringify({
+      message,
+      runtimeType,
+      agent,
+      model,
+      variant,
+      issueId,
+      customAgentId,
+      files,
+      configOptions,
+    }),
   })
 }
 
@@ -522,16 +571,22 @@ export async function abortSession(repoId: string, sessionId: string): Promise<v
   })
 }
 
-export async function replyQuestion(repoId: string, sessionId: string, answers: string[][]): Promise<void> {
+export async function replyQuestion(
+  repoId: string,
+  sessionId: string,
+  answers: string[][],
+  requestId?: string,
+): Promise<void> {
   await apiFetch<void>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/questions/reply`, {
     method: "POST",
-    body: JSON.stringify({ answers }),
+    body: JSON.stringify(requestId ? { answers, requestId } : { answers }),
   })
 }
 
-export async function rejectQuestion(repoId: string, sessionId: string): Promise<void> {
+export async function rejectQuestion(repoId: string, sessionId: string, requestId?: string): Promise<void> {
   await apiFetch<void>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/questions/reject`, {
     method: "POST",
+    ...(requestId ? { body: JSON.stringify({ requestId }) } : {}),
   })
 }
 
@@ -689,15 +744,37 @@ export async function installBaseAgentPreset(id: string): Promise<InstallBaseAge
 // Custom Agent API
 // ---------------------------------------------------------------------------
 
+export interface AgentOverviewStats {
+  runningCount: number
+  needsInputCount: number
+  unreadCount: number
+  totalSessions: number
+  totalCost: number
+  memoryCount: number
+  lastActiveAt: number | null
+  activeRepos: Array<{ id: string; name: string }>
+}
+
+export interface AgentOverviewItem extends CustomAgent {
+  stats: AgentOverviewStats
+}
+
 export async function listGlobalCustomAgents(): Promise<CustomAgent[]> {
   return unwrapList<CustomAgent>(await apiFetch<unknown>("/api/custom-agents"))
 }
 
+export async function listCustomAgentsOverview(): Promise<AgentOverviewItem[]> {
+  return unwrapList<AgentOverviewItem>(await apiFetch<unknown>("/api/custom-agents/overview"))
+}
+
 export async function createGlobalCustomAgent(data: {
   name: string
-  baseAgent: string
+  description?: string
+  runtimeType?: string | null
+  baseAgent?: string
   model?: string
   variant?: string
+  mode?: string | null
   systemPrompt?: string
   systemPromptPosition?: number
   fragmentIds?: string[]
@@ -709,9 +786,12 @@ export async function updateCustomAgent(
   id: string,
   data: {
     name?: string
+    description?: string
+    runtimeType?: string | null
     baseAgent?: string
     model?: string | null
     variant?: string | null
+    mode?: string | null
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
@@ -732,7 +812,15 @@ export interface CustomAgentExport {
   version: number
   type: "fourth-spark-custom-agent"
   exportedAt: number
-  agent: { name: string; baseAgent: string; model: string | null; variant: string | null; systemPrompt: string }
+  agent: {
+    name: string
+    runtimeType?: string | null
+    baseAgent: string
+    model: string | null
+    variant: string | null
+    mode?: string | null
+    systemPrompt: string
+  }
   fragments: Array<{ name: string; content: string }>
 }
 
@@ -849,12 +937,22 @@ export interface AgentSession {
   id: string
   title: string
   agent: string | null
+  customAgentId?: string | null
+  repoId?: string | null
+  repoName?: string | null
+  runtimeType?: string | null
+  issueId?: string | null
   cost: number
   tokensInput: number
   tokensOutput: number
   timeCreated: number
   timeUpdated: number
   completedAt: number | null
+  liveStatus?: string
+  triageStatus?: string | null
+  eventType?: string | null
+  previewText?: string | null
+  readAt?: number | null
 }
 
 export async function listAgentSessions(agentId: string): Promise<AgentSession[]> {
@@ -869,9 +967,12 @@ export async function createRepoCustomAgent(
   repoId: string,
   data: {
     name: string
-    baseAgent: string
+    description?: string
+    runtimeType?: string | null
+    baseAgent?: string
     model?: string
     variant?: string
+    mode?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
     fragmentIds?: string[]
@@ -1175,14 +1276,15 @@ export async function updateSessionPinned(repoId: string, sessionId: string, pin
 // AGENTS.md API — global + repo-scoped
 // ---------------------------------------------------------------------------
 
-export async function getGlobalAgentsMd(): Promise<{ content: string }> {
-  return apiFetch<{ content: string }>("/api/agents-md")
+export async function getGlobalAgentsMd(runtimeType?: string): Promise<{ content: string }> {
+  const qs = runtimeType ? `?runtimeType=${encodeURIComponent(runtimeType)}` : ""
+  return apiFetch<{ content: string }>(`/api/agents-md${qs}`)
 }
 
-export async function updateGlobalAgentsMd(content: string): Promise<void> {
+export async function updateGlobalAgentsMd(content: string, runtimeType?: string): Promise<void> {
   await apiFetch<void>("/api/agents-md", {
     method: "PUT",
-    body: JSON.stringify({ content }),
+    body: JSON.stringify(runtimeType ? { content, runtimeType } : { content }),
   })
 }
 
@@ -1205,6 +1307,10 @@ export function repoEventsUrl(repoId: string): string {
   return `${getApiBaseUrl()}${repoBase(repoId)}/events`
 }
 
+export function sessionEventsUrl(repoId: string, sessionId: string): string {
+  return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/events`
+}
+
 export async function getAllSessionStatuses(repoId: string): Promise<Record<string, SessionStatus>> {
   return apiFetch<Record<string, SessionStatus>>(`${repoBase(repoId)}/sessions/status`)
 }
@@ -1221,6 +1327,12 @@ export async function updateSetting(key: string, value: string): Promise<void> {
   await apiFetch<void>(`/api/settings/${encodeURIComponent(key)}`, {
     method: "PUT",
     body: JSON.stringify({ value }),
+  })
+}
+
+export async function deleteSetting(key: string): Promise<void> {
+  await apiFetch<void>(`/api/settings/${encodeURIComponent(key)}`, {
+    method: "DELETE",
   })
 }
 
@@ -1325,8 +1437,45 @@ export interface UsageResult {
   accounts: AccountUsage[]
 }
 
+export interface AntigravityQuotaBucket {
+  id: string
+  name: string
+  window: string
+  remainingFraction: number
+  remainingPercent: number
+  usedPercent: number
+  resetTime?: string
+  description?: string
+}
+
+export interface AntigravityQuotaGroup {
+  name: string
+  description?: string
+  buckets: AntigravityQuotaBucket[]
+}
+
+export type AntigravityUsageErrorCode =
+  | "not_installed"
+  | "not_authenticated"
+  | "timeout"
+  | "command_failed"
+  | "parse_failed"
+
+export interface AntigravityUsageResult {
+  available: boolean
+  fetchedAt: number
+  description?: string
+  groups: AntigravityQuotaGroup[]
+  error?: string
+  errorCode?: AntigravityUsageErrorCode
+}
+
 export async function fetchUsage(provider?: string): Promise<UsageResult> {
   return apiFetch<UsageResult>(`/api/usage${provider ? `?provider=${encodeURIComponent(provider)}` : ""}`)
+}
+
+export async function fetchAntigravityUsage(options?: { refresh?: boolean }): Promise<AntigravityUsageResult> {
+  return apiFetch<AntigravityUsageResult>(`/api/usage/antigravity${options?.refresh ? "?refresh=1" : ""}`)
 }
 
 interface OAuthLoginHandle {
@@ -1459,6 +1608,25 @@ export function getSessionFileUrl(repoId: string, sessionId: string, filePath: s
   return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/files/${filePath}`
 }
 
+export interface SessionFileDiff {
+  path: string
+  diff: string
+  additions: number
+  deletions: number
+  untracked?: boolean
+  truncated?: boolean
+  empty?: boolean
+}
+
+export async function getSessionFileDiff(
+  repoId: string,
+  sessionId: string,
+  filePath: string,
+): Promise<SessionFileDiff> {
+  const qs = new URLSearchParams({ path: filePath }).toString()
+  return apiFetch<SessionFileDiff>(`${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/diff?${qs}`)
+}
+
 // ---------------------------------------------------------------------------
 // Analytics API — /api/analytics/summary
 // ---------------------------------------------------------------------------
@@ -1498,4 +1666,85 @@ export async function fetchAnalyticsSummary(
   const params = new URLSearchParams({ from: String(from), to: String(to), groupBy })
   if (repoId) params.set("repoId", repoId)
   return apiFetch<AnalyticsResponse>(`/api/analytics/summary?${params}`)
+}
+
+// ---------------------------------------------------------------------------
+// Cross-repo Inbox API
+// ---------------------------------------------------------------------------
+
+export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
+export type InboxEventType = "needs_input" | "error" | "completed" | "running"
+export type InboxBucket = "inbox" | "running" | "snoozed" | "archived"
+export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze"
+
+export interface InboxItem {
+  itemKey: string
+  sessionId: string
+  repoId: string
+  repoName: string
+  repoLocalPath: string
+  sessionTitle: string
+  agent: string | null
+  customAgentId: string | null
+  customAgentName: string | null
+  runtimeType: string
+  issueId: string | null
+  triageStatus: InboxTriageStatus
+  eventType: InboxEventType
+  liveStatus: string
+  previewText: string
+  readAt: number | null
+  archivedAt: number | null
+  snoozedUntil: number | null
+  lastEventAt: number
+  linkCount: number
+  sessionCompletedAt: number | null
+}
+
+export interface InboxCounts {
+  inbox: number
+  unread: number
+  running: number
+  snoozed: number
+  archived: number
+}
+
+export interface InboxListResponse {
+  items: InboxItem[]
+  counts: InboxCounts
+}
+
+export async function listInbox(params?: {
+  bucket?: InboxBucket
+  repoId?: string
+  agent?: string
+}): Promise<InboxListResponse> {
+  const qs = new URLSearchParams()
+  if (params?.bucket) qs.set("bucket", params.bucket)
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.agent) qs.set("agent", params.agent)
+  const suffix = qs.toString()
+  return apiFetch<InboxListResponse>(`/api/inbox${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function updateInboxItem(
+  sessionId: string,
+  action: InboxAction,
+  opts?: { snoozedUntil?: number },
+): Promise<void> {
+  await apiFetch<unknown>(`/api/inbox/${encodeURIComponent(sessionId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action, ...(opts?.snoozedUntil ? { snoozedUntil: opts.snoozedUntil } : {}) }),
+  })
+}
+
+export async function batchUpdateInbox(params: {
+  action: "mark_all_read" | "archive_read" | "archive"
+  sessionIds?: string[]
+  repoId?: string
+}): Promise<{ ok: boolean; affected: number }> {
+  return apiFetch<{ ok: boolean; affected: number }>("/api/inbox/batch", {
+    method: "POST",
+    body: JSON.stringify(params),
+  })
 }

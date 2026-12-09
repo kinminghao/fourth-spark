@@ -2,6 +2,7 @@ import clsx from "clsx"
 import { Activity } from "lucide-react"
 import type { Session } from "../lib/api-client"
 import { useIssueStore } from "../stores/issue-store"
+import { CountBadge, RuntimeBadge } from "./ui"
 
 export function formatSessionTime(session: Session): string {
   const raw =
@@ -26,13 +27,14 @@ export function SidebarSessionItem({ session, onSelect }: { session: Session; on
       <button
         type="button"
         onClick={onSelect}
-        className="block w-full rounded-md border-l-2 border-transparent px-2.5 py-2 text-left transition-colors hover:bg-elevated/50"
+        className="block w-full rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-elevated/70"
       >
         <div className="flex items-center gap-2">
           <span className="min-w-0 truncate font-mono text-xs text-fg-3">{session.agent?.trim() || "默认"}</span>
-          {when && <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-5">{when}</span>}
+          <RuntimeBadge runtimeType={session.runtimeType} compact />
+          {when && <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-4">{when}</span>}
         </div>
-        <div className="mt-0.5 truncate text-sm text-fg-2">{session.title?.trim() || "未命名运行"}</div>
+        <div className="mt-0.5 truncate text-xs font-medium text-fg-2">{session.title?.trim() || "未命名运行"}</div>
       </button>
     </li>
   )
@@ -62,16 +64,14 @@ export function SidebarSessionList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col border-t border-line">
-      <div className="flex items-center gap-1.5 border-b border-line px-3 py-3">
-        <Activity className="h-3.5 w-3.5 text-fg-5" />
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-4">运行记录</span>
-        <span className="ml-auto rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-5">
-          {sessions.length}
-        </span>
+      <div className="flex h-11 items-center gap-1.5 border-b border-line px-3">
+        <Activity className="h-3.5 w-3.5 text-accent" />
+        <span className="text-xs font-semibold text-fg">运行记录</span>
+        <CountBadge count={sessions.length} className="ml-auto" />
       </div>
       <div className="flex-1 overflow-y-auto px-2 py-2">
         {sessions.length === 0 ? (
-          <p className="px-2 py-4 text-center font-mono text-[10px] text-fg-6">暂无运行记录</p>
+          <p className="px-2 py-6 text-center text-xs text-fg-4">暂无运行记录</p>
         ) : (
           <div className="space-y-3">
             {[...grouped.entries()].map(([gid, list]) => {

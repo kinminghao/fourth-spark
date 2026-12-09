@@ -20,11 +20,10 @@ workspaceRoutes.get("/", async (c) => {
 
   const workspaceIds = list.map((ws) => ws.id)
 
-  let sessionStatuses: Record<string, { type: string }> = {}
-  const client = runtimeManager.getClient(repoId)
-  if (client) {
+  const sessionStatuses: Record<string, { type: string }> = {}
+  for (const client of runtimeManager.listClients(repoId)) {
     try {
-      sessionStatuses = await client.getSessionStatus()
+      Object.assign(sessionStatuses, await client.getSessionStatus())
     } catch (err) {
       logger.warn({ err, repoId }, "failed to get session statuses")
     }
@@ -92,11 +91,16 @@ workspaceRoutes.delete("/:id", async (c) => {
   const workspaceId = c.req.param("id")
   const repoId = c.req.param("repoId")
 
-  // Check if workspace has busy sessions before allowing deletion
-  const client = runtimeManager.getClient(repoId)
-  if (client) {
+  // Check if workspace has busy sessions across all active runtimes before allowing deletion
+  const clients = repoId ? runtimeManager.listClients(repoId) : []
+  if (clients.length > 0) {
     try {
-      const sessionStatuses = await client.getSessionStatus()
+      const sessionStatuses: Record<string, { type: string }> = {}
+      for (const client of clients) {
+        try {
+          Object.assign(sessionStatuses, await client.getSessionStatus())
+        } catch {}
+      }
       const workspaceSessions = await db
         .select({ id: sessionsTable.id })
         .from(sessionsTable)
@@ -133,11 +137,10 @@ workspaceRoutes.post("/cleanup", async (c) => {
 
   const workspaceIds = list.map((ws) => ws.id)
 
-  let sessionStatuses: Record<string, { type: string }> = {}
-  const client = runtimeManager.getClient(repoId)
-  if (client) {
+  const sessionStatuses: Record<string, { type: string }> = {}
+  for (const client of runtimeManager.listClients(repoId)) {
     try {
-      sessionStatuses = await client.getSessionStatus()
+      Object.assign(sessionStatuses, await client.getSessionStatus())
     } catch (err) {
       logger.warn({ err, repoId }, "failed to get session statuses")
     }

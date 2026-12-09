@@ -1,5 +1,6 @@
 import clsx from "clsx"
 import {
+  Bot,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -10,19 +11,25 @@ import {
   GitMerge,
   GitPullRequest,
   Link2,
+  Loader2,
   Minus,
   Plus,
+  Sparkles,
   Wrench,
   X,
   XCircle,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import { useNavigate } from "react-router-dom"
+import rehypeHighlight from "rehype-highlight"
 import rehypeRaw from "rehype-raw"
 import remarkGfm from "remark-gfm"
 import {
   ApiError,
+  addSessionLink,
+  type CustomAgent,
+  createSession,
   type Issue,
   type IssueComment,
   listPrLinkedIssues,
@@ -31,12 +38,52 @@ import {
   type PersistentPullRequest,
   updateIssue,
 } from "../lib/api-client"
+import { agentAvatar } from "../lib/constants"
 import { fmtDate, prStateColor, relativeTime } from "../lib/date-utils"
+import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { useInboxStore } from "../stores/inbox-store"
 import { useIssueStore } from "../stores/issue-store"
 import { usePrStore } from "../stores/pr-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
+import { AssignTaskModal } from "./AssignTaskModal"
+import { MarkdownTable } from "./MarkdownTable"
+
+function buildPrAssignPrompt(
+  pr: PersistentPullRequest,
+  comments: readonly IssueComment[],
+  mode: "review" | "conflict" = "review",
+): string {
+  const lines: string[] = [
+    mode === "conflict"
+      ? `请解决 PR #${pr.number} 的合并冲突并验证通过：${pr.title}`
+      : `请审查 PR #${pr.number}（${pr.headBranch} → ${pr.baseBranch}）：${pr.title}`,
+  ]
+  if (pr.htmlUrl) lines.push(`链接: ${pr.htmlUrl}`)
+  if (pr.body?.trim()) {
+    const snippet = pr.body.trim()
+    lines.push(`PR 描述:\n${snippet.length > 800 ? `${snippet.slice(0, 799)}…` : snippet}`)
+  }
+  if (pr.diffStats && pr.diffStats.length > 0) {
+    const fileSummary = pr.diffStats
+      .slice(0, 15)
+      .map((f) => `- ${f.filename} (+${f.additions}/-${f.deletions})`)
+      .join("\n")
+    lines.push(`涉及文件 (${pr.diffStats.length}):\n${fileSummary}`)
+  }
+  if (comments.length > 0) {
+    const recent = comments
+      .slice(-5)
+      .map((c) => `- ${c.user?.login ?? "reviewer"}: ${c.body.trim().slice(0, 200)}`)
+      .join("\n")
+    lines.push(`最近评论:\n${recent}`)
+  }
+  if (mode === "review") {
+    lines.push("请重点检查逻辑正确性、边界条件、潜在 Bug、性能或安全隐患，并给出明确结论与改进建议。")
+  }
+  return lines.join("\n\n")
+}
 
 export function PrDetailPanel({
   pr,
@@ -58,8 +105,25 @@ export function PrDetailPanel({
   const [loadingComments, setLoadingComments] = useState(false)
   const [linkedIssues, setLinkedIssues] = useState<Issue[]>([])
   const [filesExpanded, setFilesExpanded] = useState(false)
+  const [assignMenuOpen, setAssignMenuOpen] = useState(false)
+  const [assigningAgentId, setAssigningAgentId] = useState<string | null>(null)
+  const [assignModalOpen, setAssignModalOpen] = useState(false)
+  const assignMenuRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const unlinkIssue = usePrStore((s) => s.unlinkIssue)
+  const allAgents = useCustomAgentStore((s) => s.agents)
+  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+
+  useEffect(() => {
+    if (!assignMenuOpen) return
+    const onClick = (e: MouseEvent) => {
+      if (assignMenuRef.current && !assignMenuRef.current.contains(e.target as Node)) {
+        setAssignMenuOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", onClick)
+    return () => document.removeEventListener("mousedown", onClick)
+  }, [assignMenuOpen])
 
   useEffect(() => {
     if (!activeRepoId) return
@@ -115,9 +179,40 @@ export function PrDetailPanel({
   }
 
   const handleResolveConflict = () => {
-    const draft = `请解决 PR #${pr.number} 的合并冲突: ${pr.title}`
+    const draft = buildPrAssignPrompt(pr, comments, "conflict")
     useSessionStore.setState({ activeSessionId: null })
     navigate(`/${encodeURIComponent(repoName!)}/run?draft=${encodeURIComponent(draft)}`)
+  }
+
+  const handleAssignToAgent = async (agent: CustomAgent, mode: "review" | "conflict" = "review") => {
+    if (!activeRepoId || assigningAgentId) return
+    setAssigningAgentId(agent.id)
+    try {
+      const prompt = buildPrAssignPrompt(pr, comments, mode)
+      const created = await createSession(
+        activeRepoId,
+        prompt,
+        undefined,
+        agent.model || undefined,
+        agent.variant || undefined,
+        undefined,
+        agent.id,
+        undefined,
+        undefined,
+        agent.runtimeType || undefined,
+      )
+      await addSessionLink(activeRepoId, created.id, "pr", pr.id).catch(() => {})
+      void useSessionStore.getState().loadSessions(activeRepoId)
+      void useInboxStore.getState().loadInbox({ silent: true })
+      useToastStore
+        .getState()
+        .addToast(`已派发给 ${agent.name} 后台${mode === "conflict" ? "解冲突" : "审查"} PR #${pr.number}`, "success")
+      setAssignMenuOpen(false)
+    } catch (err) {
+      useToastStore.getState().addToast(err instanceof Error ? err.message : "派发 PR 任务失败", "error")
+    } finally {
+      setAssigningAgentId(null)
+    }
   }
 
   return (
@@ -199,6 +294,68 @@ export function PrDetailPanel({
             <Link2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">关联 Issue</span>
           </button>
+          {collaborators.length > 0 && (
+            <div ref={assignMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={Boolean(assigningAgentId)}
+                onClick={() => setAssignMenuOpen((v) => !v)}
+                aria-expanded={assignMenuOpen}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-blue-500/35 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-400 transition-colors hover:border-blue-500/60 hover:bg-blue-500/15 disabled:opacity-50"
+              >
+                {assigningAgentId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
+                <span>指派审查</span>
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </button>
+              {assignMenuOpen && (
+                <div className="fs-popover absolute right-0 top-full z-30 mt-1.5 w-60 overflow-hidden rounded-xl py-1">
+                  <div className="px-3 py-1 text-[10px] font-medium text-fg-5">选择协作者后台审查 PR #{pr.number}</div>
+                  <div className="max-h-60 overflow-y-auto">
+                    {collaborators.map((agent) => {
+                      const av = agentAvatar(agent.name)
+                      return (
+                        <button
+                          key={agent.id}
+                          type="button"
+                          disabled={Boolean(assigningAgentId)}
+                          onClick={() => void handleAssignToAgent(agent, "review")}
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 transition-colors hover:bg-elevated disabled:opacity-50"
+                        >
+                          <span
+                            className={clsx(
+                              "flex h-5 w-5 shrink-0 items-center justify-center rounded font-mono text-[10px] font-semibold",
+                              av.bg,
+                              av.text,
+                            )}
+                          >
+                            {av.initial}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-fg">{agent.name}</div>
+                            {agent.description && (
+                              <div className="truncate text-[10px] text-fg-5">{agent.description}</div>
+                            )}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="my-1 border-t border-line" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignMenuOpen(false)
+                      setAssignModalOpen(true)
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-blue-400 transition-colors hover:bg-elevated"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>附带补充说明派发…</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {pr.state === "open" && (
             <>
               {pr.mergeable === "false" && (
@@ -368,32 +525,40 @@ export function PrDetailPanel({
 
           {pr.body ? (
             <div className="markdown-body leading-relaxed">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeRaw, rehypeHighlight]}
+                components={{ table: MarkdownTable }}
+              >
                 {pr.body}
               </ReactMarkdown>
             </div>
           ) : (
-            <p className="py-10 text-center font-mono text-xs text-fg-5">该 PR 没有描述内容</p>
+            <p className="py-10 text-center text-xs text-fg-4">该 PR 没有描述内容</p>
           )}
 
           {loadingComments ? (
-            <p className="mt-8 text-center font-mono text-xs text-fg-6">加载评论…</p>
+            <p className="mt-8 text-center font-mono text-xs text-fg-4">加载评论…</p>
           ) : (
             comments.length > 0 && (
               <div className="mt-8 border-t border-line pt-6">
                 <h3 className="mb-4 text-xs font-semibold uppercase tracking-wider text-fg-4">
                   评论 ({comments.length})
                 </h3>
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {comments.map((c) => (
-                    <div key={c.id} className="rounded-lg border border-line bg-elevated/40 px-4 py-3">
+                    <div key={c.id} className="fs-card rounded-xl px-4 py-3">
                       <div className="flex items-center gap-2">
                         <img src={c.user.avatar_url} alt={c.user.login} className="h-5 w-5 rounded-full" />
-                        <span className="text-xs font-semibold text-fg-2">{c.user.login}</span>
-                        <span className="text-[10px] text-fg-6">{fmtDate(c.created_at)}</span>
+                        <span className="text-xs font-semibold text-fg">{c.user.login}</span>
+                        <span className="text-[11px] text-fg-4">{fmtDate(c.created_at)}</span>
                       </div>
-                      <div className="markdown-body mt-2 text-sm leading-relaxed text-fg-3">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+                      <div className="markdown-body mt-2.5 text-sm leading-relaxed text-fg-2">
+                        <ReactMarkdown
+                          remarkPlugins={[remarkGfm]}
+                          rehypePlugins={[rehypeRaw, rehypeHighlight]}
+                          components={{ table: MarkdownTable }}
+                        >
                           {c.body}
                         </ReactMarkdown>
                       </div>
@@ -405,6 +570,16 @@ export function PrDetailPanel({
           )}
         </div>
       </div>
+      <AssignTaskModal
+        open={assignModalOpen}
+        onClose={() => setAssignModalOpen(false)}
+        defaultRepoId={activeRepoId}
+        defaultInstruction={buildPrAssignPrompt(pr, comments, pr.mergeable === "false" ? "conflict" : "review")}
+        onDispatched={async ({ repoId, sessionId }) => {
+          await addSessionLink(repoId, sessionId, "pr", pr.id).catch(() => {})
+          void useSessionStore.getState().loadSessions(repoId)
+        }}
+      />
     </div>
   )
 }

@@ -22,14 +22,34 @@ class SessionOrchestrator {
       },
     }
 
-    this.dispatcher = new GlobalEventDispatcher(repoId, (sessionId, eventName, data) => {
-      const worker = this.ensureWorker(sessionId, repoId, poolCallbacks)
-      worker.dispatch(eventName, data)
-    })
+    this.dispatcher = new GlobalEventDispatcher(
+      repoId,
+      (sessionId, eventName, data) => {
+        const worker = this.ensureWorker(sessionId, repoId, poolCallbacks)
+        worker.dispatch(eventName, data)
+      },
+      () => {
+        // Reconcile state after SSE reconnect so events missed during disconnect
+        // (new messages, tool calls, or turn completion) are recovered without
+        // replaying historical event buffers or duplicate toasts.
+        this.supervisor?.syncNow()
+        const activeId = useSessionStore.getState().activeSessionId
+        if (activeId) {
+          this.workers.get(activeId)?.flushNow()
+          void useSessionStore.getState().refreshSessionData(repoId, activeId)
+        }
+      },
+    )
     this.dispatcher.start()
 
     this.supervisor = new SessionSupervisor(repoId, {
       ensureWorker: (sessionId) => this.ensureWorker(sessionId, repoId, poolCallbacks),
+      onMissedCompletion: (sessionId) => {
+        if (useSessionStore.getState().activeSessionId === sessionId) {
+          this.workers.get(sessionId)?.flushNow()
+          void useSessionStore.getState().refreshSessionData(repoId, sessionId)
+        }
+      },
     })
     this.supervisor.start()
 

@@ -10,6 +10,7 @@ import { createLeaseClient } from "../lib/lease-client"
 import { writeLease } from "../lib/lease-writer"
 import { runtimeManager } from "../lib/process-manager"
 import { parseBody } from "../lib/validation"
+import { collectAntigravityUsage } from "../runtimes/antigravity/usage"
 
 const SwitchAccountBody = z.object({
   accountId: z.string().min(1),
@@ -45,6 +46,13 @@ usageRoutes.get("/", async (c) => {
     return c.json({ error: `unknown account provider: ${provider}` }, 400)
   }
   const result = await collectUsage(provider)
+  return c.json(result)
+})
+
+usageRoutes.get("/antigravity", async (c) => {
+  const refreshParam = c.req.query("refresh")
+  const forceRefresh = refreshParam === "1" || refreshParam === "true"
+  const result = await collectAntigravityUsage({ forceRefresh })
   return c.json(result)
 })
 

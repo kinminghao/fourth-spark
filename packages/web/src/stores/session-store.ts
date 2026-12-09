@@ -22,7 +22,7 @@ import { MESSAGES_PAGE_SIZE, SESSIONS_LOAD_LIMIT } from "../lib/constants"
 
 type SessionFilter = "active" | "all"
 
-import { isQuestionPending, isQuestionTool } from "../lib/message-parts"
+import { isQuestionPending, isQuestionPendingInMessages, isQuestionTool } from "../lib/message-parts"
 import { notify, removeNotification } from "./notifications"
 
 /** Monotonic version counter for stale-response discarding on loadSessions. */
@@ -39,8 +39,8 @@ function fireQuestionToast(sessionId: string, sessions: Session[]): void {
 }
 
 function hasAnyPendingQuestion(msgs: Message[]): boolean {
-  for (const m of msgs) {
-    if (m.parts?.some((p) => isQuestionTool(p) && isQuestionPending(p))) return true
+  for (let i = 0; i < msgs.length; i++) {
+    if (msgs[i].parts?.some((p) => isQuestionPendingInMessages(msgs, i, p))) return true
   }
   return false
 }
@@ -51,9 +51,118 @@ export const EMPTY_QUEUE: readonly string[] = []
 
 const _pendingQueueMarks: Record<string, number> = {}
 const _manualTitles = new Set<string>()
+const _optimisticBusyUntil: Record<string, number> = {}
+const OPTIMISTIC_BUSY_WINDOW_MS = 4_000
 
 function partKey(part: MessagePart): string | undefined {
   return part.id ?? part.callID
+}
+
+function partText(part: MessagePart): string {
+  return part.content ?? part.text ?? ""
+}
+
+function isTerminalPartStatus(status: string | undefined): boolean {
+  return status === "completed" || status === "failed" || status === "error"
+}
+
+function mergeLiveMessage(snapshotMsg: Message, liveMsg: Message): Message {
+  const snapParts = snapshotMsg.parts ? snapshotMsg.parts.map((p) => ({ ...p })) : []
+  const liveParts = liveMsg.parts ?? []
+  if (liveParts.length === 0) return snapshotMsg
+
+  const snapIndexByKey = new Map<string, number>()
+  for (let i = 0; i < snapParts.length; i++) {
+    const key = partKey(snapParts[i])
+    if (key) snapIndexByKey.set(key, i)
+  }
+
+  for (const livePart of liveParts) {
+    const key = partKey(livePart)
+    const snapIdx = key ? snapIndexByKey.get(key) : undefined
+    if (snapIdx !== undefined) {
+      const snapPart = snapParts[snapIdx]
+      if (snapPart.type === "text" || snapPart.type === "thinking" || snapPart.type === "reasoning") {
+        const snapText = partText(snapPart)
+        const liveText = partText(livePart)
+        // Never regress a live streaming part to a shorter stale snapshot;
+        // if liveText is a strict extension of snapText, keep the live text.
+        if (liveText.length > snapText.length && liveText.startsWith(snapText)) {
+          snapParts[snapIdx] =
+            snapPart.content !== undefined ? { ...snapPart, content: liveText } : { ...snapPart, text: liveText }
+        }
+      } else {
+        const snapStatus = snapPart.state?.status
+        const liveStatus = livePart.state?.status
+        if (!isTerminalPartStatus(snapStatus) && isTerminalPartStatus(liveStatus)) {
+          snapParts[snapIdx] = {
+            ...snapPart,
+            ...livePart,
+            state: { ...(snapPart.state ?? {}), ...(livePart.state ?? {}) },
+          }
+        }
+      }
+    } else {
+      // Live part arrived via SSE after the snapshot was taken.
+      snapParts.push({ ...livePart })
+      if (key) snapIndexByKey.set(key, snapParts.length - 1)
+    }
+  }
+
+  return { ...snapshotMsg, parts: snapParts }
+}
+
+/**
+ * Reconcile a fetched server message snapshot with live in-memory SSE messages
+ * so events arriving during the fetch window are neither lost nor duplicated,
+ * and idle sessions converge cleanly to server/PostgreSQL truth.
+ */
+export function mergeSnapshotMessages(
+  current: readonly Message[],
+  snapshot: readonly Message[],
+  opts: { isBusy: boolean; revertMessageID?: string },
+): Message[] {
+  let effectiveSnap = [...snapshot]
+  if (opts.revertMessageID) {
+    const cutIdx = effectiveSnap.findIndex((m) => m.id === opts.revertMessageID)
+    if (cutIdx >= 0) effectiveSnap = effectiveSnap.slice(0, cutIdx + 1)
+    return effectiveSnap
+  }
+
+  if (current.length === 0) return effectiveSnap
+  if (effectiveSnap.length === 0) return opts.isBusy ? [...current] : effectiveSnap
+
+  const currentById = new Map<string, Message>()
+  for (const msg of current) currentById.set(msg.id, msg)
+
+  const snapIds = new Set(effectiveSnap.map((m) => m.id))
+  const merged = effectiveSnap.map((snapMsg) => {
+    const liveMsg = currentById.get(snapMsg.id)
+    if (!liveMsg || !opts.isBusy) return snapMsg
+    return mergeLiveMessage(snapMsg, liveMsg)
+  })
+
+  if (opts.isBusy) {
+    // Preserve live messages appended after the snapshot's last known message
+    // (e.g. a new assistant/user turn emitted via SSE while GET /messages was in-flight).
+    let lastSharedIdx = -1
+    for (let i = current.length - 1; i >= 0; i--) {
+      if (snapIds.has(current[i].id)) {
+        lastSharedIdx = i
+        break
+      }
+    }
+    const startIdx = lastSharedIdx >= 0 ? lastSharedIdx + 1 : 0
+    for (let i = startIdx; i < current.length; i++) {
+      const liveMsg = current[i]
+      if (!snapIds.has(liveMsg.id)) {
+        merged.push(liveMsg)
+        snapIds.add(liveMsg.id)
+      }
+    }
+  }
+
+  return merged
 }
 
 async function refreshSessionLinks(
@@ -89,6 +198,8 @@ interface SessionState {
   messagesMeta: Record<string, MessagesMeta>
   todos: Record<string, Todo[]>
   sessionStatuses: Record<string, string>
+  sessionOutcomes: Record<string, string>
+  stoppingSessions: Record<string, boolean>
   errorReasons: Record<string, string>
   queuedMessageIds: Record<string, string[]>
   sessionLinks: Record<string, SessionLinks>
@@ -117,6 +228,8 @@ interface SessionState {
     issueId?: string,
     customAgentId?: string,
     files?: PromptFile[],
+    configOptions?: Array<{ configId: string; value: string }>,
+    runtimeType?: string,
   ) => Promise<Session | null>
   setActiveSession: (repoId: string, id: string) => Promise<void>
   refreshSessionData: (repoId: string, id: string) => Promise<void>
@@ -130,17 +243,21 @@ interface SessionState {
     variant?: string,
     files?: PromptFile[],
   ) => Promise<boolean>
-  replyQuestion: (repoId: string, answers: string[][]) => Promise<void>
-  rejectQuestion: (repoId: string) => Promise<void>
+  replyQuestion: (repoId: string, answers: string[][], requestId?: string) => Promise<boolean>
+  rejectQuestion: (repoId: string, requestId?: string) => Promise<void>
   abortSession: (repoId: string) => Promise<void>
   clearSessions: () => void
   updateMessage: (sessionId: string, message: Message) => void
   updateMessagePart: (sessionId: string, messageId: string, part: MessagePart) => void
   appendMessagePartDelta: (sessionId: string, messageId: string, partId: string, delta: string) => void
   updateTodos: (sessionId: string, todos: Todo[]) => void
-  setSessionStatus: (sessionId: string, status: string, reason?: string) => void
-  bulkSetStatuses: (statuses: Record<string, string>) => void
+  setSessionStatus: (sessionId: string, status: string, reason?: string, outcome?: string) => void
+  bulkSetStatuses: (statuses: Record<string, string | { type: string; outcome?: string; reason?: string }>) => void
   updateSessionInfo: (info: Partial<Session> & { id: string }) => void
+  notifyConfigWarning: (
+    sessionId: string,
+    warnings: Array<{ configId: string; desired: string; actual?: string; reason: string }>,
+  ) => void
   renameSession: (repoId: string, id: string, title: string) => Promise<void>
   revertToMessage: (repoId: string, sessionId: string, messageID: string) => Promise<boolean>
 }
@@ -152,6 +269,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   messagesMeta: {},
   todos: {},
   sessionStatuses: {},
+  sessionOutcomes: {},
+  stoppingSessions: {},
   errorReasons: {},
   queuedMessageIds: {},
   sessionLinks: {},
@@ -224,15 +343,38 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  createSession: async (repoId, message, agent, model, variant, issueId, customAgentId, files) => {
+  createSession: async (
+    repoId,
+    message,
+    agent,
+    model,
+    variant,
+    issueId,
+    customAgentId,
+    files,
+    configOptions,
+    runtimeType,
+  ) => {
     set({ sendError: null })
     try {
-      const session = await api.createSession(repoId, message, agent, model, variant, issueId, customAgentId, files)
+      const session = await api.createSession(
+        repoId,
+        message,
+        agent,
+        model,
+        variant,
+        issueId,
+        customAgentId,
+        files,
+        configOptions,
+        runtimeType,
+      )
       set((state) => ({
         sessions: [session, ...state.sessions.filter((s) => s.id !== session.id)],
         activeSessionId: session.id,
         messages: { ...state.messages, [session.id]: [] },
       }))
+      _optimisticBusyUntil[session.id] = Date.now() + OPTIMISTIC_BUSY_WINDOW_MS
       get().setSessionStatus(session.id, "busy")
       if (issueId) {
         notify("已自动分配为处理人", "success")
@@ -267,7 +409,25 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const next: Partial<SessionState> = {}
       if (snap) {
         if (snap.status) {
-          next.sessionStatuses = { ...state.sessionStatuses, [id]: snap.status.type }
+          const statusObj = snap.status as { type: string; outcome?: string; reason?: string }
+          const keepOptimisticBusy =
+            statusObj.type === "idle" &&
+            state.sessionStatuses[id] === "busy" &&
+            Date.now() < (_optimisticBusyUntil[id] ?? 0)
+          if (!keepOptimisticBusy) {
+            next.sessionStatuses = { ...state.sessionStatuses, [id]: statusObj.type }
+            if (statusObj.outcome) {
+              next.sessionOutcomes = { ...state.sessionOutcomes, [id]: statusObj.outcome }
+            } else if (statusObj.type === "error") {
+              next.sessionOutcomes = { ...state.sessionOutcomes, [id]: "failed" }
+            }
+            if (statusObj.reason) {
+              next.errorReasons = { ...state.errorReasons, [id]: statusObj.reason }
+            } else if (statusObj.type !== "error" && state.errorReasons[id]) {
+              const { [id]: _, ...rest } = state.errorReasons
+              next.errorReasons = rest
+            }
+          }
         }
         if (snap.todos) {
           next.todos = { ...state.todos, [id]: snap.todos }
@@ -280,19 +440,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         }
       }
       if (msgsResult.status === "fulfilled") {
-        let msgs = msgsResult.value.messages
-        if (revertMessageID) {
-          const cutIdx = msgs.findIndex((m) => m.id === revertMessageID)
-          if (cutIdx >= 0) msgs = msgs.slice(0, cutIdx + 1)
-        }
         const current = state.messages[id] ?? []
-        if (msgs.length >= current.length) {
-          next.messages = { ...state.messages, [id]: msgs }
-        }
+        const effectiveStatus = next.sessionStatuses?.[id] ?? state.sessionStatuses[id] ?? snap?.status?.type
+        const isBusy = effectiveStatus === "busy" || effectiveStatus === "retry"
+        const merged = mergeSnapshotMessages(current, msgsResult.value.messages, {
+          isBusy,
+          revertMessageID,
+        })
+        next.messages = { ...state.messages, [id]: merged }
         next.messagesMeta = {
           ...state.messagesMeta,
           [id]: {
-            total: Math.max(msgsResult.value.total, current.length),
+            total: Math.max(msgsResult.value.total, merged.length),
             hasMore: msgsResult.value.hasMore,
             loading: false,
           },
@@ -375,43 +534,50 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, completedAt: undefined } : s)),
       }))
     }
-    if (!wasBusy) {
+    if (wasBusy) {
+      _pendingQueueMarks[sessionId] = (_pendingQueueMarks[sessionId] || 0) + 1
+    } else {
+      _optimisticBusyUntil[sessionId] = Date.now() + OPTIMISTIC_BUSY_WINDOW_MS
       get().setSessionStatus(sessionId, "busy")
     }
     try {
       await api.sendMessage(repoId, sessionId, content, session?.agent, model, variant, files)
-      if (wasBusy) {
-        _pendingQueueMarks[sessionId] = (_pendingQueueMarks[sessionId] || 0) + 1
-      }
+      removeNotification(questionToastId(sessionId))
       return true
     } catch (error) {
+      if (wasBusy && (_pendingQueueMarks[sessionId] || 0) > 0) {
+        _pendingQueueMarks[sessionId] -= 1
+      }
       set({
         sendError: error instanceof Error ? error.message : "Failed to send message",
       })
       if (!wasBusy) {
+        delete _optimisticBusyUntil[sessionId]
         get().setSessionStatus(sessionId, "idle")
       }
       return false
     }
   },
 
-  replyQuestion: async (repoId, answers) => {
+  replyQuestion: async (repoId, answers, requestId?) => {
     const sessionId = get().activeSessionId
-    if (!sessionId) return
+    if (!sessionId) return false
     try {
-      await api.replyQuestion(repoId, sessionId, answers)
+      await api.replyQuestion(repoId, sessionId, answers, requestId)
+      return true
     } catch (error) {
       set({
         sendError: error instanceof Error ? error.message : "Failed to reply to question",
       })
+      return false
     }
   },
 
-  rejectQuestion: async (repoId) => {
+  rejectQuestion: async (repoId, requestId?) => {
     const sessionId = get().activeSessionId
     if (!sessionId) return
     try {
-      await api.rejectQuestion(repoId, sessionId)
+      await api.rejectQuestion(repoId, sessionId, requestId)
     } catch {
       // best-effort
     }
@@ -420,17 +586,31 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   abortSession: async (repoId) => {
     const sessionId = get().activeSessionId
     if (!sessionId) return
+    delete _optimisticBusyUntil[sessionId]
+    // Mark as stopping without prematurely transitioning to idle — wait for
+    // the runtime's cancel/interrupted event to settle status and outcome.
+    set((state) => ({
+      stoppingSessions: { ...state.stoppingSessions, [sessionId]: true },
+    }))
     try {
       await api.abortSession(repoId, sessionId)
+      const latest = await api.getSessionStatus(repoId, sessionId).catch(() => null)
+      const latestObj = latest as { type?: string; outcome?: string; reason?: string } | null
+      if (latestObj && latestObj.type && latestObj.type !== "busy") {
+        get().setSessionStatus(sessionId, latestObj.type, latestObj.reason, latestObj.outcome ?? "cancelled")
+      }
     } catch {
-      // Ignore abort failures.
+      set((state) => {
+        const { [sessionId]: _, ...rest } = state.stoppingSessions
+        return { stoppingSessions: rest }
+      })
     }
-    get().setSessionStatus(sessionId, "idle")
   },
 
   clearSessions: () => {
     ++_loadVersion
     for (const k of Object.keys(_pendingQueueMarks)) delete _pendingQueueMarks[k]
+    for (const k of Object.keys(_optimisticBusyUntil)) delete _optimisticBusyUntil[k]
     set({
       sessions: [],
       activeSessionId: null,
@@ -438,6 +618,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       messagesMeta: {},
       todos: {},
       sessionStatuses: {},
+      sessionOutcomes: {},
+      stoppingSessions: {},
       errorReasons: {},
       queuedMessageIds: {},
       sessionLinks: {},
@@ -559,6 +741,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           sessions: state.sessions.map((s) => {
             if (s.id !== info.id) return s
             const merged = { ...s, ...info }
+            if (info.tokens && s.tokens) {
+              merged.tokens = {
+                input: info.tokens.input || s.tokens.input,
+                output: info.tokens.output || s.tokens.output,
+                reasoning: info.tokens.reasoning || s.tokens.reasoning,
+                cache: {
+                  read: info.tokens.cache?.read || s.tokens.cache?.read || 0,
+                  write: info.tokens.cache?.write || s.tokens.cache?.write || 0,
+                },
+              }
+            }
             if (_manualTitles.has(info.id) && s.title) {
               merged.title = s.title
             }
@@ -571,15 +764,42 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     })
   },
 
-  setSessionStatus: (sessionId, status, reason?) => {
+  notifyConfigWarning: (sessionId, warnings) => {
+    if (warnings.length === 0) return
+    const session = get().sessions.find((s) => s.id === sessionId)
+    const label = session?.title || sessionId.slice(-8)
+    const detail = warnings
+      .map((w) => `${w.configId}(期望 ${w.desired}${w.actual ? `，当前 ${w.actual}` : ""})`)
+      .join("、")
+    notify(`${label} — 部分配置未恢复：${detail}`, "warning", sessionId)
+  },
+
+  setSessionStatus: (sessionId, status, reason?, outcome?) => {
+    if (status !== "busy") delete _optimisticBusyUntil[sessionId]
     const prev: string | undefined = get().sessionStatuses[sessionId]
-    if (prev !== status) {
+    const prevOutcome: string | undefined = get().sessionOutcomes[sessionId]
+    if (
+      prev !== status ||
+      (status === "idle" && outcome && outcome !== prevOutcome && prev !== undefined && prev !== "idle")
+    ) {
       const session = get().sessions.find((s) => s.id === sessionId)
       const label = session?.title || sessionId.slice(-8)
       if (status === "idle" && prev !== undefined && prev !== "idle") {
         removeNotification(questionToastId(sessionId))
-        notify(`${label} — 完成`, "success", sessionId)
-      } else if (status === "busy" && (prev === undefined || prev === "idle")) {
+        if (outcome === "cancelled") {
+          notify(`${label} — 已取消`, "info", sessionId)
+        } else if (outcome === "interrupted") {
+          notify(`${label} — 已强制中断`, "warning", sessionId)
+        } else if (outcome === "truncated") {
+          notify(`${label} — 输出已截断`, "warning", sessionId)
+        } else if (outcome === "permission_denied") {
+          notify(`${label} — 权限被拒绝`, "warning", sessionId)
+        } else if (outcome === "failed") {
+          notify(reason ? `${label} — 错误: ${reason}` : `${label} — 执行失败`, "error", sessionId)
+        } else {
+          notify(`${label} — 完成`, "success", sessionId)
+        }
+      } else if (status === "busy" && (prev === undefined || prev === "idle" || prev === "error")) {
         notify(`${label} — 开始运行`, "info", sessionId)
       } else if (status === "retry") {
         notify(`${label} — 进入重试`, "warning", sessionId)
@@ -597,15 +817,62 @@ export const useSessionStore = create<SessionState>((set, get) => ({
               return rest
             })()
           : state.errorReasons
+
+      let sessionOutcomes = state.sessionOutcomes
+      if (status === "busy") {
+        const { [sessionId]: _, ...rest } = state.sessionOutcomes
+        sessionOutcomes = rest
+      } else if (outcome) {
+        sessionOutcomes = { ...state.sessionOutcomes, [sessionId]: outcome }
+      } else if (status === "error") {
+        sessionOutcomes = { ...state.sessionOutcomes, [sessionId]: "failed" }
+      }
+
+      let stoppingSessions = state.stoppingSessions
+      if (status !== "busy" && state.stoppingSessions[sessionId]) {
+        const { [sessionId]: _, ...rest } = state.stoppingSessions
+        stoppingSessions = rest
+      }
+
+      let queuedMessageIds = state.queuedMessageIds
+      if (status === "idle" || status === "error") {
+        delete _pendingQueueMarks[sessionId]
+        if (state.queuedMessageIds[sessionId]?.length) {
+          const { [sessionId]: _, ...rest } = state.queuedMessageIds
+          queuedMessageIds = rest
+        }
+      }
+
       return {
         sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
+        sessionOutcomes,
+        stoppingSessions,
         errorReasons,
+        queuedMessageIds,
       }
     })
   },
 
   bulkSetStatuses: (statuses) => {
-    set({ sessionStatuses: { ...get().sessionStatuses, ...statuses } })
+    set((state) => {
+      const nextStatuses = { ...state.sessionStatuses }
+      const nextOutcomes = { ...state.sessionOutcomes }
+      const nextErrors = { ...state.errorReasons }
+      for (const [id, value] of Object.entries(statuses)) {
+        if (typeof value === "string") {
+          nextStatuses[id] = value
+        } else {
+          nextStatuses[id] = value.type
+          if (value.outcome) nextOutcomes[id] = value.outcome
+          if (value.reason) nextErrors[id] = value.reason
+        }
+      }
+      return {
+        sessionStatuses: nextStatuses,
+        sessionOutcomes: nextOutcomes,
+        errorReasons: nextErrors,
+      }
+    })
   },
 
   renameSession: async (repoId, id, title) => {

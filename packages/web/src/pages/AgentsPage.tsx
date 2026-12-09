@@ -5,14 +5,19 @@ import { CSS } from "@dnd-kit/utilities"
 import clsx from "clsx"
 import {
   AlertTriangle,
+  Bot,
+  Box,
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Clock,
   Edit3,
   GripVertical,
   Loader2,
   Plus,
+  Send,
   Sparkles,
   Upload,
   X,
@@ -20,13 +25,23 @@ import {
 import type React from "react"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { AssignTaskModal } from "../components/AssignTaskModal"
 import { InlineConfirm } from "../components/InlineConfirm"
+import { Button, EmptyState, PageHeader, RuntimeBadge, StatusPill } from "../components/ui"
 import { useAsyncData } from "../hooks/use-async-data"
-import type { BaseAgentOption, CustomAgent, CustomAgentExport, ModelInfo, PromptFragment } from "../lib/api-client"
+import type {
+  AgentOverviewItem,
+  BaseAgentOption,
+  CustomAgent,
+  CustomAgentExport,
+  ModelInfo,
+  PromptFragment,
+} from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
+import { getConfigControls } from "../lib/session-config"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
-import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
+import { useRepoStore } from "../stores/repo-store"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -39,22 +54,27 @@ const SP_KEY = "__system_prompt__"
 // AgentCard — card grid item
 // ---------------------------------------------------------------------------
 
+function shortRepo(name: string): string {
+  const idx = name.lastIndexOf("/")
+  return idx >= 0 ? name.slice(idx + 1) : name
+}
+
 function SortableAgentCard({
   agent,
-  memoryCount,
-  sessionCount,
   onClick,
+  onAssign,
   onDelete,
 }: {
-  agent: CustomAgent
-  memoryCount: number
-  sessionCount: number
+  agent: AgentOverviewItem
   onClick: () => void
+  onAssign: () => void
   onDelete: () => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id })
   const isSystem = agent.isSystem === 1
   const avatar = agentAvatar(agent.name)
+  const { stats } = agent
+  const isBusy = stats.runningCount > 0
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -65,13 +85,16 @@ function SortableAgentCard({
   return (
     <div ref={setNodeRef} style={style} className="group">
       <div
-        className="flex cursor-pointer flex-col rounded-xl border border-line bg-surface transition-colors hover:border-fg-6/60"
+        className={clsx(
+          "fs-card-interactive flex h-full cursor-pointer flex-col rounded-xl",
+          isBusy && "border-blue-500/40 ring-1 ring-blue-500/15",
+        )}
         onClick={onClick}
       >
-        <div className="flex items-start gap-3 p-4 pb-3">
+        <div className="flex items-start gap-2.5 p-4 pb-3">
           <button
             type="button"
-            className="mt-0.5 flex h-9 w-5 shrink-0 cursor-grab items-center justify-center text-fg-6 hover:text-fg-4 active:cursor-grabbing"
+            className="mt-0.5 flex h-9 w-4 shrink-0 cursor-grab items-center justify-center text-fg-5 opacity-60 transition-opacity hover:text-fg-3 group-hover:opacity-100 active:cursor-grabbing"
             {...attributes}
             {...listeners}
             onClick={(e) => e.stopPropagation()}
@@ -80,50 +103,93 @@ function SortableAgentCard({
           </button>
           <div
             className={clsx(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold",
+              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-semibold shadow-2xs",
               avatar.bg,
               avatar.text,
             )}
           >
             {avatar.initial}
+            {isBusy && (
+              <span
+                aria-hidden="true"
+                className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full bg-blue-500 ring-2 ring-surface"
+              />
+            )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-fg">{agent.name}</span>
-              {isSystem && (
-                <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                  系统
-                </span>
-              )}
-              {agent.repoId && (
-                <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-400">
-                  repo
-                </span>
-              )}
+              {isSystem && <StatusPill tone="warn">系统</StatusPill>}
+              <RuntimeBadge runtimeType={agent.runtimeType} />
             </div>
-            <p className="mt-0.5 text-[11px] text-fg-4">
-              <span className="font-mono">{agent.baseAgent}</span>
-              {agent.model && <span className="ml-1.5 text-fg-5">· {agent.model}</span>}
+            <p className="mt-0.5 truncate text-[11px] text-fg-4">
+              <span className="font-mono">
+                {agent.baseAgent || (agent.runtimeType === "antigravity" ? "default" : "")}
+              </span>
+              {agent.mode && <span className="ml-1.5 text-success">· {agent.mode}</span>}
+              {agent.model && <span className="ml-1.5 text-fg-4">· {agent.model}</span>}
             </p>
-            {agent.description && <p className="mt-1 text-xs text-fg-5 line-clamp-2">{agent.description}</p>}
+            {agent.description && <p className="mt-1 line-clamp-2 text-xs text-fg-4">{agent.description}</p>}
+
+            {(stats.runningCount > 0 || stats.needsInputCount > 0 || stats.activeRepos.length > 0) && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {stats.runningCount > 0 && (
+                  <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
+                    {stats.runningCount} 运行中
+                  </StatusPill>
+                )}
+                {stats.needsInputCount > 0 && (
+                  <StatusPill tone="warn" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
+                    {stats.needsInputCount} 待确认
+                  </StatusPill>
+                )}
+                {stats.activeRepos.slice(0, 2).map((r) => (
+                  <span
+                    key={r.id}
+                    className="inline-flex max-w-[110px] items-center gap-1 truncate rounded-md border border-line/70 bg-base/80 px-1.5 py-0.5 font-mono text-[10px] text-fg-4"
+                  >
+                    <Box className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">{shortRepo(r.name)}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-4 border-t border-line/60 px-4 py-2.5">
-          <span className="flex items-center gap-1.5 text-[11px] text-fg-5">
-            <Brain className="h-3 w-3" />
-            <span>记忆 {memoryCount}</span>
-          </span>
-          <span className="flex items-center gap-1.5 text-[11px] text-fg-5">
+        <div className="mt-auto flex items-center gap-3 border-t border-line/70 bg-base/35 px-4 py-2.5 rounded-b-xl">
+          <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-fg-4">
             <Clock className="h-3 w-3" />
-            <span>会话 {sessionCount}</span>
+            <span>{stats.totalSessions} 任务</span>
           </span>
+          <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-fg-4">
+            <Brain className="h-3 w-3" />
+            <span>{stats.memoryCount} 记忆</span>
+          </span>
+          {stats.totalCost > 0 && (
+            <span className="font-mono text-[10px] tabular-nums text-fg-4">${stats.totalCost.toFixed(2)}</span>
+          )}
           <div className="flex-1" />
+          {!isSystem && (
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={(e) => {
+                e.stopPropagation()
+                onAssign()
+              }}
+              title={`派发任务给 ${agent.name}`}
+              className="hover:border-blue-500/40 hover:text-accent"
+            >
+              <Send className="h-2.5 w-2.5" />
+              派活
+            </Button>
+          )}
           {!isSystem && (
             <InlineConfirm
               onConfirm={onDelete}
               stopPropagation
-              triggerClassName="text-fg-5 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100 [.group:hover_&]:opacity-100"
+              triggerClassName="text-fg-4 transition-opacity hover:text-danger md:opacity-0 md:group-hover:opacity-100"
             />
           )}
         </div>
@@ -149,9 +215,11 @@ function CustomAgentForm({
   onSave: (data: {
     name: string
     description?: string
-    baseAgent: string
+    runtimeType?: string | null
+    baseAgent?: string
     model?: string
     variant?: string
+    mode?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
     fragmentIds?: string[]
@@ -161,17 +229,43 @@ function CustomAgentForm({
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const [name, setName] = useState(initial?.name ?? "")
   const [description, setDescription] = useState(initial?.description ?? "")
+  const [runtimeType, setRuntimeType] = useState(initial?.runtimeType ?? "")
   const [baseAgent, setBaseAgent] = useState(initial?.baseAgent ?? "")
   const [model, setModel] = useState(initial?.model ?? "")
   const [variant, setVariant] = useState(initial?.variant ?? "")
+  const [mode, setMode] = useState(initial?.mode ?? "")
   const [systemPrompt, setSystemPrompt] = useState(initial?.systemPrompt ?? "")
   const [showPreview, setShowPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
+  const [agyModelChoices, setAgyModelChoices] = useState<Array<{ value: string; label: string }>>([])
+  const isAntigravity = runtimeType === "antigravity"
 
   useEffect(() => {
-    if (!baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
-  }, [baseAgent, baseAgents])
+    if (!isAntigravity && !baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
+  }, [isAntigravity, baseAgent, baseAgents])
+
+  useEffect(() => {
+    if (!activeRepoId || !isAntigravity) {
+      setAgyModelChoices([])
+      return
+    }
+    let cancelled = false
+    void api
+      .getDefaultSessionConfig(activeRepoId, "antigravity")
+      .then((cfg) => {
+        if (cancelled) return
+        const controls = getConfigControls(cfg)
+        const modelCtrl = controls.find((c) => c.configId === "model")
+        setAgyModelChoices(modelCtrl?.options ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setAgyModelChoices([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeRepoId, isAntigravity])
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -237,15 +331,18 @@ function CustomAgentForm({
     .join("\n\n---\n\n")
 
   const submit = async () => {
-    if (!name.trim() || !baseAgent) return
+    if (!name.trim()) return
+    if (!isAntigravity && !baseAgent) return
     setSaving(true)
     try {
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
-        baseAgent,
+        runtimeType: runtimeType || null,
+        baseAgent: isAntigravity ? baseAgent.trim() : baseAgent,
         model: model.trim() || undefined,
         variant: variant.trim() || undefined,
+        mode: isAntigravity ? mode.trim() || null : null,
         systemPrompt,
         systemPromptPosition: spPosition,
         fragmentIds: selectedIds,
@@ -266,8 +363,8 @@ function CustomAgentForm({
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-surface p-5">
-      <div className="flex gap-3">
-        <label className="flex-1">
+      <div className="flex flex-wrap gap-3">
+        <label className="min-w-44 flex-1">
           <span className="text-xs font-medium text-fg-3">名称</span>
           <input
             type="text"
@@ -278,19 +375,55 @@ function CustomAgentForm({
           />
         </label>
         <label className="w-36">
-          <span className="text-xs font-medium text-fg-3">Base Agent</span>
+          <span className="text-xs font-medium text-fg-3">执行引擎</span>
           <select
-            value={baseAgent}
-            onChange={(e) => setBaseAgent(e.target.value)}
+            value={runtimeType}
+            onChange={(e) => {
+              const next = e.target.value
+              setRuntimeType(next)
+              setModel("")
+              setVariant("")
+              if (next === "antigravity") {
+                setBaseAgent("")
+              } else if (!baseAgent && baseAgents.length > 0) {
+                setBaseAgent(baseAgents[0].name)
+              }
+            }}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
-            {baseAgentOptions.map((a) => (
-              <option key={a.name} value={a.name}>
-                {a.name}
-              </option>
-            ))}
+            <option value="">跟随仓库默认</option>
+            <option value="opencode">OpenCode</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="claude-code">Claude Code</option>
           </select>
         </label>
+        {isAntigravity ? (
+          <label className="w-36">
+            <span className="text-xs font-medium text-fg-3">AGY Agent（可选）</span>
+            <input
+              type="text"
+              value={baseAgent}
+              onChange={(e) => setBaseAgent(e.target.value)}
+              placeholder="默认主 Agent"
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+            />
+          </label>
+        ) : (
+          <label className="w-36">
+            <span className="text-xs font-medium text-fg-3">Base Agent</span>
+            <select
+              value={baseAgent}
+              onChange={(e) => setBaseAgent(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              {baseAgentOptions.map((a) => (
+                <option key={a.name} value={a.name}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <label className="block">
         <span className="text-xs font-medium text-fg-3">描述（可选）</span>
@@ -302,37 +435,84 @@ function CustomAgentForm({
           className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
         />
       </label>
-      <div className="flex gap-3">
-        <div className="flex-1">
+      <div className="flex flex-wrap gap-3">
+        <div className="min-w-44 flex-1">
           <span className="text-xs font-medium text-fg-3">模型（可选）</span>
-          <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
-          >
-            <option value="">默认模型</option>
-            {pinnedModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name || m.id}
-              </option>
-            ))}
-          </select>
-          {pinnedModels.length === 0 && (
-            <p className="mt-1 text-[11px] text-fg-5">在设置的「模型」中勾选常用模型后可选择。</p>
+          {isAntigravity ? (
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认模型</option>
+              {model && !agyModelChoices.some((m) => m.value === model) && <option value={model}>{model}</option>}
+              {agyModelChoices.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <>
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+              >
+                <option value="">默认模型</option>
+                {pinnedModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                  </option>
+                ))}
+              </select>
+              {pinnedModels.length === 0 && (
+                <p className="mt-1 text-[11px] text-fg-5">在设置的「模型」中勾选常用模型后可选择。</p>
+              )}
+            </>
           )}
         </div>
         <div className="w-28">
-          <span className="text-xs font-medium text-fg-3">Variant</span>
+          <span className="text-xs font-medium text-fg-3">{isAntigravity ? "Thinking" : "Variant"}</span>
           <select
             value={variant}
             onChange={(e) => setVariant(e.target.value)}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">默认</option>
-            <option value="max">max</option>
-            <option value="high">high</option>
+            {isAntigravity ? (
+              <>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+                <option value="max">max</option>
+              </>
+            ) : (
+              <>
+                <option value="max">max</option>
+                <option value="high">high</option>
+              </>
+            )}
           </select>
         </div>
+        {isAntigravity && (
+          <div className="w-32">
+            <span className="text-xs font-medium text-fg-3">默认模式</span>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value)}
+              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            >
+              <option value="">默认</option>
+              <option value="bypass">bypass（免审）</option>
+              <option value="auto">auto</option>
+              <option value="plan">plan</option>
+              <option value="accept-edits">accept-edits</option>
+              <option value="default">default</option>
+            </select>
+          </div>
+        )}
       </div>
 
       <div>
@@ -351,20 +531,20 @@ function CustomAgentForm({
                       type="button"
                       onClick={() => moveItem(idx, -1)}
                       disabled={idx === 0}
-                      className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                      className="text-fg-4 hover:text-fg disabled:opacity-30"
                     >
-                      ▲
+                      <ChevronUp className="h-3 w-3" />
                     </button>
                     <button
                       type="button"
                       onClick={() => moveItem(idx, 1)}
                       disabled={idx === orderedItems.length - 1}
-                      className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                      className="text-fg-4 hover:text-fg disabled:opacity-30"
                     >
-                      ▼
+                      <ChevronDown className="h-3 w-3" />
                     </button>
                   </div>
-                  <span className="flex-1 truncate text-xs font-medium text-amber-400">✎ 补充指令</span>
+                  <span className="flex-1 truncate text-xs font-medium text-warn">补充指令</span>
                 </div>
               )
             }
@@ -380,17 +560,17 @@ function CustomAgentForm({
                     type="button"
                     onClick={() => moveItem(idx, -1)}
                     disabled={idx === 0}
-                    className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                    className="text-fg-4 hover:text-fg disabled:opacity-30"
                   >
-                    ▲
+                    <ChevronUp className="h-3 w-3" />
                   </button>
                   <button
                     type="button"
                     onClick={() => moveItem(idx, 1)}
                     disabled={idx === orderedItems.length - 1}
-                    className="text-[10px] leading-none text-fg-5 hover:text-fg-2 disabled:opacity-30"
+                    className="text-fg-4 hover:text-fg disabled:opacity-30"
                   >
-                    ▼
+                    <ChevronDown className="h-3 w-3" />
                   </button>
                 </div>
                 <span className="flex-1 truncate text-xs text-fg">{frag.name}</span>
@@ -437,9 +617,10 @@ function CustomAgentForm({
           <button
             type="button"
             onClick={() => setShowPreview(!showPreview)}
-            className="flex items-center gap-1 text-xs font-medium text-fg-4 hover:text-fg-3"
+            className="flex items-center gap-1 text-xs font-medium text-fg-4 hover:text-fg-2"
           >
-            <span>{showPreview ? "▾" : "▸"}</span> 预览最终提示词
+            <ChevronRight className={clsx("h-3.5 w-3.5 transition-transform", showPreview && "rotate-90")} />
+            预览最终提示词
           </button>
           {showPreview && (
             <pre className="mt-1 max-h-48 overflow-auto rounded border border-line bg-elevated px-3 py-2 font-mono text-xs leading-relaxed text-fg-4">
@@ -664,7 +845,7 @@ function BaseAgentPresetPanel({
   onInstalled,
   onCancel,
 }: {
-  activeRepoId: string
+  activeRepoId: string | null
   onInstalled: () => void
   onCancel: () => void
 }) {
@@ -697,6 +878,10 @@ function BaseAgentPresetPanel({
   }
 
   const restartRuntime = async () => {
+    if (!activeRepoId) {
+      setMessage({ kind: "error", text: "请先选择或启动一个仓库后再重启运行时。" })
+      return
+    }
     setRestarting(true)
     setMessage(null)
     try {
@@ -801,18 +986,16 @@ function BaseAgentPresetPanel({
 
 export function AgentsPage() {
   const navigate = useNavigate()
-  const repoName = useRepoStore(selectActiveRepoName)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const repos = useRepoStore((s) => s.repos)
   const [showAgentForm, setShowAgentForm] = useState(false)
   const [showFragForm, setShowFragForm] = useState(false)
   const [editingFrag, setEditingFrag] = useState<PromptFragment | null>(null)
   const [showImport, setShowImport] = useState(false)
   const [showBaseConfig, setShowBaseConfig] = useState(false)
   const [fragsOpen, setFragsOpen] = useState(false)
-
-  // Stats caches
-  const [memoryCounts, setMemoryCounts] = useState<Record<string, number>>({})
-  const [sessionCounts, setSessionCounts] = useState<Record<string, number>>({})
+  const [assignTargetAgentId, setAssignTargetAgentId] = useState<string | null>(null)
+  const [assignModalOpen, setAssignModalOpen] = useState(false)
 
   const {
     data: agentsData,
@@ -820,11 +1003,14 @@ export function AgentsPage() {
     reload: load,
   } = useAsyncData(
     async () => {
-      const agentsP = activeRepoId ? api.listRepoCustomAgents(activeRepoId) : api.listGlobalCustomAgents()
-      const [a, f, b] = await Promise.all([agentsP, api.listGlobalFragments(), api.listBaseAgents().catch(() => [])])
+      const [a, f, b] = await Promise.all([
+        api.listCustomAgentsOverview(),
+        api.listGlobalFragments(),
+        api.listBaseAgents().catch(() => []),
+      ])
       return { agents: a, fragments: f, baseAgents: b }
     },
-    [activeRepoId],
+    [],
     { errorMessage: "加载 Agent 列表失败" },
   )
 
@@ -832,31 +1018,7 @@ export function AgentsPage() {
   const fragments = agentsData?.fragments ?? []
   const baseAgents = agentsData?.baseAgents ?? []
 
-  // Load stats for each agent
-  useEffect(() => {
-    if (agents.length === 0) return
-    const visible = agents.filter((a) => {
-      return a.isSystem < 2
-    })
-    for (const a of visible) {
-      api
-        .listAgentMemories(a.id)
-        .then((mems) => {
-          setMemoryCounts((prev) => ({ ...prev, [a.id]: mems.filter((m) => !m.supersededBy).length }))
-        })
-        .catch(() => {})
-      api
-        .listAgentSessions(a.id)
-        .then((sess) => {
-          setSessionCounts((prev) => ({ ...prev, [a.id]: sess.length }))
-        })
-        .catch(() => {})
-    }
-  }, [agents])
-
-  const visibleAgents = agents.filter((a) => {
-    return a.isSystem < 2
-  })
+  const visibleAgents = agents.filter((a) => a.isSystem < 2)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -874,42 +1036,34 @@ export function AgentsPage() {
     const reordered = arrayMove(visibleAgents, oldIndex, newIndex)
     const items = reordered.map((a, i) => ({ id: a.id, sortOrder: i }))
 
-    if (activeRepoId) {
-      void api.reorderRepoCustomAgents(activeRepoId, items).then(() => {
-        load()
-        void useCustomAgentStore.getState().loadAgents(activeRepoId)
-      })
-    } else {
-      void api.reorderCustomAgents(items).then(() => {
-        load()
-        void useCustomAgentStore.getState().loadAgents(activeRepoId)
-      })
-    }
+    void api.reorderCustomAgents(items).then(() => {
+      load()
+      void useCustomAgentStore.getState().loadAgents()
+    })
   }
 
   const handleCreateAgent = async (data: {
     name: string
-    baseAgent: string
+    description?: string
+    runtimeType?: string | null
+    baseAgent?: string
     model?: string
     variant?: string
+    mode?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
     fragmentIds?: string[]
   }) => {
-    if (activeRepoId) {
-      await api.createRepoCustomAgent(activeRepoId, data)
-    } else {
-      await api.createGlobalCustomAgent(data)
-    }
+    await api.createGlobalCustomAgent(data)
     setShowAgentForm(false)
     load()
-    void useCustomAgentStore.getState().loadAgents(activeRepoId)
+    void useCustomAgentStore.getState().loadAgents()
   }
 
   const handleDeleteAgent = async (id: string) => {
     await api.deleteCustomAgent(id)
     load()
-    void useCustomAgentStore.getState().loadAgents(activeRepoId)
+    void useCustomAgentStore.getState().loadAgents()
   }
 
   const handleCreateFrag = async (data: { name: string; content: string }) => {
@@ -930,59 +1084,64 @@ export function AgentsPage() {
     load()
   }
 
-  if (!activeRepoId) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-8">
-        <p className="text-sm text-fg-4">请先在顶部选择一个仓库。</p>
-      </div>
-    )
-  }
-
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-4xl space-y-6 p-6">
+      <div className="mx-auto max-w-5xl space-y-6 p-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-bold text-fg">Agents</h1>
-            <p className="mt-0.5 text-xs text-fg-4">组合 base agent + 模型 + 提示词片段，创建 Session 时选择。</p>
-          </div>
-          <div data-guide="agents-header" className="flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setShowBaseConfig(true)
-                setShowAgentForm(false)
-                setShowImport(false)
-              }}
-              className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> 新增基础配置
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowImport(true)
-                setShowAgentForm(false)
-                setShowBaseConfig(false)
-              }}
-              className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
-            >
-              <Upload className="h-3.5 w-3.5" /> 导入
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAgentForm(true)
-                setShowImport(false)
-                setShowBaseConfig(false)
-              }}
-              className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-            >
-              <Plus className="h-3.5 w-3.5" /> 创建
-            </button>
-          </div>
-        </div>
+        <PageHeader
+          icon={<Bot className="h-4 w-4" />}
+          title="协作者团队"
+          description="全局通用的 AI 协作者，可跨所有仓库派发任务、积累经验记忆并相互转交协作。"
+          actions={
+            <div data-guide="agents-header" className="flex flex-wrap items-center justify-end gap-2">
+              {repos.length > 0 && visibleAgents.some((a) => a.isSystem === 0) && (
+                <Button
+                  variant="tint"
+                  size="md"
+                  onClick={() => {
+                    setAssignTargetAgentId(null)
+                    setAssignModalOpen(true)
+                  }}
+                >
+                  <Send className="h-3.5 w-3.5" /> 派发任务
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  setShowBaseConfig(true)
+                  setShowAgentForm(false)
+                  setShowImport(false)
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" /> 新增基础配置
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  setShowImport(true)
+                  setShowAgentForm(false)
+                  setShowBaseConfig(false)
+                }}
+              >
+                <Upload className="h-3.5 w-3.5" /> 导入
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  setShowAgentForm(true)
+                  setShowImport(false)
+                  setShowBaseConfig(false)
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" /> 创建
+              </Button>
+            </div>
+          }
+        />
 
         {/* Create / Import forms */}
         {showAgentForm && (
@@ -998,7 +1157,7 @@ export function AgentsPage() {
             onImported={() => {
               setShowImport(false)
               load()
-              void useCustomAgentStore.getState().loadAgents(activeRepoId)
+              void useCustomAgentStore.getState().loadAgents()
             }}
             onCancel={() => setShowImport(false)}
           />
@@ -1008,7 +1167,7 @@ export function AgentsPage() {
             activeRepoId={activeRepoId}
             onInstalled={() => {
               load()
-              void useCustomAgentStore.getState().loadAgents(activeRepoId)
+              void useCustomAgentStore.getState().loadAgents()
             }}
             onCancel={() => setShowBaseConfig(false)}
           />
@@ -1016,15 +1175,23 @@ export function AgentsPage() {
 
         {/* Agent cards grid */}
         {loading ? (
-          <div className="flex flex-col items-center gap-2.5 py-16 text-fg-5">
-            <Loader2 className="h-5 w-5 fs-spin" />
+          <div className="flex flex-col items-center gap-2.5 py-16 text-fg-4">
+            <Loader2 className="h-5 w-5 animate-spin" />
             <p className="text-xs">加载中…</p>
           </div>
         ) : visibleAgents.length === 0 && !showAgentForm ? (
-          <div className="flex flex-col items-center gap-3 py-16 text-fg-5">
-            <Brain className="h-8 w-8 text-fg-6" />
-            <p className="text-sm">还没有 Agent</p>
-            <p className="text-xs text-fg-5">点击上方「创建」开始。</p>
+          <div className="fs-card rounded-2xl border-dashed">
+            <EmptyState
+              icon={<Brain className="h-5 w-5" />}
+              title="还没有协作者 Agent"
+              description="点击下方按钮打造你的第一位全局协作者。"
+              action={
+                <Button variant="primary" size="md" onClick={() => setShowAgentForm(true)}>
+                  <Plus className="h-3.5 w-3.5" />
+                  创建协作者
+                </Button>
+              }
+            />
           </div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -1034,9 +1201,11 @@ export function AgentsPage() {
                   <SortableAgentCard
                     key={a.id}
                     agent={a}
-                    memoryCount={memoryCounts[a.id] ?? 0}
-                    sessionCount={sessionCounts[a.id] ?? 0}
-                    onClick={() => navigate(`/${encodeURIComponent(repoName ?? "")}/agents/${a.id}`)}
+                    onClick={() => navigate(`/agents/${encodeURIComponent(a.id)}`)}
+                    onAssign={() => {
+                      setAssignTargetAgentId(a.id)
+                      setAssignModalOpen(true)
+                    }}
                     onDelete={() => void handleDeleteAgent(a.id)}
                   />
                 ))}
@@ -1045,8 +1214,15 @@ export function AgentsPage() {
           </DndContext>
         )}
 
+        <AssignTaskModal
+          open={assignModalOpen}
+          onClose={() => setAssignModalOpen(false)}
+          defaultAgentId={assignTargetAgentId}
+          onDispatched={() => load()}
+        />
+
         {/* Prompt Fragments (collapsible) */}
-        <section data-guide="agents-fragments" className="rounded-xl border border-line bg-surface">
+        <section data-guide="agents-fragments" className="fs-card overflow-hidden rounded-xl">
           <button
             type="button"
             onClick={() => setFragsOpen(!fragsOpen)}

@@ -27,12 +27,19 @@ export function SwipeDrawer({ side, open, onClose, children, width = "w-80" }: S
   return (
     <div className="md:hidden">
       {/* Backdrop */}
-      {open && <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose} aria-hidden="true" />}
+      <div
+        className={clsx(
+          "fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px] transition-opacity duration-200",
+          open ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
+        onClick={onClose}
+        aria-hidden="true"
+      />
 
       {/* Drawer panel */}
       <div
         className={clsx(
-          "fixed top-0 bottom-0 z-50 flex flex-col bg-surface pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-xl transition-transform duration-200 ease-out",
+          "fs-glass fixed top-0 bottom-0 z-50 flex flex-col pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-2xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
           width,
           isLeft ? "left-0 border-r border-line" : "right-0 border-l border-line",
           open ? "translate-x-0" : isLeft ? "-translate-x-full" : "translate-x-full",
