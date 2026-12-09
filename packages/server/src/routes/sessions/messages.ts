@@ -6,6 +6,7 @@ import { getMessagesFromDB, getMessagesPaginated, getSessionFromDB } from "../..
 import { sessions as sessionsTable } from "../../db/schema"
 import { syncMessagesList } from "../../db/sync"
 import { DEFAULT_VARIANT } from "../../lib/config"
+import { recordInboxEvent } from "../../lib/inbox-service"
 import { runtimeManager } from "../../lib/process-manager"
 import { sessionMonitor } from "../../lib/session-monitor"
 import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "../../lib/session-runtime"
@@ -23,8 +24,9 @@ import {
 
 export function registerMessageRoutes(app: Hono): void {
   app.post("/:id/actions/prompt", async (c) => {
+    const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    const client = await requireSessionClient(repoId, sessionId)
     const [body, err] = await parseBody(c, SessionPromptBody)
     if (err) return err
 
@@ -56,12 +58,14 @@ export function registerMessageRoutes(app: Hono): void {
       .update(sessionsTable)
       .set({ completedAt: null })
       .where(and(eq(sessionsTable.id, sessionId), isNotNull(sessionsTable.completedAt)))
+    void recordInboxEvent({ sessionId, repoId, eventType: "running" })
     return c.json({ ok: true })
   })
 
   app.post("/:id/actions/revert", async (c) => {
+    const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    const client = await requireSessionClient(repoId, sessionId)
     const [body, err] = await parseBody(c, SessionRevertBody)
     if (err) return err
     const session = await client.revert(sessionId, body.messageID, body.partID)
@@ -104,8 +108,9 @@ export function registerMessageRoutes(app: Hono): void {
   })
 
   app.post("/:id/actions/config", async (c) => {
+    const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const client = await requireSessionClient(c.req.param("repoId"), sessionId)
+    const client = await requireSessionClient(repoId, sessionId)
     if (!client.setConfigOption) {
       return c.json({ error: "Session config is not supported by this runtime" }, 501)
     }

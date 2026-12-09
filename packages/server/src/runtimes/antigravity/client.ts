@@ -59,14 +59,22 @@ const SESSION_NEW_TIMEOUT_MS = 60_000
 const SESSION_LOAD_TIMEOUT_MS = 60_000
 const CANCEL_SETTLE_MS = 2_000
 const INTERACTIVE_PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
-const PERSISTABLE_SSE_EVENTS = new Set(["session.updated", "message.updated", "message.part.updated", "todo.updated"])
+const PERSISTABLE_SSE_EVENTS = new Set([
+  "session.updated",
+  "session.status",
+  "session.idle",
+  "session.error",
+  "message.updated",
+  "message.part.updated",
+  "todo.updated",
+])
 
 export type AntigravitySseSink = (sessionId: string, eventType: string, raw: string) => Promise<void> | void
 export type AntigravityMessageLoader = (sessionId: string) => Promise<Message[]>
 export type AntigravityConfigLoader = (sessionId: string) => Promise<SessionConfigTarget | null>
 
-const DEFAULT_MAX_LIVE_PROCESSES = 8
-const DEFAULT_MAX_CONCURRENT_TURNS = 4
+const DEFAULT_MAX_LIVE_PROCESSES = 20
+const DEFAULT_MAX_CONCURRENT_TURNS = 10
 const DEFAULT_MAX_QUEUED_PROMPTS = 20
 const IDLE_REAP_INTERVAL_MIN_MS = 1_000
 const IDLE_REAP_INTERVAL_MAX_MS = 30_000
@@ -76,9 +84,9 @@ export type AntigravityClientOptions = {
   onSseBlock?: AntigravitySseSink
   loadMessages?: AntigravityMessageLoader
   loadSessionConfig?: AntigravityConfigLoader
-  /** Maximum number of live ACP subprocesses per repo client (default: 8). */
+  /** Maximum number of live ACP subprocesses per repo client (default: 20). */
   maxLiveProcesses?: number
-  /** Maximum number of simultaneously executing turns per repo client (default: 4). */
+  /** Maximum number of simultaneously executing turns per repo client (default: 10). */
   maxConcurrentTurns?: number
   /** Maximum number of queued prompts per busy session (default: 20). */
   maxQueuedPrompts?: number
@@ -491,7 +499,7 @@ export class AntigravityClient implements RuntimeClient {
     state.updatedAt = now
     state.lastActivityAt = now
     this.emitBlocks(beginTurn(state.adapter, content, opts?.files), state)
-    this.emit("session.status", { sessionID: sessionId, status: { type: "busy" } })
+    this.emit("session.status", { sessionID: sessionId, status: { type: "busy" } }, state)
 
     const generation = state.generation
     const process = state.process
@@ -534,15 +542,23 @@ export class AntigravityClient implements RuntimeClient {
       state.lastError = "ACP process force-terminated after cancel timeout"
       state.updatedAt = Date.now()
       state.lastActivityAt = state.updatedAt
-      this.emit("session.status", {
-        sessionID: sessionId,
-        status: { type: "idle", outcome: "interrupted", reason: state.lastError },
-      })
-      this.emit("session.idle", {
-        sessionID: sessionId,
-        outcome: "interrupted",
-        reason: state.lastError,
-      })
+      this.emit(
+        "session.status",
+        {
+          sessionID: sessionId,
+          status: { type: "idle", outcome: "interrupted", reason: state.lastError },
+        },
+        state,
+      )
+      this.emit(
+        "session.idle",
+        {
+          sessionID: sessionId,
+          outcome: "interrupted",
+          reason: state.lastError,
+        },
+        state,
+      )
     }, CANCEL_SETTLE_MS)
   }
 
@@ -1268,7 +1284,12 @@ export class AntigravityClient implements RuntimeClient {
     clearTimeout(pending.timer)
     this.pendingPermissions.delete(key)
     const state = this.sessions.get(pending.sessionId)
-    if (state) this.emitBlocks(finishPermission(state.adapter, key, displayOutcome, resolution), state)
+    if (state) {
+      this.emitBlocks(finishPermission(state.adapter, key, displayOutcome, resolution), state)
+      if (resolution === "user" && state.turnActive && !this.hasPendingPermissions(state.id)) {
+        this.emit("session.status", { sessionID: state.id, status: { type: "busy" } }, state)
+      }
+    }
     pending.resolve(result)
   }
 

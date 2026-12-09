@@ -1,23 +1,26 @@
 import clsx from "clsx"
 import {
   AlertTriangle,
-  Archive,
-  ArchiveRestore,
   ArrowLeft,
   ArrowRightLeft,
   ArrowUpRight,
   Box,
+  Check,
   CheckCheck,
   CheckCircle2,
   Clock,
   Inbox,
+  ListChecks,
   Loader2,
   Mail,
   MailOpen,
   PanelRight,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Search,
   Square,
+  X,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
@@ -54,7 +57,7 @@ const BUCKETS: Array<{ key: InboxBucket; label: string }> = [
   { key: "inbox", label: "待处理" },
   { key: "running", label: "运行中" },
   { key: "snoozed", label: "延后" },
-  { key: "archived", label: "归档" },
+  { key: "archived", label: "已完成" },
 ]
 
 function shortRepo(name: string): string {
@@ -107,17 +110,28 @@ function EventBadge({ item }: { item: InboxItem }) {
   )
 }
 
-function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boolean; onSelect: () => void }) {
+function InboxRow({
+  item,
+  selected,
+  onSelect,
+  onToggleComplete,
+}: {
+  item: InboxItem
+  selected: boolean
+  onSelect: () => void
+  onToggleComplete?: () => void
+}) {
   const unread = item.readAt === null && item.triageStatus === "inbox"
+  const isCompleted = item.triageStatus === "archived"
   const agentLabel = item.customAgentName ?? item.agent
 
   return (
-    <li>
+    <li className="group relative">
       <button
         type="button"
         onClick={onSelect}
         className={clsx(
-          "group relative flex w-full flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-all duration-150",
+          "relative flex w-full flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-all duration-150",
           selected ? "bg-blue-500/10 shadow-2xs" : "hover:bg-elevated/70",
         )}
       >
@@ -136,7 +150,12 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
           >
             {item.sessionTitle?.trim() || "未命名任务"}
           </span>
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-4">
+          <span
+            className={clsx(
+              "shrink-0 font-mono text-[10px] tabular-nums text-fg-4 transition-opacity",
+              onToggleComplete && "group-hover:opacity-0 group-focus-within:opacity-0",
+            )}
+          >
             {relativeTime(item.lastEventAt)}
           </span>
         </div>
@@ -160,6 +179,26 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
 
         {item.previewText && <p className="line-clamp-1 pl-3 text-[11px] leading-snug text-fg-4">{item.previewText}</p>}
       </button>
+
+      {onToggleComplete && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggleComplete()
+          }}
+          title={isCompleted ? "重新打开，移回待处理" : "标记完成"}
+          aria-label={isCompleted ? "重新打开" : "标记完成"}
+          className={clsx(
+            "absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-md border border-line/80 bg-surface/95 text-fg-3 opacity-0 shadow-xs backdrop-blur-xs transition-all duration-150 group-hover:opacity-100 focus:opacity-100",
+            isCompleted
+              ? "hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-accent"
+              : "hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-success",
+          )}
+        >
+          {isCompleted ? <RotateCcw className="h-3 w-3" /> : <Check className="h-3.5 w-3.5" />}
+        </button>
+      )}
     </li>
   )
 }
@@ -263,7 +302,13 @@ export function InboxPage() {
   const [mobileRightOpen, setMobileRightOpen] = useState(false)
   const [assignModalOpen, setAssignModalOpen] = useState(false)
   const [handoffSource, setHandoffSource] = useState<HandoffSource | null>(null)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [unreadOnly, setUnreadOnly] = useState(false)
   const replyInputRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (bucket !== "inbox" && unreadOnly) setUnreadOnly(false)
+  }, [bucket, unreadOnly])
 
   useEffect(() => {
     void loadInbox()
@@ -292,8 +337,10 @@ export function InboxPage() {
 
   // Poll selected item detail periodically when the selected session is actively running.
   const selectedItem = useMemo(
-    () => items.find((i) => i.sessionId === selectedSessionId) ?? null,
-    [items, selectedSessionId],
+    () =>
+      items.find((i) => i.sessionId === selectedSessionId) ??
+      (detail?.sessionId === selectedSessionId ? detail.item : null),
+    [items, selectedSessionId, detail],
   )
   const selectedRepo = useMemo(
     () => (selectedItem ? repos.find((r) => r.id === selectedItem.repoId) : undefined),
@@ -381,15 +428,74 @@ export function InboxPage() {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [isSelectedBusy, abortSelected])
 
-  // Distinct agent names present in current list for quick filtering.
-  const availableAgents = useMemo(() => {
-    const set = new Set<string>()
-    for (const item of items) {
-      const label = item.customAgentName ?? item.agent
-      if (label) set.add(label)
+  // Merge custom collaborators and built-in agent names present in current list for quick filtering.
+  const filterAgents = useMemo(() => {
+    const entries: Array<{ key: string; filterValue: string; label: string }> = []
+    const seenNames = new Set<string>()
+    for (const ag of collaborators) {
+      seenNames.add(ag.name.toLowerCase())
+      entries.push({ key: ag.id, filterValue: ag.id, label: ag.name })
     }
-    return Array.from(set).sort()
-  }, [items])
+    const extraNames = new Set<string>()
+    for (const item of items) {
+      const label = (item.customAgentName ?? item.agent)?.trim()
+      if (!label) continue
+      const lower = label.toLowerCase()
+      if (!seenNames.has(lower)) extraNames.add(label)
+    }
+    for (const name of Array.from(extraNames).sort()) {
+      entries.push({ key: `builtin:${name}`, filterValue: name, label: name })
+    }
+    return entries
+  }, [collaborators, items])
+
+  const visibleItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return items.filter((item) => {
+      if (bucket === "inbox" && unreadOnly && item.readAt !== null) return false
+      if (!q) return true
+      const haystack = [item.sessionTitle, item.previewText, item.repoName, item.customAgentName, item.agent]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+      return haystack.includes(q)
+    })
+  }, [items, bucket, unreadOnly, searchQuery])
+
+  const completableReadCount = useMemo(
+    () =>
+      items.filter(
+        (i) =>
+          i.triageStatus === "inbox" &&
+          i.readAt !== null &&
+          i.eventType !== "needs_input" &&
+          i.eventType !== "running" &&
+          i.liveStatus !== "busy" &&
+          i.liveStatus !== "retry",
+      ).length,
+    [items],
+  )
+
+  const inboxSections = useMemo(() => {
+    if (bucket !== "inbox") return null
+    const urgent: InboxItem[] = []
+    const unreadList: InboxItem[] = []
+    const readList: InboxItem[] = []
+    for (const item of visibleItems) {
+      if (item.eventType === "needs_input" || item.eventType === "error") {
+        urgent.push(item)
+      } else if (item.readAt === null) {
+        unreadList.push(item)
+      } else {
+        readList.push(item)
+      }
+    }
+    return [
+      { key: "urgent", label: "需处理", items: urgent },
+      { key: "unread", label: "未读交付", items: unreadList },
+      { key: "read", label: "已读待处理", items: readList },
+    ].filter((section) => section.items.length > 0)
+  }, [bucket, visibleItems])
 
   const handleOpenHandoff = useCallback(() => {
     if (!selectedItem || !detail) return
@@ -420,7 +526,7 @@ export function InboxPage() {
     [navigate, setActiveRepo],
   )
 
-  // Keyboard shortcuts for single-hand triage (J/K navigate, E archive, H snooze, R reply)
+  // Keyboard shortcuts for single-hand triage (J/K navigate, E complete/reopen, H snooze, R reply)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -437,17 +543,17 @@ export function InboxPage() {
 
       const key = e.key.toLowerCase()
       if (key === "j" || e.key === "ArrowDown") {
-        if (items.length === 0) return
+        if (visibleItems.length === 0) return
         e.preventDefault()
-        const idx = items.findIndex((i) => i.sessionId === selectedSessionId)
-        const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, items.length - 1)
-        void selectItem(items[nextIdx].sessionId)
+        const idx = visibleItems.findIndex((i) => i.sessionId === selectedSessionId)
+        const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, visibleItems.length - 1)
+        void selectItem(visibleItems[nextIdx].sessionId)
       } else if (key === "k" || e.key === "ArrowUp") {
-        if (items.length === 0) return
+        if (visibleItems.length === 0) return
         e.preventDefault()
-        const idx = items.findIndex((i) => i.sessionId === selectedSessionId)
+        const idx = visibleItems.findIndex((i) => i.sessionId === selectedSessionId)
         const prevIdx = idx <= 0 ? 0 : idx - 1
-        void selectItem(items[prevIdx].sessionId)
+        void selectItem(visibleItems[prevIdx].sessionId)
       } else if (key === "e" && selectedItem) {
         e.preventDefault()
         const action = selectedItem.triageStatus === "archived" ? "unarchive" : "archive"
@@ -463,7 +569,7 @@ export function InboxPage() {
 
     document.addEventListener("keydown", onKeyDown)
     return () => document.removeEventListener("keydown", onKeyDown)
-  }, [items, selectedSessionId, selectedItem, selectItem, performAction])
+  }, [visibleItems, selectedSessionId, selectedItem, selectItem, performAction])
 
   const bucketCount = (key: InboxBucket): number => {
     if (key === "inbox") return counts.inbox
@@ -513,6 +619,17 @@ export function InboxPage() {
                   <CheckCheck className="h-3.5 w-3.5" />
                 </IconButton>
               )}
+              {bucket === "inbox" && completableReadCount > 0 && (
+                <IconButton
+                  size="xs"
+                  onClick={() => void batchAction("archive_read")}
+                  title={`将 ${completableReadCount} 条已读任务标记完成`}
+                  aria-label="完成全部已读"
+                  className="hover:text-success"
+                >
+                  <ListChecks className="h-3.5 w-3.5" />
+                </IconButton>
+              )}
               <IconButton
                 size="xs"
                 onClick={() => void loadInbox()}
@@ -546,23 +663,63 @@ export function InboxPage() {
           />
         </div>
 
-        {/* Cross-repo filter + Collaborator avatar strip */}
+        {/* Cross-repo filter + search + Collaborator avatar strip */}
         <div className="space-y-1.5 border-b border-line px-2.5 py-2">
-          <select
-            aria-label="按仓库筛选"
-            value={repoFilter ?? ""}
-            onChange={(e) => setRepoFilter(e.target.value || null)}
-            className="fs-input w-full truncate px-2.5 py-1 text-[11px] text-fg-2"
-          >
-            <option value="">全部仓库 ({repos.length})</option>
-            {repos.map((r) => (
-              <option key={r.id} value={r.id}>
-                {shortRepo(r.name)}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="按仓库筛选"
+              value={repoFilter ?? ""}
+              onChange={(e) => setRepoFilter(e.target.value || null)}
+              className="fs-input min-w-0 flex-1 truncate px-2 py-1 text-[11px] text-fg-2"
+            >
+              <option value="">全部仓库 ({repos.length})</option>
+              {repos.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {shortRepo(r.name)}
+                </option>
+              ))}
+            </select>
+            {bucket === "inbox" && (
+              <button
+                type="button"
+                onClick={() => setUnreadOnly((v) => !v)}
+                aria-pressed={unreadOnly}
+                title="只看未读任务"
+                className={clsx(
+                  "shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors",
+                  unreadOnly
+                    ? "border-blue-500/40 bg-blue-500/12 text-accent"
+                    : "border-line bg-base/80 text-fg-3 hover:border-line-hard hover:text-fg",
+                )}
+              >
+                未读
+              </button>
+            )}
+          </div>
 
-          {(collaborators.length > 0 || availableAgents.length > 0) && (
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-fg-4" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索标题、仓库或摘要…"
+              aria-label="搜索收件箱"
+              className="fs-input w-full py-1 pr-6 pl-6.5 text-[11px] text-fg-2 placeholder:text-fg-5"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="清空搜索"
+                className="absolute top-1/2 right-1.5 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded text-fg-4 hover:text-fg"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          {filterAgents.length > 0 && (
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none">
               <button
                 type="button"
@@ -576,15 +733,15 @@ export function InboxPage() {
               >
                 全部
               </button>
-              {collaborators.map((ag) => {
-                const av = agentAvatar(ag.name)
-                const active = agentFilter === ag.id || agentFilter === ag.name
+              {filterAgents.map((ag) => {
+                const av = agentAvatar(ag.label)
+                const active = agentFilter === ag.filterValue || agentFilter === ag.label
                 return (
                   <button
-                    key={ag.id}
+                    key={ag.key}
                     type="button"
-                    onClick={() => setAgentFilter(active ? null : ag.id)}
-                    title={`只看 ${ag.name}`}
+                    onClick={() => setAgentFilter(active ? null : ag.filterValue)}
+                    title={`只看 ${ag.label}`}
                     className={clsx(
                       "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
                       active
@@ -601,7 +758,7 @@ export function InboxPage() {
                     >
                       {av.initial}
                     </span>
-                    <span className="max-w-[64px] truncate">{ag.name}</span>
+                    <span className="max-w-[72px] truncate">{ag.label}</span>
                   </button>
                 )
               })}
@@ -615,31 +772,75 @@ export function InboxPage() {
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-4 w-4 animate-spin text-fg-4" />
             </div>
-          ) : items.length === 0 ? (
+          ) : visibleItems.length === 0 ? (
             <EmptyState
               compact
               icon={<Inbox className="h-5 w-5" />}
               title={
-                bucket === "inbox"
-                  ? "收件箱已清空"
-                  : bucket === "running"
-                    ? "当前没有运行中的任务"
-                    : bucket === "snoozed"
-                      ? "暂无延后提醒"
-                      : "暂无已归档记录"
+                searchQuery.trim() || unreadOnly
+                  ? "没有匹配的收件箱任务"
+                  : bucket === "inbox"
+                    ? "收件箱已清空"
+                    : bucket === "running"
+                      ? "当前没有运行中的任务"
+                      : bucket === "snoozed"
+                        ? "暂无延后提醒"
+                        : "暂无已完成任务"
               }
-              description={bucket === "inbox" ? "所有跨仓库 Agent 动态均已处理完毕" : "切换上方标签查看其他动态"}
+              description={
+                searchQuery.trim() || unreadOnly
+                  ? "调整搜索关键词或取消筛选查看全部"
+                  : bucket === "inbox"
+                    ? "所有跨仓库 Agent 动态均已处理完毕"
+                    : "切换上方标签查看其他动态"
+              }
             />
+          ) : inboxSections && inboxSections.length > 1 ? (
+            <div className="space-y-2.5">
+              {inboxSections.map((section) => (
+                <div key={section.key}>
+                  <div className="flex items-center justify-between px-2.5 pb-1 text-[10px] font-medium text-fg-4">
+                    <span>{section.label}</span>
+                    <span className="font-mono tabular-nums text-fg-5">{section.items.length}</span>
+                  </div>
+                  <ul className="space-y-0.5">
+                    {section.items.map((item) => (
+                      <InboxRow
+                        key={item.itemKey}
+                        item={item}
+                        selected={item.sessionId === selectedSessionId}
+                        onSelect={() => void selectItem(item.sessionId)}
+                        onToggleComplete={() => void performAction(item.sessionId, "archive")}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
           ) : (
             <ul className="space-y-0.5">
-              {items.map((item) => (
-                <InboxRow
-                  key={item.itemKey}
-                  item={item}
-                  selected={item.sessionId === selectedSessionId}
-                  onSelect={() => void selectItem(item.sessionId)}
-                />
-              ))}
+              {visibleItems.map((item) => {
+                const isRunningRow =
+                  bucket === "running" ||
+                  ((item.liveStatus === "busy" || item.liveStatus === "retry") && item.eventType !== "needs_input")
+                return (
+                  <InboxRow
+                    key={item.itemKey}
+                    item={item}
+                    selected={item.sessionId === selectedSessionId}
+                    onSelect={() => void selectItem(item.sessionId)}
+                    onToggleComplete={
+                      isRunningRow
+                        ? undefined
+                        : () =>
+                            void performAction(
+                              item.sessionId,
+                              item.triageStatus === "archived" ? "unarchive" : "archive",
+                            )
+                    }
+                  />
+                )
+              })}
             </ul>
           )}
         </div>
@@ -652,7 +853,7 @@ export function InboxPage() {
             className="flex-1"
             icon={<Inbox className="h-5 w-5" />}
             title="选择一条收件箱动态开始处理"
-            description="快捷键：J / K 切换 · E 归档 · H 延后 · R 快速回复"
+            description="快捷键：J / K 切换 · E 完成 · H 延后 · R 快速回复"
           />
         ) : (
           <>
@@ -717,21 +918,21 @@ export function InboxPage() {
                     variant="ghost"
                     size="sm"
                     onClick={() => void performAction(selectedItem.sessionId, "unarchive")}
-                    title="移回收件箱 (E)"
+                    title="重新打开，移回待处理 (E)"
                   >
-                    <ArchiveRestore className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">移回收件箱</span>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">重新打开</span>
                   </Button>
                 ) : (
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => void performAction(selectedItem.sessionId, "archive")}
-                    title="归档通知，不结束会话 (E)"
+                    title="标记完成，同步更新工作区状态 (E)"
                     className="hover:bg-emerald-500/10 hover:text-success"
                   >
-                    <Archive className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">归档</span>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">完成</span>
                     <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-4 lg:inline">E</kbd>
                   </Button>
                 )}

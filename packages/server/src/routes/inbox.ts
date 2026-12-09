@@ -10,7 +10,18 @@ import {
 } from "../lib/inbox-service"
 
 const VALID_BUCKETS = new Set<InboxBucket>(["inbox", "running", "snoozed", "archived"])
-const VALID_ACTIONS = new Set<InboxAction>(["read", "unread", "archive", "unarchive", "snooze"])
+const VALID_ACTIONS = new Set<string>(["read", "unread", "archive", "unarchive", "complete", "reopen", "snooze"])
+const ACTION_ALIASES: Record<string, InboxAction> = {
+  complete: "archive",
+  reopen: "unarchive",
+}
+const BATCH_ACTION_ALIASES: Record<string, "mark_all_read" | "archive_read" | "archive"> = {
+  mark_all_read: "mark_all_read",
+  archive_read: "archive_read",
+  complete_read: "archive_read",
+  archive: "archive",
+  complete: "archive",
+}
 const HEARTBEAT_MS = 30_000
 
 export const inboxRoutes = new Hono()
@@ -31,10 +42,11 @@ inboxRoutes.patch("/:sessionId", async (c) => {
     snoozedUntil?: number
   } | null
 
-  const action = body?.action as InboxAction | undefined
-  if (!action || !VALID_ACTIONS.has(action)) {
+  const rawAction = body?.action
+  if (!rawAction || !VALID_ACTIONS.has(rawAction)) {
     return c.json({ error: "Invalid inbox action" }, 400)
   }
+  const action = (ACTION_ALIASES[rawAction] ?? rawAction) as InboxAction
 
   const updated = await applyInboxAction(sessionId, action, {
     snoozedUntil: typeof body?.snoozedUntil === "number" ? body.snoozedUntil : undefined,
@@ -52,12 +64,13 @@ inboxRoutes.post("/batch", async (c) => {
     repoId?: string
   } | null
 
-  if (!body?.action || !["mark_all_read", "archive_read", "archive"].includes(body.action)) {
+  const resolvedAction = body?.action ? BATCH_ACTION_ALIASES[body.action] : undefined
+  if (!body || !resolvedAction) {
     return c.json({ error: "Invalid batch action" }, 400)
   }
 
   const affected = await batchApplyInboxAction({
-    action: body.action,
+    action: resolvedAction,
     sessionIds: Array.isArray(body.sessionIds) ? body.sessionIds : undefined,
     repoId: typeof body.repoId === "string" && body.repoId ? body.repoId : undefined,
   })

@@ -112,6 +112,19 @@ export function ToastContainer() {
                   <ToastIcon variant={t.variant} />
                 </span>
                 <p className="min-w-0 flex-1 text-xs leading-relaxed break-words text-fg">{t.message}</p>
+                {t.action && !t.exiting && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      removeToast(t.id)
+                      t.action?.onClick()
+                    }}
+                    className="shrink-0 rounded-md border border-line bg-elevated px-2 py-0.5 text-[11px] font-medium text-fg transition-colors hover:border-blue-500/40 hover:text-accent"
+                  >
+                    {t.action.label}
+                  </button>
+                )}
                 {t.persistent && !t.exiting && (
                   <button
                     type="button"

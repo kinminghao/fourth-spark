@@ -3,17 +3,24 @@ import { TOAST_DURATION_MS } from "../lib/constants"
 
 export type ToastVariant = "info" | "success" | "warning" | "error"
 
+export type ToastAction = {
+  label: string
+  onClick: () => void
+}
+
 export type Toast = {
   id: string
   message: string
   variant: ToastVariant
   sessionId?: string
   persistent?: boolean
+  action?: ToastAction
 }
 
 interface AddToastOpts {
   id?: string
   persistent?: boolean
+  action?: ToastAction
 }
 
 interface ToastState {
@@ -31,7 +38,9 @@ export const useToastStore = create<ToastState>((set) => ({
     const id = opts?.id ?? `toast-${++seq}-${Date.now()}`
     set((s) => {
       if (s.toasts.some((t) => t.id === id)) return s
-      return { toasts: [...s.toasts, { id, message, variant, sessionId, persistent: opts?.persistent }] }
+      return {
+        toasts: [...s.toasts, { id, message, variant, sessionId, persistent: opts?.persistent, action: opts?.action }],
+      }
     })
     if (!opts?.persistent) {
       setTimeout(() => {

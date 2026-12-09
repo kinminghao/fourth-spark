@@ -64,6 +64,7 @@ const EMPTY_COUNTS: InboxCounts = {
 export interface InboxDetailState {
   repoId: string
   sessionId: string
+  item: InboxItem
   session: Session | null
   messages: Message[]
   hasMore: boolean
@@ -157,15 +158,24 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
 
       set((state) => {
         let nextDetail = state.detail
+        let clearSelection = false
         if (currentSelected && !stillPresent) {
-          nextDetail = null
+          const inOptimisticWindow = Date.now() < (optimisticBusyUntil[currentSelected] ?? 0)
+          const keepingActiveStream =
+            state.detail?.sessionId === currentSelected &&
+            (isActiveStatus(state.detail.status?.type) || state.detail.streamingConnected || inOptimisticWindow)
+          if (!keepingActiveStream) {
+            nextDetail = null
+            clearSelection = true
+          }
         } else if (matchedSelected && state.detail && state.detail.sessionId === currentSelected) {
           const curType = state.detail.status?.type
           const liveType = matchedSelected.liveStatus
           const inOptimisticWindow = Date.now() < (optimisticBusyUntil[currentSelected] ?? 0)
+          nextDetail = { ...state.detail, item: matchedSelected }
           if (isActiveStatus(liveType) && curType !== liveType) {
             nextDetail = {
-              ...state.detail,
+              ...nextDetail,
               status: { type: liveType },
             }
           } else if (
@@ -175,7 +185,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
             !inOptimisticWindow
           ) {
             nextDetail = {
-              ...state.detail,
+              ...nextDetail,
               stopping: false,
               status: { type: "idle" },
             }
@@ -188,7 +198,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           counts: res.counts,
           loading: false,
           loaded: true,
-          ...(currentSelected && !stillPresent ? { selectedSessionId: null } : {}),
+          ...(clearSelection ? { selectedSessionId: null } : {}),
           detail: nextDetail,
         }
       })
@@ -224,6 +234,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       detail: {
         repoId: item.repoId,
         sessionId,
+        item,
         session: null,
         messages: [],
         hasMore: false,
@@ -282,6 +293,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           detail: {
             repoId: item.repoId,
             sessionId,
+            item: latestItem ?? cur?.item ?? item,
             session: snapshot.session,
             messages: mergedMessages,
             hasMore: msgPage.hasMore,
@@ -326,12 +338,15 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
             : msgPage.messages
         const synced = patchItemsStatus(state.items, state.counts, sessionId, resolvedStatus.type)
 
+        const latestItem = synced.items.find((i) => i.sessionId === sessionId) ?? cur?.item ?? detail.item
+
         return {
           items: synced.items,
           counts: synced.counts,
           detail: {
             repoId,
             sessionId,
+            item: latestItem,
             session: snapshot.session,
             messages: mergedMessages,
             hasMore: msgPage.hasMore,
@@ -405,6 +420,23 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       if (removesFromCurrentBucket && state.selectedSessionId === sessionId) {
         await get().selectItem(nextSessionId)
       }
+      if (action === "archive") {
+        notify("已标记完成", "success", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performAction(sessionId, "unarchive"),
+          },
+        })
+      } else if (action === "unarchive") {
+        notify("已重新打开，移回待处理", "info")
+      } else if (action === "snooze") {
+        notify("已延后提醒", "info", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performAction(sessionId, "unarchive"),
+          },
+        })
+      }
     } catch {
       notify("更新收件箱状态失败", "error")
     }
@@ -413,8 +445,13 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
   async batchAction(action) {
     const repoFilter = get().repoFilter
     try {
-      await api.batchUpdateInbox({ action, repoId: repoFilter ?? undefined })
+      const res = await api.batchUpdateInbox({ action, repoId: repoFilter ?? undefined })
       await get().loadInbox({ silent: true })
+      if (action === "archive_read" && res.affected > 0) {
+        notify(`已将 ${res.affected} 条已读任务标记完成`, "success")
+      } else if (action === "mark_all_read" && res.affected > 0) {
+        notify(`已将 ${res.affected} 条任务标为已读`, "info")
+      }
     } catch {
       notify("批量操作失败", "error")
     }
