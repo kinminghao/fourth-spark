@@ -41,6 +41,7 @@ import { settingsRoutes } from "./routes/settings"
 import { tagRoutes } from "./routes/tags"
 import { transcribeRoute } from "./routes/transcribe"
 import { usageRoutes } from "./routes/usage"
+import { workRoutes } from "./routes/work"
 import { workspaceRoutes } from "./routes/workspaces"
 import "./db/index"
 
@@ -86,6 +87,7 @@ app.route("/api/usage", usageRoutes)
 app.route("/api/cloud", cloudRoutes)
 app.route("/api/analytics", analyticsRoutes)
 app.route("/api/inbox", inboxRoutes)
+app.route("/api/work", workRoutes)
 app.route("/api/transcribe", transcribeRoute)
 app.route("/api/agents-md", globalAgentsMd)
 app.route("/api/base-agents", baseAgents)

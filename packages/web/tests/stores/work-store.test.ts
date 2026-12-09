@@ -1,0 +1,235 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import type {
+  InboxItem,
+  WorkOverviewResponse,
+  WorkProjectItemsResponse,
+  WorkViewResponse,
+} from "../../src/lib/api-client"
+import { useInboxStore } from "../../src/stores/inbox-store"
+import { useWorkStore } from "../../src/stores/work-store"
+
+const originalFetch = globalThis.fetch
+
+describe("useWorkStore", () => {
+  beforeEach(() => {
+    useWorkStore.setState({
+      overview: null,
+      overviewLoading: false,
+      overviewLoaded: false,
+      expandedProjects: {},
+      projectItems: {},
+      projectLoading: {},
+      stage: { kind: "inbox" },
+      viewFilters: { repoId: null, agentId: null, q: "", state: "open" },
+      viewData: null,
+      viewLoading: false,
+      issueDetail: { loading: false, issue: null, milestone: null, error: null },
+      prDetail: { loading: false, pr: null, error: null },
+    })
+    useInboxStore.setState({
+      items: [],
+      counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 },
+      bucket: "inbox",
+      repoFilter: null,
+      agentFilter: null,
+      selectedSessionId: null,
+      loading: false,
+      loaded: false,
+      detail: null,
+    })
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  test("loads overview, lazily expands project items, and preserves view filters across detail navigation", async () => {
+    const calls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString()
+      calls.push(url)
+
+      if (url === "/api/work/overview") {
+        const res: WorkOverviewResponse = {
+          viewCounts: { running: 1, attention: 2, issues: 5, pulls: 3, recent: 9 },
+          projects: [
+            {
+              repoId: "r1",
+              repoName: "org/sdk",
+              localPath: "/tmp/sdk",
+              branch: "main",
+              runningCount: 1,
+              activeSessionCount: 2,
+              openIssueCount: 5,
+              openPrCount: 3,
+            },
+          ],
+        }
+        return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } })
+      }
+
+      if (url.startsWith("/api/work/projects/r1/items")) {
+        const res: WorkProjectItemsResponse = {
+          repoId: "r1",
+          repoName: "org/sdk",
+          sessions: [],
+          sessionsTotal: 2,
+          issues: [],
+          issuesTotal: 5,
+          pulls: [],
+          pullsTotal: 3,
+        }
+        return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } })
+      }
+
+      if (url.startsWith("/api/work/views/issues")) {
+        const res: WorkViewResponse = {
+          viewId: "issues",
+          total: 1,
+          items: [
+            {
+              kind: "issue",
+              id: "r1_42",
+              repoId: "r1",
+              repoName: "org/sdk",
+              number: 42,
+              title: "Fix USB detection",
+              state: "open",
+              labels: [],
+              milestoneTitle: null,
+              authorLogin: "alice",
+              commentCount: 2,
+              sessionCount: 1,
+              activeAgentName: "codex-sol",
+              activeAgentRunning: false,
+              updatedAt: 1000,
+            },
+          ],
+        }
+        return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } })
+      }
+
+      if (url === "/api/repos/r1/issues/42") {
+        return new Response(
+          JSON.stringify({
+            issue: {
+              id: "r1_42",
+              repoId: "r1",
+              number: 42,
+              title: "Fix USB detection",
+              body: "details",
+              state: "open",
+              commentCount: 2,
+              createdAt: 1000,
+              updatedAt: 1000,
+            },
+            milestone: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as typeof fetch
+
+    await useWorkStore.getState().loadOverview()
+    expect(useWorkStore.getState().overview?.viewCounts.issues).toBe(5)
+
+    useWorkStore.getState().toggleProject("r1")
+    expect(useWorkStore.getState().expandedProjects.r1).toBe(true)
+    await useWorkStore.getState().loadProjectItems("r1")
+    expect(useWorkStore.getState().projectItems.r1?.issuesTotal).toBe(5)
+
+    await useWorkStore.getState().openView("issues")
+    await useWorkStore.getState().setViewFilters({ q: "USB" })
+    expect(useWorkStore.getState().viewFilters.q).toBe("USB")
+
+    await useWorkStore.getState().openIssueDetail({
+      repoId: "r1",
+      repoName: "org/sdk",
+      issueId: "r1_42",
+      issueNumber: 42,
+      from: {
+        label: "全部 Issues",
+        viewId: "issues",
+        repoId: null,
+        filters: { ...useWorkStore.getState().viewFilters },
+      },
+    })
+    expect(useWorkStore.getState().stage.kind).toBe("issue")
+    expect(useWorkStore.getState().issueDetail.issue?.number).toBe(42)
+
+    await useWorkStore.getState().goBack()
+    expect(useWorkStore.getState().stage.kind).toBe("view")
+    expect(useWorkStore.getState().viewFilters.q).toBe("USB")
+    expect(calls.some((u) => u.includes("q=USB"))).toBe(true)
+  })
+
+  test("openInboxItem opens issue inbox entries in place and marks them read by itemKey", async () => {
+    const patchCalls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString()
+      if (init?.method === "PATCH") patchCalls.push(url)
+      if (url === "/api/repos/r1/issues/9") {
+        return new Response(
+          JSON.stringify({
+            issue: {
+              id: "r1_9",
+              repoId: "r1",
+              number: 9,
+              title: "New comment issue",
+              body: "body",
+              state: "open",
+              commentCount: 1,
+              createdAt: 1000,
+              updatedAt: 1000,
+            },
+            milestone: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as typeof fetch
+
+    const issueInboxItem: InboxItem = {
+      itemKey: "issue:r1_9",
+      itemType: "issue",
+      sessionId: "",
+      repoId: "r1",
+      repoName: "org/sdk",
+      repoLocalPath: "/tmp/sdk",
+      sessionTitle: "#9 New comment issue",
+      agent: null,
+      customAgentId: null,
+      customAgentName: null,
+      runtimeType: "",
+      issueId: "r1_9",
+      issueNumber: 9,
+      prId: null,
+      prNumber: null,
+      entityState: "open",
+      triageStatus: "inbox",
+      eventType: "issue_comment",
+      liveStatus: "idle",
+      previewText: "Agent 评论了 #9",
+      readAt: null,
+      archivedAt: null,
+      snoozedUntil: null,
+      lastEventAt: 2000,
+      linkCount: 0,
+      sessionCompletedAt: null,
+    }
+
+    useInboxStore.setState({
+      items: [issueInboxItem],
+      counts: { inbox: 1, unread: 1, running: 0, snoozed: 0, archived: 0 },
+    })
+
+    await useWorkStore.getState().openInboxItem(issueInboxItem)
+    expect(useWorkStore.getState().stage.kind).toBe("issue")
+    expect(useWorkStore.getState().issueDetail.issue?.number).toBe(9)
+    expect(useInboxStore.getState().counts.unread).toBe(0)
+    expect(patchCalls).toContain("/api/inbox/issue%3Ar1_9")
+  })
+})

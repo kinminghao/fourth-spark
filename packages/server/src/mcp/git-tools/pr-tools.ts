@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm"
 import { z } from "zod"
 import { db } from "../../db/index"
 import { issueComments, pullRequests } from "../../db/schema"
+import { recordPrInboxEvent } from "../../lib/inbox-service"
 import { logger } from "../../middleware/logger"
 import {
   commentToDb,
@@ -96,6 +97,12 @@ export function registerPrTools(server: McpServer, repoId: string, sessionId?: s
         await db.insert(pullRequests).values(prValues).onConflictDoUpdate({ target: pullRequests.id, set: prUpdateSet })
 
         await linkSessionTarget(repoId, "pr", prValues.id, sessionId)
+        void recordPrInboxEvent({
+          repoId,
+          prId: prValues.id,
+          eventType: "pr_opened",
+          previewText: `Agent 提交了 PR #${pr.number}（${head} → ${base}）: ${title}`,
+        })
 
         if (issue_number) {
           try {
@@ -149,6 +156,12 @@ export function registerPrTools(server: McpServer, repoId: string, sessionId?: s
         const values = commentToDb(repoId, pr_number, comment)
         await db.insert(issueComments).values(values).onConflictDoNothing()
         logger.info({ repoId, prNumber: pr_number }, "MCP: created PR comment")
+        void recordPrInboxEvent({
+          repoId,
+          prId: `${repoId}_pr_${pr_number}`,
+          eventType: "pr_comment",
+          previewText: `Agent 评论了 PR #${pr_number}: ${body}`,
+        })
         return textResult({ ok: true, pr_number })
       } catch (err) {
         return errorResult(String(err))

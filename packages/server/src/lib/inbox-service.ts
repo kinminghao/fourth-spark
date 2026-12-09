@@ -1,20 +1,50 @@
 import { and, desc, eq, gte, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm"
 import { db } from "../db/index"
 import { fillDerivedSessionTitles } from "../db/query"
-import { customAgents, inboxStates, messages, parts, repos, sessionLinks, sessions } from "../db/schema"
+import {
+  customAgents,
+  inboxStates,
+  issues,
+  messages,
+  parts,
+  pullRequests,
+  repos,
+  sessionLinks,
+  sessions,
+  todos,
+} from "../db/schema"
 import { logger } from "../middleware/logger"
 import { runtimeManager } from "./process-manager"
 
+export type InboxItemType = "session" | "issue" | "pr"
 export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
-export type InboxEventType = "needs_input" | "error" | "completed" | "running"
+export type InboxEventType =
+  | "needs_input"
+  | "error"
+  | "completed"
+  | "running"
+  | "issue_comment"
+  | "issue_updated"
+  | "pr_opened"
+  | "pr_conflict"
+  | "pr_comment"
 export type InboxBucket = "inbox" | "running" | "snoozed" | "archived"
 export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze"
+
+export interface InboxLinkedRef {
+  id: string
+  number: number
+  title: string
+  state: string
+}
 
 export interface InboxStateRecord {
   itemKey: string
   itemType: string
   repoId: string
   sessionId: string | null
+  issueId?: string | null
+  prId?: string | null
   triageStatus: InboxTriageStatus
   eventType: InboxEventType
   previewText: string
@@ -35,6 +65,8 @@ export interface IncomingInboxSignal {
 export interface InboxChangeBroadcast {
   type: "inbox.changed"
   sessionId: string
+  itemKey?: string
+  itemType?: InboxItemType
   repoId: string
   eventType?: InboxEventType
   action?: InboxAction | "batch"
@@ -43,6 +75,7 @@ export interface InboxChangeBroadcast {
 
 export interface InboxItemDto {
   itemKey: string
+  itemType?: InboxItemType
   sessionId: string
   repoId: string
   repoName: string
@@ -53,6 +86,10 @@ export interface InboxItemDto {
   customAgentName: string | null
   runtimeType: string
   issueId: string | null
+  issueNumber?: number | null
+  prId?: string | null
+  prNumber?: number | null
+  entityState?: string | null
   triageStatus: InboxTriageStatus
   eventType: InboxEventType
   liveStatus: string
@@ -62,6 +99,10 @@ export interface InboxItemDto {
   snoozedUntil: number | null
   lastEventAt: number
   linkCount: number
+  linkedIssues?: InboxLinkedRef[]
+  linkedPrs?: InboxLinkedRef[]
+  todoDone?: number
+  todoTotal?: number
   sessionCompletedAt: number | null
 }
 
@@ -114,6 +155,21 @@ export function emitInboxChange(event: InboxChangeBroadcast): void {
 
 export function inboxItemKey(sessionId: string): string {
   return `session:${sessionId}`
+}
+
+export function issueInboxItemKey(issueId: string): string {
+  return `issue:${issueId}`
+}
+
+export function prInboxItemKey(prId: string): string {
+  return `pr:${prId}`
+}
+
+export function resolveInboxItemKey(idOrKey: string): string {
+  if (idOrKey.startsWith("session:") || idOrKey.startsWith("issue:") || idOrKey.startsWith("pr:")) {
+    return idOrKey
+  }
+  return inboxItemKey(idOrKey)
 }
 
 export function truncatePreview(text: string, maxLen = MAX_PREVIEW_LEN): string {
@@ -303,6 +359,70 @@ export function computeNextInboxRow(
   }
 }
 
+export function computeNextEntityInboxRow(
+  existing: InboxStateRecord | null,
+  params: {
+    itemType: "issue" | "pr"
+    entityId: string
+    repoId: string
+    eventType: InboxEventType
+    previewText?: string
+    eventAt?: number
+  },
+  now = Date.now(),
+): InboxStateRecord {
+  const eventAt = params.eventAt ?? now
+  const nextPreview = truncatePreview(params.previewText ?? "") || existing?.previewText || ""
+  const itemKey = params.itemType === "issue" ? issueInboxItemKey(params.entityId) : prInboxItemKey(params.entityId)
+
+  if (!existing) {
+    return {
+      itemKey,
+      itemType: params.itemType,
+      repoId: params.repoId,
+      sessionId: null,
+      issueId: params.itemType === "issue" ? params.entityId : null,
+      prId: params.itemType === "pr" ? params.entityId : null,
+      triageStatus: "inbox",
+      eventType: params.eventType,
+      previewText: nextPreview,
+      snoozedUntil: null,
+      readAt: null,
+      archivedAt: null,
+      lastEventAt: eventAt,
+      createdAt: now,
+      updatedAt: now,
+    }
+  }
+
+  const isDuplicateBurst =
+    existing.eventType === params.eventType &&
+    Math.abs(eventAt - existing.lastEventAt) < EVENT_DEDUP_WINDOW_MS &&
+    (!params.previewText || truncatePreview(params.previewText) === existing.previewText)
+
+  if (isDuplicateBurst) {
+    return {
+      ...existing,
+      repoId: params.repoId,
+      previewText: nextPreview,
+      updatedAt: now,
+    }
+  }
+
+  return {
+    ...existing,
+    repoId: params.repoId,
+    triageStatus: "inbox",
+    eventType: params.eventType,
+    previewText: nextPreview,
+    snoozedUntil: null,
+    archivedAt: null,
+    readAt: null,
+    lastEventAt: Math.max(eventAt, existing.lastEventAt),
+    updatedAt: now,
+  }
+}
+
 export function isSnoozeExpired(
   row: Pick<InboxStateRecord, "triageStatus" | "snoozedUntil">,
   now = Date.now(),
@@ -312,7 +432,7 @@ export function isSnoozeExpired(
 
 export function computeInboxPriority(item: Pick<InboxItemDto, "eventType" | "readAt">): number {
   if (item.eventType === "needs_input") return 0
-  if (item.eventType === "error") return 1
+  if (item.eventType === "error" || item.eventType === "pr_conflict") return 1
   if (item.readAt === null) return 2
   return 3
 }
@@ -375,6 +495,8 @@ function toRecordFromDb(row: typeof inboxStates.$inferSelect): InboxStateRecord 
     itemType: row.itemType,
     repoId: row.repoId,
     sessionId: row.sessionId,
+    issueId: row.issueId,
+    prId: row.prId,
     triageStatus: (row.triageStatus as InboxTriageStatus) || "inbox",
     eventType: (row.eventType as InboxEventType) || "completed",
     previewText: row.previewText,
@@ -384,6 +506,126 @@ function toRecordFromDb(row: typeof inboxStates.$inferSelect): InboxStateRecord 
     lastEventAt: row.lastEventAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+  }
+}
+
+export async function recordIssueInboxEvent(params: {
+  repoId: string
+  issueId: string
+  eventType: "issue_comment" | "issue_updated"
+  previewText?: string
+  eventAt?: number
+}): Promise<void> {
+  try {
+    const key = issueInboxItemKey(params.issueId)
+    const [existingRow] = await db.select().from(inboxStates).where(eq(inboxStates.itemKey, key)).limit(1)
+    const now = Date.now()
+    const next = computeNextEntityInboxRow(
+      existingRow ? toRecordFromDb(existingRow) : null,
+      {
+        itemType: "issue",
+        entityId: params.issueId,
+        repoId: params.repoId,
+        eventType: params.eventType,
+        previewText: params.previewText,
+        eventAt: params.eventAt,
+      },
+      now,
+    )
+
+    await db
+      .insert(inboxStates)
+      .values({
+        ...next,
+        issueId: params.issueId,
+        prId: null,
+      })
+      .onConflictDoUpdate({
+        target: inboxStates.itemKey,
+        set: {
+          repoId: next.repoId,
+          triageStatus: next.triageStatus,
+          eventType: next.eventType,
+          previewText: next.previewText,
+          snoozedUntil: next.snoozedUntil,
+          readAt: next.readAt,
+          archivedAt: next.archivedAt,
+          lastEventAt: next.lastEventAt,
+          updatedAt: next.updatedAt,
+        },
+      })
+
+    emitInboxChange({
+      type: "inbox.changed",
+      sessionId: "",
+      itemKey: key,
+      itemType: "issue",
+      repoId: params.repoId,
+      eventType: next.eventType,
+      at: now,
+    })
+  } catch (err) {
+    logger.debug({ err, issueId: params.issueId, eventType: params.eventType }, "inbox recordIssueInboxEvent skipped")
+  }
+}
+
+export async function recordPrInboxEvent(params: {
+  repoId: string
+  prId: string
+  eventType: "pr_opened" | "pr_conflict" | "pr_comment"
+  previewText?: string
+  eventAt?: number
+}): Promise<void> {
+  try {
+    const key = prInboxItemKey(params.prId)
+    const [existingRow] = await db.select().from(inboxStates).where(eq(inboxStates.itemKey, key)).limit(1)
+    const now = Date.now()
+    const next = computeNextEntityInboxRow(
+      existingRow ? toRecordFromDb(existingRow) : null,
+      {
+        itemType: "pr",
+        entityId: params.prId,
+        repoId: params.repoId,
+        eventType: params.eventType,
+        previewText: params.previewText,
+        eventAt: params.eventAt,
+      },
+      now,
+    )
+
+    await db
+      .insert(inboxStates)
+      .values({
+        ...next,
+        issueId: null,
+        prId: params.prId,
+      })
+      .onConflictDoUpdate({
+        target: inboxStates.itemKey,
+        set: {
+          repoId: next.repoId,
+          triageStatus: next.triageStatus,
+          eventType: next.eventType,
+          previewText: next.previewText,
+          snoozedUntil: next.snoozedUntil,
+          readAt: next.readAt,
+          archivedAt: next.archivedAt,
+          lastEventAt: next.lastEventAt,
+          updatedAt: next.updatedAt,
+        },
+      })
+
+    emitInboxChange({
+      type: "inbox.changed",
+      sessionId: "",
+      itemKey: key,
+      itemType: "pr",
+      repoId: params.repoId,
+      eventType: next.eventType,
+      at: now,
+    })
+  } catch (err) {
+    logger.debug({ err, prId: params.prId, eventType: params.eventType }, "inbox recordPrInboxEvent skipped")
   }
 }
 
@@ -479,41 +721,103 @@ export function handleSseInboxSignal(sessionId: string, eventType: string, props
 }
 
 export async function applyInboxAction(
-  sessionId: string,
+  idOrKey: string,
   action: InboxAction,
   opts?: { snoozedUntil?: number; syncSession?: boolean },
 ): Promise<InboxStateRecord | null> {
-  const key = inboxItemKey(sessionId)
+  const key = resolveInboxItemKey(idOrKey)
   const now = Date.now()
   const syncSession = opts?.syncSession !== false
 
   const [existingRow] = await db.select().from(inboxStates).where(eq(inboxStates.itemKey, key)).limit(1)
   let base: InboxStateRecord | null = existingRow ? toRecordFromDb(existingRow) : null
 
-  // If the user interacts with a session that wasn't tracked yet, create its DB row first.
+  // If the user interacts with a session/issue/pr that wasn't tracked yet, create its DB row first.
   if (!base) {
-    const [sessionRow] = await db
-      .select({ id: sessions.id, repoId: sessions.repoId, timeUpdated: sessions.timeUpdated })
-      .from(sessions)
-      .where(eq(sessions.id, sessionId))
-      .limit(1)
-    if (!sessionRow?.repoId) return null
+    if (key.startsWith("session:")) {
+      const sid = key.slice("session:".length)
+      const [sessionRow] = await db
+        .select({ id: sessions.id, repoId: sessions.repoId, timeUpdated: sessions.timeUpdated })
+        .from(sessions)
+        .where(eq(sessions.id, sid))
+        .limit(1)
+      if (!sessionRow?.repoId) return null
 
-    const preview = await extractLatestAssistantPreviewFromDb(sessionId)
-    base = {
-      itemKey: key,
-      itemType: "session",
-      repoId: sessionRow.repoId,
-      sessionId,
-      triageStatus: "inbox",
-      eventType: "completed",
-      previewText: preview,
-      snoozedUntil: null,
-      readAt: null,
-      archivedAt: null,
-      lastEventAt: sessionRow.timeUpdated || now,
-      createdAt: now,
-      updatedAt: now,
+      const preview = await extractLatestAssistantPreviewFromDb(sid)
+      base = {
+        itemKey: key,
+        itemType: "session",
+        repoId: sessionRow.repoId,
+        sessionId: sid,
+        issueId: null,
+        prId: null,
+        triageStatus: "inbox",
+        eventType: "completed",
+        previewText: preview,
+        snoozedUntil: null,
+        readAt: null,
+        archivedAt: null,
+        lastEventAt: sessionRow.timeUpdated || now,
+        createdAt: now,
+        updatedAt: now,
+      }
+    } else if (key.startsWith("issue:")) {
+      const iid = key.slice("issue:".length)
+      const [issueRow] = await db
+        .select({ id: issues.id, repoId: issues.repoId, title: issues.title, updatedAt: issues.updatedAt })
+        .from(issues)
+        .where(eq(issues.id, iid))
+        .limit(1)
+      if (!issueRow) return null
+      base = {
+        itemKey: key,
+        itemType: "issue",
+        repoId: issueRow.repoId,
+        sessionId: null,
+        issueId: iid,
+        prId: null,
+        triageStatus: "inbox",
+        eventType: "issue_updated",
+        previewText: truncatePreview(issueRow.title),
+        snoozedUntil: null,
+        readAt: null,
+        archivedAt: null,
+        lastEventAt: issueRow.updatedAt || now,
+        createdAt: now,
+        updatedAt: now,
+      }
+    } else if (key.startsWith("pr:")) {
+      const pid = key.slice("pr:".length)
+      const [prRow] = await db
+        .select({
+          id: pullRequests.id,
+          repoId: pullRequests.repoId,
+          title: pullRequests.title,
+          updatedAt: pullRequests.updatedAt,
+        })
+        .from(pullRequests)
+        .where(eq(pullRequests.id, pid))
+        .limit(1)
+      if (!prRow) return null
+      base = {
+        itemKey: key,
+        itemType: "pr",
+        repoId: prRow.repoId,
+        sessionId: null,
+        issueId: null,
+        prId: pid,
+        triageStatus: "inbox",
+        eventType: "pr_opened",
+        previewText: truncatePreview(prRow.title),
+        snoozedUntil: null,
+        readAt: null,
+        archivedAt: null,
+        lastEventAt: prRow.updatedAt || now,
+        createdAt: now,
+        updatedAt: now,
+      }
+    } else {
+      return null
     }
   }
 
@@ -560,7 +864,11 @@ export async function applyInboxAction(
 
   await db
     .insert(inboxStates)
-    .values(updated)
+    .values({
+      ...updated,
+      issueId: updated.issueId ?? null,
+      prId: updated.prId ?? null,
+    })
     .onConflictDoUpdate({
       target: inboxStates.itemKey,
       set: {
@@ -573,20 +881,22 @@ export async function applyInboxAction(
     })
 
   // Keep workspace session completion state in sync with inbox completion / reopen.
-  if (syncSession) {
+  if (syncSession && updated.itemType === "session" && updated.sessionId) {
     if (action === "archive") {
       await db
         .update(sessions)
         .set({ completedAt: sql`COALESCE(${sessions.completedAt}, ${now})` })
-        .where(eq(sessions.id, sessionId))
+        .where(eq(sessions.id, updated.sessionId))
     } else if (action === "unarchive") {
-      await db.update(sessions).set({ completedAt: null }).where(eq(sessions.id, sessionId))
+      await db.update(sessions).set({ completedAt: null }).where(eq(sessions.id, updated.sessionId))
     }
   }
 
   emitInboxChange({
     type: "inbox.changed",
-    sessionId,
+    sessionId: updated.sessionId ?? "",
+    itemKey: updated.itemKey,
+    itemType: (updated.itemType as InboxItemType) || "session",
     repoId: updated.repoId,
     action,
     at: now,
@@ -618,6 +928,7 @@ export async function syncInboxWithSessionCompleted(sessionId: string, completed
 export async function batchApplyInboxAction(params: {
   action: "mark_all_read" | "archive_read" | "archive"
   sessionIds?: string[]
+  itemKeys?: string[]
   repoId?: string
 }): Promise<number> {
   const now = Date.now()
@@ -658,8 +969,11 @@ export async function batchApplyInboxAction(params: {
       .returning({ itemKey: inboxStates.itemKey, sessionId: inboxStates.sessionId })
     affected = rows.length
     completedSessionIds = rows.map((r) => r.sessionId).filter((id): id is string => Boolean(id))
-  } else if (params.action === "archive" && params.sessionIds && params.sessionIds.length > 0) {
-    const keys = params.sessionIds.map(inboxItemKey)
+  } else if (
+    params.action === "archive" &&
+    ((params.itemKeys && params.itemKeys.length > 0) || (params.sessionIds && params.sessionIds.length > 0))
+  ) {
+    const keys = [...(params.itemKeys ?? []).map(resolveInboxItemKey), ...(params.sessionIds ?? []).map(inboxItemKey)]
     const rows = await db
       .update(inboxStates)
       .set({
@@ -767,7 +1081,7 @@ async function backfillInitialInboxIfEmpty(): Promise<void> {
   }
 }
 
-async function collectLiveStatusesAcrossRepos(repoIds: string[]): Promise<Map<string, string>> {
+export async function collectLiveStatusesAcrossRepos(repoIds: string[]): Promise<Map<string, string>> {
   const statusMap = new Map<string, string>()
   const uniqueRepoIds = Array.from(new Set(repoIds))
   await Promise.all(
@@ -807,84 +1121,268 @@ export async function listInboxItems(params?: {
     .select({
       state: inboxStates,
       sessionTitle: sessions.title,
+      sessionParentId: sessions.parentId,
       agent: sessions.agent,
       customAgentId: sessions.customAgentId,
       runtimeType: sessions.runtimeType,
-      issueId: sessions.issueId,
+      sessionIssueId: sessions.issueId,
       sessionCompletedAt: sessions.completedAt,
       repoName: repos.name,
       repoLocalPath: repos.localPath,
       customAgentName: customAgents.name,
+      issueNumber: issues.number,
+      issueTitle: issues.title,
+      issueState: issues.state,
+      prNumber: pullRequests.number,
+      prTitle: pullRequests.title,
+      prState: pullRequests.state,
+      prMergeable: pullRequests.mergeable,
     })
     .from(inboxStates)
-    .innerJoin(sessions, eq(inboxStates.sessionId, sessions.id))
     .innerJoin(repos, eq(inboxStates.repoId, repos.id))
+    .leftJoin(sessions, eq(inboxStates.sessionId, sessions.id))
     .leftJoin(customAgents, eq(sessions.customAgentId, customAgents.id))
-    .where(and(isNull(sessions.parentId), sql`${sessions.title} NOT LIKE '[internal]%'`))
+    .leftJoin(issues, eq(inboxStates.issueId, issues.id))
+    .leftJoin(pullRequests, eq(inboxStates.prId, pullRequests.id))
     .orderBy(desc(inboxStates.lastEventAt))
-    .limit(200)
+    .limit(250)
 
-  const sessionIds = rows.map((r) => r.state.sessionId).filter((id): id is string => Boolean(id))
-  const derivedTargets = rows
-    .filter((r) => Boolean(r.state.sessionId))
-    .map((r) => ({ id: r.state.sessionId as string, title: r.sessionTitle }))
+  const validSessionRows = rows.filter(
+    (r) =>
+      r.state.itemType === "session" &&
+      Boolean(r.state.sessionId) &&
+      r.sessionTitle !== null &&
+      r.sessionParentId === null &&
+      !r.sessionTitle.startsWith("[internal]"),
+  )
+
+  const sessionIds = validSessionRows.map((r) => r.state.sessionId as string)
+  const derivedTargets = validSessionRows.map((r) => ({
+    id: r.state.sessionId as string,
+    title: r.sessionTitle ?? "",
+  }))
   await fillDerivedSessionTitles(derivedTargets)
   const derivedTitleMap = new Map(derivedTargets.map((t) => [t.id, t.title]))
 
-  const linkCountMap = new Map<string, number>()
+  const linkedIssuesMap = new Map<string, InboxLinkedRef[]>()
+  const linkedPrsMap = new Map<string, InboxLinkedRef[]>()
+  const todoStatsMap = new Map<string, { done: number; total: number }>()
+
   if (sessionIds.length > 0) {
-    const linkRows = await db
-      .select({
-        sessionId: sessionLinks.sessionId,
-        count: sql<number>`count(*)::int`,
-      })
-      .from(sessionLinks)
-      .where(inArray(sessionLinks.sessionId, sessionIds))
-      .groupBy(sessionLinks.sessionId)
+    const [linkRows, todoRows] = await Promise.all([
+      db
+        .select({
+          sessionId: sessionLinks.sessionId,
+          type: sessionLinks.type,
+          targetId: sessionLinks.targetId,
+        })
+        .from(sessionLinks)
+        .where(inArray(sessionLinks.sessionId, sessionIds)),
+      db
+        .select({
+          sessionId: todos.sessionId,
+          status: todos.status,
+        })
+        .from(todos)
+        .where(inArray(todos.sessionId, sessionIds)),
+    ])
+
+    for (const tr of todoRows) {
+      const prev = todoStatsMap.get(tr.sessionId) ?? { done: 0, total: 0 }
+      prev.total += 1
+      const st = tr.status.toLowerCase()
+      if (st === "completed" || st === "cancelled" || st === "done") prev.done += 1
+      todoStatsMap.set(tr.sessionId, prev)
+    }
+
+    const issueIdsToFetch = new Set<string>()
+    const prIdsToFetch = new Set<string>()
+    for (const r of validSessionRows) {
+      if (r.sessionIssueId) issueIdsToFetch.add(r.sessionIssueId)
+    }
     for (const lr of linkRows) {
-      linkCountMap.set(lr.sessionId, lr.count)
+      if (lr.type === "issue") issueIdsToFetch.add(lr.targetId)
+      else if (lr.type === "pr") prIdsToFetch.add(lr.targetId)
+    }
+
+    const [issueMetaRows, prMetaRows] = await Promise.all([
+      issueIdsToFetch.size > 0
+        ? db
+            .select({ id: issues.id, number: issues.number, title: issues.title, state: issues.state })
+            .from(issues)
+            .where(inArray(issues.id, Array.from(issueIdsToFetch)))
+        : Promise.resolve([]),
+      prIdsToFetch.size > 0
+        ? db
+            .select({
+              id: pullRequests.id,
+              number: pullRequests.number,
+              title: pullRequests.title,
+              state: pullRequests.state,
+            })
+            .from(pullRequests)
+            .where(inArray(pullRequests.id, Array.from(prIdsToFetch)))
+        : Promise.resolve([]),
+    ])
+
+    const issueMetaMap = new Map(issueMetaRows.map((i) => [i.id, i]))
+    const prMetaMap = new Map(prMetaRows.map((p) => [p.id, p]))
+
+    const addIssueRef = (sid: string, id: string) => {
+      const meta = issueMetaMap.get(id)
+      if (!meta) return
+      const list = linkedIssuesMap.get(sid) ?? []
+      if (!list.some((x) => x.id === meta.id)) {
+        list.push(meta)
+        linkedIssuesMap.set(sid, list)
+      }
+    }
+
+    const addPrRef = (sid: string, id: string) => {
+      const meta = prMetaMap.get(id)
+      if (!meta) return
+      const list = linkedPrsMap.get(sid) ?? []
+      if (!list.some((x) => x.id === meta.id)) {
+        list.push(meta)
+        linkedPrsMap.set(sid, list)
+      }
+    }
+
+    for (const r of validSessionRows) {
+      if (r.sessionIssueId && r.state.sessionId) addIssueRef(r.state.sessionId, r.sessionIssueId)
+    }
+    for (const lr of linkRows) {
+      if (lr.type === "issue") addIssueRef(lr.sessionId, lr.targetId)
+      else if (lr.type === "pr") addPrRef(lr.sessionId, lr.targetId)
     }
   }
 
-  const allItems: InboxItemDto[] = rows
-    .filter((r) => Boolean(r.state.sessionId))
-    .map((r) => {
-      const sid = r.state.sessionId as string
-      const liveStatus = liveStatuses.get(sid) ?? "idle"
-      const isNeedsInput = r.state.eventType === "needs_input"
-      const isActiveRuntime = liveStatus === "busy" || liveStatus === "retry"
-      const effectiveEventType: InboxEventType = isNeedsInput
-        ? "needs_input"
-        : isActiveRuntime
-          ? "running"
-          : r.state.eventType === "running"
-            ? "completed"
-            : (r.state.eventType as InboxEventType) || "completed"
-
-      return {
+  const allItems: InboxItemDto[] = []
+  for (const r of rows) {
+    if (r.state.itemType === "issue") {
+      if (!r.state.issueId || r.issueNumber == null || r.issueTitle == null) continue
+      allItems.push({
         itemKey: r.state.itemKey,
-        sessionId: sid,
+        itemType: "issue",
+        sessionId: "",
         repoId: r.state.repoId,
         repoName: r.repoName,
         repoLocalPath: r.repoLocalPath,
-        sessionTitle: derivedTitleMap.get(sid) || r.sessionTitle,
-        agent: r.agent,
-        customAgentId: r.customAgentId,
-        customAgentName: r.customAgentName,
-        runtimeType: r.runtimeType,
-        issueId: r.issueId,
+        sessionTitle: `#${r.issueNumber} ${r.issueTitle}`,
+        agent: null,
+        customAgentId: null,
+        customAgentName: null,
+        runtimeType: "",
+        issueId: r.state.issueId,
+        issueNumber: r.issueNumber,
+        prId: null,
+        prNumber: null,
+        entityState: r.issueState,
         triageStatus: (r.state.triageStatus as InboxTriageStatus) || "inbox",
-        eventType: effectiveEventType,
-        liveStatus,
+        eventType: (r.state.eventType as InboxEventType) || "issue_comment",
+        liveStatus: "idle",
         previewText: r.state.previewText,
         readAt: r.state.readAt,
         archivedAt: r.state.archivedAt,
         snoozedUntil: r.state.snoozedUntil,
         lastEventAt: r.state.lastEventAt,
-        linkCount: linkCountMap.get(sid) ?? 0,
-        sessionCompletedAt: r.sessionCompletedAt,
-      }
+        linkCount: 0,
+        sessionCompletedAt: null,
+      })
+      continue
+    }
+
+    if (r.state.itemType === "pr") {
+      if (!r.state.prId || r.prNumber == null || r.prTitle == null) continue
+      allItems.push({
+        itemKey: r.state.itemKey,
+        itemType: "pr",
+        sessionId: "",
+        repoId: r.state.repoId,
+        repoName: r.repoName,
+        repoLocalPath: r.repoLocalPath,
+        sessionTitle: `#${r.prNumber} ${r.prTitle}`,
+        agent: null,
+        customAgentId: null,
+        customAgentName: null,
+        runtimeType: "",
+        issueId: null,
+        issueNumber: null,
+        prId: r.state.prId,
+        prNumber: r.prNumber,
+        entityState: r.prState,
+        triageStatus: (r.state.triageStatus as InboxTriageStatus) || "inbox",
+        eventType: (r.state.eventType as InboxEventType) || "pr_opened",
+        liveStatus: "idle",
+        previewText: r.state.previewText,
+        readAt: r.state.readAt,
+        archivedAt: r.state.archivedAt,
+        snoozedUntil: r.state.snoozedUntil,
+        lastEventAt: r.state.lastEventAt,
+        linkCount: 0,
+        sessionCompletedAt: null,
+      })
+      continue
+    }
+
+    // Session item
+    if (
+      !r.state.sessionId ||
+      r.sessionTitle === null ||
+      r.sessionParentId !== null ||
+      r.sessionTitle.startsWith("[internal]")
+    ) {
+      continue
+    }
+    const sid = r.state.sessionId
+    const liveStatus = liveStatuses.get(sid) ?? "idle"
+    const isNeedsInput = r.state.eventType === "needs_input"
+    const isActiveRuntime = liveStatus === "busy" || liveStatus === "retry"
+    const effectiveEventType: InboxEventType = isNeedsInput
+      ? "needs_input"
+      : isActiveRuntime
+        ? "running"
+        : r.state.eventType === "running"
+          ? "completed"
+          : (r.state.eventType as InboxEventType) || "completed"
+
+    const linkedIssues = linkedIssuesMap.get(sid) ?? []
+    const linkedPrs = linkedPrsMap.get(sid) ?? []
+    const todoStat = todoStatsMap.get(sid)
+
+    allItems.push({
+      itemKey: r.state.itemKey,
+      itemType: "session",
+      sessionId: sid,
+      repoId: r.state.repoId,
+      repoName: r.repoName,
+      repoLocalPath: r.repoLocalPath,
+      sessionTitle: derivedTitleMap.get(sid) || r.sessionTitle,
+      agent: r.agent,
+      customAgentId: r.customAgentId,
+      customAgentName: r.customAgentName,
+      runtimeType: r.runtimeType ?? "opencode",
+      issueId: r.sessionIssueId,
+      issueNumber: linkedIssues[0]?.number ?? null,
+      prId: linkedPrs[0]?.id ?? null,
+      prNumber: linkedPrs[0]?.number ?? null,
+      entityState: null,
+      triageStatus: (r.state.triageStatus as InboxTriageStatus) || "inbox",
+      eventType: effectiveEventType,
+      liveStatus,
+      previewText: r.state.previewText,
+      readAt: r.state.readAt,
+      archivedAt: r.state.archivedAt,
+      snoozedUntil: r.state.snoozedUntil,
+      lastEventAt: r.state.lastEventAt,
+      linkCount: linkedIssues.length + linkedPrs.length,
+      linkedIssues,
+      linkedPrs,
+      todoDone: todoStat?.done ?? 0,
+      todoTotal: todoStat?.total ?? 0,
+      sessionCompletedAt: r.sessionCompletedAt,
     })
+  }
 
   return buildInboxListResponse(allItems, bucket, {
     repoId: params?.repoId,

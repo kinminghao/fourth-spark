@@ -4,6 +4,7 @@ import { issueComments, issues, issueTags, milestones, prIssueLinks, pullRequest
 import { logger } from "../middleware/logger"
 import { createGitIssueClient, type GitComment, type GitPullRequest, getHostInfo } from "./git-provider"
 import { parseGitUrl } from "./git-url"
+import { recordIssueInboxEvent, recordPrInboxEvent } from "./inbox-service"
 
 const SYNC_INTERVAL_MS = 60 * 60 * 1000
 const REPO_CONCURRENCY = 3
@@ -63,6 +64,16 @@ async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
     logger.warn({ err, repoId }, "[sync-scheduler] failed to sync milestones")
   }
 
+  // Snapshot existing issue/PR metadata before upserting so we only emit low-noise
+  // incremental inbox events (skipping initial full sync when DB has no rows yet).
+  const existingIssuesBefore = await db
+    .select({ id: issues.id, commentCount: issues.commentCount, state: issues.state })
+    .from(issues)
+    .where(eq(issues.repoId, repoId))
+  const hadExistingIssues = existingIssuesBefore.length > 0
+  const prevIssueMap = new Map(existingIssuesBefore.map((i) => [i.id, i]))
+  const issueInboxTriggers: Array<{ issueId: string; number: number; title: string; delta: number }> = []
+
   let totalIssues = 0
   try {
     let page = 1
@@ -89,6 +100,17 @@ async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
             createdAt: new Date(gi.created_at).getTime(),
             updatedAt: new Date(gi.updated_at).getTime(),
           }
+          if (hadExistingIssues && values.state === "open") {
+            const prev = prevIssueMap.get(values.id)
+            if (prev && values.commentCount > prev.commentCount) {
+              issueInboxTriggers.push({
+                issueId: values.id,
+                number: values.number,
+                title: values.title,
+                delta: values.commentCount - prev.commentCount,
+              })
+            }
+          }
           const { id: _id, createdAt: _ca, ...updateSet } = values
           await tx.insert(issues).values(values).onConflictDoUpdate({ target: issues.id, set: updateSet })
         }
@@ -99,6 +121,15 @@ async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
     }
   } catch (err) {
     logger.warn({ err, repoId }, "[sync-scheduler] failed to sync issues")
+  }
+
+  for (const trig of issueInboxTriggers) {
+    void recordIssueInboxEvent({
+      repoId,
+      issueId: trig.issueId,
+      eventType: "issue_comment",
+      previewText: `新增 ${trig.delta} 条评论 · #${trig.number} ${trig.title}`,
+    })
   }
 
   const allIssues = await db.select({ number: issues.number }).from(issues).where(eq(issues.repoId, repoId))
@@ -203,6 +234,23 @@ async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
     logger.warn({ err, repoId }, "[sync-scheduler] failed to sync tags")
   }
 
+  const existingPrsBefore = await db
+    .select({
+      id: pullRequests.id,
+      commentCount: pullRequests.commentCount,
+      mergeable: pullRequests.mergeable,
+      state: pullRequests.state,
+    })
+    .from(pullRequests)
+    .where(eq(pullRequests.repoId, repoId))
+  const hadExistingPrs = existingPrsBefore.length > 0
+  const prevPrMap = new Map(existingPrsBefore.map((p) => [p.id, p]))
+  const prInboxTriggers: Array<{
+    prId: string
+    eventType: "pr_opened" | "pr_conflict" | "pr_comment"
+    previewText: string
+  }> = []
+
   let totalPrs = 0
   try {
     const states: Array<"open" | "closed"> = ["open", "closed"]
@@ -284,6 +332,28 @@ async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
               diffStats,
             }
             const { id: _id, createdAt: _ca, ...updateSet } = values
+            if (hadExistingPrs && values.state === "open") {
+              const prev = prevPrMap.get(values.id)
+              if (!prev) {
+                prInboxTriggers.push({
+                  prId: values.id,
+                  eventType: "pr_opened",
+                  previewText: `新 PR #${values.number}（${values.headBranch} → ${values.baseBranch}）: ${values.title}`,
+                })
+              } else if (values.mergeable === "false" && prev.mergeable !== "false") {
+                prInboxTriggers.push({
+                  prId: values.id,
+                  eventType: "pr_conflict",
+                  previewText: `PR #${values.number} 出现合并冲突: ${values.title}`,
+                })
+              } else if (values.commentCount > prev.commentCount) {
+                prInboxTriggers.push({
+                  prId: values.id,
+                  eventType: "pr_comment",
+                  previewText: `PR #${values.number} 新增 ${values.commentCount - prev.commentCount} 条评论`,
+                })
+              }
+            }
             await tx.insert(pullRequests).values(values).onConflictDoUpdate({ target: pullRequests.id, set: updateSet })
           }
         })
@@ -295,6 +365,15 @@ async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
     }
   } catch (err) {
     logger.warn({ err, repoId }, "[sync-scheduler] failed to sync PRs")
+  }
+
+  for (const trig of prInboxTriggers) {
+    void recordPrInboxEvent({
+      repoId,
+      prId: trig.prId,
+      eventType: trig.eventType,
+      previewText: trig.previewText,
+    })
   }
 
   const allPrs = await db

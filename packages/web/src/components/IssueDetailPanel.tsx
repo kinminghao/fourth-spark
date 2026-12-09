@@ -20,7 +20,14 @@ import rehypeHighlight from "rehype-highlight"
 import rehypeRaw from "rehype-raw"
 import remarkGfm from "remark-gfm"
 import type { CustomAgent } from "../lib/api-client"
-import { createSession, type Issue, type IssueComment, listIssueComments, type Milestone } from "../lib/api-client"
+import {
+  createSession,
+  type Issue,
+  type IssueComment,
+  listIssueComments,
+  type Milestone,
+  updateIssue as updateIssueApi,
+} from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { fmtDate } from "../lib/date-utils"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
@@ -36,19 +43,29 @@ import { MarkdownTable } from "./MarkdownTable"
 export function IssueDetailPanel({
   issue,
   milestone,
+  repoIdOverride,
+  repoNameOverride,
+  onIssueUpdated,
   onBack,
   onClose,
   onToggleSidebar,
 }: {
   issue: Issue
   milestone?: Milestone
+  repoIdOverride?: string | null
+  repoNameOverride?: string | null
+  onIssueUpdated?: (updated: Issue) => void
   onBack?: () => void
   onClose?: () => void
   onToggleSidebar?: () => void
 }) {
   const navigate = useNavigate()
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
-  const repoName = useRepoStore(selectActiveRepoName)
+  const storeRepoId = useRepoStore((s) => s.activeRepoId)
+  const storeRepoName = useRepoStore(selectActiveRepoName)
+  const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
+  const activeRepoId = repoIdOverride !== undefined ? repoIdOverride : storeRepoId
+  const repoName = repoNameOverride !== undefined ? repoNameOverride : storeRepoName
+  const isCrossRepo = Boolean(repoIdOverride && repoIdOverride !== storeRepoId)
   const [comments, setComments] = useState<IssueComment[]>([])
   const [loadingComments, setLoadingComments] = useState(false)
   const [togglingState, setTogglingState] = useState(false)
@@ -81,9 +98,10 @@ export function IssueDetailPanel({
   }, [activeRepoId, issue.number])
 
   const handleStart = () => {
+    if (activeRepoId && activeRepoId !== storeRepoId) setActiveRepo(activeRepoId)
     useIssueStore.getState().setSelectedIssue(issue.id)
     useSessionStore.setState({ activeSessionId: null })
-    navigate(`/${encodeURIComponent(repoName!)}/run`)
+    if (repoName) navigate(`/${encodeURIComponent(repoName)}/run`)
   }
 
   const handleDirectAssign = async (agent: CustomAgent) => {
@@ -104,7 +122,7 @@ export function IssueDetailPanel({
         agent.runtimeType ?? undefined,
       )
       useToastStore.getState().addToast(`已指派 #${issue.number} 给 ${agent.name} 后台执行`, "success")
-      void useSessionStore.getState().loadSessions(activeRepoId)
+      if (!isCrossRepo) void useSessionStore.getState().loadSessions(activeRepoId)
       void useInboxStore.getState().loadInbox({ silent: true })
     } catch (err) {
       useToastStore.getState().addToast(err instanceof Error ? err.message : `指派给 ${agent.name} 失败`, "error")
@@ -197,25 +215,40 @@ export function IssueDetailPanel({
               <span className="hidden sm:inline">源站</span>
             </a>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              useIssueStore.getState().enterMatchMode(issue.id)
-              useSessionStore.setState({ activeSessionId: null })
-              navigate(`/${encodeURIComponent(repoName!)}/run`)
-            }}
-            className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
-          >
-            <GitBranch className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">匹配子任务</span>
-          </button>
+          {!isCrossRepo && repoName && (
+            <button
+              type="button"
+              onClick={() => {
+                useIssueStore.getState().enterMatchMode(issue.id)
+                useSessionStore.setState({ activeSessionId: null })
+                navigate(`/${encodeURIComponent(repoName)}/run`)
+              }}
+              className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">匹配子任务</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={togglingState}
             onClick={async () => {
+              if (!activeRepoId) return
               setTogglingState(true)
-              await updateIssueState(activeRepoId!, issue.number, issue.state === "open" ? "closed" : "open")
-              setTogglingState(false)
+              const nextState = issue.state === "open" ? "closed" : "open"
+              try {
+                if (isCrossRepo) {
+                  const updated = await updateIssueApi(activeRepoId, issue.number, { state: nextState })
+                  onIssueUpdated?.(updated)
+                } else {
+                  await updateIssueState(activeRepoId, issue.number, nextState)
+                  onIssueUpdated?.({ ...issue, state: nextState })
+                }
+              } catch (err) {
+                useToastStore.getState().addToast(err instanceof Error ? err.message : "更新 Issue 状态失败", "error")
+              } finally {
+                setTogglingState(false)
+              }
             }}
             className={clsx(
               "flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:opacity-40",

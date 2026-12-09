@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
   buildInboxListResponse,
+  computeInboxPriority,
+  computeNextEntityInboxRow,
   computeNextInboxRow,
   emitInboxChange,
   extractInboxEventFromSse,
@@ -8,6 +10,7 @@ import {
   type InboxStateRecord,
   isInboxItemActivelyRunning,
   isSnoozeExpired,
+  resolveInboxItemKey,
   sortInboxItems,
   subscribeInboxEvents,
   truncatePreview,
@@ -274,5 +277,50 @@ describe("inbox-service pure state machine", () => {
     unsub()
     emitInboxChange({ type: "inbox.changed", sessionId: "s2", repoId: "r1", at: 2 })
     expect(received).toEqual(["s1"])
+  })
+
+  test("multi-entity inbox helpers support issue and pr item keys, priorities, and resurfacing", () => {
+    expect(resolveInboxItemKey("s1")).toBe("session:s1")
+    expect(resolveInboxItemKey("session:s1")).toBe("session:s1")
+    expect(resolveInboxItemKey("issue:r1_42")).toBe("issue:r1_42")
+    expect(resolveInboxItemKey("pr:r1_pr_7")).toBe("pr:r1_pr_7")
+
+    expect(computeInboxPriority({ eventType: "pr_conflict", readAt: 1000 })).toBe(1)
+    expect(computeInboxPriority({ eventType: "issue_comment", readAt: null })).toBe(2)
+
+    const initial = computeNextEntityInboxRow(
+      null,
+      {
+        itemType: "issue",
+        entityId: "r1_42",
+        repoId: "r1",
+        eventType: "issue_comment",
+        previewText: "Agent 评论了 #42",
+        eventAt: 10_000,
+      },
+      10_000,
+    )
+    expect(initial.itemKey).toBe("issue:r1_42")
+    expect(initial.issueId).toBe("r1_42")
+    expect(initial.sessionId).toBeNull()
+    expect(initial.readAt).toBeNull()
+
+    const archived: InboxStateRecord = { ...initial, triageStatus: "archived", archivedAt: 15_000, readAt: 12_000 }
+    const resurfaced = computeNextEntityInboxRow(
+      archived,
+      {
+        itemType: "issue",
+        entityId: "r1_42",
+        repoId: "r1",
+        eventType: "issue_comment",
+        previewText: "新增 1 条评论",
+        eventAt: 30_000,
+      },
+      30_000,
+    )
+    expect(resurfaced.triageStatus).toBe("inbox")
+    expect(resurfaced.readAt).toBeNull()
+    expect(resurfaced.archivedAt).toBeNull()
+    expect(resurfaced.previewText).toBe("新增 1 条评论")
   })
 })

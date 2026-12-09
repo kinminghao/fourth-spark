@@ -20,6 +20,9 @@ export type DetailTab = "issue" | "pr"
 export function IssueDetailWithTabs({
   issue,
   milestone,
+  repoIdOverride,
+  repoNameOverride,
+  onIssueUpdated,
   tab,
   prNumber,
   onTabChange,
@@ -31,6 +34,9 @@ export function IssueDetailWithTabs({
 }: {
   issue: Issue
   milestone?: Milestone
+  repoIdOverride?: string | null
+  repoNameOverride?: string | null
+  onIssueUpdated?: (updated: Issue) => void
   tab: DetailTab
   prNumber: number | null
   onTabChange: (tab: DetailTab) => void
@@ -40,7 +46,8 @@ export function IssueDetailWithTabs({
   onClose?: () => void
   onToggleSidebar?: () => void
 }) {
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const storeRepoId = useRepoStore((s) => s.activeRepoId)
+  const activeRepoId = repoIdOverride !== undefined ? repoIdOverride : storeRepoId
   const enterMatchMode = usePrStore((s) => s.enterMatchMode)
   const [linkedPRs, setLinkedPRs] = useState<PullRequest[]>([])
   const [selectedPr, setSelectedPr] = useState<PersistentPullRequest | null>(null)
@@ -126,6 +133,9 @@ export function IssueDetailWithTabs({
         <IssueDetailPanel
           issue={issue}
           milestone={milestone}
+          repoIdOverride={repoIdOverride}
+          repoNameOverride={repoNameOverride}
+          onIssueUpdated={onIssueUpdated}
           onBack={onBack}
           onClose={onClose}
           onToggleSidebar={onToggleSidebar}
@@ -143,7 +153,13 @@ export function IssueDetailWithTabs({
                 返回列表
               </button>
             </div>
-            <PrDetailPanel pr={selectedPr} onBack={onBackToPrList} onEnterMatch={() => enterMatchMode(selectedPr.id)} />
+            <PrDetailPanel
+              pr={selectedPr}
+              repoIdOverride={repoIdOverride}
+              repoNameOverride={repoNameOverride}
+              onBack={onBackToPrList}
+              onEnterMatch={repoIdOverride ? undefined : () => enterMatchMode(selectedPr.id)}
+            />
           </div>
         ) : (
           <div className="flex flex-1 items-center justify-center">

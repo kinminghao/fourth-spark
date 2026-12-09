@@ -65,6 +65,8 @@ export interface InboxDetailState {
   repoId: string
   sessionId: string
   item: InboxItem
+  /** True when opened from a cross-repo View or Project tree rather than the Inbox list. */
+  external?: boolean
   session: Session | null
   messages: Message[]
   hasMore: boolean
@@ -76,6 +78,20 @@ export interface InboxDetailState {
   stopping: boolean
   sendError: string | null
   streamingConnected: boolean
+}
+
+export interface DirectSessionOpenParams {
+  repoId: string
+  repoName: string
+  repoLocalPath?: string
+  sessionId: string
+  title?: string
+  agent?: string | null
+  customAgentId?: string | null
+  customAgentName?: string | null
+  runtimeType?: string
+  liveStatus?: string
+  issueId?: string | null
 }
 
 interface InboxStoreState {
@@ -94,9 +110,11 @@ interface InboxStoreState {
   setAgentFilter: (agent: string | null) => void
   loadInbox: (opts?: { silent?: boolean }) => Promise<void>
   selectItem: (sessionId: string | null) => Promise<void>
+  openSessionDirectly: (params: DirectSessionOpenParams) => Promise<void>
   refreshSelectedDetail: () => Promise<void>
   loadMoreDetailMessages: () => Promise<void>
   performAction: (sessionId: string, action: InboxAction, opts?: { snoozedUntil?: number }) => Promise<void>
+  performEntityAction: (itemKey: string, action: InboxAction, opts?: { snoozedUntil?: number }) => Promise<void>
   batchAction: (action: "mark_all_read" | "archive_read") => Promise<void>
   sendReply: (content: string, opts?: { model?: string; variant?: string; files?: PromptFile[] }) => Promise<boolean>
   abortSelected: () => Promise<void>
@@ -163,7 +181,10 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           const inOptimisticWindow = Date.now() < (optimisticBusyUntil[currentSelected] ?? 0)
           const keepingActiveStream =
             state.detail?.sessionId === currentSelected &&
-            (isActiveStatus(state.detail.status?.type) || state.detail.streamingConnected || inOptimisticWindow)
+            (state.detail.external ||
+              isActiveStatus(state.detail.status?.type) ||
+              state.detail.streamingConnected ||
+              inOptimisticWindow)
           if (!keepingActiveStream) {
             nextDetail = null
             clearSelection = true
@@ -314,6 +335,111 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
     }
   },
 
+  async openSessionDirectly(params) {
+    const existing = get().items.find(
+      (i) => i.sessionId === params.sessionId && (i.itemType ?? "session") === "session",
+    )
+    if (existing) {
+      await get().selectItem(params.sessionId)
+      return
+    }
+
+    const version = ++detailRequestVersion
+    const syntheticItem: InboxItem = {
+      itemKey: `session:${params.sessionId}`,
+      itemType: "session",
+      sessionId: params.sessionId,
+      repoId: params.repoId,
+      repoName: params.repoName,
+      repoLocalPath: params.repoLocalPath ?? "",
+      sessionTitle: params.title ?? "未命名任务",
+      agent: params.agent ?? null,
+      customAgentId: params.customAgentId ?? null,
+      customAgentName: params.customAgentName ?? null,
+      runtimeType: params.runtimeType ?? "opencode",
+      issueId: params.issueId ?? null,
+      triageStatus: "inbox",
+      eventType: isActiveStatus(params.liveStatus) ? "running" : "completed",
+      liveStatus: params.liveStatus ?? "idle",
+      previewText: "",
+      readAt: Date.now(),
+      archivedAt: null,
+      snoozedUntil: null,
+      lastEventAt: Date.now(),
+      linkCount: 0,
+      sessionCompletedAt: null,
+    }
+
+    const seededStatus: SessionStatus | undefined = params.liveStatus
+      ? ({ type: params.liveStatus } as SessionStatus)
+      : undefined
+
+    set({
+      selectedSessionId: params.sessionId,
+      detail: {
+        repoId: params.repoId,
+        sessionId: params.sessionId,
+        item: syntheticItem,
+        external: true,
+        session: null,
+        messages: [],
+        hasMore: false,
+        loadingMore: false,
+        todos: [],
+        links: undefined,
+        status: seededStatus,
+        loading: true,
+        stopping: false,
+        sendError: null,
+        streamingConnected: false,
+      },
+    })
+
+    try {
+      const [snapshot, msgPage] = await Promise.all([
+        api.getSessionSnapshot(params.repoId, params.sessionId),
+        api.getMessages(params.repoId, params.sessionId, { limit: 40 }),
+      ])
+      if (version !== detailRequestVersion) return
+
+      set((state) => {
+        const cur = state.detail?.sessionId === params.sessionId ? state.detail : null
+        const resolvedStatus: SessionStatus = snapshot.status
+        const isBusy = isActiveStatus(resolvedStatus.type)
+        const resolvedTitle = snapshot.session?.title?.trim() || syntheticItem.sessionTitle
+        return {
+          detail: {
+            repoId: params.repoId,
+            sessionId: params.sessionId,
+            item: {
+              ...syntheticItem,
+              sessionTitle: resolvedTitle,
+              liveStatus: resolvedStatus.type,
+              eventType: isBusy ? "running" : syntheticItem.eventType,
+            },
+            external: true,
+            session: snapshot.session,
+            messages: msgPage.messages,
+            hasMore: msgPage.hasMore,
+            loadingMore: false,
+            todos: snapshot.todos,
+            links: snapshot.links,
+            status: resolvedStatus,
+            loading: false,
+            stopping: isBusy ? Boolean(cur?.stopping) : false,
+            sendError: cur?.sendError ?? null,
+            streamingConnected: Boolean(cur?.streamingConnected),
+          },
+        }
+      })
+    } catch {
+      if (version !== detailRequestVersion) return
+      set((state) =>
+        state.detail?.sessionId === params.sessionId ? { detail: { ...state.detail, loading: false } } : {},
+      )
+    }
+  },
+
   async refreshSelectedDetail() {
     const detail = get().detail
     if (!detail) return
@@ -434,6 +560,47 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           action: {
             label: "撤销",
             onClick: () => void get().performAction(sessionId, "unarchive"),
+          },
+        })
+      }
+    } catch {
+      notify("更新收件箱状态失败", "error")
+    }
+  },
+
+  async performEntityAction(itemKey, action, opts) {
+    try {
+      if (action === "read") {
+        const target = get().items.find((i) => i.itemKey === itemKey)
+        if (target && target.readAt === null) {
+          const now = Date.now()
+          set((state) => ({
+            items: state.items.map((it) => (it.itemKey === itemKey ? { ...it, readAt: now } : it)),
+            counts:
+              target.triageStatus === "inbox"
+                ? { ...state.counts, unread: Math.max(0, state.counts.unread - 1) }
+                : state.counts,
+          }))
+        }
+      }
+      await api.updateInboxItem(itemKey, action, opts)
+      if (action !== "read") {
+        await get().loadInbox({ silent: true })
+      }
+      if (action === "archive") {
+        notify("已归档动态", "success", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performEntityAction(itemKey, "unarchive"),
+          },
+        })
+      } else if (action === "unarchive") {
+        notify("已移回待处理", "info")
+      } else if (action === "snooze") {
+        notify("已延后提醒", "info", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performEntityAction(itemKey, "unarchive"),
           },
         })
       }
