@@ -46,7 +46,7 @@ interface NavItem {
 }
 
 const MAIN_NAV_ITEMS: NavItem[] = [
-  { segment: "inbox", icon: Inbox, label: "收件箱", description: "跨仓库待办与交付", global: true },
+  { segment: "inbox", icon: Inbox, label: "工作台", description: "收件箱 · 视图 · 项目", global: true },
   { segment: "run", icon: Play, label: "运行面板", description: "Agent 实时对话", global: false },
   {
     segment: "dev/issues",

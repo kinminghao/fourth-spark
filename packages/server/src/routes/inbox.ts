@@ -36,7 +36,7 @@ inboxRoutes.get("/", async (c) => {
 })
 
 inboxRoutes.patch("/:sessionId", async (c) => {
-  const sessionId = c.req.param("sessionId")
+  const idOrKey = decodeURIComponent(c.req.param("sessionId"))
   const body = (await c.req.json().catch(() => null)) as {
     action?: string
     snoozedUntil?: number
@@ -48,11 +48,11 @@ inboxRoutes.patch("/:sessionId", async (c) => {
   }
   const action = (ACTION_ALIASES[rawAction] ?? rawAction) as InboxAction
 
-  const updated = await applyInboxAction(sessionId, action, {
+  const updated = await applyInboxAction(idOrKey, action, {
     snoozedUntil: typeof body?.snoozedUntil === "number" ? body.snoozedUntil : undefined,
   })
   if (!updated) {
-    return c.json({ error: "Session not found" }, 404)
+    return c.json({ error: "Inbox item not found" }, 404)
   }
   return c.json(updated)
 })
@@ -61,6 +61,7 @@ inboxRoutes.post("/batch", async (c) => {
   const body = (await c.req.json().catch(() => null)) as {
     action?: "mark_all_read" | "archive_read" | "archive"
     sessionIds?: string[]
+    itemKeys?: string[]
     repoId?: string
   } | null
 
@@ -72,6 +73,7 @@ inboxRoutes.post("/batch", async (c) => {
   const affected = await batchApplyInboxAction({
     action: resolvedAction,
     sessionIds: Array.isArray(body.sessionIds) ? body.sessionIds : undefined,
+    itemKeys: Array.isArray(body.itemKeys) ? body.itemKeys : undefined,
     repoId: typeof body.repoId === "string" && body.repoId ? body.repoId : undefined,
   })
   return c.json({ ok: true, affected })

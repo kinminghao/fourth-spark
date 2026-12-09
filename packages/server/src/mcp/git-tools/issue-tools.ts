@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import { db } from "../../db/index"
 import { issueComments, issues } from "../../db/schema"
+import { recordIssueInboxEvent } from "../../lib/inbox-service"
 import { logger } from "../../middleware/logger"
 import { commentToDb, errorResult, getClientForRepo, issueToDb, linkSessionTarget, textResult } from "./helpers"
 
@@ -118,6 +119,12 @@ export function registerIssueTools(server: McpServer, repoId: string, sessionId?
         const { id: _, createdAt: __, ...updateSet } = values
         await db.insert(issues).values(values).onConflictDoUpdate({ target: issues.id, set: updateSet })
         logger.info({ repoId, issueNumber: number }, "MCP: updated issue")
+        void recordIssueInboxEvent({
+          repoId,
+          issueId: values.id,
+          eventType: "issue_updated",
+          previewText: `Agent 更新了 #${number}${state ? `（状态：${state}）` : ""}: ${issue.title}`,
+        })
         return textResult(issue)
       } catch (err) {
         return errorResult(String(err))
@@ -142,6 +149,12 @@ export function registerIssueTools(server: McpServer, repoId: string, sessionId?
         const values = commentToDb(repoId, issue_number, comment)
         await db.insert(issueComments).values(values).onConflictDoNothing()
         logger.info({ repoId, issueNumber: issue_number }, "MCP: created comment")
+        void recordIssueInboxEvent({
+          repoId,
+          issueId: `${repoId}_${issue_number}`,
+          eventType: "issue_comment",
+          previewText: `Agent 评论了 #${issue_number}: ${body}`,
+        })
         return textResult({ ok: true, issue_number })
       } catch (err) {
         return errorResult(String(err))

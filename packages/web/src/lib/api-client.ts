@@ -1096,6 +1096,13 @@ export interface IssueComment {
   updated_at: string
 }
 
+export async function getIssue(
+  repoId: string,
+  issueNumber: number,
+): Promise<{ issue: Issue; milestone: Milestone | null }> {
+  return apiFetch<{ issue: Issue; milestone: Milestone | null }>(`${repoBase(repoId)}/issues/${issueNumber}`)
+}
+
 export async function updateIssue(
   repoId: string,
   issueNumber: number,
@@ -1669,16 +1676,34 @@ export async function fetchAnalyticsSummary(
 }
 
 // ---------------------------------------------------------------------------
-// Cross-repo Inbox API
+// Cross-repo Inbox & Workbench API
 // ---------------------------------------------------------------------------
 
+export type InboxItemType = "session" | "issue" | "pr"
 export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
-export type InboxEventType = "needs_input" | "error" | "completed" | "running"
+export type InboxEventType =
+  | "needs_input"
+  | "error"
+  | "completed"
+  | "running"
+  | "issue_comment"
+  | "issue_updated"
+  | "pr_opened"
+  | "pr_conflict"
+  | "pr_comment"
 export type InboxBucket = "inbox" | "running" | "snoozed" | "archived"
 export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze"
 
+export interface InboxLinkedRef {
+  id: string
+  number: number
+  title: string
+  state: string
+}
+
 export interface InboxItem {
   itemKey: string
+  itemType?: InboxItemType
   sessionId: string
   repoId: string
   repoName: string
@@ -1689,6 +1714,10 @@ export interface InboxItem {
   customAgentName: string | null
   runtimeType: string
   issueId: string | null
+  issueNumber?: number | null
+  prId?: string | null
+  prNumber?: number | null
+  entityState?: string | null
   triageStatus: InboxTriageStatus
   eventType: InboxEventType
   liveStatus: string
@@ -1698,6 +1727,10 @@ export interface InboxItem {
   snoozedUntil: number | null
   lastEventAt: number
   linkCount: number
+  linkedIssues?: InboxLinkedRef[]
+  linkedPrs?: InboxLinkedRef[]
+  todoDone?: number
+  todoTotal?: number
   sessionCompletedAt: number | null
 }
 
@@ -1728,11 +1761,11 @@ export async function listInbox(params?: {
 }
 
 export async function updateInboxItem(
-  sessionId: string,
+  idOrKey: string,
   action: InboxAction,
   opts?: { snoozedUntil?: number },
 ): Promise<void> {
-  await apiFetch<unknown>(`/api/inbox/${encodeURIComponent(sessionId)}`, {
+  await apiFetch<unknown>(`/api/inbox/${encodeURIComponent(idOrKey)}`, {
     method: "PATCH",
     body: JSON.stringify({ action, ...(opts?.snoozedUntil ? { snoozedUntil: opts.snoozedUntil } : {}) }),
   })
@@ -1741,10 +1774,145 @@ export async function updateInboxItem(
 export async function batchUpdateInbox(params: {
   action: "mark_all_read" | "archive_read" | "archive"
   sessionIds?: string[]
+  itemKeys?: string[]
   repoId?: string
 }): Promise<{ ok: boolean; affected: number }> {
   return apiFetch<{ ok: boolean; affected: number }>("/api/inbox/batch", {
     method: "POST",
     body: JSON.stringify(params),
   })
+}
+
+export type WorkViewId = "running" | "attention" | "issues" | "pulls" | "recent"
+
+export interface WorkViewCounts {
+  running: number
+  attention: number
+  issues: number
+  pulls: number
+  recent: number
+}
+
+export interface WorkProjectSummary {
+  repoId: string
+  repoName: string
+  localPath: string
+  branch: string | null
+  runningCount: number
+  activeSessionCount: number
+  openIssueCount: number
+  openPrCount: number
+}
+
+export interface WorkOverviewResponse {
+  viewCounts: WorkViewCounts
+  projects: WorkProjectSummary[]
+}
+
+export interface WorkSessionItem {
+  kind: "session"
+  id: string
+  repoId: string
+  repoName: string
+  title: string
+  agent: string | null
+  customAgentId: string | null
+  customAgentName: string | null
+  runtimeType: string
+  liveStatus: string
+  eventType: string | null
+  previewText: string
+  todoDone: number
+  todoTotal: number
+  issueId: string | null
+  completedAt: number | null
+  updatedAt: number
+}
+
+export interface WorkIssueItem {
+  kind: "issue"
+  id: string
+  repoId: string
+  repoName: string
+  number: number
+  title: string
+  state: string
+  labels: Array<{ id: number; name: string; color: string }>
+  milestoneTitle: string | null
+  authorLogin: string | null
+  commentCount: number
+  sessionCount: number
+  activeAgentName: string | null
+  activeAgentRunning: boolean
+  updatedAt: number
+}
+
+export interface WorkPrItem {
+  kind: "pr"
+  id: string
+  repoId: string
+  repoName: string
+  number: number
+  title: string
+  state: string
+  headBranch: string
+  baseBranch: string
+  mergeable: string | null
+  draft: number
+  additions: number | null
+  deletions: number | null
+  changedFilesCount: number | null
+  commentCount: number
+  authorLogin: string | null
+  sessionCount: number
+  updatedAt: number
+}
+
+export type WorkListItem = WorkSessionItem | WorkIssueItem | WorkPrItem
+
+export interface WorkProjectItemsResponse {
+  repoId: string
+  repoName: string
+  sessions: WorkSessionItem[]
+  sessionsTotal: number
+  issues: WorkIssueItem[]
+  issuesTotal: number
+  pulls: WorkPrItem[]
+  pullsTotal: number
+}
+
+export interface WorkViewResponse {
+  viewId: WorkViewId
+  items: WorkListItem[]
+  total: number
+}
+
+export async function getWorkOverview(): Promise<WorkOverviewResponse> {
+  return apiFetch<WorkOverviewResponse>("/api/work/overview")
+}
+
+export async function getWorkProjectItems(repoId: string, limit = 6): Promise<WorkProjectItemsResponse> {
+  return apiFetch<WorkProjectItemsResponse>(`/api/work/projects/${encodeURIComponent(repoId)}/items?limit=${limit}`)
+}
+
+export async function listWorkViewItems(
+  viewId: WorkViewId,
+  params?: {
+    repoId?: string
+    agentId?: string
+    q?: string
+    state?: string
+    limit?: number
+    offset?: number
+  },
+): Promise<WorkViewResponse> {
+  const qs = new URLSearchParams()
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.agentId) qs.set("agentId", params.agentId)
+  if (params?.q) qs.set("q", params.q)
+  if (params?.state) qs.set("state", params.state)
+  if (params?.limit != null) qs.set("limit", String(params.limit))
+  if (params?.offset != null) qs.set("offset", String(params.offset))
+  const suffix = qs.toString()
+  return apiFetch<WorkViewResponse>(`/api/work/views/${encodeURIComponent(viewId)}${suffix ? `?${suffix}` : ""}`)
 }
