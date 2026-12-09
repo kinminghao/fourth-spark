@@ -65,8 +65,8 @@ export type AntigravitySseSink = (sessionId: string, eventType: string, raw: str
 export type AntigravityMessageLoader = (sessionId: string) => Promise<Message[]>
 export type AntigravityConfigLoader = (sessionId: string) => Promise<SessionConfigTarget | null>
 
-const DEFAULT_MAX_LIVE_PROCESSES = 8
-const DEFAULT_MAX_CONCURRENT_TURNS = 4
+const DEFAULT_MAX_LIVE_PROCESSES = 20
+const DEFAULT_MAX_CONCURRENT_TURNS = 10
 const DEFAULT_MAX_QUEUED_PROMPTS = 20
 const IDLE_REAP_INTERVAL_MIN_MS = 1_000
 const IDLE_REAP_INTERVAL_MAX_MS = 30_000
@@ -76,9 +76,9 @@ export type AntigravityClientOptions = {
   onSseBlock?: AntigravitySseSink
   loadMessages?: AntigravityMessageLoader
   loadSessionConfig?: AntigravityConfigLoader
-  /** Maximum number of live ACP subprocesses per repo client (default: 8). */
+  /** Maximum number of live ACP subprocesses per repo client (default: 20). */
   maxLiveProcesses?: number
-  /** Maximum number of simultaneously executing turns per repo client (default: 4). */
+  /** Maximum number of simultaneously executing turns per repo client (default: 10). */
   maxConcurrentTurns?: number
   /** Maximum number of queued prompts per busy session (default: 20). */
   maxQueuedPrompts?: number
