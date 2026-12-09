@@ -16,6 +16,7 @@ describe("useWorkStore", () => {
       overview: null,
       overviewLoading: false,
       overviewLoaded: false,
+      projectOrder: [],
       expandedProjects: {},
       projectItems: {},
       projectLoading: {},
@@ -231,5 +232,52 @@ describe("useWorkStore", () => {
     expect(useWorkStore.getState().issueDetail.issue?.number).toBe(9)
     expect(useInboxStore.getState().counts.unread).toBe(0)
     expect(patchCalls).toContain("/api/inbox/issue%3Ar1_9")
+  })
+
+  test("reorderProjects optimistically updates overview projects and persists to server", async () => {
+    const putBodies: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString()
+      if (url === "/api/work/projects/order" && init?.method === "PUT" && typeof init.body === "string") {
+        putBodies.push(init.body)
+      }
+      return new Response(JSON.stringify({ ok: true, repoIds: ["r2", "r1"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    }) as typeof fetch
+
+    useWorkStore.setState({
+      overview: {
+        viewCounts: { running: 0, attention: 0, issues: 0, pulls: 0, recent: 0 },
+        projects: [
+          {
+            repoId: "r1",
+            repoName: "org/a",
+            localPath: "/a",
+            branch: "main",
+            runningCount: 0,
+            activeSessionCount: 0,
+            openIssueCount: 0,
+            openPrCount: 0,
+          },
+          {
+            repoId: "r2",
+            repoName: "org/b",
+            localPath: "/b",
+            branch: "main",
+            runningCount: 0,
+            activeSessionCount: 0,
+            openIssueCount: 0,
+            openPrCount: 0,
+          },
+        ],
+      },
+    })
+
+    await useWorkStore.getState().reorderProjects(["r2", "r1"])
+    expect(useWorkStore.getState().projectOrder).toEqual(["r2", "r1"])
+    expect(useWorkStore.getState().overview?.projects.map((p) => p.repoId)).toEqual(["r2", "r1"])
+    expect(putBodies).toEqual([JSON.stringify({ repoIds: ["r2", "r1"] })])
   })
 })

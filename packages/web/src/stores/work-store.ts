@@ -13,6 +13,46 @@ import * as api from "../lib/api-client"
 import { useInboxStore } from "./inbox-store"
 
 const EXPANDED_STORAGE_KEY = "fourth-spark:work-expanded-projects"
+const PROJECT_ORDER_STORAGE_KEY = "fourth-spark:work-project-order"
+
+function loadProjectOrderFromStorage(): string[] {
+  try {
+    const raw = localStorage.getItem(PROJECT_ORDER_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+  } catch {
+    return []
+  }
+}
+
+function saveProjectOrderToStorage(order: readonly string[]): void {
+  try {
+    localStorage.setItem(PROJECT_ORDER_STORAGE_KEY, JSON.stringify(order))
+  } catch {
+    // Ignore quota/private mode errors
+  }
+}
+
+export function applyProjectOrder<T extends { repoId: string; repoName: string }>(
+  projects: readonly T[],
+  order: readonly string[],
+): T[] {
+  if (order.length === 0) return [...projects]
+  const rank = new Map<string, number>()
+  order.forEach((id, idx) => {
+    if (!rank.has(id)) rank.set(id, idx)
+  })
+  return [...projects].sort((a, b) => {
+    const ra = rank.get(a.repoId)
+    const rb = rank.get(b.repoId)
+    if (ra !== undefined && rb !== undefined) return ra - rb
+    if (ra !== undefined) return -1
+    if (rb !== undefined) return 1
+    return a.repoName.localeCompare(b.repoName)
+  })
+}
 
 function loadExpandedFromStorage(): Record<string, boolean> {
   try {
@@ -111,6 +151,7 @@ interface WorkStoreState {
   overview: WorkOverviewResponse | null
   overviewLoading: boolean
   overviewLoaded: boolean
+  projectOrder: string[]
 
   expandedProjects: Record<string, boolean>
   projectItems: Record<string, WorkProjectItemsResponse>
@@ -125,6 +166,7 @@ interface WorkStoreState {
   prDetail: PrDetailLoadState
 
   loadOverview: (opts?: { silent?: boolean }) => Promise<void>
+  reorderProjects: (orderedRepoIds: string[]) => Promise<void>
   toggleProject: (repoId: string) => void
   loadProjectItems: (repoId: string, opts?: { silent?: boolean }) => Promise<void>
 
@@ -185,6 +227,7 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
   overview: null,
   overviewLoading: false,
   overviewLoaded: false,
+  projectOrder: loadProjectOrderFromStorage(),
 
   expandedProjects: loadExpandedFromStorage(),
   projectItems: {},
@@ -202,7 +245,9 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
     if (!opts?.silent) set({ overviewLoading: true })
     try {
       const overview = await api.getWorkOverview()
-      set({ overview, overviewLoading: false, overviewLoaded: true })
+      const serverOrder = overview.projects.map((p) => p.repoId)
+      saveProjectOrderToStorage(serverOrder)
+      set({ overview, projectOrder: serverOrder, overviewLoading: false, overviewLoaded: true })
 
       // Refresh any already-expanded project trees silently so counts/items stay fresh.
       const expanded = get().expandedProjects
@@ -213,6 +258,25 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
       }
     } catch {
       set({ overviewLoading: false, overviewLoaded: true })
+    }
+  },
+
+  async reorderProjects(orderedRepoIds) {
+    const deduped = Array.from(new Set(orderedRepoIds.filter(Boolean)))
+    saveProjectOrderToStorage(deduped)
+    set((state) => ({
+      projectOrder: deduped,
+      overview: state.overview
+        ? {
+            ...state.overview,
+            projects: applyProjectOrder(state.overview.projects, deduped),
+          }
+        : state.overview,
+    }))
+    try {
+      await api.saveWorkProjectOrder(deduped)
+    } catch {
+      // Keep local optimistic order; next overview load will reconcile if server rejected.
     }
   },
 

@@ -1,11 +1,30 @@
 import { Hono } from "hono"
-import { getWorkOverview, getWorkProjectItems, isValidWorkViewId, listWorkViewItems } from "../lib/work-service"
+import { z } from "zod"
+import { parseBody } from "../lib/validation"
+import {
+  getWorkOverview,
+  getWorkProjectItems,
+  isValidWorkViewId,
+  listWorkViewItems,
+  saveWorkProjectOrder,
+} from "../lib/work-service"
+
+const ProjectOrderBody = z.object({
+  repoIds: z.array(z.string().min(1)).max(500),
+})
 
 export const workRoutes = new Hono()
 
 workRoutes.get("/overview", async (c) => {
   const overview = await getWorkOverview()
   return c.json(overview)
+})
+
+workRoutes.put("/projects/order", async (c) => {
+  const [body, err] = await parseBody(c, ProjectOrderBody)
+  if (err) return err
+  const repoIds = await saveWorkProjectOrder(body.repoIds)
+  return c.json({ ok: true, repoIds })
 })
 
 workRoutes.get("/projects/:repoId/items", async (c) => {

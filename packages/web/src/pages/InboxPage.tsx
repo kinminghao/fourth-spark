@@ -151,6 +151,7 @@ export function InboxPage() {
 
   // Work store
   const overview = useWorkStore((s) => s.overview)
+  const projectOrder = useWorkStore((s) => s.projectOrder)
   const expandedProjects = useWorkStore((s) => s.expandedProjects)
   const projectItems = useWorkStore((s) => s.projectItems)
   const projectLoading = useWorkStore((s) => s.projectLoading)
@@ -162,6 +163,7 @@ export function InboxPage() {
   const prDetail = useWorkStore((s) => s.prDetail)
 
   const loadOverview = useWorkStore((s) => s.loadOverview)
+  const reorderProjects = useWorkStore((s) => s.reorderProjects)
   const toggleProject = useWorkStore((s) => s.toggleProject)
   const loadProjectItems = useWorkStore((s) => s.loadProjectItems)
   const openView = useWorkStore((s) => s.openView)
@@ -628,6 +630,7 @@ export function InboxPage() {
         inboxLoading={loading}
         inboxLoaded={loaded}
         overview={overview}
+        projectOrder={projectOrder}
         expandedProjects={expandedProjects}
         projectItems={projectItems}
         projectLoading={projectLoading}
@@ -644,6 +647,7 @@ export function InboxPage() {
         onSelectInboxItem={(item) => void openInboxItem(item)}
         onSelectView={(viewId: WorkViewId) => void openView(viewId)}
         onToggleProject={toggleProject}
+        onReorderProjects={(orderedRepoIds) => void reorderProjects(orderedRepoIds)}
         onOpenProjectGroup={handleOpenProjectGroup}
         onOpenProjectSession={handleOpenProjectSession}
         onOpenProjectIssue={handleOpenProjectIssue}

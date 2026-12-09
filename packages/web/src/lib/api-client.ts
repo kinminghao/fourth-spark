@@ -1891,6 +1891,13 @@ export async function getWorkOverview(): Promise<WorkOverviewResponse> {
   return apiFetch<WorkOverviewResponse>("/api/work/overview")
 }
 
+export async function saveWorkProjectOrder(repoIds: string[]): Promise<{ ok: boolean; repoIds: string[] }> {
+  return apiFetch<{ ok: boolean; repoIds: string[] }>("/api/work/projects/order", {
+    method: "PUT",
+    body: JSON.stringify({ repoIds }),
+  })
+}
+
 export async function getWorkProjectItems(repoId: string, limit = 6): Promise<WorkProjectItemsResponse> {
   return apiFetch<WorkProjectItemsResponse>(`/api/work/projects/${encodeURIComponent(repoId)}/items?limit=${limit}`)
 }

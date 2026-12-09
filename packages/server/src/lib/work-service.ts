@@ -10,6 +10,7 @@ import {
   repos,
   sessionLinks,
   sessions,
+  settings,
   todos,
 } from "../db/schema"
 import { runGit } from "./git-runner"
@@ -120,9 +121,71 @@ export interface WorkViewResponse {
 }
 
 const VALID_VIEW_IDS = new Set<WorkViewId>(["running", "attention", "issues", "pulls", "recent"])
+export const WORK_PROJECT_ORDER_KEY = "work_project_order"
 
 export function isValidWorkViewId(value: string): value is WorkViewId {
   return VALID_VIEW_IDS.has(value as WorkViewId)
+}
+
+export function parseProjectOrder(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const item of parsed) {
+      if (typeof item === "string" && item.trim() && !seen.has(item)) {
+        seen.add(item)
+        result.push(item)
+      }
+    }
+    return result
+  } catch {
+    return []
+  }
+}
+
+export function sortProjectsByOrder<T extends { repoId: string; repoName: string }>(
+  projects: readonly T[],
+  orderedIds: readonly string[],
+): T[] {
+  if (orderedIds.length === 0) {
+    return [...projects].sort((a, b) => a.repoName.localeCompare(b.repoName))
+  }
+  const rank = new Map<string, number>()
+  orderedIds.forEach((id, idx) => {
+    if (!rank.has(id)) rank.set(id, idx)
+  })
+  return [...projects].sort((a, b) => {
+    const ra = rank.get(a.repoId)
+    const rb = rank.get(b.repoId)
+    if (ra !== undefined && rb !== undefined) return ra - rb
+    if (ra !== undefined) return -1
+    if (rb !== undefined) return 1
+    return a.repoName.localeCompare(b.repoName)
+  })
+}
+
+export async function saveWorkProjectOrder(repoIds: readonly string[]): Promise<string[]> {
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  for (const id of repoIds) {
+    const trimmed = id.trim()
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      deduped.push(trimmed)
+    }
+  }
+  const now = Date.now()
+  await db
+    .insert(settings)
+    .values({ key: WORK_PROJECT_ORDER_KEY, value: JSON.stringify(deduped), updatedAt: now })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: JSON.stringify(deduped), updatedAt: now },
+    })
+  return deduped
 }
 
 function isRunningStatus(status: string | undefined): boolean {
@@ -168,7 +231,7 @@ export async function getWorkOverview(): Promise<WorkOverviewResponse> {
     }
   }
 
-  const [liveStatuses, sessionRows, issueCountRows, prCountRows, attentionInboxRows, conflictPrRows] =
+  const [liveStatuses, sessionRows, issueCountRows, prCountRows, attentionInboxRows, conflictPrRows, orderSettingRow] =
     await Promise.all([
       collectLiveStatusesAcrossRepos(repoIds),
       db
@@ -199,6 +262,7 @@ export async function getWorkOverview(): Promise<WorkOverviewResponse> {
         .select({ id: pullRequests.id })
         .from(pullRequests)
         .where(and(eq(pullRequests.state, "open"), eq(pullRequests.mergeable, "false"))),
+      db.select({ value: settings.value }).from(settings).where(eq(settings.key, WORK_PROJECT_ORDER_KEY)).limit(1),
     ])
 
   const branches = allRepos.map((r) => {
@@ -238,16 +302,20 @@ export async function getWorkOverview(): Promise<WorkOverviewResponse> {
   const totalOpenIssues = issueCountRows.reduce((acc, r) => acc + r.total, 0)
   const totalOpenPrs = prCountRows.reduce((acc, r) => acc + r.total, 0)
 
-  const projects: WorkProjectSummary[] = allRepos.map((r, idx) => ({
-    repoId: r.id,
-    repoName: r.name,
-    localPath: r.localPath,
-    branch: branches[idx] ?? null,
-    runningCount: runningByRepo.get(r.id) ?? 0,
-    activeSessionCount: activeSessionsByRepo.get(r.id) ?? 0,
-    openIssueCount: openIssuesByRepo.get(r.id) ?? 0,
-    openPrCount: openPrsByRepo.get(r.id) ?? 0,
-  }))
+  const orderedIds = parseProjectOrder(orderSettingRow[0]?.value)
+  const projects: WorkProjectSummary[] = sortProjectsByOrder(
+    allRepos.map((r, idx) => ({
+      repoId: r.id,
+      repoName: r.name,
+      localPath: r.localPath,
+      branch: branches[idx] ?? null,
+      runningCount: runningByRepo.get(r.id) ?? 0,
+      activeSessionCount: activeSessionsByRepo.get(r.id) ?? 0,
+      openIssueCount: openIssuesByRepo.get(r.id) ?? 0,
+      openPrCount: openPrsByRepo.get(r.id) ?? 0,
+    })),
+    orderedIds,
+  )
 
   return {
     viewCounts: {
