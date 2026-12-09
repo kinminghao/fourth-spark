@@ -87,19 +87,29 @@ function buildPrAssignPrompt(
 
 export function PrDetailPanel({
   pr,
+  repoIdOverride,
+  repoNameOverride,
+  onMerged,
   onBack,
   onClose,
   onEnterMatch,
   onNavigateToIssue,
 }: {
   pr: PersistentPullRequest
+  repoIdOverride?: string | null
+  repoNameOverride?: string | null
+  onMerged?: () => void
   onBack?: () => void
   onClose?: () => void
-  onEnterMatch: () => void
-  onNavigateToIssue?: (issueId: string) => void
+  onEnterMatch?: () => void
+  onNavigateToIssue?: (issueId: string, issueNumber?: number) => void
 }) {
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
-  const repoName = useRepoStore(selectActiveRepoName)
+  const storeRepoId = useRepoStore((s) => s.activeRepoId)
+  const storeRepoName = useRepoStore(selectActiveRepoName)
+  const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
+  const activeRepoId = repoIdOverride !== undefined ? repoIdOverride : storeRepoId
+  const repoName = repoNameOverride !== undefined ? repoNameOverride : storeRepoName
+  const isCrossRepo = Boolean(repoIdOverride && repoIdOverride !== storeRepoId)
   const [merging, setMerging] = useState(false)
   const [comments, setComments] = useState<IssueComment[]>([])
   const [loadingComments, setLoadingComments] = useState(false)
@@ -150,12 +160,13 @@ export function PrDetailPanel({
         const openIssues = linkedIssues.filter((i) => i.state === "open")
         await Promise.all(openIssues.map((i) => updateIssue(activeRepoId, i.number, { state: "closed" })))
         setLinkedIssues((prev) => prev.map((i) => (i.state === "open" ? { ...i, state: "closed" as const } : i)))
-        void useIssueStore.getState().loadIssues(activeRepoId)
+        if (!isCrossRepo) void useIssueStore.getState().loadIssues(activeRepoId)
         useToastStore.getState().addToast(`PR #${pr.number} 合入成功，已关闭 ${openIssues.length} 个 Issue`, "success")
       } else {
         useToastStore.getState().addToast(`PR #${pr.number} 合入成功`, "success")
       }
-      void usePrStore.getState().loadPulls(activeRepoId)
+      if (!isCrossRepo) void usePrStore.getState().loadPulls(activeRepoId)
+      onMerged?.()
     } catch (err) {
       let msg = "合入失败"
       if (err instanceof ApiError) {
@@ -180,8 +191,9 @@ export function PrDetailPanel({
 
   const handleResolveConflict = () => {
     const draft = buildPrAssignPrompt(pr, comments, "conflict")
+    if (activeRepoId && activeRepoId !== storeRepoId) setActiveRepo(activeRepoId)
     useSessionStore.setState({ activeSessionId: null })
-    navigate(`/${encodeURIComponent(repoName!)}/run?draft=${encodeURIComponent(draft)}`)
+    if (repoName) navigate(`/${encodeURIComponent(repoName)}/run?draft=${encodeURIComponent(draft)}`)
   }
 
   const handleAssignToAgent = async (agent: CustomAgent, mode: "review" | "conflict" = "review") => {
@@ -202,7 +214,7 @@ export function PrDetailPanel({
         agent.runtimeType || undefined,
       )
       await addSessionLink(activeRepoId, created.id, "pr", pr.id).catch(() => {})
-      void useSessionStore.getState().loadSessions(activeRepoId)
+      if (!isCrossRepo) void useSessionStore.getState().loadSessions(activeRepoId)
       void useInboxStore.getState().loadInbox({ silent: true })
       useToastStore
         .getState()
@@ -286,14 +298,16 @@ export function PrDetailPanel({
               <span className="hidden sm:inline">源站</span>
             </a>
           )}
-          <button
-            type="button"
-            onClick={onEnterMatch}
-            className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">关联 Issue</span>
-          </button>
+          {onEnterMatch && (
+            <button
+              type="button"
+              onClick={onEnterMatch}
+              className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">关联 Issue</span>
+            </button>
+          )}
           {collaborators.length > 0 && (
             <div ref={assignMenuRef} className="relative">
               <button
@@ -416,7 +430,7 @@ export function PrDetailPanel({
                   <div key={issue.id} className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => onNavigateToIssue?.(issue.id)}
+                      onClick={() => onNavigateToIssue?.(issue.id, issue.number)}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 transition-colors hover:bg-elevated/60"
                     >
                       <span
@@ -577,7 +591,7 @@ export function PrDetailPanel({
         defaultInstruction={buildPrAssignPrompt(pr, comments, pr.mergeable === "false" ? "conflict" : "review")}
         onDispatched={async ({ repoId, sessionId }) => {
           await addSessionLink(repoId, sessionId, "pr", pr.id).catch(() => {})
-          void useSessionStore.getState().loadSessions(repoId)
+          if (repoId === storeRepoId) void useSessionStore.getState().loadSessions(repoId)
         }}
       />
     </div>

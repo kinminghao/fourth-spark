@@ -1,49 +1,36 @@
 import clsx from "clsx"
 import {
-  AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   ArrowRightLeft,
   ArrowUpRight,
-  Box,
-  Check,
-  CheckCheck,
   CheckCircle2,
   Clock,
   Inbox,
-  ListChecks,
   Loader2,
   Mail,
   MailOpen,
   PanelRight,
-  Plus,
-  RefreshCw,
   RotateCcw,
-  Search,
   Square,
-  X,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { AgentBadge } from "../components/AgentBadge"
 import { AssignTaskModal, type HandoffSource } from "../components/AssignTaskModal"
 import { InputBar } from "../components/InputBar"
+import { type DetailTab, IssueDetailWithTabs } from "../components/IssueDetailWithTabs"
+import { PrDetailPanel } from "../components/PrDetailPanel"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
 import { SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
-import {
-  ActiveIndicator,
-  Button,
-  CountBadge,
-  EmptyState,
-  IconButton,
-  PanelHeader,
-  SegmentedControl,
-  StatusPill,
-} from "../components/ui"
-import type { InboxBucket, InboxItem, RuntimeInfo } from "../lib/api-client"
+import { Button, EmptyState, IconButton } from "../components/ui"
+import { WorkSidebar } from "../components/work/WorkSidebar"
+import { WorkViewList } from "../components/work/WorkViewList"
+import type { InboxItem, RuntimeInfo, WorkListItem, WorkProjectItemsResponse, WorkViewId } from "../lib/api-client"
 import * as api from "../lib/api-client"
-import { agentAvatar, HIGHLIGHT_DURATION_MS } from "../lib/constants"
-import { relativeTime } from "../lib/date-utils"
+import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
 import { deriveDecisionSnapshot } from "../lib/decision-summary"
 import { countCompletedTodos } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
@@ -52,13 +39,7 @@ import { useInboxStore } from "../stores/inbox-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
-
-const BUCKETS: Array<{ key: InboxBucket; label: string }> = [
-  { key: "inbox", label: "待处理" },
-  { key: "running", label: "运行中" },
-  { key: "snoozed", label: "延后" },
-  { key: "archived", label: "已完成" },
-]
+import { useWorkStore, WORK_VIEW_LABELS, type WorkBackTarget } from "../stores/work-store"
 
 function shortRepo(name: string): string {
   const idx = name.lastIndexOf("/")
@@ -79,128 +60,6 @@ function snoozePresets(): Array<{ label: string; until: () => number }> {
       },
     },
   ]
-}
-
-function EventBadge({ item }: { item: InboxItem }) {
-  if (item.liveStatus === "busy" || item.liveStatus === "retry" || item.eventType === "running") {
-    return (
-      <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
-        运行中
-      </StatusPill>
-    )
-  }
-  if (item.eventType === "needs_input") {
-    return (
-      <StatusPill tone="warn" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
-        需确认
-      </StatusPill>
-    )
-  }
-  if (item.eventType === "error") {
-    return (
-      <StatusPill tone="danger" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
-        出错
-      </StatusPill>
-    )
-  }
-  return (
-    <StatusPill tone="success" icon={<CheckCircle2 className="h-2.5 w-2.5" />}>
-      已交付
-    </StatusPill>
-  )
-}
-
-function InboxRow({
-  item,
-  selected,
-  onSelect,
-  onToggleComplete,
-}: {
-  item: InboxItem
-  selected: boolean
-  onSelect: () => void
-  onToggleComplete?: () => void
-}) {
-  const unread = item.readAt === null && item.triageStatus === "inbox"
-  const isCompleted = item.triageStatus === "archived"
-  const agentLabel = item.customAgentName ?? item.agent
-
-  return (
-    <li className="group relative">
-      <button
-        type="button"
-        onClick={onSelect}
-        className={clsx(
-          "relative flex w-full flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-all duration-150",
-          selected ? "bg-blue-500/10 shadow-2xs" : "hover:bg-elevated/70",
-        )}
-      >
-        <ActiveIndicator active={selected} />
-        <div className="flex items-center gap-1.5">
-          {unread ? (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" aria-hidden="true" />
-          ) : (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-transparent" aria-hidden="true" />
-          )}
-          <span
-            className={clsx(
-              "min-w-0 flex-1 truncate text-xs",
-              unread ? "font-semibold text-fg" : "font-medium text-fg-2",
-            )}
-          >
-            {item.sessionTitle?.trim() || "未命名任务"}
-          </span>
-          <span
-            className={clsx(
-              "shrink-0 font-mono text-[10px] tabular-nums text-fg-4 transition-opacity",
-              onToggleComplete && "group-hover:opacity-0 group-focus-within:opacity-0",
-            )}
-          >
-            {relativeTime(item.lastEventAt)}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 pl-3">
-          <EventBadge item={item} />
-          <span className="inline-flex max-w-[100px] items-center gap-1 truncate rounded-md border border-line/70 bg-base/80 px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
-            <Box className="h-2.5 w-2.5 shrink-0" />
-            <span className="truncate">{shortRepo(item.repoName)}</span>
-          </span>
-          {agentLabel && (
-            <AgentBadge
-              name={agentLabel}
-              agentId={item.customAgentId}
-              size="xs"
-              running={item.liveStatus === "busy" || item.liveStatus === "retry"}
-              clickable={false}
-            />
-          )}
-        </div>
-
-        {item.previewText && <p className="line-clamp-1 pl-3 text-[11px] leading-snug text-fg-4">{item.previewText}</p>}
-      </button>
-
-      {onToggleComplete && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            onToggleComplete()
-          }}
-          title={isCompleted ? "重新打开，移回待处理" : "标记完成"}
-          aria-label={isCompleted ? "重新打开" : "标记完成"}
-          className={clsx(
-            "absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-md border border-line/80 bg-surface/95 text-fg-3 opacity-0 shadow-xs backdrop-blur-xs transition-all duration-150 group-hover:opacity-100 focus:opacity-100",
-            isCompleted
-              ? "hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-accent"
-              : "hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-success",
-          )}
-        >
-          {isCompleted ? <RotateCcw className="h-3 w-3" /> : <Check className="h-3.5 w-3.5" />}
-        </button>
-      )}
-    </li>
-  )
 }
 
 function SnoozeMenu({
@@ -266,10 +125,10 @@ export function InboxPage() {
   const repos = useRepoStore((s) => s.repos)
   const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
 
+  // Inbox store
   const items = useInboxStore((s) => s.items)
   const counts = useInboxStore((s) => s.counts)
   const bucket = useInboxStore((s) => s.bucket)
-  const repoFilter = useInboxStore((s) => s.repoFilter)
   const agentFilter = useInboxStore((s) => s.agentFilter)
   const selectedSessionId = useInboxStore((s) => s.selectedSessionId)
   const loading = useInboxStore((s) => s.loading)
@@ -277,19 +136,46 @@ export function InboxPage() {
   const detail = useInboxStore((s) => s.detail)
 
   const setBucket = useInboxStore((s) => s.setBucket)
-  const setRepoFilter = useInboxStore((s) => s.setRepoFilter)
   const setAgentFilter = useInboxStore((s) => s.setAgentFilter)
   const loadInbox = useInboxStore((s) => s.loadInbox)
   const selectItem = useInboxStore((s) => s.selectItem)
   const refreshSelectedDetail = useInboxStore((s) => s.refreshSelectedDetail)
   const loadMoreDetailMessages = useInboxStore((s) => s.loadMoreDetailMessages)
   const performAction = useInboxStore((s) => s.performAction)
+  const performEntityAction = useInboxStore((s) => s.performEntityAction)
   const batchAction = useInboxStore((s) => s.batchAction)
   const sendReply = useInboxStore((s) => s.sendReply)
   const abortSelected = useInboxStore((s) => s.abortSelected)
   const revertSelected = useInboxStore((s) => s.revertSelected)
   const subscribeSelectedSessionStream = useInboxStore((s) => s.subscribeSelectedSessionStream)
 
+  // Work store
+  const overview = useWorkStore((s) => s.overview)
+  const expandedProjects = useWorkStore((s) => s.expandedProjects)
+  const projectItems = useWorkStore((s) => s.projectItems)
+  const projectLoading = useWorkStore((s) => s.projectLoading)
+  const stage = useWorkStore((s) => s.stage)
+  const viewFilters = useWorkStore((s) => s.viewFilters)
+  const viewData = useWorkStore((s) => s.viewData)
+  const viewLoading = useWorkStore((s) => s.viewLoading)
+  const issueDetail = useWorkStore((s) => s.issueDetail)
+  const prDetail = useWorkStore((s) => s.prDetail)
+
+  const loadOverview = useWorkStore((s) => s.loadOverview)
+  const toggleProject = useWorkStore((s) => s.toggleProject)
+  const loadProjectItems = useWorkStore((s) => s.loadProjectItems)
+  const openView = useWorkStore((s) => s.openView)
+  const setViewFilters = useWorkStore((s) => s.setViewFilters)
+  const refreshActiveView = useWorkStore((s) => s.refreshActiveView)
+  const openInboxItem = useWorkStore((s) => s.openInboxItem)
+  const openSessionDetail = useWorkStore((s) => s.openSessionDetail)
+  const openIssueDetail = useWorkStore((s) => s.openIssueDetail)
+  const openPrDetail = useWorkStore((s) => s.openPrDetail)
+  const updateLoadedIssue = useWorkStore((s) => s.updateLoadedIssue)
+  const goBack = useWorkStore((s) => s.goBack)
+  const resetToInbox = useWorkStore((s) => s.resetToInbox)
+
+  // Shared layout & agents
   const runViewMode = useLayoutStore((s) => s.runViewMode)
   const setRunViewMode = useLayoutStore((s) => s.setRunViewMode)
   const sidePanelOpen = useLayoutStore((s) => s.sidePanelOpen)
@@ -301,18 +187,26 @@ export function InboxPage() {
   const [snoozeOpen, setSnoozeOpen] = useState(false)
   const [mobileRightOpen, setMobileRightOpen] = useState(false)
   const [assignModalOpen, setAssignModalOpen] = useState(false)
+  const [assignDefaults, setAssignDefaults] = useState<{
+    repoId?: string | null
+    issueId?: string | null
+    instruction?: string
+  }>({})
   const [handoffSource, setHandoffSource] = useState<HandoffSource | null>(null)
-  const [searchQuery, setSearchQuery] = useState("")
-  const [unreadOnly, setUnreadOnly] = useState(false)
+  const [issueTab, setIssueTab] = useState<DetailTab>("issue")
+  const [issuePrNumber, setIssuePrNumber] = useState<number | null>(null)
   const replyInputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
-    if (bucket !== "inbox" && unreadOnly) setUnreadOnly(false)
-  }, [bucket, unreadOnly])
-
-  useEffect(() => {
     void loadInbox()
-  }, [loadInbox])
+    void loadOverview()
+  }, [loadInbox, loadOverview])
+
+  // Keep work overview refreshed whenever inbox counts change.
+  useEffect(() => {
+    if (!loaded) return
+    void loadOverview({ silent: true })
+  }, [loaded, counts.inbox, counts.running, counts.unread, loadOverview])
 
   useEffect(() => {
     let cancelled = false
@@ -327,21 +221,44 @@ export function InboxPage() {
     }
   }, [])
 
-  // Auto-select the first item on desktop when inbox loads and nothing is selected.
+  // Reset issue sub-tab when switching to a different issue
+  const activeIssueId = stage.kind === "issue" ? stage.issueId : null
   useEffect(() => {
-    if (!loaded || items.length === 0 || selectedSessionId) return
-    if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
-      void selectItem(items[0].sessionId)
+    if (activeIssueId !== null) {
+      setIssueTab("issue")
+      setIssuePrNumber(null)
     }
-  }, [loaded, items, selectedSessionId, selectItem])
+  }, [activeIssueId])
 
-  // Poll selected item detail periodically when the selected session is actively running.
-  const selectedItem = useMemo(
-    () =>
-      items.find((i) => i.sessionId === selectedSessionId) ??
-      (detail?.sessionId === selectedSessionId ? detail.item : null),
-    [items, selectedSessionId, detail],
-  )
+  // Auto-select first inbox item on desktop when starting on empty inbox stage
+  useEffect(() => {
+    if (stage.kind !== "inbox" || !loaded || items.length === 0 || selectedSessionId) return
+    if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
+      void openInboxItem(items[0])
+    }
+  }, [stage.kind, loaded, items, selectedSessionId, openInboxItem])
+
+  // Resolve currently displayed session item (from inbox list OR detail.item when opened from View/Project)
+  const selectedItem = useMemo(() => {
+    if (stage.kind !== "inbox" && stage.kind !== "session") return null
+    const targetSessionId = stage.kind === "session" ? stage.sessionId : selectedSessionId
+    if (!targetSessionId) return null
+    const fromList = items.find((i) => i.sessionId === targetSessionId && (i.itemType ?? "session") === "session")
+    if (fromList) return fromList
+    if (detail?.sessionId === targetSessionId) return detail.item
+    return null
+  }, [stage, items, selectedSessionId, detail])
+
+  const activeEntityInboxItem = useMemo(() => {
+    if (stage.kind === "issue" && stage.inboxItemKey) {
+      return items.find((i) => i.itemKey === stage.inboxItemKey) ?? null
+    }
+    if (stage.kind === "pr" && stage.inboxItemKey) {
+      return items.find((i) => i.itemKey === stage.inboxItemKey) ?? null
+    }
+    return null
+  }, [stage, items])
+
   const selectedRepo = useMemo(
     () => (selectedItem ? repos.find((r) => r.id === selectedItem.repoId) : undefined),
     [repos, selectedItem],
@@ -372,22 +289,22 @@ export function InboxPage() {
   const isSelectedBusy = detailStatus === "busy" || detailStatus === "retry"
   const isSelectedRetrying = detailStatus === "retry"
 
-  // Subscribe directly to session-scoped SSE when the selected session is actively running
-  // for real-time token/tool streaming instead of choppy snapshot polling.
+  // Subscribe to session-scoped SSE when viewing an actively running session
   const selectedRepoId = selectedItem?.repoId ?? null
+  const activeSessionId = selectedItem?.sessionId ?? null
   useEffect(() => {
-    if (!selectedRepoId || !selectedSessionId || !isSelectedBusy) return
-    return subscribeSelectedSessionStream(selectedRepoId, selectedSessionId)
-  }, [selectedRepoId, selectedSessionId, isSelectedBusy, subscribeSelectedSessionStream])
+    if (!selectedRepoId || !activeSessionId || !isSelectedBusy) return
+    return subscribeSelectedSessionStream(selectedRepoId, activeSessionId)
+  }, [selectedRepoId, activeSessionId, isSelectedBusy, subscribeSelectedSessionStream])
 
-  // Gentle safety-net fallback poll only when busy AND live SSE stream is not connected.
+  // Fallback poll when busy and SSE stream not connected
   useEffect(() => {
-    if (!selectedSessionId || !isSelectedBusy || detailStreamingConnected) return
+    if (!activeSessionId || !isSelectedBusy || detailStreamingConnected) return
     const timer = setInterval(() => {
       void refreshSelectedDetail()
     }, 6_000)
     return () => clearInterval(timer)
-  }, [selectedSessionId, isSelectedBusy, detailStreamingConnected, refreshSelectedDetail])
+  }, [activeSessionId, isSelectedBusy, detailStreamingConnected, refreshSelectedDetail])
 
   const toggleRightPanel = useCallback(() => {
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {
@@ -414,9 +331,9 @@ export function InboxPage() {
     [setRunViewMode],
   )
 
-  // Escape stops a running session when focus is not inside an input (matches RunView)
+  // Escape stops running session when viewing a session
   useEffect(() => {
-    if (!isSelectedBusy) return
+    if (!isSelectedBusy || !selectedItem) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
       const target = event.target as HTMLElement | null
@@ -426,76 +343,7 @@ export function InboxPage() {
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [isSelectedBusy, abortSelected])
-
-  // Merge custom collaborators and built-in agent names present in current list for quick filtering.
-  const filterAgents = useMemo(() => {
-    const entries: Array<{ key: string; filterValue: string; label: string }> = []
-    const seenNames = new Set<string>()
-    for (const ag of collaborators) {
-      seenNames.add(ag.name.toLowerCase())
-      entries.push({ key: ag.id, filterValue: ag.id, label: ag.name })
-    }
-    const extraNames = new Set<string>()
-    for (const item of items) {
-      const label = (item.customAgentName ?? item.agent)?.trim()
-      if (!label) continue
-      const lower = label.toLowerCase()
-      if (!seenNames.has(lower)) extraNames.add(label)
-    }
-    for (const name of Array.from(extraNames).sort()) {
-      entries.push({ key: `builtin:${name}`, filterValue: name, label: name })
-    }
-    return entries
-  }, [collaborators, items])
-
-  const visibleItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    return items.filter((item) => {
-      if (bucket === "inbox" && unreadOnly && item.readAt !== null) return false
-      if (!q) return true
-      const haystack = [item.sessionTitle, item.previewText, item.repoName, item.customAgentName, item.agent]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-      return haystack.includes(q)
-    })
-  }, [items, bucket, unreadOnly, searchQuery])
-
-  const completableReadCount = useMemo(
-    () =>
-      items.filter(
-        (i) =>
-          i.triageStatus === "inbox" &&
-          i.readAt !== null &&
-          i.eventType !== "needs_input" &&
-          i.eventType !== "running" &&
-          i.liveStatus !== "busy" &&
-          i.liveStatus !== "retry",
-      ).length,
-    [items],
-  )
-
-  const inboxSections = useMemo(() => {
-    if (bucket !== "inbox") return null
-    const urgent: InboxItem[] = []
-    const unreadList: InboxItem[] = []
-    const readList: InboxItem[] = []
-    for (const item of visibleItems) {
-      if (item.eventType === "needs_input" || item.eventType === "error") {
-        urgent.push(item)
-      } else if (item.readAt === null) {
-        unreadList.push(item)
-      } else {
-        readList.push(item)
-      }
-    }
-    return [
-      { key: "urgent", label: "需处理", items: urgent },
-      { key: "unread", label: "未读交付", items: unreadList },
-      { key: "read", label: "已读待处理", items: readList },
-    ].filter((section) => section.items.length > 0)
-  }, [bucket, visibleItems])
+  }, [isSelectedBusy, selectedItem, abortSelected])
 
   const handleOpenHandoff = useCallback(() => {
     if (!selectedItem || !detail) return
@@ -514,6 +362,7 @@ export function InboxPage() {
       links: detail.links,
       issueId: selectedItem.issueId,
     })
+    setAssignDefaults({ repoId: selectedItem.repoId })
     setAssignModalOpen(true)
   }, [selectedItem, detail])
 
@@ -526,7 +375,134 @@ export function InboxPage() {
     [navigate, setActiveRepo],
   )
 
-  // Keyboard shortcuts for single-hand triage (J/K navigate, E complete/reopen, H snooze, R reply)
+  const handleRefreshAll = useCallback(() => {
+    void loadInbox()
+    void loadOverview()
+    if (stage.kind === "view") void refreshActiveView()
+    for (const [repoId, expanded] of Object.entries(expandedProjects)) {
+      if (expanded) void loadProjectItems(repoId, { silent: true })
+    }
+  }, [loadInbox, loadOverview, stage.kind, refreshActiveView, expandedProjects, loadProjectItems])
+
+  const handleOpenAssignModal = useCallback(
+    (opts?: { repoId?: string | null; issueId?: string | null; instruction?: string }) => {
+      setHandoffSource(null)
+      setAssignDefaults(opts ?? {})
+      setAssignModalOpen(true)
+    },
+    [],
+  )
+
+  const handleOpenProjectGroup = useCallback(
+    (repoId: string, repoName: string, group: "sessions" | "issues" | "pulls") => {
+      const short = shortRepo(repoName)
+      if (group === "issues") {
+        void openView("issues", { repoId, state: "open", title: `${short} · Issues` })
+      } else if (group === "pulls") {
+        void openView("pulls", { repoId, state: "open", title: `${short} · PRs` })
+      } else {
+        void openView("recent", { repoId, state: "session", title: `${short} · 会话` })
+      }
+    },
+    [openView],
+  )
+
+  const handleOpenProjectSession = useCallback(
+    (repoId: string, repoName: string, item: WorkProjectItemsResponse["sessions"][number]) => {
+      const repo = repos.find((r) => r.id === repoId)
+      void openSessionDetail({
+        repoId,
+        repoName,
+        repoLocalPath: repo?.localPath,
+        sessionId: item.id,
+        title: item.title,
+        agent: item.agent,
+        customAgentId: item.customAgentId,
+        customAgentName: item.customAgentName,
+        runtimeType: item.runtimeType,
+        liveStatus: item.liveStatus,
+        issueId: item.issueId,
+      })
+    },
+    [repos, openSessionDetail],
+  )
+
+  const handleOpenProjectIssue = useCallback(
+    (repoId: string, repoName: string, item: WorkProjectItemsResponse["issues"][number]) => {
+      void openIssueDetail({
+        repoId,
+        repoName,
+        issueId: item.id,
+        issueNumber: item.number,
+      })
+    },
+    [openIssueDetail],
+  )
+
+  const handleOpenProjectPr = useCallback(
+    (repoId: string, repoName: string, item: WorkProjectItemsResponse["pulls"][number]) => {
+      void openPrDetail({
+        repoId,
+        repoName,
+        prId: item.id,
+        prNumber: item.number,
+      })
+    },
+    [openPrDetail],
+  )
+
+  const handleSelectViewItem = useCallback(
+    (item: WorkListItem) => {
+      const currentBack: WorkBackTarget | undefined =
+        stage.kind === "view"
+          ? {
+              label: stage.title || WORK_VIEW_LABELS[stage.viewId],
+              viewId: stage.viewId,
+              repoId: viewFilters.repoId,
+              filters: { ...viewFilters },
+            }
+          : undefined
+
+      if (item.kind === "session") {
+        const repo = repos.find((r) => r.id === item.repoId)
+        void openSessionDetail({
+          repoId: item.repoId,
+          repoName: item.repoName,
+          repoLocalPath: repo?.localPath,
+          sessionId: item.id,
+          title: item.title,
+          agent: item.agent,
+          customAgentId: item.customAgentId,
+          customAgentName: item.customAgentName,
+          runtimeType: item.runtimeType,
+          liveStatus: item.liveStatus,
+          issueId: item.issueId,
+          from: currentBack,
+        })
+        return
+      }
+      if (item.kind === "issue") {
+        void openIssueDetail({
+          repoId: item.repoId,
+          repoName: item.repoName,
+          issueId: item.id,
+          issueNumber: item.number,
+          from: currentBack,
+        })
+        return
+      }
+      void openPrDetail({
+        repoId: item.repoId,
+        repoName: item.repoName,
+        prId: item.id,
+        prNumber: item.number,
+        from: currentBack,
+      })
+    },
+    [stage, viewFilters, repos, openSessionDetail, openIssueDetail, openPrDetail],
+  )
+
+  // Keyboard shortcuts for fast inbox triage (J/K navigate, E archive, H snooze, R reply)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -542,23 +518,36 @@ export function InboxPage() {
       if (e.metaKey || e.ctrlKey || e.altKey) return
 
       const key = e.key.toLowerCase()
+      const activeKey =
+        stage.kind === "inbox"
+          ? (stage.itemKey ?? (selectedSessionId ? `session:${selectedSessionId}` : null))
+          : stage.kind === "issue" || stage.kind === "pr"
+            ? (stage.inboxItemKey ?? null)
+            : null
+
       if (key === "j" || e.key === "ArrowDown") {
-        if (visibleItems.length === 0) return
+        if (items.length === 0 || stage.kind === "view") return
         e.preventDefault()
-        const idx = visibleItems.findIndex((i) => i.sessionId === selectedSessionId)
-        const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, visibleItems.length - 1)
-        void selectItem(visibleItems[nextIdx].sessionId)
+        const idx = items.findIndex((i) => i.itemKey === activeKey)
+        const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, items.length - 1)
+        void openInboxItem(items[nextIdx])
       } else if (key === "k" || e.key === "ArrowUp") {
-        if (visibleItems.length === 0) return
+        if (items.length === 0 || stage.kind === "view") return
         e.preventDefault()
-        const idx = visibleItems.findIndex((i) => i.sessionId === selectedSessionId)
+        const idx = items.findIndex((i) => i.itemKey === activeKey)
         const prevIdx = idx <= 0 ? 0 : idx - 1
-        void selectItem(visibleItems[prevIdx].sessionId)
-      } else if (key === "e" && selectedItem) {
-        e.preventDefault()
-        const action = selectedItem.triageStatus === "archived" ? "unarchive" : "archive"
-        void performAction(selectedItem.sessionId, action)
-      } else if (key === "h" && selectedItem) {
+        void openInboxItem(items[prevIdx])
+      } else if (key === "e") {
+        if (selectedItem && stage.kind === "inbox") {
+          e.preventDefault()
+          const action = selectedItem.triageStatus === "archived" ? "unarchive" : "archive"
+          void performAction(selectedItem.sessionId, action)
+        } else if (activeEntityInboxItem) {
+          e.preventDefault()
+          const action = activeEntityInboxItem.triageStatus === "archived" ? "unarchive" : "archive"
+          void performEntityAction(activeEntityInboxItem.itemKey, action)
+        }
+      } else if (key === "h" && (selectedItem || activeEntityInboxItem)) {
         e.preventDefault()
         setSnoozeOpen((v) => !v)
       } else if (key === "r" && selectedItem) {
@@ -569,299 +558,361 @@ export function InboxPage() {
 
     document.addEventListener("keydown", onKeyDown)
     return () => document.removeEventListener("keydown", onKeyDown)
-  }, [visibleItems, selectedSessionId, selectedItem, selectItem, performAction])
+  }, [
+    items,
+    stage,
+    selectedSessionId,
+    selectedItem,
+    activeEntityInboxItem,
+    openInboxItem,
+    performAction,
+    performEntityAction,
+  ])
 
-  const bucketCount = (key: InboxBucket): number => {
-    if (key === "inbox") return counts.inbox
-    if (key === "running") return counts.running
-    if (key === "snoozed") return counts.snoozed
-    return counts.archived
-  }
+  const hasRightContent =
+    stage.kind === "view" ||
+    stage.kind === "issue" ||
+    stage.kind === "pr" ||
+    stage.kind === "session" ||
+    Boolean(selectedSessionId)
+
+  const handleMobileBack = useCallback(() => {
+    if ((stage.kind === "session" || stage.kind === "issue" || stage.kind === "pr") && stage.from) {
+      void goBack()
+      return
+    }
+    resetToInbox()
+    void selectItem(null)
+  }, [stage, goBack, resetToInbox, selectItem])
+
+  // Helper to open linked issue/pr from a session right inside the workbench
+  const openLinkedIssueInWorkbench = useCallback(
+    (repoId: string, repoName: string, issueId: string) => {
+      const linked = detail?.links?.issues?.find((i) => i.id === issueId)
+      const parsedNum = linked?.number ?? Number(issueId.split("_").pop())
+      if (Number.isFinite(parsedNum) && parsedNum > 0) {
+        void openIssueDetail({ repoId, repoName, issueId, issueNumber: parsedNum })
+      } else {
+        setActiveRepo(repoId)
+        navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`)
+      }
+    },
+    [detail?.links?.issues, openIssueDetail, setActiveRepo, navigate],
+  )
+
+  const openLinkedPrInWorkbench = useCallback(
+    (repoId: string, repoName: string, prId: string) => {
+      const linked = detail?.links?.pullRequests?.find((p) => p.id === prId)
+      const parsedNum = linked?.number ?? Number(prId.split("_pr_").pop())
+      if (Number.isFinite(parsedNum) && parsedNum > 0) {
+        void openPrDetail({ repoId, repoName, prId, prNumber: parsedNum })
+      } else {
+        setActiveRepo(repoId)
+        navigate(`/${encodeURIComponent(repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+      }
+    },
+    [detail?.links?.pullRequests, openPrDetail, setActiveRepo, navigate],
+  )
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* Left column: cross-repo inbox list */}
-      <aside
-        className={clsx(
-          "flex h-full shrink-0 flex-col border-r border-line bg-surface",
-          selectedSessionId ? "hidden w-full md:flex md:w-[272px]" : "flex w-full md:w-[272px]",
-        )}
-      >
-        {/* Header */}
-        <PanelHeader
-          title="收件箱"
-          icon={<Inbox className="h-3.5 w-3.5" />}
-          badge={counts.unread > 0 ? <CountBadge count={`${counts.unread} 未读`} highlight /> : undefined}
-          actions={
-            <>
-              {repos.length > 0 && collaborators.length > 0 && (
-                <Button
-                  variant="primary"
-                  size="xs"
-                  onClick={() => {
-                    setHandoffSource(null)
-                    setAssignModalOpen(true)
-                  }}
-                  title="派发新任务给协作者"
-                  aria-label="派发新任务"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>派活</span>
-                </Button>
-              )}
-              {bucket === "inbox" && counts.unread > 0 && (
-                <IconButton
-                  size="xs"
-                  onClick={() => void batchAction("mark_all_read")}
-                  title="全部标为已读"
-                  aria-label="全部标为已读"
-                >
-                  <CheckCheck className="h-3.5 w-3.5" />
-                </IconButton>
-              )}
-              {bucket === "inbox" && completableReadCount > 0 && (
-                <IconButton
-                  size="xs"
-                  onClick={() => void batchAction("archive_read")}
-                  title={`将 ${completableReadCount} 条已读任务标记完成`}
-                  aria-label="完成全部已读"
-                  className="hover:text-success"
-                >
-                  <ListChecks className="h-3.5 w-3.5" />
-                </IconButton>
-              )}
-              <IconButton
-                size="xs"
-                onClick={() => void loadInbox()}
-                disabled={loading}
-                title="刷新收件箱"
-                aria-label="刷新收件箱"
-              >
-                <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} />
-              </IconButton>
-            </>
-          }
-        />
+      {/* Left column: unified three-section Work Sidebar */}
+      <WorkSidebar
+        className={clsx(hasRightContent ? "hidden w-full md:flex md:w-[280px]" : "flex w-full md:w-[280px]")}
+        repos={repos}
+        collaborators={collaborators}
+        inboxItems={items}
+        inboxCounts={counts}
+        inboxBucket={bucket}
+        agentFilter={agentFilter}
+        inboxLoading={loading}
+        inboxLoaded={loaded}
+        overview={overview}
+        expandedProjects={expandedProjects}
+        projectItems={projectItems}
+        projectLoading={projectLoading}
+        stage={stage}
+        selectedSessionId={selectedSessionId}
+        onChangeBucket={(next) => {
+          setBucket(next)
+          resetToInbox()
+        }}
+        onChangeAgentFilter={setAgentFilter}
+        onMarkAllRead={() => void batchAction("mark_all_read")}
+        onRefreshAll={handleRefreshAll}
+        onOpenAssignModal={(repoId) => handleOpenAssignModal({ repoId })}
+        onSelectInboxItem={(item) => void openInboxItem(item)}
+        onSelectView={(viewId: WorkViewId) => void openView(viewId)}
+        onToggleProject={toggleProject}
+        onOpenProjectGroup={handleOpenProjectGroup}
+        onOpenProjectSession={handleOpenProjectSession}
+        onOpenProjectIssue={handleOpenProjectIssue}
+        onOpenProjectPr={handleOpenProjectPr}
+      />
 
-        {/* Buckets */}
-        <div className="border-b border-line px-2 py-2">
-          <SegmentedControl
-            ariaLabel="收件箱分类"
-            size="xs"
-            fullWidth
-            value={bucket}
-            onChange={setBucket}
-            options={BUCKETS.map((b) => {
-              const cnt = bucketCount(b.key)
-              return {
-                value: b.key,
-                label: b.label,
-                badge: cnt > 0 ? cnt : undefined,
-                badgeHighlight: b.key === "running" && cnt > 0,
-              }
-            })}
+      {/* Right column: polymorphic workbench canvas */}
+      <div className={clsx("flex min-w-0 flex-1 flex-col bg-base", !hasRightContent && "hidden md:flex")}>
+        {stage.kind === "view" ? (
+          <WorkViewList
+            viewId={stage.viewId}
+            title={stage.title}
+            filters={viewFilters}
+            data={viewData}
+            loading={viewLoading}
+            repos={repos}
+            collaborators={collaborators}
+            onBackMobile={handleMobileBack}
+            onChangeFilters={(patch) => void setViewFilters(patch)}
+            onRefresh={() => void refreshActiveView()}
+            onOpenAssign={handleOpenAssignModal}
+            onSelectItem={handleSelectViewItem}
           />
-        </div>
+        ) : stage.kind === "issue" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {/* Context Breadcrumb + Optional Inbox Triage Bar */}
+            <div className="fs-glass-base flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-1.5">
+              {stage.from ? (
+                <button
+                  type="button"
+                  onClick={() => void goBack()}
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{stage.from.label}</span>
+                </button>
+              ) : (
+                <IconButton onClick={handleMobileBack} aria-label="返回工作台侧栏" className="-ml-1 md:hidden">
+                  <ArrowLeft className="h-4 w-4" />
+                </IconButton>
+              )}
 
-        {/* Cross-repo filter + search + Collaborator avatar strip */}
-        <div className="space-y-1.5 border-b border-line px-2.5 py-2">
-          <div className="flex items-center gap-1.5">
-            <select
-              aria-label="按仓库筛选"
-              value={repoFilter ?? ""}
-              onChange={(e) => setRepoFilter(e.target.value || null)}
-              className="fs-input min-w-0 flex-1 truncate px-2 py-1 text-[11px] text-fg-2"
-            >
-              <option value="">全部仓库 ({repos.length})</option>
-              {repos.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {shortRepo(r.name)}
-                </option>
-              ))}
-            </select>
-            {bucket === "inbox" && (
-              <button
-                type="button"
-                onClick={() => setUnreadOnly((v) => !v)}
-                aria-pressed={unreadOnly}
-                title="只看未读任务"
-                className={clsx(
-                  "shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors",
-                  unreadOnly
-                    ? "border-blue-500/40 bg-blue-500/12 text-accent"
-                    : "border-line bg-base/80 text-fg-3 hover:border-line-hard hover:text-fg",
-                )}
-              >
-                未读
-              </button>
-            )}
-          </div>
+              <span className="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3">
+                {shortRepo(stage.repoName)}
+              </span>
+              <span className="text-xs text-fg-5">/</span>
+              <span className="font-mono text-xs text-fg-3">Issue #{stage.issueNumber}</span>
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-fg-4" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索标题、仓库或摘要…"
-              aria-label="搜索收件箱"
-              className="fs-input w-full py-1 pr-6 pl-6.5 text-[11px] text-fg-2 placeholder:text-fg-5"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                aria-label="清空搜索"
-                className="absolute top-1/2 right-1.5 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded text-fg-4 hover:text-fg"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-
-          {filterAgents.length > 0 && (
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none">
-              <button
-                type="button"
-                onClick={() => setAgentFilter(null)}
-                className={clsx(
-                  "shrink-0 rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors",
-                  agentFilter === null
-                    ? "bg-blue-500/12 text-accent"
-                    : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
-                )}
-              >
-                全部
-              </button>
-              {filterAgents.map((ag) => {
-                const av = agentAvatar(ag.label)
-                const active = agentFilter === ag.filterValue || agentFilter === ag.label
-                return (
-                  <button
-                    key={ag.key}
-                    type="button"
-                    onClick={() => setAgentFilter(active ? null : ag.filterValue)}
-                    title={`只看 ${ag.label}`}
-                    className={clsx(
-                      "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
-                      active
-                        ? "border-blue-500/40 bg-blue-500/12 text-accent"
-                        : "border-transparent bg-base/80 text-fg-3 hover:border-line hover:text-fg",
+              <div className="ml-auto flex items-center gap-1">
+                {activeEntityInboxItem && (
+                  <>
+                    <SnoozeMenu
+                      open={snoozeOpen}
+                      onToggle={() => setSnoozeOpen((v) => !v)}
+                      onSelect={(until) =>
+                        void performEntityAction(activeEntityInboxItem.itemKey, "snooze", { snoozedUntil: until })
+                      }
+                    />
+                    {activeEntityInboxItem.triageStatus === "archived" ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void performEntityAction(activeEntityInboxItem.itemKey, "unarchive")}
+                        title="移回待处理 (E)"
+                      >
+                        <ArchiveRestore className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">移回收件箱</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void performEntityAction(activeEntityInboxItem.itemKey, "archive")}
+                        title="归档动态 (E)"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">归档</span>
+                      </Button>
                     )}
-                  >
-                    <span
-                      className={clsx(
-                        "flex h-3.5 w-3.5 items-center justify-center rounded font-mono text-[8px] font-semibold",
-                        av.bg,
-                        av.text,
-                      )}
-                    >
-                      {av.initial}
-                    </span>
-                    <span className="max-w-[72px] truncate">{ag.label}</span>
-                  </button>
-                )
-              })}
+                  </>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setActiveRepo(stage.repoId)
+                    navigate(
+                      `/${encodeURIComponent(stage.repoName)}/dev/issues?id=${encodeURIComponent(stage.issueId)}`,
+                    )
+                  }}
+                  title="在完整研发页打开"
+                >
+                  <span className="hidden sm:inline">研发页</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
-          )}
-        </div>
 
-        {/* Item list */}
-        <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
-          {loading && !loaded ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-4 w-4 animate-spin text-fg-4" />
-            </div>
-          ) : visibleItems.length === 0 ? (
-            <EmptyState
-              compact
-              icon={<Inbox className="h-5 w-5" />}
-              title={
-                searchQuery.trim() || unreadOnly
-                  ? "没有匹配的收件箱任务"
-                  : bucket === "inbox"
-                    ? "收件箱已清空"
-                    : bucket === "running"
-                      ? "当前没有运行中的任务"
-                      : bucket === "snoozed"
-                        ? "暂无延后提醒"
-                        : "暂无已完成任务"
-              }
-              description={
-                searchQuery.trim() || unreadOnly
-                  ? "调整搜索关键词或取消筛选查看全部"
-                  : bucket === "inbox"
-                    ? "所有跨仓库 Agent 动态均已处理完毕"
-                    : "切换上方标签查看其他动态"
-              }
-            />
-          ) : inboxSections && inboxSections.length > 1 ? (
-            <div className="space-y-2.5">
-              {inboxSections.map((section) => (
-                <div key={section.key}>
-                  <div className="flex items-center justify-between px-2.5 pb-1 text-[10px] font-medium text-fg-4">
-                    <span>{section.label}</span>
-                    <span className="font-mono tabular-nums text-fg-5">{section.items.length}</span>
-                  </div>
-                  <ul className="space-y-0.5">
-                    {section.items.map((item) => (
-                      <InboxRow
-                        key={item.itemKey}
-                        item={item}
-                        selected={item.sessionId === selectedSessionId}
-                        onSelect={() => void selectItem(item.sessionId)}
-                        onToggleComplete={() => void performAction(item.sessionId, "archive")}
-                      />
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <ul className="space-y-0.5">
-              {visibleItems.map((item) => {
-                const isRunningRow =
-                  bucket === "running" ||
-                  ((item.liveStatus === "busy" || item.liveStatus === "retry") && item.eventType !== "needs_input")
-                return (
-                  <InboxRow
-                    key={item.itemKey}
-                    item={item}
-                    selected={item.sessionId === selectedSessionId}
-                    onSelect={() => void selectItem(item.sessionId)}
-                    onToggleComplete={
-                      isRunningRow
-                        ? undefined
-                        : () =>
-                            void performAction(
-                              item.sessionId,
-                              item.triageStatus === "archived" ? "unarchive" : "archive",
-                            )
-                    }
-                  />
-                )
-              })}
-            </ul>
-          )}
-        </div>
-      </aside>
+            {issueDetail.loading ? (
+              <div className="flex flex-1 items-center justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-fg-4" />
+              </div>
+            ) : issueDetail.issue ? (
+              <IssueDetailWithTabs
+                issue={issueDetail.issue}
+                milestone={issueDetail.milestone ?? undefined}
+                repoIdOverride={stage.repoId}
+                repoNameOverride={stage.repoName}
+                onIssueUpdated={(updated) => {
+                  updateLoadedIssue(updated)
+                  void loadOverview({ silent: true })
+                }}
+                tab={issueTab}
+                prNumber={issuePrNumber}
+                onTabChange={setIssueTab}
+                onSelectPr={setIssuePrNumber}
+                onBackToPrList={() => setIssuePrNumber(null)}
+                onBack={handleMobileBack}
+              />
+            ) : (
+              <EmptyState
+                className="flex-1"
+                icon={<Inbox className="h-5 w-5" />}
+                title={issueDetail.error ?? "Issue 未找到"}
+              />
+            )}
+          </div>
+        ) : stage.kind === "pr" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {/* Context Breadcrumb + Optional Inbox Triage Bar */}
+            <div className="fs-glass-base flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-1.5">
+              {stage.from ? (
+                <button
+                  type="button"
+                  onClick={() => void goBack()}
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{stage.from.label}</span>
+                </button>
+              ) : (
+                <IconButton onClick={handleMobileBack} aria-label="返回工作台侧栏" className="-ml-1 md:hidden">
+                  <ArrowLeft className="h-4 w-4" />
+                </IconButton>
+              )}
 
-      {/* Right column: triage workspace */}
-      <div className={clsx("flex min-w-0 flex-1 flex-col bg-base", !selectedSessionId && "hidden md:flex")}>
-        {!selectedItem ? (
+              <span className="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3">
+                {shortRepo(stage.repoName)}
+              </span>
+              <span className="text-xs text-fg-5">/</span>
+              <span className="font-mono text-xs text-fg-3">PR #{stage.prNumber}</span>
+
+              <div className="ml-auto flex items-center gap-1">
+                {activeEntityInboxItem && (
+                  <>
+                    <SnoozeMenu
+                      open={snoozeOpen}
+                      onToggle={() => setSnoozeOpen((v) => !v)}
+                      onSelect={(until) =>
+                        void performEntityAction(activeEntityInboxItem.itemKey, "snooze", { snoozedUntil: until })
+                      }
+                    />
+                    {activeEntityInboxItem.triageStatus === "archived" ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void performEntityAction(activeEntityInboxItem.itemKey, "unarchive")}
+                        title="移回待处理 (E)"
+                      >
+                        <ArchiveRestore className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">移回收件箱</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void performEntityAction(activeEntityInboxItem.itemKey, "archive")}
+                        title="归档动态 (E)"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">归档</span>
+                      </Button>
+                    )}
+                  </>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setActiveRepo(stage.repoId)
+                    navigate(`/${encodeURIComponent(stage.repoName)}/dev/pulls?id=${encodeURIComponent(stage.prId)}`)
+                  }}
+                  title="在完整 PR 页打开"
+                >
+                  <span className="hidden sm:inline">PR 页</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            {prDetail.loading ? (
+              <div className="flex flex-1 items-center justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-fg-4" />
+              </div>
+            ) : prDetail.pr ? (
+              <PrDetailPanel
+                pr={prDetail.pr}
+                repoIdOverride={stage.repoId}
+                repoNameOverride={stage.repoName}
+                onMerged={() => {
+                  void loadOverview({ silent: true })
+                  void loadProjectItems(stage.repoId, { silent: true })
+                  void openPrDetail({
+                    repoId: stage.repoId,
+                    repoName: stage.repoName,
+                    prId: stage.prId,
+                    prNumber: stage.prNumber,
+                    inboxItemKey: stage.inboxItemKey,
+                    from: stage.from,
+                  })
+                }}
+                onBack={handleMobileBack}
+                onNavigateToIssue={(issueId, issueNumber) => {
+                  if (issueNumber != null) {
+                    void openIssueDetail({
+                      repoId: stage.repoId,
+                      repoName: stage.repoName,
+                      issueId,
+                      issueNumber,
+                      from: stage.from,
+                    })
+                  } else {
+                    openLinkedIssueInWorkbench(stage.repoId, stage.repoName, issueId)
+                  }
+                }}
+              />
+            ) : (
+              <EmptyState
+                className="flex-1"
+                icon={<Inbox className="h-5 w-5" />}
+                title={prDetail.error ?? "PR 未找到"}
+              />
+            )}
+          </div>
+        ) : !selectedItem ? (
           <EmptyState
             className="flex-1"
             icon={<Inbox className="h-5 w-5" />}
-            title="选择一条收件箱动态开始处理"
+            title="选择收件箱动态、跨仓视图或任意项目开始工作"
             description="快捷键：J / K 切换 · E 完成 · H 延后 · R 快速回复"
           />
         ) : (
           <>
-            {/* Top Triage Bar */}
+            {/* Top Triage Bar for Session */}
             <header className="fs-glass-base flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-4 py-1.5">
-              <IconButton onClick={() => void selectItem(null)} aria-label="返回收件箱列表" className="-ml-1 md:hidden">
-                <ArrowLeft className="h-4 w-4" />
-              </IconButton>
+              {stage.kind === "session" && stage.from ? (
+                <button
+                  type="button"
+                  onClick={() => void goBack()}
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{stage.from.label}</span>
+                </button>
+              ) : (
+                <IconButton onClick={handleMobileBack} aria-label="返回工作台侧栏" className="-ml-1 md:hidden">
+                  <ArrowLeft className="h-4 w-4" />
+                </IconButton>
+              )}
 
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5 text-xs">
@@ -886,13 +937,15 @@ export function InboxPage() {
 
               {/* Triage actions */}
               <div className="flex shrink-0 items-center gap-1">
-                <IconButton
-                  onClick={() => void performAction(selectedItem.sessionId, selectedItem.readAt ? "unread" : "read")}
-                  title={selectedItem.readAt ? "标为未读" : "标为已读"}
-                  aria-label={selectedItem.readAt ? "标为未读" : "标为已读"}
-                >
-                  {selectedItem.readAt ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}
-                </IconButton>
+                {!detail?.external && (
+                  <IconButton
+                    onClick={() => void performAction(selectedItem.sessionId, selectedItem.readAt ? "unread" : "read")}
+                    title={selectedItem.readAt ? "标为未读" : "标为已读"}
+                    aria-label={selectedItem.readAt ? "标为未读" : "标为已读"}
+                  >
+                    {selectedItem.readAt ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}
+                  </IconButton>
+                )}
 
                 {collaborators.length > 0 && detail && !detail.loading && (
                   <Button
@@ -939,7 +992,6 @@ export function InboxPage() {
 
                 <span className="mx-1 hidden h-4 w-px bg-line sm:inline-block" aria-hidden="true" />
 
-                {/* Shared Decision / Transcript toggle + Status + Stop */}
                 <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
                 <StatusBadge
                   status={detailStatus}
@@ -1004,7 +1056,6 @@ export function InboxPage() {
 
             <div className="flex min-h-0 flex-1 overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                {/* Shared Conversation Body (100% parity with RunView) */}
                 <SessionConversationBody
                   repoId={selectedItem.repoId}
                   sessionId={selectedItem.sessionId}
@@ -1032,20 +1083,13 @@ export function InboxPage() {
                     void refreshSelectedDetail()
                     void loadInbox({ silent: true })
                   }}
-                  onNavigateIssue={(issueId) => {
-                    setActiveRepo(selectedItem.repoId)
-                    navigate(
-                      `/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`,
-                    )
-                  }}
-                  onNavigatePr={(prId) => {
-                    setActiveRepo(selectedItem.repoId)
-                    navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
-                  }}
+                  onNavigateIssue={(issueId) =>
+                    openLinkedIssueInWorkbench(selectedItem.repoId, selectedItem.repoName, issueId)
+                  }
+                  onNavigatePr={(prId) => openLinkedPrInWorkbench(selectedItem.repoId, selectedItem.repoName, prId)}
                   onOpenTodoPanel={toggleRightPanel}
                 />
 
-                {/* Shared InputBar (full parity: attachments, voice, models/config, quick inputs, drafts) */}
                 <InputBar
                   capabilities={selectedCapabilities}
                   repoId={selectedItem.repoId}
@@ -1071,16 +1115,10 @@ export function InboxPage() {
                     showSubtasks={false}
                     capabilities={selectedCapabilities}
                     onScrollToMessage={scrollToMessage}
-                    onNavigateIssue={(issueId) => {
-                      setActiveRepo(selectedItem.repoId)
-                      navigate(
-                        `/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`,
-                      )
-                    }}
-                    onNavigatePr={(prId) => {
-                      setActiveRepo(selectedItem.repoId)
-                      navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
-                    }}
+                    onNavigateIssue={(issueId) =>
+                      openLinkedIssueInWorkbench(selectedItem.repoId, selectedItem.repoName, issueId)
+                    }
+                    onNavigatePr={(prId) => openLinkedPrInWorkbench(selectedItem.repoId, selectedItem.repoName, prId)}
                   />
                 </div>
               )}
@@ -1099,15 +1137,11 @@ export function InboxPage() {
                   onScrollToMessage={scrollToMessage}
                   onNavigateIssue={(issueId) => {
                     setMobileRightOpen(false)
-                    setActiveRepo(selectedItem.repoId)
-                    navigate(
-                      `/${encodeURIComponent(selectedItem.repoName)}/dev/issues?id=${encodeURIComponent(issueId)}`,
-                    )
+                    openLinkedIssueInWorkbench(selectedItem.repoId, selectedItem.repoName, issueId)
                   }}
                   onNavigatePr={(prId) => {
                     setMobileRightOpen(false)
-                    setActiveRepo(selectedItem.repoId)
-                    navigate(`/${encodeURIComponent(selectedItem.repoName)}/dev/pulls?id=${encodeURIComponent(prId)}`)
+                    openLinkedPrInWorkbench(selectedItem.repoId, selectedItem.repoName, prId)
                   }}
                 />
               </SwipeDrawer>
@@ -1115,14 +1149,23 @@ export function InboxPage() {
           </>
         )}
       </div>
+
       <AssignTaskModal
         open={assignModalOpen}
         onClose={() => {
           setAssignModalOpen(false)
           setHandoffSource(null)
+          setAssignDefaults({})
         }}
-        defaultRepoId={handoffSource ? selectedItem?.repoId : repoFilter}
+        defaultRepoId={handoffSource ? selectedItem?.repoId : assignDefaults.repoId}
+        issueId={assignDefaults.issueId}
+        defaultInstruction={assignDefaults.instruction}
         handoff={handoffSource}
+        onDispatched={({ repoId }) => {
+          void loadOverview({ silent: true })
+          if (expandedProjects[repoId]) void loadProjectItems(repoId, { silent: true })
+          if (stage.kind === "view") void refreshActiveView()
+        }}
       />
     </div>
   )

@@ -91,6 +91,24 @@ export function registerCrudRoutes(app: Hono): void {
     return c.json(paginatedResponse(rows, total, pg))
   })
 
+  app.get("/:number{[0-9]+}", async (c) => {
+    const repoId = c.req.param("repoId")!
+    const number = Number(c.req.param("number"))
+    if (!Number.isFinite(number)) return c.json({ error: "invalid issue number" }, 400)
+
+    const id = issueId(repoId, number)
+    const [row] = await db.select().from(issues).where(eq(issues.id, id)).limit(1)
+    if (!row) return c.json({ error: "Issue not found" }, 404)
+
+    row.body = rewriteAttachmentUrls(row.body, repoId)
+    let milestone = null
+    if (row.milestoneId) {
+      const [ms] = await db.select().from(milestones).where(eq(milestones.id, row.milestoneId)).limit(1)
+      milestone = ms ?? null
+    }
+    return c.json({ issue: row, milestone })
+  })
+
   app.post("/sync", async (c) => {
     const repoId = c.req.param("repoId")!
 

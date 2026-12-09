@@ -118,9 +118,9 @@ export function CommandPalette({
     result.push({
       id: "nav:inbox",
       group: "快捷操作",
-      label: "前往收件箱",
-      subtitle: "跨仓库待办、审批与交付",
-      keywords: "inbox 收件箱 待处理",
+      label: "前往工作台",
+      subtitle: "收件箱动态、跨仓库视图与项目树",
+      keywords: "inbox work workbench 工作台 收件箱 待处理",
       icon: <Inbox className="h-4 w-4 text-blue-400" />,
       onSelect: () => {
         onClose()
