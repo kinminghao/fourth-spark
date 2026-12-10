@@ -58,6 +58,22 @@ function LegacyDevRedirect({ segment }: { segment: "issues" | "pulls" }) {
   return <Navigate to={`/dev/${segment}${qs ? `?${qs}` : ""}`} replace />
 }
 
+function LegacyRunRedirect() {
+  const { repoId } = useParams<{ repoId: string }>()
+  const { search } = useLocation()
+  const repos = useRepoStore((s) => s.repos)
+  const params = new URLSearchParams(search)
+  if (repoId) {
+    const decoded = decodeURIComponent(repoId)
+    const matched = repos.find((r) => r.id === decoded || r.name === decoded)
+    if (matched && !params.get("repo")) {
+      params.set("repo", matched.id)
+    }
+  }
+  const qs = params.toString()
+  return <Navigate to={`/run${qs ? `?${qs}` : ""}`} replace />
+}
+
 function AppInner() {
   const location = useLocation()
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
@@ -89,10 +105,12 @@ function AppInner() {
 
   useEffect(() => {
     if (activeRepoId) {
-      useSessionStore.getState().clearSessions()
       useIssueStore.getState().clearIssues()
       usePrStore.getState().clearPulls()
-      void useSessionStore.getState().loadSessions(activeRepoId)
+      // Only bootstrap single-repo session list when RunPage hasn't claimed cross-repo scope.
+      if (useSessionStore.getState().sessionScope === null) {
+        void useSessionStore.getState().loadSessions(activeRepoId)
+      }
       void useIssueStore.getState().loadIssues(activeRepoId)
       void usePrStore.getState().loadPulls(activeRepoId)
       orchestrator.start(activeRepoId)
@@ -129,6 +147,7 @@ function AppInner() {
           <Route path="/board" element={guarded(BoardPage)} />
           <Route path="/agents" element={guarded(AgentsPage)} />
           <Route path="/agents/:agentId" element={guarded(AgentDetailPage)} />
+          <Route path="/run" element={guarded(RunPage)} />
           <Route path="/dev" element={<Navigate to="/dev/issues" replace />} />
           <Route path="/dev/issues" element={guarded(DevPage)} />
           <Route path="/dev/pulls" element={guarded(DevPage)} />
@@ -137,7 +156,7 @@ function AppInner() {
           <Route path="/repos" element={guarded(ReposPage)} />
           <Route path="/settings" element={guarded(SettingsPage)} />
           <Route path="/analytics" element={guarded(AnalyticsPage)} />
-          <Route path="/:repoId/run" element={guarded(RunPage)} />
+          <Route path="/:repoId/run" element={<LegacyRunRedirect />} />
           <Route path="/:repoId/agents" element={<LegacyAgentRedirect />} />
           <Route path="/:repoId/agents/:agentId" element={<LegacyAgentRedirect />} />
           <Route path="/:repoId/dev" element={<LegacyDevRedirect segment="issues" />} />

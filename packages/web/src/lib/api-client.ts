@@ -87,6 +87,8 @@ export interface SessionTokens {
 
 export interface Session {
   id: string
+  repoId?: string
+  repoName?: string
   title?: string
   agent?: string
   customAgentId?: string
@@ -2141,6 +2143,24 @@ export async function syncDev(repoId?: string | null): Promise<DevSyncResponse> 
     method: "POST",
     body: JSON.stringify(repoId ? { repoId } : {}),
   })
+}
+
+export interface RunSessionsResponse {
+  items: Session[]
+  total: number
+  statuses: Record<string, string>
+  allLinks: Record<string, SessionLinkSummary>
+}
+
+export async function listRunSessions(params?: {
+  repoId?: string | null
+  limit?: number
+}): Promise<RunSessionsResponse> {
+  const qs = new URLSearchParams()
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.limit) qs.set("limit", String(params.limit))
+  const suffix = qs.toString()
+  return apiFetch<RunSessionsResponse>(`/api/run/sessions${suffix ? `?${suffix}` : ""}`)
 }
 
 // ---------------------------------------------------------------------------

@@ -39,6 +39,7 @@ import { modelRoutes } from "./routes/models"
 import { globalFragments, repoFragments } from "./routes/prompt-fragments"
 import { pullRoutes } from "./routes/pulls"
 import { repoRoutes } from "./routes/repos"
+import { runRoutes } from "./routes/run"
 import { runtimeRoutes } from "./routes/runtimes"
 import { scheduledTaskRoutes } from "./routes/scheduled-tasks"
 import { sessions } from "./routes/sessions"
@@ -94,6 +95,7 @@ app.route("/api/analytics", analyticsRoutes)
 app.route("/api/inbox", inboxRoutes)
 app.route("/api/work", workRoutes)
 app.route("/api/dev", devRoutes)
+app.route("/api/run", runRoutes)
 app.route("/api/board", boardRoutes)
 app.route("/api/scheduled-tasks", scheduledTaskRoutes)
 app.route("/api/transcribe", transcribeRoute)

@@ -54,6 +54,25 @@ export function applyProjectOrder<T extends { repoId: string; repoName: string }
   })
 }
 
+export function applyRepoOrder<T extends { id: string; name: string }>(
+  repos: readonly T[],
+  order: readonly string[],
+): T[] {
+  if (order.length === 0) return [...repos]
+  const rank = new Map<string, number>()
+  order.forEach((id, idx) => {
+    if (!rank.has(id)) rank.set(id, idx)
+  })
+  return [...repos].sort((a, b) => {
+    const ra = rank.get(a.id)
+    const rb = rank.get(b.id)
+    if (ra !== undefined && rb !== undefined) return ra - rb
+    if (ra !== undefined) return -1
+    if (rb !== undefined) return 1
+    return a.name.localeCompare(b.name)
+  })
+}
+
 function loadExpandedFromStorage(): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(EXPANDED_STORAGE_KEY)
