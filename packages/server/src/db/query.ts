@@ -203,9 +203,10 @@ export async function getTodosFromDB(sessionId: string) {
 
 type SessionRow = typeof sessions.$inferSelect
 
-function sessionRowToApi(row: SessionRow) {
+export function sessionRowToApi(row: SessionRow) {
   return {
     id: row.id,
+    repoId: row.repoId ?? undefined,
     title: row.title || undefined,
     parentID: row.parentId ?? undefined,
     issueId: row.issueId ?? undefined,

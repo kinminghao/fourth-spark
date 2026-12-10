@@ -1,6 +1,18 @@
 import clsx from "clsx"
-import { ArrowLeft, ArrowRightLeft, ArrowUp, Check, ChevronDown, Menu, PanelRight, Plus, Square, X } from "lucide-react"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  ArrowLeft,
+  ArrowRightLeft,
+  ArrowUp,
+  Box,
+  Check,
+  ChevronDown,
+  Menu,
+  PanelRight,
+  Plus,
+  Square,
+  X,
+} from "lucide-react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import remarkGfm from "remark-gfm"
@@ -25,6 +37,7 @@ import { useIssueStore } from "../stores/issue-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, EMPTY_QUEUE, EMPTY_TODOS, useSessionStore } from "../stores/session-store"
+import { applyRepoOrder, useWorkStore } from "../stores/work-store"
 import { AgentBadge } from "./AgentBadge"
 import { AssignTaskModal, type HandoffSource } from "./AssignTaskModal"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
@@ -114,10 +127,12 @@ function NewSessionInput({
   onToggleSidebar,
   capabilities,
   runtimes = [],
+  allowRepoSelect = false,
 }: {
   onToggleSidebar?: () => void
   capabilities?: RuntimeCapabilities
   runtimes?: RuntimeInfo[]
+  allowRepoSelect?: boolean
 }) {
   const [draft, setDraft] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -132,6 +147,10 @@ function NewSessionInput({
   const [configOverrides, setConfigOverrides] = useState<Record<string, string>>({})
   const createSession = useSessionStore((state) => state.createSession)
   const sendError = useSessionStore((state) => state.sendError)
+  const repos = useRepoStore((state) => state.repos)
+  const setActiveRepo = useRepoStore((state) => state.setActiveRepo)
+  const projectOrder = useWorkStore((state) => state.projectOrder)
+  const orderedRepos = useMemo(() => applyRepoOrder(repos, projectOrder), [repos, projectOrder])
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
   const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId))
   const customAgents = useCustomAgentStore((state) => state.agents)
@@ -251,7 +270,9 @@ function NewSessionInput({
     const paramDraft = searchParams.get("draft")
     if (paramDraft) {
       setDraft(paramDraft)
-      setSearchParams({}, { replace: true })
+      const next = new URLSearchParams(searchParams)
+      next.delete("draft")
+      setSearchParams(next, { replace: true })
     }
   }, [searchParams, setSearchParams])
 
@@ -397,6 +418,26 @@ function NewSessionInput({
             {activeRepo ? `在 ${activeRepo.name} 中启动新运行` : "选择仓库开始新运行"}
           </h2>
           <p className="mt-1 text-xs text-fg-4">选择协作者与执行引擎，输入你的目标指令</p>
+          {allowRepoSelect && orderedRepos.length > 0 && (
+            <div className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 shadow-2xs">
+              <Box className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+              <span className="text-fg-4">目标仓库</span>
+              <select
+                aria-label="选择目标仓库"
+                value={activeRepoId ?? ""}
+                onChange={(e) => {
+                  if (e.target.value) setActiveRepo(e.target.value)
+                }}
+                className="max-w-[200px] cursor-pointer truncate bg-transparent font-mono text-xs font-medium text-fg outline-none"
+              >
+                {orderedRepos.map((r) => (
+                  <option key={r.id} value={r.id} className="bg-surface text-fg">
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         <AttachmentStrip
@@ -785,6 +826,7 @@ export function RunView({
   sessionLinks,
   capabilities,
   runtimes,
+  allowRepoSelect = false,
 }: {
   onToggleSidebar?: () => void
   onToggleRightPanel?: () => void
@@ -793,6 +835,7 @@ export function RunView({
   sessionLinks?: SessionLinks
   capabilities?: RuntimeCapabilities
   runtimes?: RuntimeInfo[]
+  allowRepoSelect?: boolean
 }) {
   const navigate = useNavigate()
   const repoName = useRepoStore(selectActiveRepoName)
@@ -899,7 +942,14 @@ export function RunView({
 
   if (!activeSessionId) {
     if (matchingParentId) return <IssueMatchView onToggleSidebar={onToggleSidebar} />
-    return <NewSessionInput onToggleSidebar={onToggleSidebar} capabilities={capabilities} runtimes={runtimes} />
+    return (
+      <NewSessionInput
+        onToggleSidebar={onToggleSidebar}
+        capabilities={capabilities}
+        runtimes={runtimes}
+        allowRepoSelect={allowRepoSelect}
+      />
+    )
   }
 
   const busy = status === "busy"

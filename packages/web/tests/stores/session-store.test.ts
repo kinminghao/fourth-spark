@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
 
 // Mock api-client
 const mockListSessions = mock(() => Promise.resolve({ items: [], total: 0 }))
+const mockListRunSessions = mock(() => Promise.resolve({ items: [], total: 0, statuses: {}, allLinks: {} }))
 const mockCreateSession = mock(() => Promise.resolve({ id: "ses-1", title: "New" }))
 const mockGetSessionSnapshot = mock(() => Promise.resolve({}))
 const mockGetMessages = mock(() => Promise.resolve({ messages: [], total: 0, hasMore: false }))
@@ -24,6 +25,7 @@ const actualApi = await import("../../src/lib/api-client")
 mock.module("../../src/lib/api-client", () => ({
   ...actualApi,
   listSessions: mockListSessions,
+  listRunSessions: mockListRunSessions,
   createSession: mockCreateSession,
   getSessionSnapshot: mockGetSessionSnapshot,
   getMessages: mockGetMessages,
@@ -56,6 +58,9 @@ const { GlobalEventDispatcher } = await import("../../src/lib/global-event-dispa
 function resetStore() {
   useSessionStore.setState({
     sessions: [],
+    sessionScope: null,
+    sessionsByRepo: {},
+    lastActiveSessionByRepo: {},
     activeSessionId: null,
     messages: {},
     messagesMeta: {},
@@ -495,6 +500,56 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
     // When status moves to idle (e.g. abort/completion), remaining queued badges clear
     useSessionStore.getState().setSessionStatus("ses-q", "idle", undefined, "cancelled")
     expect(useSessionStore.getState().queuedMessageIds["ses-q"]).toBeUndefined()
+  })
+
+  test("switchScope preserves per-repo lastActiveSession, keeps messages warm, and hydrates cached lists", async () => {
+    resetStore()
+    mockListSessions.mockResolvedValueOnce({
+      items: [{ id: "ses-a1", title: "Repo A task" }],
+      total: 1,
+    })
+    useSessionStore.getState().switchScope("repo-a")
+    await useSessionStore.getState().loadSessions("repo-a")
+    useSessionStore.setState({
+      activeSessionId: "ses-a1",
+      messages: { "ses-a1": [{ id: "m1", role: "user" }] as any },
+    })
+
+    // Switch to repo-b
+    useSessionStore.getState().switchScope("repo-b")
+    expect(useSessionStore.getState().sessionScope).toBe("repo-b")
+    expect(useSessionStore.getState().activeSessionId).toBeNull()
+    expect(useSessionStore.getState().lastActiveSessionByRepo["repo-a"]).toBe("ses-a1")
+    // Messages for ses-a1 remain warm in memory
+    expect(useSessionStore.getState().messages["ses-a1"]?.length).toBe(1)
+
+    // Switch back to repo-a -> restores ses-a1 & cached list instantly
+    useSessionStore.getState().switchScope("repo-a")
+    expect(useSessionStore.getState().activeSessionId).toBe("ses-a1")
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(["ses-a1"])
+  })
+
+  test("loadAllSessions & reloadCurrentScope respect 'all' cross-repo scope", async () => {
+    resetStore()
+    mockListRunSessions.mockClear()
+    mockListSessions.mockClear()
+    mockListRunSessions.mockResolvedValueOnce({
+      items: [
+        { id: "ses-a1", repoId: "repo-a", repoName: "org/a", title: "A" },
+        { id: "ses-b1", repoId: "repo-b", repoName: "org/b", title: "B" },
+      ],
+      total: 2,
+      statuses: { "ses-b1": "busy" },
+      allLinks: {},
+    })
+
+    useSessionStore.getState().switchScope("all")
+    await useSessionStore.getState().reloadCurrentScope("repo-a")
+
+    expect(mockListRunSessions).toHaveBeenCalledTimes(1)
+    expect(mockListSessions).toHaveBeenCalledTimes(0)
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(["ses-a1", "ses-b1"])
+    expect(useSessionStore.getState().sessionStatuses["ses-b1"]).toBe("busy")
   })
 })
 

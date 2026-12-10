@@ -48,7 +48,14 @@ interface NavItem {
 
 const MAIN_NAV_ITEMS: NavItem[] = [
   { segment: "inbox", icon: Inbox, label: "工作台", description: "收件箱 · 视图 · 项目", global: true },
-  { segment: "run", icon: Play, label: "运行面板", description: "Agent 实时对话", global: false },
+  {
+    segment: "run",
+    icon: Play,
+    label: "运行面板",
+    description: "跨仓库 Agent 实时对话",
+    global: true,
+    matchPrefix: "run",
+  },
   {
     segment: "dev/issues",
     icon: Code2,
@@ -180,17 +187,16 @@ function useRepoNavigation() {
       if (!repo) return
       const devMatch = location.pathname.match(/\/dev\/(issues|pulls)/)
       if (devMatch) {
-        navigate(`/${encodeURIComponent(repo.name)}/dev/${devMatch[1]}`)
+        navigate(`/dev/${devMatch[1]}?repo=${encodeURIComponent(repo.id)}`)
         return
       }
-      const subPage = location.pathname.match(/\/(run|agents|issues|pulls)/)?.[1] ?? "run"
-      navigate(`/${encodeURIComponent(repo.name)}/${subPage}`)
+      navigate(`/run?repo=${encodeURIComponent(repo.id)}`)
     },
     [location.pathname, navigate, repos, setActiveRepo],
   )
 }
 
-function BranchSwitcher({
+export function BranchSwitcher({
   repoId,
   currentBranch,
   align = "right",
@@ -332,7 +338,7 @@ function BranchSwitcher({
   )
 }
 
-function PullRepoButton({ repoId, compact = false }: { repoId: string; compact?: boolean }) {
+export function PullRepoButton({ repoId, compact = false }: { repoId: string; compact?: boolean }) {
   const { pull, pullingId } = usePullRepo()
   const pulling = pullingId === repoId
 
