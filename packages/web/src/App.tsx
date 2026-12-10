@@ -12,6 +12,7 @@ import { DevPage } from "./pages/DevPage"
 import { InboxPage } from "./pages/InboxPage"
 import { ReposPage } from "./pages/ReposPage"
 import { RunPage } from "./pages/RunPage"
+import { SchedulesPage } from "./pages/SchedulesPage"
 import { SettingsPage } from "./pages/SettingsPage"
 import { useCustomAgentStore } from "./stores/custom-agent-store"
 import { useIssueStore } from "./stores/issue-store"
@@ -116,6 +117,7 @@ function AppInner() {
           <Route path="/inbox" element={guarded(InboxPage)} />
           <Route path="/agents" element={guarded(AgentsPage)} />
           <Route path="/agents/:agentId" element={guarded(AgentDetailPage)} />
+          <Route path="/schedules" element={guarded(SchedulesPage)} />
           <Route path="/repos" element={guarded(ReposPage)} />
           <Route path="/settings" element={guarded(SettingsPage)} />
           <Route path="/analytics" element={guarded(AnalyticsPage)} />

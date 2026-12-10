@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import type { RuntimeProvider } from "../../core/runtime-provider"
 import { getMessagesFromDB, getSessionFromDB } from "../../db/query"
 import { syncSseEvent } from "../../db/sync"
+import { PORT } from "../../lib/config"
 import { getGlobalCommandBlacklist } from "./blacklist"
 import { AntigravityClient } from "./client"
 import { noopCredentialWriter } from "./credential"
@@ -23,6 +24,10 @@ export function createAntigravityProvider(): RuntimeProvider {
           onSseBlock: (sessionId, eventType, raw) => syncSseEvent(sessionId, eventType, raw),
           loadMessages: (sessionId) => getMessagesFromDB(sessionId),
           loadCommandBlacklist: () => getGlobalCommandBlacklist(),
+          mcpServer: {
+            name: "fourth-spark-git",
+            urlForSession: (sessionId) => `http://127.0.0.1:${PORT}/api/repos/${repoId}/mcp/s/${sessionId}`,
+          },
           loadSessionConfig: async (sessionId) => {
             const row = await getSessionFromDB(sessionId)
             if (!row) return null

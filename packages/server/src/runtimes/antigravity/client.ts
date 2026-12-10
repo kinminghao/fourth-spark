@@ -106,6 +106,11 @@ export type AntigravityClientOptions = {
   configCachePath?: string
   /** Provide global high-risk command blacklist rules for bypass mode. */
   loadCommandBlacklist?: () => Promise<readonly string[]> | readonly string[]
+  /** Optional HTTP MCP server descriptor injected into ACP session/new and session/load. */
+  mcpServer?: {
+    name: string
+    urlForSession: (sessionId: string) => string
+  }
 }
 
 type PendingPermission = {
@@ -316,8 +321,15 @@ export class AntigravityClient implements RuntimeClient {
     state.process = process
 
     try {
-      await this.initializeProcess(process)
-      const result = await process.request("session/new", { cwd, mcpServers: [] }, SESSION_NEW_TIMEOUT_MS)
+      const { supportsHttpMcp } = await this.initializeProcess(process)
+      const mcpServers = this.buildMcpServers(id, supportsHttpMcp)
+      const result = await this.requestSessionWithMcpFallback(
+        process,
+        "session/new",
+        { cwd },
+        mcpServers,
+        SESSION_NEW_TIMEOUT_MS,
+      )
       const externalId = readSessionId(result)
       if (!externalId) {
         throw new RuntimeError(RUNTIME_ID, "Antigravity ACP did not return a session id", 500, JSON.stringify(result))
@@ -924,9 +936,39 @@ export class AntigravityClient implements RuntimeClient {
     })
   }
 
-  private async initializeProcess(process: AcpProcess): Promise<void> {
+  private buildMcpServers(sessionId: string, supportsHttpMcp: boolean): Array<Record<string, unknown>> {
+    if (!supportsHttpMcp || !this.options.mcpServer) return []
+    return [
+      {
+        type: "http",
+        name: this.options.mcpServer.name,
+        url: this.options.mcpServer.urlForSession(sessionId),
+        headers: [],
+      },
+    ]
+  }
+
+  private async requestSessionWithMcpFallback(
+    process: AcpProcess,
+    method: "session/new" | "session/load" | "session/resume",
+    baseParams: Record<string, unknown>,
+    mcpServers: Array<Record<string, unknown>>,
+    timeoutMs: number,
+  ): Promise<unknown> {
+    try {
+      return await process.request(method, { ...baseParams, mcpServers }, timeoutMs)
+    } catch (err) {
+      if (mcpServers.length > 0 && err instanceof AcpError) {
+        logger.warn({ err, method }, "Antigravity ACP rejected mcpServers; retrying with empty mcpServers")
+        return await process.request(method, { ...baseParams, mcpServers: [] }, timeoutMs)
+      }
+      throw err
+    }
+  }
+
+  private async initializeProcess(process: AcpProcess): Promise<{ supportsHttpMcp: boolean }> {
     await process.start()
-    await process.request(
+    const result = await process.request(
       "initialize",
       {
         protocolVersion: 1,
@@ -938,6 +980,10 @@ export class AntigravityClient implements RuntimeClient {
       },
       INITIALIZE_TIMEOUT_MS,
     )
+    const agentCaps = isRecord(result) && isRecord(result.agentCapabilities) ? result.agentCapabilities : null
+    const mcpCaps = agentCaps && isRecord(agentCaps.mcpCapabilities) ? agentCaps.mcpCapabilities : null
+    const supportsHttpMcp = mcpCaps?.http === true
+    return { supportsHttpMcp }
   }
 
   private async restoreSession(
@@ -1003,13 +1049,16 @@ export class AntigravityClient implements RuntimeClient {
     let replayAdapter = createSessionState(state.id)
     state.replayingAdapter = replayAdapter
     try {
-      await this.initializeProcess(process)
+      const { supportsHttpMcp } = await this.initializeProcess(process)
+      const mcpServers = this.buildMcpServers(state.id, supportsHttpMcp)
       let result: unknown
       let restoreMethod: "load" | "resume" = "load"
       try {
-        result = await process.request(
+        result = await this.requestSessionWithMcpFallback(
+          process,
           "session/load",
-          { sessionId: externalId, cwd: targetCwd, mcpServers: [] },
+          { sessionId: externalId, cwd: targetCwd },
+          mcpServers,
           SESSION_LOAD_TIMEOUT_MS,
         )
       } catch (loadErr) {
@@ -1018,9 +1067,11 @@ export class AntigravityClient implements RuntimeClient {
         replayAdapter = createSessionState(state.id)
         if (state.generation === generation) state.replayingAdapter = replayAdapter
         try {
-          result = await process.request(
+          result = await this.requestSessionWithMcpFallback(
+            process,
             "session/resume",
-            { sessionId: externalId, cwd: targetCwd, mcpServers: [] },
+            { sessionId: externalId, cwd: targetCwd },
+            mcpServers,
             SESSION_LOAD_TIMEOUT_MS,
           )
           restoreMethod = "resume"

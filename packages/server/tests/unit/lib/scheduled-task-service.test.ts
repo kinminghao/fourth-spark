@@ -1,0 +1,96 @@
+import { describe, expect, test } from "bun:test"
+import {
+  computeFailureTransition,
+  computeInitialNextRun,
+  ScheduledTaskError,
+} from "../../../src/lib/scheduled-task-logic"
+
+describe("scheduled-task-service pure helpers", () => {
+  test("computeInitialNextRun handles cron and one-shot tasks", () => {
+    const now = Date.UTC(2026, 5, 1, 0, 0, 0)
+
+    const cronRes = computeInitialNextRun({
+      scheduleType: "cron",
+      cronExpr: "0 9 * * *",
+      timezone: "Asia/Shanghai",
+      enabled: true,
+      now,
+    })
+    expect(cronRes.normalizedCron).toBe("0 9 * * *")
+    expect(cronRes.runAt).toBeNull()
+    expect(cronRes.nextRunAt).toBe(Date.UTC(2026, 5, 1, 1, 0, 0))
+
+    const pausedCron = computeInitialNextRun({
+      scheduleType: "cron",
+      cronExpr: "0 9 * * *",
+      timezone: "UTC",
+      enabled: false,
+      now,
+    })
+    expect(pausedCron.nextRunAt).toBeNull()
+
+    const onceAt = now + 3_600_000
+    const onceRes = computeInitialNextRun({
+      scheduleType: "once",
+      runAt: onceAt,
+      timezone: "UTC",
+      enabled: true,
+      now,
+    })
+    expect(onceRes.normalizedCron).toBeNull()
+    expect(onceRes.runAt).toBe(onceAt)
+    expect(onceRes.nextRunAt).toBe(onceAt)
+  })
+
+  test("computeInitialNextRun throws ScheduledTaskError on invalid input", () => {
+    expect(() =>
+      computeInitialNextRun({
+        scheduleType: "cron",
+        cronExpr: "bad cron",
+        timezone: "UTC",
+        enabled: true,
+      }),
+    ).toThrow(ScheduledTaskError)
+
+    expect(() =>
+      computeInitialNextRun({
+        scheduleType: "cron",
+        cronExpr: "0 9 * * *",
+        timezone: "Invalid/Zone",
+        enabled: true,
+      }),
+    ).toThrow(ScheduledTaskError)
+
+    expect(() =>
+      computeInitialNextRun({
+        scheduleType: "once",
+        runAt: null,
+        timezone: "UTC",
+        enabled: true,
+      }),
+    ).toThrow(ScheduledTaskError)
+  })
+
+  test("computeFailureTransition auto-pauses when reaching threshold", () => {
+    const first = computeFailureTransition({
+      consecutiveFailures: 0,
+      maxConsecutiveFailures: 3,
+      enabled: true,
+    })
+    expect(first).toEqual({ consecutiveFailures: 1, enabled: true, autoPaused: false })
+
+    const second = computeFailureTransition({
+      consecutiveFailures: 1,
+      maxConsecutiveFailures: 3,
+      enabled: true,
+    })
+    expect(second).toEqual({ consecutiveFailures: 2, enabled: true, autoPaused: false })
+
+    const third = computeFailureTransition({
+      consecutiveFailures: 2,
+      maxConsecutiveFailures: 3,
+      enabled: true,
+    })
+    expect(third).toEqual({ consecutiveFailures: 3, enabled: false, autoPaused: true })
+  })
+})

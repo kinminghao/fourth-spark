@@ -447,3 +447,62 @@ export const inboxStates = pgTable(
     index("inbox_states_snoozed_idx").on(t.snoozedUntil),
   ],
 )
+
+export const scheduledTasks = pgTable(
+  "scheduled_tasks",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    customAgentId: text("custom_agent_id").references(() => customAgents.id, { onDelete: "set null" }),
+    agent: text("agent"),
+    runtimeType: text("runtime_type"),
+    prompt: text("prompt").notNull(),
+    scheduleType: text("schedule_type").notNull().default("cron"), // "cron" | "once"
+    cronExpr: text("cron_expr"),
+    runAt: bigint("run_at", { mode: "number" }),
+    timezone: text("timezone").notNull().default("UTC"),
+    enabled: integer("enabled").notNull().default(1),
+    overlapPolicy: text("overlap_policy").notNull().default("skip"), // "skip" | "allow"
+    maxConsecutiveFailures: integer("max_consecutive_failures").notNull().default(3),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    createdBy: text("created_by").notNull().default("user"), // "user" | "ai"
+    createdBySessionId: text("created_by_session_id").references(() => sessions.id, { onDelete: "set null" }),
+    lastRunAt: bigint("last_run_at", { mode: "number" }),
+    lastStatus: text("last_status"), // "running" | "succeeded" | "failed" | "skipped"
+    lastError: text("last_error"),
+    lastSessionId: text("last_session_id").references(() => sessions.id, { onDelete: "set null" }),
+    nextRunAt: bigint("next_run_at", { mode: "number" }),
+    runCount: integer("run_count").notNull().default(0),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("scheduled_tasks_due_idx").on(t.enabled, t.nextRunAt),
+    index("scheduled_tasks_repo_idx").on(t.repoId),
+    index("scheduled_tasks_agent_idx").on(t.customAgentId),
+  ],
+)
+
+export const scheduledTaskRuns = pgTable(
+  "scheduled_task_runs",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => scheduledTasks.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").references(() => sessions.id, { onDelete: "set null" }),
+    triggerType: text("trigger_type").notNull().default("schedule"), // "schedule" | "manual"
+    status: text("status").notNull().default("running"), // "running" | "succeeded" | "failed" | "skipped"
+    error: text("error"),
+    startedAt: bigint("started_at", { mode: "number" }).notNull(),
+    finishedAt: bigint("finished_at", { mode: "number" }),
+  },
+  (t) => [
+    index("scheduled_task_runs_task_idx").on(t.taskId, t.startedAt),
+    index("scheduled_task_runs_status_idx").on(t.status),
+  ],
+)

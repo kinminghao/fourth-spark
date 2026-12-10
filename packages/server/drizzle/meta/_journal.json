@@ -92,6 +92,13 @@
       "when": 1796818000000,
       "tag": "0012_inbox_multi_entity",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796900000000,
+      "tag": "0013_scheduled_tasks",
+      "breakpoints": true
     }
   ]
 }
