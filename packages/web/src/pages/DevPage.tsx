@@ -7,12 +7,14 @@ import {
   CircleDot,
   FolderKanban,
   GitPullRequest,
+  Kanban,
   Layers,
   List,
   RefreshCw,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
+import { KanbanBoard } from "../components/KanbanBoard"
 import { Button, CountBadge, SearchInput, SegmentedControl } from "../components/ui"
 import * as api from "../lib/api-client"
 import { useIssueStore } from "../stores/issue-store"
@@ -22,7 +24,7 @@ import { useToastStore } from "../stores/toast-store"
 import { IssuesPage } from "./IssuesPage"
 import { PullRequestsPage } from "./PullRequestsPage"
 
-type Segment = "issues" | "pulls"
+type Segment = "issues" | "pulls" | "board"
 export type DevListLayout = "timeline" | "by-repo"
 
 const LAYOUT_STORAGE_KEY = "fs:dev-list-layout"
@@ -189,7 +191,11 @@ export function DevPage() {
   const loadDevPulls = usePrStore((s) => s.loadDevPulls)
   const addToast = useToastStore((s) => s.addToast)
 
-  const segment: Segment = location.pathname.endsWith("/pulls") ? "pulls" : "issues"
+  const segment: Segment = location.pathname.endsWith("/pulls")
+    ? "pulls"
+    : location.pathname.endsWith("/board")
+      ? "board"
+      : "issues"
 
   const rawRepoParam = searchParams.get("repo")
   const scopeRepoId = useMemo(() => {
@@ -201,6 +207,7 @@ export function DevPage() {
   const [listLayout, setListLayout] = useState<DevListLayout>(readStoredLayout)
   const [agentOnly, setAgentOnly] = useState(false)
   const [syncingAll, setSyncingAll] = useState(false)
+  const [boardRefreshKey, setBoardRefreshKey] = useState(0)
 
   const handleLayoutChange = useCallback((next: DevListLayout) => {
     setListLayout(next)
@@ -246,6 +253,7 @@ export function DevPage() {
       try {
         const res = await api.syncDev(effectiveTarget)
         await Promise.all([loadDevIssues(scopeRepoId), loadDevPulls(scopeRepoId)])
+        setBoardRefreshKey((k) => k + 1)
         if (res.failed.length === 0) {
           addToast(
             effectiveTarget ? "仓库同步完成" : `已同步 ${res.synced}/${res.total} 个仓库的 Issues 与 PRs`,
@@ -304,6 +312,7 @@ export function DevPage() {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === "1") handleSegmentChange("issues")
       else if (e.key === "2") handleSegmentChange("pulls")
+      else if (e.key === "3") handleSegmentChange("board")
     }
     document.addEventListener("keydown", onKeyDown)
     return () => document.removeEventListener("keydown", onKeyDown)
@@ -339,6 +348,15 @@ export function DevPage() {
               ),
               badge: openPrCount,
             },
+            {
+              value: "board",
+              label: (
+                <>
+                  <Kanban className="h-3.5 w-3.5" />
+                  看板
+                </>
+              ),
+            },
           ]}
         />
 
@@ -346,10 +364,10 @@ export function DevPage() {
           scopeRepoId={scopeRepoId}
           onSelect={handleSelectRepoScope}
           openCountByRepo={openCountByRepo}
-          totalOpenCount={segment === "issues" ? openIssueCount : openPrCount}
+          totalOpenCount={segment === "pulls" ? openPrCount : openIssueCount}
         />
 
-        {!scopeRepoId && (
+        {!scopeRepoId && segment !== "board" && (
           <SegmentedControl
             ariaLabel="列表分组方式"
             size="xs"
@@ -420,7 +438,7 @@ export function DevPage() {
             onSelectRepoScope={handleSelectRepoScope}
             onSyncRepo={(rid) => void handleSync(rid)}
           />
-        ) : (
+        ) : segment === "pulls" ? (
           <PullRequestsPage
             scopeRepoId={scopeRepoId}
             listLayout={effectiveLayout}
@@ -429,6 +447,8 @@ export function DevPage() {
             onSelectRepoScope={handleSelectRepoScope}
             onSyncRepo={(rid) => void handleSync(rid)}
           />
+        ) : (
+          <KanbanBoard repoId={scopeRepoId} agentOnly={agentOnly} refreshKey={boardRefreshKey} />
         )}
       </div>
     </div>

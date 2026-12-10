@@ -8,6 +8,7 @@ import { orchestrator } from "./lib/session-orchestrator"
 import { AgentDetailPage } from "./pages/AgentDetailPage"
 import { AgentsPage } from "./pages/AgentsPage"
 import { AnalyticsPage } from "./pages/AnalyticsPage"
+import { BoardPage } from "./pages/BoardPage"
 import { DevPage } from "./pages/DevPage"
 import { InboxPage } from "./pages/InboxPage"
 import { ReposPage } from "./pages/ReposPage"
@@ -125,11 +126,13 @@ function AppInner() {
       <Routes>
         <Route element={<Layout />}>
           <Route path="/inbox" element={guarded(InboxPage)} />
+          <Route path="/board" element={guarded(BoardPage)} />
           <Route path="/agents" element={guarded(AgentsPage)} />
           <Route path="/agents/:agentId" element={guarded(AgentDetailPage)} />
           <Route path="/dev" element={<Navigate to="/dev/issues" replace />} />
           <Route path="/dev/issues" element={guarded(DevPage)} />
           <Route path="/dev/pulls" element={guarded(DevPage)} />
+          <Route path="/dev/board" element={guarded(DevPage)} />
           <Route path="/schedules" element={guarded(SchedulesPage)} />
           <Route path="/repos" element={guarded(ReposPage)} />
           <Route path="/settings" element={guarded(SettingsPage)} />

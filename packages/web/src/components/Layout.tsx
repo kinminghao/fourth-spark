@@ -12,6 +12,7 @@ import {
   GitBranch,
   HelpCircle,
   Inbox,
+  Kanban,
   Loader2,
   Monitor,
   Moon,
@@ -56,6 +57,14 @@ const MAIN_NAV_ITEMS: NavItem[] = [
     description: "跨仓库 Issue & PR",
     global: true,
     matchPrefix: "dev",
+  },
+  {
+    segment: "board",
+    icon: Kanban,
+    label: "看板",
+    description: "跨仓库任务流转看板",
+    global: true,
+    matchPrefix: "board",
   },
   { segment: "agents", icon: Bot, label: "Agents", description: "全局协作者团队", global: true, matchPrefix: "agents" },
   {

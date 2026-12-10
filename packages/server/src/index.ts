@@ -22,6 +22,7 @@ import { agents } from "./routes/agents"
 import { globalAgentsMd, repoAgentsMd } from "./routes/agents-md"
 import { analyticsRoutes } from "./routes/analytics"
 import { baseAgents } from "./routes/base-agents"
+import { boardRoutes } from "./routes/board"
 import { cloudRoutes } from "./routes/cloud"
 import { globalCustomAgents, repoCustomAgents } from "./routes/custom-agents"
 import { devRoutes } from "./routes/dev"
@@ -93,6 +94,7 @@ app.route("/api/analytics", analyticsRoutes)
 app.route("/api/inbox", inboxRoutes)
 app.route("/api/work", workRoutes)
 app.route("/api/dev", devRoutes)
+app.route("/api/board", boardRoutes)
 app.route("/api/scheduled-tasks", scheduledTaskRoutes)
 app.route("/api/transcribe", transcribeRoute)
 app.route("/api/agents-md", globalAgentsMd)
