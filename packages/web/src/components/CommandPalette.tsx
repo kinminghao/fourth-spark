@@ -155,45 +155,48 @@ export function CommandPalette({
       },
     })
 
-    if (repoName) {
+    if (repos.length > 0) {
       result.push(
-        {
-          id: "nav:run",
-          group: "快捷操作",
-          label: `运行面板 · ${shortRepo(repoName)}`,
-          subtitle: "当前仓库的完整会话工作区",
-          keywords: "run workspace 运行面板 对话",
-          icon: <Play className="h-4 w-4 text-emerald-400" />,
-          onSelect: () => {
-            onClose()
-            navigate(`/${encodeURIComponent(repoName)}/run`)
-          },
-        },
         {
           id: "nav:issues",
           group: "快捷操作",
-          label: `Issues · ${shortRepo(repoName)}`,
-          subtitle: "查看与指派当前仓库 Issue",
-          keywords: "dev issues 研发 议题",
+          label: "研发 · Issues（跨仓库）",
+          subtitle: "跨仓库浏览、筛选与指派 Issue",
+          keywords: "dev issues 研发 议题 跨仓库",
           icon: <CircleDot className="h-4 w-4 text-emerald-400" />,
           onSelect: () => {
             onClose()
-            navigate(`/${encodeURIComponent(repoName)}/dev/issues`)
+            navigate("/dev/issues")
           },
         },
         {
           id: "nav:pulls",
           group: "快捷操作",
-          label: `Pull Requests · ${shortRepo(repoName)}`,
-          subtitle: "审查、合并与指派 PR",
-          keywords: "dev pulls pr 合并请求 review",
+          label: "研发 · Pull Requests（跨仓库）",
+          subtitle: "跨仓库审查、合并与指派 PR",
+          keywords: "dev pulls pr 合并请求 review 跨仓库",
           icon: <GitPullRequest className="h-4 w-4 text-blue-400" />,
           onSelect: () => {
             onClose()
-            navigate(`/${encodeURIComponent(repoName)}/dev/pulls`)
+            navigate("/dev/pulls")
           },
         },
       )
+    }
+
+    if (repoName) {
+      result.push({
+        id: "nav:run",
+        group: "快捷操作",
+        label: `运行面板 · ${shortRepo(repoName)}`,
+        subtitle: "当前仓库的完整会话工作区",
+        keywords: "run workspace 运行面板 对话",
+        icon: <Play className="h-4 w-4 text-emerald-400" />,
+        onSelect: () => {
+          onClose()
+          navigate(`/${encodeURIComponent(repoName)}/run`)
+        },
+      })
     }
 
     if (activeRepoId && repoName && !pulling) {
@@ -328,7 +331,7 @@ export function CommandPalette({
           onClose()
           const devMatch = location.pathname.match(/\/dev\/(issues|pulls)/)
           if (devMatch) {
-            navigate(`/${encodeURIComponent(repo.name)}/dev/${devMatch[1]}`)
+            navigate(`/dev/${devMatch[1]}?repo=${encodeURIComponent(repo.id)}`)
           } else if (location.pathname.includes("/run")) {
             navigate(`/${encodeURIComponent(repo.name)}/run`)
           } else {
@@ -338,50 +341,49 @@ export function CommandPalette({
       })
     }
 
-    // 5. Active repo open Issues
-    if (repoName) {
-      for (const issue of issues.slice(0, 25)) {
-        result.push({
-          id: `issue:${issue.id}`,
-          group: `Issues · ${shortRepo(repoName)}`,
-          label: `#${issue.number} ${issue.title}`,
-          subtitle: issue.state === "open" ? "开放" : "已关闭",
-          keywords: `issue #${issue.number} ${issue.labels?.map((l) => l.name).join(" ") ?? ""}`,
-          icon: (
-            <CircleDot
-              className={clsx("h-3.5 w-3.5", issue.state === "open" ? "text-emerald-400" : "text-purple-400")}
-            />
-          ),
-          onSelect: () => {
-            onClose()
-            navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(issue.id)}`)
-          },
-        })
-      }
+    // 5. Issues
+    const repoNameById = new Map(repos.map((r) => [r.id, r.name]))
+    for (const issue of issues.slice(0, 25)) {
+      const rName = issue.repoName ?? repoNameById.get(issue.repoId) ?? repoName
+      result.push({
+        id: `issue:${issue.id}`,
+        group: "Issues",
+        label: `#${issue.number} ${issue.title}`,
+        subtitle: `${rName ? `${shortRepo(rName)} · ` : ""}${issue.state === "open" ? "开放" : "已关闭"}`,
+        keywords: `issue #${issue.number} ${rName ?? ""} ${issue.labels?.map((l) => l.name).join(" ") ?? ""}`,
+        icon: (
+          <CircleDot className={clsx("h-3.5 w-3.5", issue.state === "open" ? "text-emerald-400" : "text-purple-400")} />
+        ),
+        onSelect: () => {
+          onClose()
+          navigate(`/dev/issues?repo=${encodeURIComponent(issue.repoId)}&id=${encodeURIComponent(issue.id)}`)
+        },
+      })
+    }
 
-      // 6. Active repo PRs
-      for (const pr of pulls.slice(0, 25)) {
-        result.push({
-          id: `pr:${pr.id}`,
-          group: `PRs · ${shortRepo(repoName)}`,
-          label: `#${pr.number} ${pr.title}`,
-          subtitle: `${pr.headBranch} → ${pr.baseBranch}`,
-          keywords: `pr pull #${pr.number} ${pr.headBranch} ${pr.baseBranch}`,
-          badge: pr.state === "open" ? "Open" : pr.state === "merged" ? "Merged" : "Closed",
-          icon: (
-            <GitPullRequest
-              className={clsx(
-                "h-3.5 w-3.5",
-                pr.state === "open" ? "text-emerald-400" : pr.state === "merged" ? "text-purple-400" : "text-red-400",
-              )}
-            />
-          ),
-          onSelect: () => {
-            onClose()
-            navigate(`/${encodeURIComponent(repoName)}/dev/pulls?id=${encodeURIComponent(pr.id)}`)
-          },
-        })
-      }
+    // 6. Pull Requests
+    for (const pr of pulls.slice(0, 25)) {
+      const rName = pr.repoName ?? repoNameById.get(pr.repoId) ?? repoName
+      result.push({
+        id: `pr:${pr.id}`,
+        group: "Pull Requests",
+        label: `#${pr.number} ${pr.title}`,
+        subtitle: `${rName ? `${shortRepo(rName)} · ` : ""}${pr.headBranch} → ${pr.baseBranch}`,
+        keywords: `pr pull #${pr.number} ${rName ?? ""} ${pr.headBranch} ${pr.baseBranch}`,
+        badge: pr.state === "open" ? "Open" : pr.state === "merged" ? "Merged" : "Closed",
+        icon: (
+          <GitPullRequest
+            className={clsx(
+              "h-3.5 w-3.5",
+              pr.state === "open" ? "text-emerald-400" : pr.state === "merged" ? "text-purple-400" : "text-red-400",
+            )}
+          />
+        ),
+        onSelect: () => {
+          onClose()
+          navigate(`/dev/pulls?repo=${encodeURIComponent(pr.repoId)}&id=${encodeURIComponent(pr.id)}`)
+        },
+      })
     }
 
     return result

@@ -1,4 +1,4 @@
-import { Ellipsis, Plus, Sparkles } from "lucide-react"
+import { Box, Ellipsis, Plus, Sparkles } from "lucide-react"
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react"
 import { useAiPolish } from "../hooks/use-ai-polish"
 import { deleteIssueCreateDraft, getIssueCreateDraft, polishIssueCreate } from "../lib/api-client"
@@ -10,24 +10,42 @@ interface CreateDraft {
   body: string
 }
 
-export function IssueCreateForm({ onDone }: { onDone: () => void }) {
+function shortRepo(name: string): string {
+  const idx = name.lastIndexOf("/")
+  return idx >= 0 ? name.slice(idx + 1) : name
+}
+
+export function IssueCreateForm({ defaultRepoId, onDone }: { defaultRepoId?: string | null; onDone: () => void }) {
   const [title, setTitle] = useState("")
   const [body, setBody] = useState("")
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef<HTMLDivElement>(null)
   const createIssue = useIssueStore((s) => s.createIssue)
+  const repos = useRepoStore((s) => s.repos)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
 
+  const [targetRepoId, setTargetRepoId] = useState<string>(() => defaultRepoId ?? activeRepoId ?? repos[0]?.id ?? "")
+
+  useEffect(() => {
+    if (defaultRepoId) {
+      setTargetRepoId(defaultRepoId)
+    } else if (!targetRepoId) {
+      setTargetRepoId(activeRepoId ?? repos[0]?.id ?? "")
+    }
+  }, [defaultRepoId, activeRepoId, repos, targetRepoId])
+
+  const effectiveRepoId = targetRepoId || null
+
   const startPolish = useCallback(
-    () => polishIssueCreate(activeRepoId!, title.trim(), body.trim() || undefined),
-    [activeRepoId, title, body],
+    () => polishIssueCreate(effectiveRepoId!, title.trim(), body.trim() || undefined),
+    [effectiveRepoId, title, body],
   )
-  const fetchResult = useCallback(() => getIssueCreateDraft(activeRepoId!), [activeRepoId])
+  const fetchResult = useCallback(() => getIssueCreateDraft(effectiveRepoId!), [effectiveRepoId])
   const loadExisting = useCallback(
-    () => getIssueCreateDraft(activeRepoId!).then((r) => (r.title ? r : null)),
-    [activeRepoId],
+    () => getIssueCreateDraft(effectiveRepoId!).then((r) => (r.title ? r : null)),
+    [effectiveRepoId],
   )
-  const cleanup = useCallback(() => deleteIssueCreateDraft(activeRepoId!), [activeRepoId])
+  const cleanup = useCallback(() => deleteIssueCreateDraft(effectiveRepoId!), [effectiveRepoId])
 
   const {
     phase,
@@ -38,7 +56,7 @@ export function IssueCreateForm({ onDone }: { onDone: () => void }) {
     discard,
     escalate,
     setResult: setPolished,
-  } = useAiPolish<CreateDraft>({ repoId: activeRepoId, startPolish, fetchResult, loadExisting, cleanup })
+  } = useAiPolish<CreateDraft>({ repoId: effectiveRepoId, startPolish, fetchResult, loadExisting, cleanup })
 
   useEffect(() => {
     if (!moreOpen) return
@@ -52,17 +70,17 @@ export function IssueCreateForm({ onDone }: { onDone: () => void }) {
   }, [moreOpen])
 
   const submit = async () => {
-    if (!title.trim() || busy) return
+    if (!effectiveRepoId || !title.trim() || busy) return
     setBusy(true)
-    await createIssue(activeRepoId!, title.trim(), body.trim() || undefined)
+    await createIssue(effectiveRepoId, title.trim(), body.trim() || undefined)
     setBusy(false)
     onDone()
   }
 
   const submitPolished = async () => {
-    if (!polished?.title.trim() || busy) return
+    if (!effectiveRepoId || !polished?.title.trim() || busy) return
     setBusy(true)
-    await createIssue(activeRepoId!, polished.title.trim(), polished.body.trim() || undefined)
+    await createIssue(effectiveRepoId, polished.title.trim(), polished.body.trim() || undefined)
     setBusy(false)
     discard()
     onDone()
@@ -75,13 +93,23 @@ export function IssueCreateForm({ onDone }: { onDone: () => void }) {
     }
   }
 
+  const targetRepo = repos.find((r) => r.id === effectiveRepoId)
+
   if (phase === "preview" && polished) {
     return (
       <div className="border-b border-line px-3 py-3">
-        <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-fg-4">
-          <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-          AI 润色结果
-        </h4>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-fg-4">
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            AI 润色结果
+          </h4>
+          {targetRepo && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-line bg-elevated/60 px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+              <Box className="h-2.5 w-2.5 text-fg-4" />
+              {shortRepo(targetRepo.name)}
+            </span>
+          )}
+        </div>
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
           <input
             type="text"
@@ -101,7 +129,7 @@ export function IssueCreateForm({ onDone }: { onDone: () => void }) {
         <div className="mt-2 flex items-center gap-2">
           <button
             type="button"
-            disabled={!polished.title.trim() || busy}
+            disabled={!effectiveRepoId || !polished.title.trim() || busy}
             onClick={() => void submitPolished()}
             className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
           >
@@ -156,6 +184,33 @@ export function IssueCreateForm({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="border-b border-line bg-base/45 px-4 py-3">
+      {repos.length > 0 && (
+        <div className="mb-2 flex items-center gap-2">
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-fg-4">
+            <Box className="h-3 w-3" />
+            目标仓库
+          </span>
+          {repos.length > 1 ? (
+            <select
+              aria-label="选择目标仓库"
+              value={targetRepoId}
+              onChange={(e) => setTargetRepoId(e.target.value)}
+              disabled={phase === "polishing"}
+              className="fs-input min-w-0 max-w-[240px] flex-1 px-2 py-1 font-mono text-xs text-fg-2 disabled:opacity-50"
+            >
+              {repos.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {shortRepo(r.name)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="rounded-md border border-line bg-elevated/60 px-2 py-0.5 font-mono text-[11px] text-fg-3">
+              {shortRepo(repos[0].name)}
+            </span>
+          )}
+        </div>
+      )}
       <input
         type="text"
         value={title}
@@ -184,7 +239,7 @@ export function IssueCreateForm({ onDone }: { onDone: () => void }) {
         </button>
         <button
           type="button"
-          disabled={!title.trim() || phase === "polishing"}
+          disabled={!effectiveRepoId || !title.trim() || phase === "polishing"}
           onClick={() => void polish()}
           className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-warn transition-colors hover:bg-amber-500/18 disabled:opacity-40"
         >
@@ -194,7 +249,7 @@ export function IssueCreateForm({ onDone }: { onDone: () => void }) {
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={!title.trim() || busy || phase === "polishing"}
+          disabled={!effectiveRepoId || !title.trim() || busy || phase === "polishing"}
           className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-40"
         >
           直接创建

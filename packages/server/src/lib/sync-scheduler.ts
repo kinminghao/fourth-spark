@@ -30,7 +30,7 @@ function parseIssueRefs(body: string | null | undefined): number[] {
   return [...nums]
 }
 
-async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
+export async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
   const remote = parseGitUrl(gitUrl)
   if (!remote) return
   const info = await getHostInfo(remote.host)

@@ -18,7 +18,9 @@ interface PrState {
   clearPulls: () => void
   setViewingPr: (id: string | null) => void
   loadPulls: (repoId: string) => Promise<void>
+  loadDevPulls: (repoId?: string | null) => Promise<void>
   syncPulls: (repoId: string) => Promise<void>
+  syncDevPulls: (repoId?: string | null) => Promise<api.DevSyncResponse | null>
   enterMatchMode: (prId: string) => void
   exitMatchMode: () => void
   linkIssue: (repoId: string, prNumber: number, issueNumber: number) => Promise<boolean>
@@ -84,6 +86,42 @@ export const usePrStore = create<PrState>((set, get) => ({
     } catch {
       if (_loadVersion !== version) return
       set({ loaded: true })
+    }
+  },
+
+  loadDevPulls: async (repoId) => {
+    const version = ++_loadVersion
+    try {
+      const res = await api.listDevPulls({ repoId: repoId ?? null, state: "all" })
+      if (_loadVersion !== version) return
+      set({ pulls: res.items, loaded: true })
+    } catch {
+      if (_loadVersion !== version) return
+      set({ loaded: true })
+    }
+  },
+
+  syncDevPulls: async (repoId) => {
+    const version = ++_loadVersion
+    set({ syncing: true, syncError: null })
+    try {
+      const syncRes = await api.syncDev(repoId ?? null)
+      const res = await api.listDevPulls({ repoId: repoId ?? null, state: "all" })
+      if (_loadVersion !== version) return syncRes
+      set({
+        pulls: res.items,
+        syncing: false,
+        syncError:
+          syncRes.failed.length > 0 && syncRes.synced === 0
+            ? syncRes.failed.map((f) => `${f.repoName}: ${f.error}`).join("；")
+            : null,
+      })
+      return syncRes
+    } catch (err) {
+      if (_loadVersion !== version) return null
+      const message = err instanceof Error ? err.message : "同步 PR 失败"
+      set({ syncing: false, syncError: message })
+      return null
     }
   },
 

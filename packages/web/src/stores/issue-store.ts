@@ -31,7 +31,9 @@ interface IssueState {
   linkChild: (repoId: string, parentNumber: number, childNumber: number) => Promise<boolean>
   updateIssueState: (repoId: string, issueNumber: number, state: "open" | "closed") => Promise<boolean>
   loadIssues: (repoId: string) => Promise<void>
+  loadDevIssues: (repoId?: string | null) => Promise<void>
   syncIssues: (repoId: string) => Promise<void>
+  syncDevIssues: (repoId?: string | null) => Promise<api.DevSyncResponse | null>
   createIssue: (repoId: string, title: string, body?: string) => Promise<Issue | null>
   loadTags: (repoId: string) => Promise<void>
   cycleTagFilter: (tagId: string) => void
@@ -82,10 +84,10 @@ export const useIssueStore = create<IssueState>((set, get) => ({
   linkChild: async (repoId, parentNumber, childNumber) => {
     try {
       await api.linkChildIssue(repoId, parentNumber, childNumber)
-      const parentId = get().issues.find((i) => i.number === parentNumber)?.id
+      const parentId = get().issues.find((i) => i.repoId === repoId && i.number === parentNumber)?.id
       if (parentId) {
         set((s) => ({
-          issues: s.issues.map((i) => (i.number === childNumber ? { ...i, parentId } : i)),
+          issues: s.issues.map((i) => (i.repoId === repoId && i.number === childNumber ? { ...i, parentId } : i)),
           matchingCandidateId: null,
         }))
       }
@@ -99,7 +101,9 @@ export const useIssueStore = create<IssueState>((set, get) => ({
     try {
       const updated = await api.updateIssue(repoId, issueNumber, { state })
       set((s) => ({
-        issues: s.issues.map((i) => (i.number === issueNumber ? { ...i, state: updated.state } : i)),
+        issues: s.issues.map((i) =>
+          i.repoId === repoId && i.number === issueNumber ? { ...i, state: updated.state } : i,
+        ),
       }))
       return true
     } catch {
@@ -116,6 +120,51 @@ export const useIssueStore = create<IssueState>((set, get) => ({
     } catch {
       if (_loadVersion !== version) return
       set({ loaded: true })
+    }
+  },
+
+  loadDevIssues: async (repoId) => {
+    const version = ++_loadVersion
+    try {
+      const result = await api.listDevIssues({ repoId: repoId ?? null, state: "all" })
+      if (_loadVersion !== version) return
+      set({
+        issues: result.items,
+        issueTotal: result.total,
+        tags: result.tags,
+        milestones: result.milestones,
+        loaded: true,
+      })
+    } catch {
+      if (_loadVersion !== version) return
+      set({ loaded: true })
+    }
+  },
+
+  syncDevIssues: async (repoId) => {
+    const version = ++_loadVersion
+    set({ syncing: true, syncError: null })
+    try {
+      const syncRes = await api.syncDev(repoId ?? null)
+      const result = await api.listDevIssues({ repoId: repoId ?? null, state: "all" })
+      if (_loadVersion !== version) return syncRes
+      set({
+        issues: result.items,
+        issueTotal: result.total,
+        tags: result.tags,
+        milestones: result.milestones,
+        syncing: false,
+        syncError:
+          syncRes.failed.length > 0 && syncRes.synced === 0
+            ? syncRes.failed.map((f) => `${f.repoName}: ${f.error}`).join("；")
+            : null,
+      })
+      return syncRes
+    } catch (err) {
+      if (_loadVersion !== version) return null
+      const message = err instanceof Error ? err.message : "同步 Issue 失败"
+      set({ syncing: false, syncError: message })
+      return null
     }
   },
 

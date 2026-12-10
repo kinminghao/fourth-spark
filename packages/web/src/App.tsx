@@ -25,7 +25,8 @@ import { useToastStore } from "./stores/toast-store"
 
 function extractRepoSlugFromUrl(pathname: string): string | null {
   const match = pathname.match(/^\/([^/]+)\/(run|issues|pulls|dev)/)
-  return match ? decodeURIComponent(match[1]) : null
+  if (!match || match[1] === "dev") return null
+  return decodeURIComponent(match[1])
 }
 
 function LegacyAgentRedirect() {
@@ -43,8 +44,17 @@ function DefaultRedirect() {
 function LegacyDevRedirect({ segment }: { segment: "issues" | "pulls" }) {
   const { repoId } = useParams<{ repoId: string }>()
   const { search } = useLocation()
-  if (!repoId) return <Navigate to="/repos" replace />
-  return <Navigate to={`/${encodeURIComponent(repoId)}/dev/${segment}${search}`} replace />
+  const repos = useRepoStore((s) => s.repos)
+  const params = new URLSearchParams(search)
+  if (repoId) {
+    const decoded = decodeURIComponent(repoId)
+    const matched = repos.find((r) => r.id === decoded || r.name === decoded)
+    if (matched && !params.get("repo")) {
+      params.set("repo", matched.id)
+    }
+  }
+  const qs = params.toString()
+  return <Navigate to={`/dev/${segment}${qs ? `?${qs}` : ""}`} replace />
 }
 
 function AppInner() {
@@ -117,6 +127,9 @@ function AppInner() {
           <Route path="/inbox" element={guarded(InboxPage)} />
           <Route path="/agents" element={guarded(AgentsPage)} />
           <Route path="/agents/:agentId" element={guarded(AgentDetailPage)} />
+          <Route path="/dev" element={<Navigate to="/dev/issues" replace />} />
+          <Route path="/dev/issues" element={guarded(DevPage)} />
+          <Route path="/dev/pulls" element={guarded(DevPage)} />
           <Route path="/schedules" element={guarded(SchedulesPage)} />
           <Route path="/repos" element={guarded(ReposPage)} />
           <Route path="/settings" element={guarded(SettingsPage)} />
@@ -124,9 +137,9 @@ function AppInner() {
           <Route path="/:repoId/run" element={guarded(RunPage)} />
           <Route path="/:repoId/agents" element={<LegacyAgentRedirect />} />
           <Route path="/:repoId/agents/:agentId" element={<LegacyAgentRedirect />} />
-          <Route path="/:repoId/dev" element={<Navigate to="issues" replace />} />
-          <Route path="/:repoId/dev/issues" element={guarded(DevPage)} />
-          <Route path="/:repoId/dev/pulls" element={guarded(DevPage)} />
+          <Route path="/:repoId/dev" element={<LegacyDevRedirect segment="issues" />} />
+          <Route path="/:repoId/dev/issues" element={<LegacyDevRedirect segment="issues" />} />
+          <Route path="/:repoId/dev/pulls" element={<LegacyDevRedirect segment="pulls" />} />
           <Route path="/:repoId/issues" element={<LegacyDevRedirect segment="issues" />} />
           <Route path="/:repoId/pulls" element={<LegacyDevRedirect segment="pulls" />} />
           <Route path="/:repoId" element={<Navigate to="run" replace />} />
