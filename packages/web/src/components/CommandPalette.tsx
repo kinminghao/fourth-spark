@@ -8,6 +8,7 @@ import {
   CircleDot,
   GitPullRequest,
   Inbox,
+  Kanban,
   Moon,
   Play,
   Plus,
@@ -126,6 +127,19 @@ export function CommandPalette({
       onSelect: () => {
         onClose()
         navigate("/inbox")
+      },
+    })
+
+    result.push({
+      id: "nav:board",
+      group: "快捷操作",
+      label: "前往任务看板",
+      subtitle: "跨仓库 Issue · Agent · PR 自动流转看板",
+      keywords: "board kanban 看板 任务状态 流转",
+      icon: <Kanban className="h-4 w-4 text-blue-500" />,
+      onSelect: () => {
+        onClose()
+        navigate("/board")
       },
     })
 

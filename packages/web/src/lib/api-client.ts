@@ -2162,3 +2162,84 @@ export async function listRunSessions(params?: {
   const suffix = qs.toString()
   return apiFetch<RunSessionsResponse>(`/api/run/sessions${suffix ? `?${suffix}` : ""}`)
 }
+
+// ---------------------------------------------------------------------------
+// Cross-Repo Kanban Board API — /api/board
+// ---------------------------------------------------------------------------
+
+export type BoardColumn = "backlog" | "in_progress" | "in_review" | "done"
+export type BoardAttention = "needs_input" | "error" | null
+
+export interface BoardLinkedPr {
+  id: string
+  number: number
+  title: string
+  state: string
+  draft: number
+  mergeable: string | null
+  mergedAt: number | null
+  htmlUrl: string | null
+}
+
+export interface BoardActiveAgent {
+  id?: string
+  name: string
+  running: boolean
+}
+
+export interface BoardCard {
+  issueId: string
+  repoId: string
+  repoName: string
+  number: number
+  title: string
+  state: string
+  htmlUrl: string | null
+  labels: Array<{ id: number; name: string; color: string }>
+  authorLogin: string | null
+  authorAvatar: string | null
+  commentCount: number
+  createdAt: number
+  updatedAt: number
+  column: BoardColumn
+  attention: BoardAttention
+  liveStatus: string | null
+  latestSessionId: string | null
+  latestSessionTitle: string | null
+  sessionCount: number
+  activeAgent: BoardActiveAgent | null
+  linkedPrs: BoardLinkedPr[]
+}
+
+export interface BoardCounts {
+  backlog: number
+  in_progress: number
+  in_review: number
+  done: number
+  needsAction: number
+  running: number
+  total: number
+}
+
+export interface BoardResponse {
+  columns: Record<BoardColumn, BoardCard[]>
+  counts: BoardCounts
+  updatedAt: number
+}
+
+export async function getBoard(params?: {
+  repoId?: string | null
+  agentId?: string | null
+  q?: string
+  agentOnly?: boolean
+  doneLimit?: number
+}): Promise<BoardResponse> {
+  const qs = new URLSearchParams()
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.agentId) qs.set("agentId", params.agentId)
+  if (params?.q?.trim()) qs.set("q", params.q.trim())
+  if (params?.agentOnly) qs.set("agentOnly", "true")
+  if (params?.doneLimit !== undefined) qs.set("doneLimit", String(params.doneLimit))
+  const suffix = qs.toString()
+  return apiFetch<BoardResponse>(`/api/board${suffix ? `?${suffix}` : ""}`)
+}
