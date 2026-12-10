@@ -4,6 +4,7 @@ import {
   BarChart3,
   Bot,
   Box,
+  CalendarClock,
   CircleDot,
   GitPullRequest,
   Inbox,
@@ -138,6 +139,19 @@ export function CommandPalette({
       onSelect: () => {
         onClose()
         navigate("/agents")
+      },
+    })
+
+    result.push({
+      id: "nav:schedules",
+      group: "快捷操作",
+      label: "前往定时任务",
+      subtitle: "管理 Cron 周期与单次定时调度",
+      keywords: "schedules cron timer 定时任务 调度",
+      icon: <CalendarClock className="h-4 w-4 text-accent" />,
+      onSelect: () => {
+        onClose()
+        navigate("/schedules")
       },
     })
 

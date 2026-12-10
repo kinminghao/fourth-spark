@@ -8,6 +8,7 @@ import { runMigrations } from "./db/migrate"
 import { BIND_HOST, HTTPS_PORT, initWorkerConfig, isAccountPoolMaster, PORT } from "./lib/config"
 import { acquireInstanceLock } from "./lib/instance-lock"
 import { runtimeManager } from "./lib/process-manager"
+import { startScheduledTaskEngine, stopScheduledTaskEngine } from "./lib/scheduled-task-service"
 import { ensureSenseVoice } from "./lib/sensevoice-manager"
 import { startSyncScheduler, stopSyncScheduler } from "./lib/sync-scheduler"
 import { seedSystemAgents } from "./lib/system-agents"
@@ -37,6 +38,7 @@ import { globalFragments, repoFragments } from "./routes/prompt-fragments"
 import { pullRoutes } from "./routes/pulls"
 import { repoRoutes } from "./routes/repos"
 import { runtimeRoutes } from "./routes/runtimes"
+import { scheduledTaskRoutes } from "./routes/scheduled-tasks"
 import { sessions } from "./routes/sessions"
 import { settingsRoutes } from "./routes/settings"
 import { tagRoutes } from "./routes/tags"
@@ -89,6 +91,7 @@ app.route("/api/cloud", cloudRoutes)
 app.route("/api/analytics", analyticsRoutes)
 app.route("/api/inbox", inboxRoutes)
 app.route("/api/work", workRoutes)
+app.route("/api/scheduled-tasks", scheduledTaskRoutes)
 app.route("/api/transcribe", transcribeRoute)
 app.route("/api/agents-md", globalAgentsMd)
 app.route("/api/base-agents", baseAgents)
@@ -241,6 +244,7 @@ async function startup() {
   logger.info("all repos initialized")
 
   startSyncScheduler()
+  startScheduledTaskEngine()
 
   // Start HTTP/HTTPS servers only after all initialization is complete.
   // This prevents clients from hitting 500s during the startup window.
@@ -315,6 +319,7 @@ startup().catch(async (err) => {
 async function gracefulShutdown(signal: string) {
   logger.info({ signal }, "shutting down — stopping all opencode processes")
   stopSyncScheduler()
+  stopScheduledTaskEngine()
   eventWsHub.closeAll()
   await Promise.race([runtimeManager.stopAll(), new Promise<void>((resolve) => setTimeout(resolve, 10_000))])
   await instanceLock.release().catch(() => undefined)

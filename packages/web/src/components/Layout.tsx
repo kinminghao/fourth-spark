@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bot,
   Box,
+  CalendarClock,
   Check,
   ChevronDown,
   Code2,
@@ -57,6 +58,14 @@ const MAIN_NAV_ITEMS: NavItem[] = [
     matchPrefix: "dev",
   },
   { segment: "agents", icon: Bot, label: "Agents", description: "全局协作者团队", global: true, matchPrefix: "agents" },
+  {
+    segment: "schedules",
+    icon: CalendarClock,
+    label: "定时任务",
+    description: "周期与定时调度",
+    global: true,
+    matchPrefix: "schedules",
+  },
 ]
 
 const THEME_LABELS: Record<string, string> = {

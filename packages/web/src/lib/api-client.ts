@@ -1940,3 +1940,147 @@ export async function listWorkViewItems(
   const suffix = qs.toString()
   return apiFetch<WorkViewResponse>(`/api/work/views/${encodeURIComponent(viewId)}${suffix ? `?${suffix}` : ""}`)
 }
+
+// ---------------------------------------------------------------------------
+// Scheduled Tasks API — /api/scheduled-tasks
+// ---------------------------------------------------------------------------
+
+export type ScheduleType = "cron" | "once"
+export type OverlapPolicy = "skip" | "allow"
+export type ScheduledTaskRunStatus = "running" | "succeeded" | "failed" | "skipped"
+
+export interface ScheduledTask {
+  id: string
+  name: string
+  description: string
+  repoId: string
+  repoName: string
+  customAgentId: string | null
+  customAgentName: string | null
+  agent: string | null
+  runtimeType: string | null
+  effectiveRuntimeType: string
+  prompt: string
+  scheduleType: ScheduleType
+  cronExpr: string | null
+  scheduleLabel: string
+  runAt: number | null
+  timezone: string
+  enabled: boolean
+  overlapPolicy: OverlapPolicy
+  maxConsecutiveFailures: number
+  consecutiveFailures: number
+  createdBy: "user" | "ai"
+  createdBySessionId: string | null
+  lastRunAt: number | null
+  lastStatus: ScheduledTaskRunStatus | null
+  lastError: string | null
+  lastSessionId: string | null
+  nextRunAt: number | null
+  runCount: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ScheduledTaskRun {
+  id: string
+  taskId: string
+  sessionId: string | null
+  sessionTitle: string | null
+  triggerType: "schedule" | "manual"
+  status: ScheduledTaskRunStatus
+  error: string | null
+  startedAt: number
+  finishedAt: number | null
+}
+
+export interface ScheduledTaskListResponse {
+  tasks: ScheduledTask[]
+  defaultTimezone: string
+}
+
+export interface ScheduledTaskDetailResponse {
+  task: ScheduledTask
+  runs: ScheduledTaskRun[]
+}
+
+export interface CronPreviewResponse {
+  valid: boolean
+  normalized?: string
+  description?: string
+  timezone?: string
+  nextRuns: number[]
+  error?: string
+}
+
+export interface CreateScheduledTaskPayload {
+  name: string
+  description?: string
+  repoId: string
+  customAgentId?: string | null
+  agent?: string | null
+  runtimeType?: string | null
+  prompt: string
+  scheduleType: ScheduleType
+  cronExpr?: string | null
+  runAt?: number | null
+  timezone?: string
+  enabled?: boolean
+  overlapPolicy?: OverlapPolicy
+  maxConsecutiveFailures?: number
+}
+
+export type UpdateScheduledTaskPayload = Partial<CreateScheduledTaskPayload>
+
+export async function listScheduledTasks(params?: {
+  repoId?: string
+  customAgentId?: string
+  enabled?: boolean
+  createdBy?: "user" | "ai"
+}): Promise<ScheduledTaskListResponse> {
+  const qs = new URLSearchParams()
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.customAgentId) qs.set("customAgentId", params.customAgentId)
+  if (params?.enabled !== undefined) qs.set("enabled", String(params.enabled))
+  if (params?.createdBy) qs.set("createdBy", params.createdBy)
+  const suffix = qs.toString()
+  return apiFetch<ScheduledTaskListResponse>(`/api/scheduled-tasks${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function getScheduledTask(id: string): Promise<ScheduledTaskDetailResponse> {
+  return apiFetch<ScheduledTaskDetailResponse>(`/api/scheduled-tasks/${encodeURIComponent(id)}`)
+}
+
+export async function createScheduledTask(payload: CreateScheduledTaskPayload): Promise<ScheduledTask> {
+  return apiFetch<ScheduledTask>("/api/scheduled-tasks", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function updateScheduledTask(id: string, payload: UpdateScheduledTaskPayload): Promise<ScheduledTask> {
+  return apiFetch<ScheduledTask>(`/api/scheduled-tasks/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function deleteScheduledTask(id: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/scheduled-tasks/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+}
+
+export async function triggerScheduledTask(id: string): Promise<{ run: ScheduledTaskRun; sessionId: string | null }> {
+  return apiFetch<{ run: ScheduledTaskRun; sessionId: string | null }>(
+    `/api/scheduled-tasks/${encodeURIComponent(id)}/trigger`,
+    { method: "POST" },
+  )
+}
+
+export async function previewCronExpr(cronExpr: string, timezone?: string, count = 3): Promise<CronPreviewResponse> {
+  return apiFetch<CronPreviewResponse>("/api/scheduled-tasks/preview-cron", {
+    method: "POST",
+    body: JSON.stringify({ cronExpr, timezone, count }),
+  })
+}

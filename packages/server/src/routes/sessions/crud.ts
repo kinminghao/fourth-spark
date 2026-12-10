@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 import type { Hono } from "hono"
+import type { ContentfulStatusCode } from "hono/utils/http-status"
 import type { RuntimeClient } from "../../core/runtime-client"
 import type { PromptFile, Session, SessionStatus } from "../../core/runtime-types"
 import { db } from "../../db/index"
@@ -12,30 +13,16 @@ import {
   getTodosFromDB,
   listRepoSessionsFromDB,
 } from "../../db/query"
-import {
-  agentMemories,
-  customAgentFragments,
-  customAgents,
-  issues,
-  promptFragments,
-  pullRequests,
-  repos,
-  sessionLinks,
-  sessions as sessionsTable,
-} from "../../db/schema"
+import { issues, pullRequests, repos, sessionLinks, sessions as sessionsTable } from "../../db/schema"
 import { syncSessionsList } from "../../db/sync"
-import { resolveAgent } from "../../lib/agent-validator"
-import { DEFAULT_VARIANT } from "../../lib/config"
-import { recordInboxEvent, syncInboxWithSessionCompleted, truncatePreview } from "../../lib/inbox-service"
+import { syncInboxWithSessionCompleted } from "../../lib/inbox-service"
 import { paginatedResponse, parsePagination } from "../../lib/pagination"
 import { runtimeManager } from "../../lib/process-manager"
+import { launchSession, SessionLaunchError } from "../../lib/session-launcher"
 import { getSessionClient } from "../../lib/session-runtime"
-import { deriveSessionTitle } from "../../lib/session-title"
 import { parseBody } from "../../lib/validation"
-import { workspaceManager } from "../../lib/workspace-manager"
 import { logger } from "../../middleware/logger"
 import { resolveSessionWorkspace } from "./files"
-import { autoAssignIssue, buildIssueContext } from "./issue-context"
 import { CreateSessionBody, SessionLinkBody, UpdateSessionBody, validateFiles } from "./schemas"
 
 async function resolveLiveSessionStatus(
@@ -94,14 +81,8 @@ export function registerCrudRoutes(app: Hono): void {
     if (!repoId) {
       return c.json({ error: "Missing repoId" }, 400)
     }
-    const [repo] = await db.select().from(repos).where(eq(repos.id, repoId))
-    if (!repo) {
-      return c.json({ error: "Repo not found" }, 404)
-    }
     const [body, err] = await parseBody(c, CreateSessionBody)
     if (err) return err
-    const message = typeof body.message === "string" ? body.message.trim() : ""
-    const hasContext = Boolean(body.issueId) || Boolean(body.customAgentId)
 
     let files: PromptFile[] = []
     try {
@@ -110,226 +91,39 @@ export function registerCrudRoutes(app: Hono): void {
       return c.json({ error: e instanceof Error ? e.message : "Invalid files" }, 400)
     }
 
-    const hasFiles = files.length > 0
-    if (!message && !hasContext && !hasFiles) {
-      return c.json(
-        { error: "Either a non-empty 'message', an 'issueId', a 'customAgentId', or a file is required" },
-        400,
-      )
-    }
-
-    const customAgentRow = body.customAgentId
-      ? (await db.select().from(customAgents).where(eq(customAgents.id, body.customAgentId)))[0]
-      : undefined
-
-    // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default
-    const runtimeType = body.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? "opencode"
-    const isAntigravity = runtimeType === "antigravity"
-
-    if (isAntigravity) {
-      if (!message && !customAgentRow && !hasFiles) {
-        return c.json({ error: "A non-empty message or image attachment is required for the Antigravity runtime" }, 400)
-      }
-    }
-
-    let agent = isAntigravity ? undefined : body.agent
-    let model = isAntigravity ? undefined : body.model
-    let systemPrompt: string | undefined
-    let systemPromptPosition = -1
-    let customAgentId: string | null = null
-    let memoryEnabled = false
-
-    const requestedTitle = body.title?.trim() ?? ""
-    const fallbackFileTitle = hasFiles ? files[0]?.filename?.trim() || "图片对话" : ""
-    const initialTitle =
-      requestedTitle || (isAntigravity ? deriveSessionTitle(message || fallbackFileTitle) : "") || undefined
-
-    if (customAgentRow) {
-      customAgentId = customAgentRow.id
-      memoryEnabled = customAgentRow.memoryEnabled === 1
-      if (isAntigravity) {
-        // Only forward baseAgent as native `agy --agent <name>` when this Custom Agent is explicitly Antigravity-scoped.
-        if (customAgentRow.runtimeType === "antigravity" && customAgentRow.baseAgent?.trim()) {
-          agent = customAgentRow.baseAgent.trim()
-        }
-      } else {
-        if (customAgentRow.baseAgent?.trim()) agent = customAgentRow.baseAgent.trim()
-        if (customAgentRow.model && customAgentRow.runtimeType !== "antigravity") model = customAgentRow.model
-      }
-      if (customAgentRow.systemPrompt) systemPrompt = customAgentRow.systemPrompt
-      systemPromptPosition = customAgentRow.systemPromptPosition
-    }
-
-    const parts: string[] = []
-    if (customAgentId) {
-      const frags = await db
-        .select({ content: promptFragments.content })
-        .from(customAgentFragments)
-        .innerJoin(promptFragments, eq(customAgentFragments.fragmentId, promptFragments.id))
-        .where(eq(customAgentFragments.customAgentId, customAgentId))
-        .orderBy(asc(customAgentFragments.position))
-      for (const f of frags) {
-        if (f.content) parts.push(f.content)
-      }
-    }
-    if (systemPrompt) {
-      const insertAt =
-        systemPromptPosition >= 0 && systemPromptPosition <= parts.length ? systemPromptPosition : parts.length
-      parts.splice(insertAt, 0, systemPrompt)
-    }
-    if (customAgentId && memoryEnabled) {
-      const memories = await db
-        .select()
-        .from(agentMemories)
-        .where(and(eq(agentMemories.customAgentId, customAgentId), isNull(agentMemories.supersededBy)))
-        .orderBy(desc(agentMemories.importance), desc(agentMemories.updatedAt))
-        .limit(15)
-      if (memories.length > 0) {
-        const memBlock = memories.map((m) => `[${m.category}] ${m.content}`).join("\n\n")
-        parts.push(
-          `[AGENT MEMORY]\n以下是你从历史 session 中积累的经验。\n如果以下经验与当前任务要求冲突，以当前任务为准。\n\n${memBlock}\n[/AGENT MEMORY]`,
-        )
-      }
-    }
-    if (body.issueId && !isAntigravity) {
-      const context = await buildIssueContext(body.issueId)
-      if (context) parts.push(context)
-    }
-    if (message) parts.push(message)
-
-    const client = await runtimeManager.ensureRuntime(repoId, repo.localPath, runtimeType)
-    if (repo.status !== "active") {
-      await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repoId))
-    }
-    if (!isAntigravity) {
-      agent = await resolveAgent(client, agent)
-    }
-
-    let workspaceId: string | null = null
-    let cwd = repo.localPath
-
-    if (repo.worktreeEnabled) {
-      const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, runtimeType)
-      workspaceId = workspace.id
-      cwd = workspace.localPath
-      if (!isAntigravity) {
-        parts.unshift(
-          `[WORKSPACE]\nYour working directory for this session is: ${workspace.localPath}\nYou are on branch: ${workspace.branch} (this is a temporary branch name).\nAll file operations (read, write, edit, grep, glob) must use this directory as the base path.\nWhen committing, work within this directory.\nWhen creating a pull request, you MUST use a descriptive semantic branch name for the head parameter (e.g. "feature/add-auth", "fix/login-bug"), NOT the current temporary branch name "${workspace.branch}". The system will automatically rename the branch for you.\n[/WORKSPACE]`,
-        )
-      }
-    }
-
-    const prompt = parts.join("\n\n---\n\n")
-
-    let session: Session
     try {
-      session = await client.createSession({ agent, title: initialTitle, cwd })
-    } catch (e) {
-      if (workspaceId) await workspaceManager.remove(workspaceId).catch(() => {})
-      throw e
-    }
-
-    const now = Date.now()
-    await db
-      .insert(sessionsTable)
-      .values({
-        id: session.id,
-        title: requestedTitle,
+      const launched = await launchSession({
         repoId,
-        workspaceId,
-        issueId: body.issueId ?? null,
-        customAgentId,
-        agent: agent ?? null,
-        model: session.model ?? null,
-        directory: cwd,
-        runtimeType,
-        runtimeSessionId: session.runtimeSessionId ?? session.id,
-        timeCreated: now,
-        timeUpdated: now,
+        message: body.message,
+        title: body.title,
+        agent: body.agent,
+        model: body.model,
+        variant: body.variant,
+        issueId: body.issueId,
+        customAgentId: body.customAgentId,
+        runtimeType: body.runtimeType,
+        files,
+        configOptions: body.configOptions,
       })
-      .onConflictDoUpdate({
-        target: sessionsTable.id,
-        set: { repoId, workspaceId, issueId: body.issueId ?? null, customAgentId, timeUpdated: now },
-      })
-    // Merge Antigravity Custom Agent config defaults with explicit request overrides
-    const effectiveConfigOptions: Array<{ configId: string; value: string }> = []
-    if (isAntigravity) {
-      const merged = new Map<string, string>()
-      if (customAgentRow?.runtimeType === "antigravity") {
-        if (customAgentRow.model?.trim()) merged.set("model", customAgentRow.model.trim())
-        if (customAgentRow.variant?.trim()) merged.set("thought_level", customAgentRow.variant.trim())
-        if (customAgentRow.mode?.trim()) merged.set("mode", customAgentRow.mode.trim())
-      }
-      for (const opt of body.configOptions ?? []) {
-        merged.set(opt.configId, opt.value)
-      }
-      for (const [configId, value] of merged) {
-        effectiveConfigOptions.push({ configId, value })
-      }
-    } else if (body.configOptions?.length) {
-      effectiveConfigOptions.push(...body.configOptions)
-    }
 
-    try {
-      if (effectiveConfigOptions.length > 0 && client.setConfigOption) {
-        for (const opt of effectiveConfigOptions) {
-          await client.setConfigOption(session.id, opt.configId, opt.value)
-        }
-        session = await client.getSession(session.id).catch(() => session)
-      }
-      await client.prompt(
-        session.id,
-        prompt,
-        isAntigravity ? { files } : { agent, model, variant: body.variant ?? DEFAULT_VARIANT, files },
+      return c.json(
+        {
+          ...launched.session,
+          agent: launched.agent,
+          issueId: launched.issueId,
+          customAgentId: launched.customAgentId,
+          workspaceId: launched.workspaceId,
+          runtimeType: launched.runtimeType,
+          runtimeSessionId: launched.runtimeSessionId,
+        },
+        201,
       )
     } catch (e) {
-      logger.error({ err: e, sessionId: session.id, agent, model }, "prompt failed after session creation, cleaning up")
-      await client
-        .deleteSession(session.id)
-        .catch((cleanupErr) =>
-          logger.error({ err: cleanupErr, sessionId: session.id }, "failed to delete runtime session during cleanup"),
-        )
-      await db
-        .delete(sessionsTable)
-        .where(eq(sessionsTable.id, session.id))
-        .catch((cleanupErr) =>
-          logger.error({ err: cleanupErr, sessionId: session.id }, "failed to delete DB session during cleanup"),
-        )
-      if (workspaceId) {
-        await workspaceManager
-          .remove(workspaceId)
-          .catch((cleanupErr) =>
-            logger.error({ err: cleanupErr, workspaceId }, "failed to remove workspace during cleanup"),
-          )
+      if (e instanceof SessionLaunchError) {
+        return c.json({ error: e.message }, e.status as ContentfulStatusCode)
       }
       throw e
     }
-
-    if (body.issueId) {
-      autoAssignIssue(repo, body.issueId).catch((err) =>
-        logger.warn({ err, issueId: body?.issueId }, "auto-assign issue failed"),
-      )
-    }
-
-    void recordInboxEvent({
-      sessionId: session.id,
-      repoId,
-      eventType: "running",
-      previewText: truncatePreview(message || requestedTitle || ""),
-    })
-
-    return c.json(
-      {
-        ...session,
-        agent,
-        issueId: body.issueId ?? null,
-        customAgentId,
-        workspaceId,
-        runtimeType,
-        runtimeSessionId: session.runtimeSessionId ?? session.id,
-      },
-      201,
-    )
   })
 
   app.get("/", async (c) => {
