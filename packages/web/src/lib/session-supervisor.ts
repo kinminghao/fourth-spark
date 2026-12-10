@@ -54,7 +54,7 @@ export class SessionSupervisor {
     this.lastTickAt = now
     const repoId = this.repoId
 
-    void useSessionStore.getState().loadSessions(repoId)
+    void useSessionStore.getState().reloadCurrentScope(repoId)
 
     void api
       .getAllSessionStatuses(repoId)

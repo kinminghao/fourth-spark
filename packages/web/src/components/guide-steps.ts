@@ -198,6 +198,8 @@ export function stepsForSection(section: GuideSection | null): GuideStep[] {
 
 export function sectionFromPath(pathname: string): GuideSection | null {
   if (pathname === "/repos" || pathname === "/settings") return "repos"
+  if (pathname === "/run" || pathname.startsWith("/run/")) return "run"
+  if (pathname === "/dev" || pathname.startsWith("/dev/")) return "dev"
   if (pathname === "/agents" || pathname.startsWith("/agents/")) return "agents"
   const sub = pathname.replace(/^\/[^/]+\//, "")
   if (sub.startsWith("run")) return "run"

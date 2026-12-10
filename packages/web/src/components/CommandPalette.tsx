@@ -184,20 +184,18 @@ export function CommandPalette({
       )
     }
 
-    if (repoName) {
-      result.push({
-        id: "nav:run",
-        group: "快捷操作",
-        label: `运行面板 · ${shortRepo(repoName)}`,
-        subtitle: "当前仓库的完整会话工作区",
-        keywords: "run workspace 运行面板 对话",
-        icon: <Play className="h-4 w-4 text-emerald-400" />,
-        onSelect: () => {
-          onClose()
-          navigate(`/${encodeURIComponent(repoName)}/run`)
-        },
-      })
-    }
+    result.push({
+      id: "nav:run",
+      group: "快捷操作",
+      label: repoName ? `运行面板 · ${shortRepo(repoName)}` : "运行面板（跨仓库）",
+      subtitle: "跨仓库 Agent 会话工作区",
+      keywords: "run workspace 运行面板 对话",
+      icon: <Play className="h-4 w-4 text-emerald-400" />,
+      onSelect: () => {
+        onClose()
+        navigate(activeRepoId ? `/run?repo=${encodeURIComponent(activeRepoId)}` : "/run")
+      },
+    })
 
     if (activeRepoId && repoName && !pulling) {
       result.push({
@@ -332,10 +330,8 @@ export function CommandPalette({
           const devMatch = location.pathname.match(/\/dev\/(issues|pulls)/)
           if (devMatch) {
             navigate(`/dev/${devMatch[1]}?repo=${encodeURIComponent(repo.id)}`)
-          } else if (location.pathname.includes("/run")) {
-            navigate(`/${encodeURIComponent(repo.name)}/run`)
           } else {
-            navigate(`/${encodeURIComponent(repo.name)}/run`)
+            navigate(`/run?repo=${encodeURIComponent(repo.id)}`)
           }
         },
       })

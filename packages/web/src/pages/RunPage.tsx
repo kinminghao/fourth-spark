@@ -1,11 +1,13 @@
 import clsx from "clsx"
-import { CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, Pin, Play, Plus, X } from "lucide-react"
-import { memo, useCallback, useEffect, useReducer, useRef, useState } from "react"
+import { Box, CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, Pin, Play, Plus, X } from "lucide-react"
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
+import { useSearchParams } from "react-router-dom"
 import rehypeHighlight from "rehype-highlight"
 import remarkGfm from "remark-gfm"
 import { AgentBadge } from "../components/AgentBadge"
 import { MarkdownTable } from "../components/MarkdownTable"
+import { RunRepoTabBar, shortRepoName } from "../components/RunRepoTabBar"
 import { RunView } from "../components/RunView"
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
@@ -30,6 +32,25 @@ import { useIssueStore } from "../stores/issue-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { useRepoStore } from "../stores/repo-store"
 import { EMPTY_MESSAGES, EMPTY_TODOS, useSessionStore } from "../stores/session-store"
+import { applyRepoOrder, useWorkStore } from "../stores/work-store"
+
+const RUN_SCOPE_STORAGE_KEY = "fs:run-scope"
+
+function readStoredRunScope(): string | null {
+  try {
+    return localStorage.getItem(RUN_SCOPE_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function saveStoredRunScope(scopeRepoId: string | null): void {
+  try {
+    localStorage.setItem(RUN_SCOPE_STORAGE_KEY, scopeRepoId ?? "all")
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function sessionTime(session: Session): number {
   if (typeof session.time?.updated === "number") return session.time.updated
@@ -104,6 +125,8 @@ function SessionItemInner({
   todos,
   agentLabel,
   customAgentId,
+  repoBadge,
+  onSelectRepo,
 }: {
   session: Session
   isActive: boolean
@@ -118,6 +141,8 @@ function SessionItemInner({
   todos: readonly Todo[]
   agentLabel?: string
   customAgentId?: string | null
+  repoBadge?: string
+  onSelectRepo?: () => void
 }) {
   const draft = useDraftStore((s) => s.drafts[session.id])
   const isCompleted = !!session.completedAt
@@ -349,8 +374,30 @@ function SessionItemInner({
                 startEditing()
               }}
             >
-              {(issue || linkedItems) && (
-                <div className="mb-0.5 flex flex-wrap gap-1">
+              {(repoBadge || issue || linkedItems) && (
+                <div className="mb-0.5 flex flex-wrap items-center gap-1">
+                  {repoBadge && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      title={`切换到 ${repoBadge} 标签`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSelectRepo?.()
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          onSelectRepo?.()
+                        }
+                      }}
+                      className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded border border-line/80 bg-base/80 px-1 py-0.5 font-mono text-[10px] leading-none text-fg-3 transition-colors hover:border-blue-500/40 hover:text-accent"
+                    >
+                      <Box className="h-2.5 w-2.5 shrink-0" />
+                      <span className="truncate">{repoBadge}</span>
+                    </span>
+                  )}
                   {issue && (
                     <span
                       className={clsx(
@@ -516,10 +563,19 @@ const SessionItem = memo(
     (prev.linkedItems?.length ?? 0) === (next.linkedItems?.length ?? 0) &&
     prev.todos === next.todos &&
     prev.agentLabel === next.agentLabel &&
-    prev.customAgentId === next.customAgentId,
+    prev.customAgentId === next.customAgentId &&
+    prev.repoBadge === next.repoBadge,
 )
 
-function SessionPanel({ onClose }: { onClose?: () => void }) {
+function SessionPanel({
+  scopeRepoId,
+  onSelectRepoScope,
+  onClose,
+}: {
+  scopeRepoId: string | null
+  onSelectRepoScope: (repoId: string) => void
+  onClose?: () => void
+}) {
   const [showPeekHint] = useState(() => {
     if (typeof window === "undefined") return false
     if (localStorage.getItem(SWIPE_HINT_KEY)) return false
@@ -536,6 +592,8 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
   const renameSession = useSessionStore((s) => s.renameSession)
   const toggleSessionComplete = useSessionStore((s) => s.toggleSessionComplete)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const repos = useRepoStore((s) => s.repos)
+  const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
   const issues = useIssueStore((s) => s.issues)
   const allSessionLinks = useSessionStore((s) => s.allSessionLinks)
   const allTodos = useSessionStore((s) => s.todos)
@@ -544,6 +602,9 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
   const toggleSessionPin = useSessionStore((s) => s.toggleSessionPin)
   const customAgents = useCustomAgentStore((s) => s.agents)
   const customAgentMap = new Map(customAgents.map((a) => [a.id, a]))
+  const repoNameById = new Map(repos.map((r) => [r.id, r.name]))
+  const isAllMode = scopeRepoId === null
+  const hasAnyRepo = repos.length > 0
 
   const searchTerm = sessionSearch.toLowerCase()
   const topLevel = [...sessions]
@@ -557,7 +618,13 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
       const title = (s.title ?? "").toLowerCase()
       const agent = (s.agent ?? "").toLowerCase()
       const customAgentName = (s.customAgentId ? customAgentMap.get(s.customAgentId)?.name : "")?.toLowerCase() ?? ""
-      return title.includes(searchTerm) || agent.includes(searchTerm) || customAgentName.includes(searchTerm)
+      const repoLabel = (s.repoName ?? (s.repoId ? repoNameById.get(s.repoId) : "") ?? "").toLowerCase()
+      return (
+        title.includes(searchTerm) ||
+        agent.includes(searchTerm) ||
+        customAgentName.includes(searchTerm) ||
+        (isAllMode && repoLabel.includes(searchTerm))
+      )
     })
     .sort((a, b) => {
       const pa = a.pinnedAt
@@ -582,6 +649,9 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
           for (const p of sLinks.pullRequests)
             linkedItems.push({ number: p.number, state: p.state, type: "pr", mergedAt: p.mergedAt })
         }
+        const sessionRepoId = session.repoId ?? scopeRepoId ?? activeRepoId
+        const fullRepoName = session.repoName ?? (sessionRepoId ? repoNameById.get(sessionRepoId) : undefined)
+        const repoBadge = isAllMode && fullRepoName ? shortRepoName(fullRepoName) : undefined
         return (
           <SessionItem
             key={session.id}
@@ -591,6 +661,8 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
             status={statuses[session.id]}
             agentLabel={agentLabel}
             customAgentId={customAgent?.id ?? session.customAgentId ?? null}
+            repoBadge={repoBadge}
+            onSelectRepo={sessionRepoId ? () => onSelectRepoScope(sessionRepoId) : undefined}
             issue={
               linkedIssue
                 ? { number: linkedIssue.number, title: linkedIssue.title, state: linkedIssue.state }
@@ -598,12 +670,15 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
             }
             linkedItems={linkedItems.length > 0 ? linkedItems : undefined}
             onSelect={() => {
-              if (activeRepoId) void setActiveSession(activeRepoId, session.id)
+              if (sessionRepoId) {
+                if (sessionRepoId !== activeRepoId) setActiveRepo(sessionRepoId)
+                void setActiveSession(sessionRepoId, session.id)
+              }
               onClose?.()
             }}
-            onRename={(title) => activeRepoId && void renameSession(activeRepoId, session.id, title)}
-            onToggleComplete={() => activeRepoId && void toggleSessionComplete(activeRepoId, session.id)}
-            onTogglePin={() => activeRepoId && void toggleSessionPin(activeRepoId, session.id)}
+            onRename={(title) => sessionRepoId && void renameSession(sessionRepoId, session.id, title)}
+            onToggleComplete={() => sessionRepoId && void toggleSessionComplete(sessionRepoId, session.id)}
+            onTogglePin={() => sessionRepoId && void toggleSessionPin(sessionRepoId, session.id)}
             todos={allTodos[session.id] ?? EMPTY_TODOS}
           />
         )
@@ -615,11 +690,11 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
     <div className="flex h-full w-full flex-col border-r border-line bg-surface">
       <div className="flex min-h-0 flex-1 flex-col">
         <PanelHeader
-          title="运行"
+          title={isAllMode ? "全部运行" : "运行"}
           icon={<Play className="h-3.5 w-3.5" />}
           actions={
             <div className="flex items-center gap-1.5">
-              {activeRepoId && (
+              {hasAnyRepo && (
                 <SegmentedControl
                   ariaLabel="筛选运行记录"
                   size="xs"
@@ -631,7 +706,7 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
                   ]}
                 />
               )}
-              {activeRepoId && (
+              {hasAnyRepo && (
                 <IconButton
                   variant="primary"
                   size="xs"
@@ -648,14 +723,18 @@ function SessionPanel({ onClose }: { onClose?: () => void }) {
             </div>
           }
         />
-        {activeRepoId && (
+        {hasAnyRepo && (
           <div className="border-b border-line px-2.5 py-2">
-            <SearchInput value={sessionSearch} onChange={setSessionSearch} placeholder="搜索运行记录…" />
+            <SearchInput
+              value={sessionSearch}
+              onChange={setSessionSearch}
+              placeholder={isAllMode ? "搜索运行记录或仓库…" : "搜索运行记录…"}
+            />
           </div>
         )}
         <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
-          {!activeRepoId ? (
-            <EmptyState compact icon={<Play className="h-4 w-4" />} title="请先选择一个仓库" />
+          {!hasAnyRepo ? (
+            <EmptyState compact icon={<Play className="h-4 w-4" />} title="尚未注册仓库" />
           ) : topLevel.length === 0 ? (
             <EmptyState
               compact
@@ -785,16 +864,102 @@ function usePreviewTabs(_activeSessionId: string | null) {
 }
 
 export function RunPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [leftOpen, setLeftOpen] = useState(false)
   const [rightOpen, setRightOpen] = useState(false)
+
+  const repos = useRepoStore((s) => s.repos)
+  const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
+  const projectOrder = useWorkStore((s) => s.projectOrder)
 
   const sidePanelOpen = useLayoutStore((s) => s.sidePanelOpen)
   const toggleSidePanel = useLayoutStore((s) => s.toggleSidePanel)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const sessions = useSessionStore((s) => s.sessions)
+  const switchScope = useSessionStore((s) => s.switchScope)
+  const loadSessions = useSessionStore((s) => s.loadSessions)
+  const loadAllSessions = useSessionStore((s) => s.loadAllSessions)
+  const refreshSessionData = useSessionStore((s) => s.refreshSessionData)
+
+  const orderedRepos = useMemo(() => applyRepoOrder(repos, projectOrder), [repos, projectOrder])
+  const rawRepoParam = searchParams.get("repo")
+  const rawSessionParam = searchParams.get("session")
+
+  const scopeRepoId = useMemo<string | null>(() => {
+    if (rawRepoParam === "all") return null
+    if (rawRepoParam) {
+      const matched = repos.find((r) => r.id === rawRepoParam || r.name === rawRepoParam)
+      if (matched) return matched.id
+    }
+    const stored = readStoredRunScope()
+    if (stored === "all") return null
+    if (stored && repos.some((r) => r.id === stored)) return stored
+    if (activeRepoId && repos.some((r) => r.id === activeRepoId)) return activeRepoId
+    return orderedRepos[0]?.id ?? null
+  }, [rawRepoParam, repos, activeRepoId, orderedRepos])
+
+  const prevScopeKeyRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const scopeKey = scopeRepoId ?? "all"
+    saveStoredRunScope(scopeRepoId)
+
+    const isInitialMount = prevScopeKeyRef.current === null
+    const scopeChanged = prevScopeKeyRef.current !== scopeKey
+    prevScopeKeyRef.current = scopeKey
+
+    if (!scopeChanged && !rawSessionParam) return
+
+    const existingSessionId = useSessionStore.getState().activeSessionId
+    const preserveOpt = rawSessionParam
+      ? { preserveActiveSessionId: rawSessionParam }
+      : isInitialMount && existingSessionId
+        ? { preserveActiveSessionId: existingSessionId }
+        : undefined
+
+    if (scopeRepoId) {
+      if (useRepoStore.getState().activeRepoId !== scopeRepoId) {
+        setActiveRepo(scopeRepoId)
+      }
+      switchScope(scopeRepoId, preserveOpt)
+      void loadSessions(scopeRepoId)
+      const nextSid = useSessionStore.getState().activeSessionId
+      if (nextSid) {
+        void refreshSessionData(scopeRepoId, nextSid)
+      }
+    } else {
+      switchScope("all", preserveOpt)
+      void loadAllSessions()
+      const nextSid = useSessionStore.getState().activeSessionId
+      if (nextSid) {
+        const matchedSession = useSessionStore.getState().sessions.find((s) => s.id === nextSid)
+        const targetRepo = matchedSession?.repoId ?? useRepoStore.getState().activeRepoId
+        if (targetRepo) {
+          if (targetRepo !== useRepoStore.getState().activeRepoId) {
+            setActiveRepo(targetRepo)
+          }
+          void refreshSessionData(targetRepo, nextSid)
+        }
+      }
+    }
+  }, [scopeRepoId, rawSessionParam, setActiveRepo, switchScope, loadSessions, loadAllSessions, refreshSessionData])
+
+  const handleSelectRepoScope = useCallback(
+    (nextRepoId: string | null) => {
+      saveStoredRunScope(nextRepoId)
+      const next = new URLSearchParams(searchParams)
+      next.set("repo", nextRepoId ?? "all")
+      next.delete("session")
+      setSearchParams(next, { replace: true })
+    },
+    [searchParams, setSearchParams],
+  )
+
   const activeSession = sessions.find((session) => session.id === activeSessionId)
   const activeSessionRuntime = activeSession?.runtimeType
-  const activeRepo = useRepoStore((s) => s.repos.find((repo) => repo.id === s.activeRepoId))
+  const effectiveRepoId = activeSession?.repoId ?? scopeRepoId ?? activeRepoId
+  const activeRepo = repos.find((repo) => repo.id === effectiveRepoId)
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
 
   useEffect(() => {
@@ -848,140 +1013,152 @@ export function RunPage() {
   })
 
   return (
-    <div className="flex min-h-0 flex-1" {...swipeHandlers}>
-      {/* Desktop left sidebar — collapsible at md+ */}
-      <div className="relative hidden shrink-0 md:flex">
-        <div
-          className={clsx(
-            "overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-            sessionPanelCollapsed ? "w-0" : "w-[272px]",
-          )}
-        >
-          <div className="h-full w-[272px]">
-            <SessionPanel />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <RunRepoTabBar scopeRepoId={scopeRepoId} onSelectRepo={handleSelectRepoScope} />
+      <div className="flex min-h-0 flex-1" {...swipeHandlers}>
+        {/* Desktop left sidebar — collapsible at md+ */}
+        <div className="relative hidden shrink-0 md:flex">
+          <div
+            className={clsx(
+              "overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+              sessionPanelCollapsed ? "w-0" : "w-[272px]",
+            )}
+          >
+            <div className="h-full w-[272px]">
+              <SessionPanel scopeRepoId={scopeRepoId} onSelectRepoScope={handleSelectRepoScope} />
+            </div>
           </div>
+          {/* Edge toggle handle — vertical tab on the panel/content boundary */}
+          <button
+            type="button"
+            data-guide="run-panel-handle"
+            onClick={toggleSessionPanel}
+            title={sessionPanelCollapsed ? "展开运行记录" : "收起运行记录"}
+            className={clsx(
+              "fs-glass absolute left-full top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 items-center justify-center rounded-r-lg border-y border-r border-line text-fg-4 shadow-xs transition-all duration-200 hover:w-5 hover:text-fg",
+              sessionPanelCollapsed ? "opacity-85 hover:opacity-100" : "opacity-45 hover:opacity-100",
+            )}
+          >
+            {sessionPanelCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronLeft className="h-3 w-3" />}
+          </button>
         </div>
-        {/* Edge toggle handle — vertical tab on the panel/content boundary */}
-        <button
-          type="button"
-          data-guide="run-panel-handle"
-          onClick={toggleSessionPanel}
-          title={sessionPanelCollapsed ? "展开运行记录" : "收起运行记录"}
-          className={clsx(
-            "fs-glass absolute left-full top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 items-center justify-center rounded-r-lg border-y border-r border-line text-fg-4 shadow-xs transition-all duration-200 hover:w-5 hover:text-fg",
-            sessionPanelCollapsed ? "opacity-85 hover:opacity-100" : "opacity-45 hover:opacity-100",
-          )}
-        >
-          {sessionPanelCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronLeft className="h-3 w-3" />}
-        </button>
-      </div>
 
-      {/* Mobile left drawer — Session list */}
-      <SwipeDrawer side="left" open={leftOpen} onClose={() => setLeftOpen(false)}>
-        <SessionPanel onClose={() => setLeftOpen(false)} />
-      </SwipeDrawer>
-
-      {/* Mobile right drawer — SidePanel (Todo + Prompts) */}
-      <SwipeDrawer side="right" open={rightOpen} onClose={() => setRightOpen(false)}>
-        <SidePanel
-          todos={todos}
-          messages={messages}
-          sessionLinks={sessionLinks}
-          sessionId={activeSessionId}
-          capabilities={capabilities}
-          onScrollToMessage={(id) => {
-            setRightOpen(false)
-            setTimeout(() => scrollToMessage(id), SCROLL_DELAY_MS)
-          }}
-        />
-      </SwipeDrawer>
-
-      {/* Main content */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {preview.tabs.length > 0 && (
-          <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2 py-1.5 scrollbar-none">
-            <button
-              type="button"
-              onClick={() => preview.activate(null)}
-              className={clsx(
-                "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
-                preview.activeIdx === null
-                  ? "bg-blue-500/12 text-accent shadow-2xs"
-                  : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
-              )}
-            >
-              对话
-            </button>
-            {preview.tabs.map((tab, i) => (
-              <div
-                key={tab.url}
-                className={clsx(
-                  "group flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors",
-                  preview.activeIdx === i
-                    ? "bg-blue-500/12 text-accent shadow-2xs"
-                    : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => preview.activate(i)}
-                  className="min-w-0 max-w-[140px] truncate font-mono"
-                  title={tab.name}
-                >
-                  {tab.name}
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    preview.close(i)
-                  }}
-                  aria-label={`关闭 ${tab.name}`}
-                  className="shrink-0 rounded p-0.5 text-fg-4 opacity-60 transition-opacity hover:bg-elevated hover:text-fg group-hover:opacity-100"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className={clsx("min-h-0 flex-1 flex flex-col", preview.activeIdx !== null && "hidden")}>
-          <RunView
-            onToggleSidebar={() => setLeftOpen((v) => !v)}
-            onToggleRightPanel={toggleRightPanel}
-            rightPanelOpen={desktopSidePanelVisible}
-            rightPanelSummary={{
-              todoDone,
-              todoTotal: todos.length,
-              linkCount,
-              subtaskCount,
-            }}
-            sessionLinks={sessionLinks}
-            capabilities={capabilities}
-            runtimes={runtimes}
+        {/* Mobile left drawer — Session list */}
+        <SwipeDrawer side="left" open={leftOpen} onClose={() => setLeftOpen(false)}>
+          <SessionPanel
+            scopeRepoId={scopeRepoId}
+            onSelectRepoScope={handleSelectRepoScope}
+            onClose={() => setLeftOpen(false)}
           />
-        </div>
-        {preview.activeIdx !== null && preview.tabs[preview.activeIdx] && (
-          <div className="min-h-0 flex-1 bg-base">
-            <FilePreviewContent file={preview.tabs[preview.activeIdx]} />
-          </div>
-        )}
-      </div>
+        </SwipeDrawer>
 
-      {/* Desktop right sidebar — SidePanel (Todo + Prompts) */}
-      {desktopSidePanelVisible && (
-        <div className="hidden shrink-0 md:flex">
+        {/* Mobile right drawer — SidePanel (Todo + Prompts) */}
+        <SwipeDrawer side="right" open={rightOpen} onClose={() => setRightOpen(false)}>
           <SidePanel
             todos={todos}
             messages={messages}
             sessionLinks={sessionLinks}
             sessionId={activeSessionId}
+            repoId={effectiveRepoId}
+            repoName={activeRepo?.name ?? null}
             capabilities={capabilities}
-            onScrollToMessage={scrollToMessage}
-            onPreviewFile={preview.open}
+            onScrollToMessage={(id) => {
+              setRightOpen(false)
+              setTimeout(() => scrollToMessage(id), SCROLL_DELAY_MS)
+            }}
           />
+        </SwipeDrawer>
+
+        {/* Main content */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {preview.tabs.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2 py-1.5 scrollbar-none">
+              <button
+                type="button"
+                onClick={() => preview.activate(null)}
+                className={clsx(
+                  "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                  preview.activeIdx === null
+                    ? "bg-blue-500/12 text-accent shadow-2xs"
+                    : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
+                )}
+              >
+                对话
+              </button>
+              {preview.tabs.map((tab, i) => (
+                <div
+                  key={tab.url}
+                  className={clsx(
+                    "group flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors",
+                    preview.activeIdx === i
+                      ? "bg-blue-500/12 text-accent shadow-2xs"
+                      : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => preview.activate(i)}
+                    className="min-w-0 max-w-[140px] truncate font-mono"
+                    title={tab.name}
+                  >
+                    {tab.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      preview.close(i)
+                    }}
+                    aria-label={`关闭 ${tab.name}`}
+                    className="shrink-0 rounded p-0.5 text-fg-4 opacity-60 transition-opacity hover:bg-elevated hover:text-fg group-hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className={clsx("min-h-0 flex-1 flex flex-col", preview.activeIdx !== null && "hidden")}>
+            <RunView
+              onToggleSidebar={() => setLeftOpen((v) => !v)}
+              onToggleRightPanel={toggleRightPanel}
+              rightPanelOpen={desktopSidePanelVisible}
+              rightPanelSummary={{
+                todoDone,
+                todoTotal: todos.length,
+                linkCount,
+                subtaskCount,
+              }}
+              sessionLinks={sessionLinks}
+              capabilities={capabilities}
+              runtimes={runtimes}
+              allowRepoSelect={scopeRepoId === null}
+            />
+          </div>
+          {preview.activeIdx !== null && preview.tabs[preview.activeIdx] && (
+            <div className="min-h-0 flex-1 bg-base">
+              <FilePreviewContent file={preview.tabs[preview.activeIdx]} />
+            </div>
+          )}
         </div>
-      )}
+
+        {/* Desktop right sidebar — SidePanel (Todo + Prompts) */}
+        {desktopSidePanelVisible && (
+          <div className="hidden shrink-0 md:flex">
+            <SidePanel
+              todos={todos}
+              messages={messages}
+              sessionLinks={sessionLinks}
+              sessionId={activeSessionId}
+              repoId={effectiveRepoId}
+              repoName={activeRepo?.name ?? null}
+              capabilities={capabilities}
+              onScrollToMessage={scrollToMessage}
+              onPreviewFile={preview.open}
+            />
+          </div>
+        )}
+      </div>
     </div>
   )
 }

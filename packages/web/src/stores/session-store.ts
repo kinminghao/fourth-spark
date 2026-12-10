@@ -193,6 +193,9 @@ interface MessagesMeta {
 
 interface SessionState {
   sessions: Session[]
+  sessionScope: string | "all" | null
+  sessionsByRepo: Record<string, Session[]>
+  lastActiveSessionByRepo: Record<string, string | null>
   activeSessionId: string | null
   messages: Record<string, Message[]>
   messagesMeta: Record<string, MessagesMeta>
@@ -219,6 +222,9 @@ interface SessionState {
   toggleSessionComplete: (repoId: string, id: string) => Promise<void>
   toggleSessionPin: (repoId: string, id: string) => Promise<void>
   loadSessions: (repoId: string) => Promise<void>
+  loadAllSessions: () => Promise<void>
+  reloadCurrentScope: (repoId: string) => Promise<void>
+  switchScope: (scope: string | "all", opts?: { preserveActiveSessionId?: string | null }) => void
   createSession: (
     repoId: string,
     message: string,
@@ -264,6 +270,9 @@ interface SessionState {
 
 export const useSessionStore = create<SessionState>((set, get) => ({
   sessions: [],
+  sessionScope: null,
+  sessionsByRepo: {},
+  lastActiveSessionByRepo: {},
   activeSessionId: null,
   messages: {},
   messagesMeta: {},
@@ -324,16 +333,26 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   loadSessions: async (repoId) => {
     const version = ++_loadVersion
-    set({ loadingSessions: true, loadError: null })
+    const hasCache = (get().sessionsByRepo[repoId]?.length ?? 0) > 0
+    if (!hasCache) set({ loadingSessions: true, loadError: null })
+    else set({ loadError: null })
     try {
       const [result, allLinks] = await Promise.all([
         api.listSessions(repoId, { limit: SESSIONS_LOAD_LIMIT }),
         api.getAllSessionLinks(repoId).catch(() => null),
       ])
       if (_loadVersion !== version) return
-      const next: Partial<SessionState> = { sessions: result.items, loadingSessions: false }
-      if (allLinks) next.allSessionLinks = allLinks
-      set(next)
+      const normalized = result.items.map((s) => (s.repoId ? s : { ...s, repoId }))
+      set((state) => {
+        const shouldApplyList = state.sessionScope === repoId || state.sessionScope === null
+        const next: Partial<SessionState> = {
+          sessionsByRepo: { ...state.sessionsByRepo, [repoId]: normalized },
+          loadingSessions: false,
+        }
+        if (shouldApplyList) next.sessions = normalized
+        if (allLinks) next.allSessionLinks = { ...state.allSessionLinks, ...allLinks }
+        return next
+      })
     } catch (error) {
       if (_loadVersion !== version) return
       set({
@@ -341,6 +360,72 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         loadError: error instanceof Error ? error.message : "Failed to load sessions",
       })
     }
+  },
+
+  loadAllSessions: async () => {
+    const version = ++_loadVersion
+    const hasCache = (get().sessionsByRepo.all?.length ?? 0) > 0
+    if (!hasCache) set({ loadingSessions: true, loadError: null })
+    else set({ loadError: null })
+    try {
+      const result = await api.listRunSessions({ limit: SESSIONS_LOAD_LIMIT })
+      if (_loadVersion !== version) return
+      set((state) => {
+        const shouldApplyList = state.sessionScope === "all" || state.sessionScope === null
+        const next: Partial<SessionState> = {
+          sessionsByRepo: { ...state.sessionsByRepo, all: result.items },
+          loadingSessions: false,
+          sessionStatuses: { ...state.sessionStatuses, ...result.statuses },
+          allSessionLinks: { ...state.allSessionLinks, ...result.allLinks },
+        }
+        if (shouldApplyList) next.sessions = result.items
+        return next
+      })
+    } catch (error) {
+      if (_loadVersion !== version) return
+      set({
+        loadingSessions: false,
+        loadError: error instanceof Error ? error.message : "Failed to load sessions",
+      })
+    }
+  },
+
+  reloadCurrentScope: async (repoId) => {
+    const scope = get().sessionScope
+    if (scope === "all") {
+      await get().loadAllSessions()
+      return
+    }
+    if (scope === null || scope === repoId) {
+      await get().loadSessions(repoId)
+    }
+  },
+
+  switchScope: (scope, opts) => {
+    set((state) => {
+      const prevScope = state.sessionScope
+      const nextLast = { ...state.lastActiveSessionByRepo }
+      if (prevScope) {
+        nextLast[prevScope] = state.activeSessionId
+      }
+
+      const cached = state.sessionsByRepo[scope]
+      const restoredSessionId =
+        opts && "preserveActiveSessionId" in opts ? (opts.preserveActiveSessionId ?? null) : (nextLast[scope] ?? null)
+
+      if (restoredSessionId !== null) {
+        nextLast[scope] = restoredSessionId
+      }
+
+      return {
+        sessionScope: scope,
+        lastActiveSessionByRepo: nextLast,
+        sessions: cached ?? (prevScope === scope ? state.sessions : []),
+        activeSessionId: restoredSessionId,
+        sendError: null,
+        loadError: null,
+      }
+    })
   },
 
   createSession: async (
@@ -369,11 +454,26 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         configOptions,
         runtimeType,
       )
-      set((state) => ({
-        sessions: [session, ...state.sessions.filter((s) => s.id !== session.id)],
-        activeSessionId: session.id,
-        messages: { ...state.messages, [session.id]: [] },
-      }))
+      const createdSession = session.repoId ? session : { ...session, repoId }
+      set((state) => {
+        const nextSessions = [createdSession, ...state.sessions.filter((s) => s.id !== createdSession.id)]
+        const nextByRepo = {
+          ...state.sessionsByRepo,
+          [repoId]: [createdSession, ...(state.sessionsByRepo[repoId] ?? []).filter((s) => s.id !== createdSession.id)],
+        }
+        if (state.sessionsByRepo.all) {
+          nextByRepo.all = [createdSession, ...state.sessionsByRepo.all.filter((s) => s.id !== createdSession.id)]
+        }
+        const nextLast = { ...state.lastActiveSessionByRepo, [repoId]: createdSession.id }
+        if (state.sessionScope) nextLast[state.sessionScope] = createdSession.id
+        return {
+          sessions: nextSessions,
+          sessionsByRepo: nextByRepo,
+          lastActiveSessionByRepo: nextLast,
+          activeSessionId: createdSession.id,
+          messages: { ...state.messages, [createdSession.id]: [] },
+        }
+      })
       _optimisticBusyUntil[session.id] = Date.now() + OPTIMISTIC_BUSY_WINDOW_MS
       get().setSessionStatus(session.id, "busy")
       if (issueId) {
@@ -389,7 +489,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setActiveSession: async (repoId, id) => {
-    set({ activeSessionId: id, sendError: null })
+    set((state) => {
+      const nextLast = { ...state.lastActiveSessionByRepo, [repoId]: id }
+      if (state.sessionScope) nextLast[state.sessionScope] = id
+      return { activeSessionId: id, lastActiveSessionByRepo: nextLast, sendError: null }
+    })
     await get().refreshSessionData(repoId, id)
   },
 
@@ -613,6 +717,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     for (const k of Object.keys(_optimisticBusyUntil)) delete _optimisticBusyUntil[k]
     set({
       sessions: [],
+      sessionScope: null,
+      sessionsByRepo: {},
+      lastActiveSessionByRepo: {},
       activeSessionId: null,
       messages: {},
       messagesMeta: {},

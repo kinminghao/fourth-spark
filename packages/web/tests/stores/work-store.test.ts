@@ -6,7 +6,7 @@ import type {
   WorkViewResponse,
 } from "../../src/lib/api-client"
 import { useInboxStore } from "../../src/stores/inbox-store"
-import { useWorkStore } from "../../src/stores/work-store"
+import { applyRepoOrder, useWorkStore } from "../../src/stores/work-store"
 
 const originalFetch = globalThis.fetch
 
@@ -279,5 +279,16 @@ describe("useWorkStore", () => {
     expect(useWorkStore.getState().projectOrder).toEqual(["r2", "r1"])
     expect(useWorkStore.getState().overview?.projects.map((p) => p.repoId)).toEqual(["r2", "r1"])
     expect(putBodies).toEqual([JSON.stringify({ repoIds: ["r2", "r1"] })])
+  })
+
+  test("applyRepoOrder sorts repos by shared projectOrder and places new repos alphabetically at end", () => {
+    const repos = [
+      { id: "r1", name: "org/zebra" },
+      { id: "r2", name: "org/alpha" },
+      { id: "r3", name: "org/beta" },
+      { id: "r4", name: "org/gamma" },
+    ]
+    expect(applyRepoOrder(repos, ["r3", "r1"]).map((r) => r.id)).toEqual(["r3", "r1", "r2", "r4"])
+    expect(applyRepoOrder(repos, []).map((r) => r.id)).toEqual(["r1", "r2", "r3", "r4"])
   })
 })
