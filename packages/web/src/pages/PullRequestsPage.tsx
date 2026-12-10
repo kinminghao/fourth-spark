@@ -1,5 +1,5 @@
 import clsx from "clsx"
-import { ArrowLeft, CircleDot, GitPullRequest, Link2, RefreshCw, X } from "lucide-react"
+import { ArrowLeft, Box, ChevronDown, ChevronRight, CircleDot, GitPullRequest, Link2, RefreshCw, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { IssueDetailPanel } from "../components/IssueDetailPanel"
@@ -9,6 +9,7 @@ import { CompactPrRow, FullWidthPrRow, type PrActiveAgent } from "../components/
 import {
   ActiveIndicator,
   Button,
+  CountBadge,
   EmptyState,
   IconButton,
   PanelHeader,
@@ -19,9 +20,10 @@ import { type Issue, listPrLinkedIssues, type PersistentPullRequest } from "../l
 import { useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
 import { usePrStore } from "../stores/pr-store"
-import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
+import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
+import type { DevListLayout } from "./DevPage"
 
 type PrDetailTab = "pr" | "issue"
 
@@ -33,6 +35,11 @@ const STATE_FILTERS: { key: StateFilter; label: string }[] = [
   { key: "closed", label: "已关闭" },
   { key: "all", label: "全部" },
 ]
+
+function shortRepo(name: string): string {
+  const idx = name.lastIndexOf("/")
+  return idx >= 0 ? name.slice(idx + 1) : name
+}
 
 function IssueMatchRow({ issue, linked, onToggle }: { issue: Issue; linked: boolean; onToggle: () => void }) {
   return (
@@ -67,6 +74,7 @@ function IssueMatchRow({ issue, linked, onToggle }: { issue: Issue; linked: bool
 
 function PrDetailWithTabs({
   pr,
+  repoName,
   tab,
   issueId,
   onTabChange,
@@ -78,6 +86,7 @@ function PrDetailWithTabs({
   onNavigateToIssue,
 }: {
   pr: PersistentPullRequest
+  repoName: string | null
   tab: PrDetailTab
   issueId: string | null
   onTabChange: (tab: PrDetailTab) => void
@@ -88,19 +97,19 @@ function PrDetailWithTabs({
   onEnterMatch: () => void
   onNavigateToIssue?: (issueId: string) => void
 }) {
-  const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const allIssues = useIssueStore((s) => s.issues)
   const [linkedIssues, setLinkedIssues] = useState<Issue[]>([])
+  const prRepoId = pr.repoId
 
   useEffect(() => {
-    if (!activeRepoId) {
+    if (!prRepoId) {
       setLinkedIssues([])
       return
     }
-    listPrLinkedIssues(activeRepoId, pr.number)
+    listPrLinkedIssues(prRepoId, pr.number)
       .then(setLinkedIssues)
       .catch(() => setLinkedIssues([]))
-  }, [activeRepoId, pr.number])
+  }, [prRepoId, pr.number])
 
   const selectedIssue = issueId
     ? (allIssues.find((i) => i.id === issueId) ?? linkedIssues.find((i) => i.id === issueId) ?? null)
@@ -146,6 +155,8 @@ function PrDetailWithTabs({
       {tab === "pr" || linkedIssues.length === 0 ? (
         <PrDetailPanel
           pr={pr}
+          repoIdOverride={prRepoId}
+          repoNameOverride={repoName}
           onBack={onBack}
           onClose={onClose}
           onEnterMatch={onEnterMatch}
@@ -163,7 +174,12 @@ function PrDetailWithTabs({
               返回列表
             </button>
           </div>
-          <IssueDetailPanel issue={selectedIssue} onBack={onBackToIssueList} />
+          <IssueDetailPanel
+            issue={selectedIssue}
+            repoIdOverride={selectedIssue.repoId}
+            repoNameOverride={repoName}
+            onBack={onBackToIssueList}
+          />
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -176,29 +192,66 @@ function PrDetailWithTabs({
   )
 }
 
-export function PullRequestsPage() {
+export interface PullRequestsPageProps {
+  scopeRepoId?: string | null
+  listLayout?: DevListLayout
+  agentOnly?: boolean
+  syncingAll?: boolean
+  onSelectRepoScope?: (repoId: string | null) => void
+  onSyncRepo?: (repoId: string | null) => void
+}
+
+export function PullRequestsPage({
+  scopeRepoId,
+  listLayout = "timeline",
+  agentOnly = false,
+  syncingAll = false,
+  onSelectRepoScope,
+  onSyncRepo,
+}: PullRequestsPageProps = {}) {
   const [stateFilter, setStateFilter] = useState<StateFilter>("open")
   const [searchQuery, setSearchQuery] = useState("")
   const setViewingPr = usePrStore((s) => s.setViewingPr)
   const [issueSearchQuery, setIssueSearchQuery] = useState("")
+  const [collapsedRepos, setCollapsedRepos] = useState<Set<string>>(() => new Set())
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
-  const repoName = useRepoStore(selectActiveRepoName)
 
   const pulls = usePrStore((s) => s.pulls)
-  const syncing = usePrStore((s) => s.syncing)
+  const storeSyncing = usePrStore((s) => s.syncing)
   const syncPulls = usePrStore((s) => s.syncPulls)
   const syncError = usePrStore((s) => s.syncError)
   const matchingPrId = usePrStore((s) => s.matchingPrId)
   const enterMatchMode = usePrStore((s) => s.enterMatchMode)
   const exitMatchMode = usePrStore((s) => s.exitMatchMode)
   const linkIssue = usePrStore((s) => s.linkIssue)
+  const repos = useRepoStore((s) => s.repos)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const allIssues = useIssueStore((s) => s.issues)
+
+  const syncing = syncingAll || storeSyncing
+  const isCrossRepo = scopeRepoId === null
+  const repoParam = searchParams.get("repo")
+
+  const repoNameById = useMemo(() => new Map(repos.map((r) => [r.id, r.name])), [repos])
+  const resolveRepoName = useCallback(
+    (pr: PersistentPullRequest): string | undefined => pr.repoName ?? repoNameById.get(pr.repoId),
+    [repoNameById],
+  )
 
   const selectedId = searchParams.get("id")
   const tab: PrDetailTab = searchParams.get("tab") === "issue" ? "issue" : "pr"
   const issueId = searchParams.get("issueId")
+
+  const withRepoParam = useCallback(
+    (entries: Record<string, string>) => {
+      const next: Record<string, string> = {}
+      if (repoParam) next.repo = repoParam
+      Object.assign(next, entries)
+      return next
+    },
+    [repoParam],
+  )
 
   useEffect(() => {
     if (syncError) useToastStore.getState().addToast(syncError, "error")
@@ -216,64 +269,68 @@ export function PullRequestsPage() {
   useEffect(() => {
     if (searchParams.get("id")) return
     const stored = usePrStore.getState().viewingPrId
-    if (stored) setSearchParams({ id: stored }, { replace: true })
-  }, [setSearchParams, searchParams.get]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (stored && pulls.some((p) => p.id === stored)) {
+      setSearchParams(withRepoParam({ id: stored }), { replace: true })
+    }
+  }, [pulls, searchParams, setSearchParams, withRepoParam])
 
   const openPr = useCallback(
     (id: string) => {
-      setSearchParams({ id }, { replace: false })
+      setSearchParams(withRepoParam({ id }), { replace: false })
       setViewingPr(id)
     },
-    [setSearchParams, setViewingPr],
+    [setSearchParams, setViewingPr, withRepoParam],
   )
 
   const closePr = useCallback(() => {
-    setSearchParams({}, { replace: false })
+    setSearchParams(withRepoParam({}), { replace: false })
     setViewingPr(null)
-  }, [setSearchParams, setViewingPr])
+  }, [setSearchParams, setViewingPr, withRepoParam])
 
   const changeTab = useCallback(
     (newTab: PrDetailTab) => {
       if (!selectedId) return
       const params: Record<string, string> = { id: selectedId }
       if (newTab === "issue") params.tab = "issue"
-      setSearchParams(params, { replace: false })
+      setSearchParams(withRepoParam(params), { replace: false })
     },
-    [selectedId, setSearchParams],
+    [selectedId, setSearchParams, withRepoParam],
   )
 
   const openIssueTab = useCallback(
     (iid: string) => {
       if (!selectedId) return
-      setSearchParams({ id: selectedId, tab: "issue", issueId: iid }, { replace: false })
+      setSearchParams(withRepoParam({ id: selectedId, tab: "issue", issueId: iid }), { replace: false })
     },
-    [selectedId, setSearchParams],
+    [selectedId, setSearchParams, withRepoParam],
   )
 
   const backToIssueList = useCallback(() => {
     if (!selectedId) return
-    setSearchParams({ id: selectedId, tab: "issue" }, { replace: false })
-  }, [selectedId, setSearchParams])
+    setSearchParams(withRepoParam({ id: selectedId, tab: "issue" }), { replace: false })
+  }, [selectedId, setSearchParams, withRepoParam])
 
   const matchingPr = matchingPrId ? (pulls.find((p) => p.id === matchingPrId) ?? null) : null
+  const matchingPrRepoName = matchingPr ? (resolveRepoName(matchingPr) ?? null) : null
 
   const [linkedIssueIds, setLinkedIssueIds] = useState<Set<string>>(new Set())
 
   useEffect(() => {
-    if (!activeRepoId || !matchingPr) {
+    if (!matchingPr) {
       setLinkedIssueIds(new Set())
       return
     }
-    listPrLinkedIssues(activeRepoId, matchingPr.number)
+    listPrLinkedIssues(matchingPr.repoId, matchingPr.number)
       .then((linked) => setLinkedIssueIds(new Set(linked.map((i) => i.id))))
       .catch(() => setLinkedIssueIds(new Set()))
-  }, [activeRepoId, matchingPr])
+  }, [matchingPr])
 
   const handleToggleLink = async (issue: Issue) => {
     if (!matchingPr) return
+    const targetRepoId = matchingPr.repoId
     const isLinked = linkedIssueIds.has(issue.id)
     if (isLinked) {
-      const ok = await usePrStore.getState().unlinkIssue(activeRepoId!, matchingPr.number, issue.number)
+      const ok = await usePrStore.getState().unlinkIssue(targetRepoId, matchingPr.number, issue.number)
       if (ok)
         setLinkedIssueIds((prev) => {
           const next = new Set(prev)
@@ -281,28 +338,10 @@ export function PullRequestsPage() {
           return next
         })
     } else {
-      const ok = await linkIssue(activeRepoId!, matchingPr.number, issue.number)
+      const ok = await linkIssue(targetRepoId, matchingPr.number, issue.number)
       if (ok) setLinkedIssueIds((prev) => new Set(prev).add(issue.id))
     }
   }
-
-  const openCount = pulls.filter((p) => p.state === "open").length
-  const mergedCount = pulls.filter((p) => p.state === "merged").length
-  const closedCount = pulls.filter((p) => p.state === "closed").length
-
-  const afterState = stateFilter === "all" ? pulls : pulls.filter((p) => p.state === stateFilter)
-  const sq = searchQuery.trim().toLowerCase()
-  const filtered = !sq
-    ? afterState
-    : afterState.filter((p) => `#${p.number} ${p.title} ${p.headBranch} ${p.baseBranch}`.toLowerCase().includes(sq))
-
-  const isq = issueSearchQuery.trim().toLowerCase()
-  const filteredIssues = !isq
-    ? allIssues
-    : allIssues.filter((i) => `#${i.number} ${i.title}`.toLowerCase().includes(isq))
-
-  const selectedPr = pulls.find((p) => p.id === selectedId) ?? null
-  const showDetail = activeRepoId ? (matchingPr ?? selectedPr) : null
 
   const sessions = useSessionStore((s) => s.sessions)
   const sessionStatuses = useSessionStore((s) => s.sessionStatuses)
@@ -331,6 +370,124 @@ export function PullRequestsPage() {
     return byPr
   }, [sessions, sessionStatuses, allSessionLinks, customAgents])
 
+  const getPrActiveAgent = useCallback(
+    (pr: PersistentPullRequest): PrActiveAgent | undefined => {
+      if (pr.repoId === activeRepoId) {
+        return prAgentMap.get(pr.id) ?? pr.activeAgent ?? undefined
+      }
+      return pr.activeAgent ?? undefined
+    },
+    [activeRepoId, prAgentMap],
+  )
+
+  const openCount = pulls.filter((p) => p.state === "open").length
+  const mergedCount = pulls.filter((p) => p.state === "merged").length
+  const closedCount = pulls.filter((p) => p.state === "closed").length
+
+  const filtered = useMemo(() => {
+    const afterState = stateFilter === "all" ? pulls : pulls.filter((p) => p.state === stateFilter)
+    const sq = searchQuery.trim().toLowerCase()
+    const afterSearch = !sq
+      ? afterState
+      : afterState.filter((p) =>
+          `#${p.number} ${p.title} ${p.headBranch} ${p.baseBranch} ${resolveRepoName(p) ?? ""}`
+            .toLowerCase()
+            .includes(sq),
+        )
+    if (!agentOnly) return afterSearch
+    return afterSearch.filter((p) => Boolean(getPrActiveAgent(p)))
+  }, [pulls, stateFilter, searchQuery, resolveRepoName, agentOnly, getPrActiveAgent])
+
+  // Match mode strictly filters candidate Issues to the same repository as matchingPr
+  const repoScopedIssues = useMemo(
+    () => (matchingPr ? allIssues.filter((i) => i.repoId === matchingPr.repoId) : []),
+    [allIssues, matchingPr],
+  )
+
+  const isq = issueSearchQuery.trim().toLowerCase()
+  const filteredIssues = !isq
+    ? repoScopedIssues
+    : repoScopedIssues.filter((i) => `#${i.number} ${i.title}`.toLowerCase().includes(isq))
+
+  const selectedPr = pulls.find((p) => p.id === selectedId) ?? null
+  const showDetail = matchingPr ?? selectedPr
+
+  const groupedByRepo = useMemo(() => {
+    if (listLayout !== "by-repo" || !isCrossRepo) return []
+    const map = new Map<string, { repoId: string; repoName: string; items: PersistentPullRequest[] }>()
+    for (const pr of filtered) {
+      const existing = map.get(pr.repoId)
+      if (existing) {
+        existing.items.push(pr)
+      } else {
+        map.set(pr.repoId, {
+          repoId: pr.repoId,
+          repoName: resolveRepoName(pr) ?? pr.repoId,
+          items: [pr],
+        })
+      }
+    }
+    return [...map.values()]
+  }, [listLayout, isCrossRepo, filtered, resolveRepoName])
+
+  const toggleRepoGroup = useCallback((repoId: string) => {
+    setCollapsedRepos((prev) => {
+      const next = new Set(prev)
+      if (next.has(repoId)) next.delete(repoId)
+      else next.add(repoId)
+      return next
+    })
+  }, [])
+
+  const handleTriggerSync = useCallback(
+    (targetRepoId?: string | null) => {
+      if (onSyncRepo) {
+        onSyncRepo(targetRepoId !== undefined ? targetRepoId : (scopeRepoId ?? null))
+      } else if (activeRepoId) {
+        void syncPulls(activeRepoId)
+      }
+    },
+    [onSyncRepo, scopeRepoId, activeRepoId, syncPulls],
+  )
+
+  // Keyboard shortcuts: J/K navigate, Esc close
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+
+      if (e.key === "Escape") {
+        if (matchingPrId) exitMatchMode()
+        else if (selectedId) closePr()
+      } else if (e.key === "j" || e.key === "J") {
+        if (matchingPrId || filtered.length === 0) return
+        e.preventDefault()
+        const idx = selectedId ? filtered.findIndex((p) => p.id === selectedId) : -1
+        const next = filtered[Math.min(idx + 1, filtered.length - 1)]
+        if (next) openPr(next.id)
+      } else if (e.key === "k" || e.key === "K") {
+        if (matchingPrId || filtered.length === 0) return
+        e.preventDefault()
+        const idx = selectedId ? filtered.findIndex((p) => p.id === selectedId) : filtered.length
+        const prev = filtered[Math.max(idx - 1, 0)]
+        if (prev) openPr(prev.id)
+      }
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [matchingPrId, exitMatchMode, selectedId, closePr, filtered, openPr])
+
+  const showGroupedByRepo = listLayout === "by-repo" && isCrossRepo && !showDetail
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div
@@ -351,6 +508,12 @@ export function PullRequestsPage() {
                 </Button>
               }
             />
+            {matchingPrRepoName && (
+              <div className="flex items-center gap-1.5 border-b border-line bg-base/50 px-3 py-1.5 text-[11px] text-fg-4">
+                <Box className="h-3 w-3 shrink-0" />
+                <span className="truncate font-mono">仅展示 {shortRepo(matchingPrRepoName)} 内的 Issue</span>
+              </div>
+            )}
             <div className="border-b border-line px-2.5 py-2">
               <SearchInput value={issueSearchQuery} onChange={setIssueSearchQuery} placeholder="搜索 Issue…" />
             </div>
@@ -359,7 +522,7 @@ export function PullRequestsPage() {
                 <EmptyState
                   compact
                   icon={<CircleDot className="h-4 w-4" />}
-                  title={allIssues.length === 0 ? "暂无 Issue，请先同步" : "无匹配 Issue"}
+                  title={repoScopedIssues.length === 0 ? "该仓库暂无 Issue，请先同步" : "无匹配 Issue"}
                 />
               ) : (
                 <ul className="space-y-0.5">
@@ -377,18 +540,19 @@ export function PullRequestsPage() {
           </>
         ) : !showDetail ? (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-base/45 px-4 py-2.5">
-            {/* Sync: right-aligned on mobile, end of row on desktop */}
-            <IconButton
-              size="md"
-              variant="secondary"
-              onClick={() => activeRepoId && void syncPulls(activeRepoId)}
-              disabled={syncing || !activeRepoId}
-              title="同步 PR"
-              aria-label="同步 PR"
-              className="ml-auto md:order-last md:ml-0"
-            >
-              <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
-            </IconButton>
+            {!onSyncRepo && activeRepoId && (
+              <IconButton
+                size="md"
+                variant="secondary"
+                onClick={() => handleTriggerSync()}
+                disabled={syncing}
+                title="同步 PR"
+                aria-label="同步 PR"
+                className="ml-auto md:order-last md:ml-0"
+              >
+                <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
+              </IconButton>
+            )}
             {/* State filters */}
             <div className="w-full md:order-1 md:w-auto">
               <SegmentedControl
@@ -411,7 +575,7 @@ export function PullRequestsPage() {
             </div>
             {/* Search */}
             <div className="w-full md:order-2 md:w-auto md:min-w-0 md:flex-1 md:px-1">
-              <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="搜索 PR…" />
+              <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="搜索 PR、分支或仓库…" />
             </div>
           </div>
         ) : (
@@ -420,10 +584,10 @@ export function PullRequestsPage() {
               title="Pull Requests"
               icon={<GitPullRequest className="h-3.5 w-3.5" />}
               actions={
-                activeRepoId ? (
+                repos.length > 0 ? (
                   <IconButton
                     size="xs"
-                    onClick={() => activeRepoId && void syncPulls(activeRepoId)}
+                    onClick={() => handleTriggerSync()}
                     disabled={syncing}
                     title="同步"
                     aria-label="同步 PR"
@@ -470,50 +634,120 @@ export function PullRequestsPage() {
 
         {!matchingPrId && (
           <div className={clsx("flex-1 overflow-y-auto", showDetail ? "px-1.5 py-1.5" : "px-3 py-2.5")}>
-            {!activeRepoId ? (
-              <EmptyState compact icon={<GitPullRequest className="h-4 w-4" />} title="请先选择一个仓库" />
+            {repos.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<GitPullRequest className="h-4 w-4" />}
+                title="暂无代码仓库"
+                description="请先在仓库管理中添加代码仓库"
+              />
             ) : filtered.length === 0 ? (
               <EmptyState
                 compact
                 icon={<GitPullRequest className="h-4 w-4" />}
                 title={pulls.length === 0 ? "暂无 Pull Request" : "没有匹配的 PR"}
                 description={
-                  pulls.length === 0 ? "同步远端仓库的 Pull Requests 后即可查看与审查" : "尝试切换状态或搜索词"
+                  pulls.length === 0
+                    ? "同步远端仓库的 Pull Requests 后即可查看与审查"
+                    : agentOnly
+                      ? "当前筛选范围内没有正在由 Agent 处理的 PR"
+                      : "尝试切换状态或搜索词"
                 }
                 action={
-                  pulls.length === 0 && activeRepoId ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={syncing}
-                      onClick={() => void syncPulls(activeRepoId)}
-                    >
+                  pulls.length === 0 ? (
+                    <Button variant="secondary" size="sm" disabled={syncing} onClick={() => handleTriggerSync()}>
                       <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
                       立即同步
                     </Button>
                   ) : undefined
                 }
               />
+            ) : showGroupedByRepo ? (
+              <div className="space-y-3">
+                {groupedByRepo.map((group) => {
+                  const collapsed = collapsedRepos.has(group.repoId)
+                  const shortName = shortRepo(group.repoName)
+                  return (
+                    <section key={group.repoId} className="overflow-hidden rounded-xl border border-line/80 bg-base/40">
+                      <div className="flex items-center gap-2 border-b border-line/60 bg-base/75 px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleRepoGroup(group.repoId)}
+                          aria-expanded={!collapsed}
+                          aria-label={collapsed ? `展开 ${shortName}` : `折叠 ${shortName}`}
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+                        >
+                          {collapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSelectRepoScope?.(group.repoId)}
+                          title={`仅查看仓库 ${group.repoName}`}
+                          className="flex min-w-0 items-center gap-1.5 text-left transition-colors hover:text-accent"
+                        >
+                          <Box className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+                          <span className="truncate font-mono text-xs font-semibold text-fg-2">{shortName}</span>
+                        </button>
+                        <CountBadge count={group.items.length} />
+                        <div className="ml-auto flex shrink-0 items-center gap-1">
+                          <IconButton
+                            size="xs"
+                            disabled={syncing}
+                            onClick={() => handleTriggerSync(group.repoId)}
+                            title={`同步 ${shortName}`}
+                            aria-label={`同步 ${shortName}`}
+                          >
+                            <RefreshCw className={clsx("h-3 w-3", syncing && "animate-spin")} />
+                          </IconButton>
+                        </div>
+                      </div>
+                      {!collapsed && (
+                        <ul className="space-y-0.5 p-1.5">
+                          {group.items.map((pr) => (
+                            <FullWidthPrRow
+                              key={pr.id}
+                              pr={pr}
+                              activeAgent={getPrActiveAgent(pr)}
+                              onSelect={() => openPr(pr.id)}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  )
+                })}
+              </div>
             ) : (
               <ul className={clsx(showDetail ? "space-y-0.5" : "space-y-1")}>
-                {filtered.map((pr) =>
-                  showDetail ? (
+                {filtered.map((pr) => {
+                  const resolvedName = resolveRepoName(pr)
+                  const badge = isCrossRepo && resolvedName ? shortRepo(resolvedName) : undefined
+                  const onClickRepo = badge && onSelectRepoScope ? () => onSelectRepoScope(pr.repoId) : undefined
+                  return showDetail ? (
                     <CompactPrRow
                       key={pr.id}
                       pr={pr}
                       isActive={pr.id === (selectedId ?? matchingPrId)}
-                      activeAgent={prAgentMap.get(pr.id)}
+                      activeAgent={getPrActiveAgent(pr)}
+                      repoBadge={badge}
+                      onClickRepo={onClickRepo}
                       onSelect={() => openPr(pr.id)}
                     />
                   ) : (
                     <FullWidthPrRow
                       key={pr.id}
                       pr={pr}
-                      activeAgent={prAgentMap.get(pr.id)}
+                      activeAgent={getPrActiveAgent(pr)}
+                      repoBadge={badge}
+                      onClickRepo={onClickRepo}
                       onSelect={() => openPr(pr.id)}
                     />
-                  ),
-                )}
+                  )
+                })}
               </ul>
             )}
           </div>
@@ -525,6 +759,7 @@ export function PullRequestsPage() {
           <PrDetailWithTabs
             key={`${showDetail.id}-${matchingPrId ?? "view"}`}
             pr={showDetail}
+            repoName={resolveRepoName(showDetail) ?? null}
             tab={tab}
             issueId={issueId}
             onTabChange={changeTab}
@@ -540,8 +775,7 @@ export function PullRequestsPage() {
             }}
             onEnterMatch={() => enterMatchMode(showDetail.id)}
             onNavigateToIssue={(iid) => {
-              if (!repoName) return
-              navigate(`/${encodeURIComponent(repoName)}/dev/issues?id=${encodeURIComponent(iid)}`)
+              navigate(`/dev/issues?repo=${encodeURIComponent(showDetail.repoId)}&id=${encodeURIComponent(iid)}`)
             }}
           />
         </div>

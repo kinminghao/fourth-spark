@@ -15,6 +15,8 @@ export interface IssueFilterParams {
   selectedMilestoneId: string | null
   selectedAuthor: string | null
   selectedAssignee: string | null
+  agentOnly?: boolean
+  hasActiveAgent?: (issue: Issue) => boolean
 }
 
 export interface UserOption {
@@ -33,6 +35,8 @@ export function useIssueFilters({
   selectedMilestoneId,
   selectedAuthor,
   selectedAssignee,
+  agentOnly,
+  hasActiveAgent,
 }: IssueFilterParams) {
   const { childIssueIds, childrenMap } = useMemo(() => {
     const parentIds = new Set(issues.filter((i) => i.parentId).map((i) => i.parentId!))
@@ -66,7 +70,7 @@ export function useIssueFilters({
         : afterTy.filter((i) => {
             const issueTagNames = new Set((i.labels ?? []).map((l) => l.name))
             for (const [tagId, mode] of tagFilterMode) {
-              const tagName = tags.find((t) => t.id === tagId)?.name
+              const tagName = tags.find((t) => t.id === tagId)?.name ?? tagId
               if (!tagName) continue
               if (mode === "include" && !issueTagNames.has(tagName)) return false
               if (mode === "exclude" && issueTagNames.has(tagName)) return false
@@ -74,12 +78,15 @@ export function useIssueFilters({
             return true
           })
     const sq = searchQuery.trim().toLowerCase()
-    const afterSearch = !sq ? afterTg : afterTg.filter((i) => `#${i.number} ${i.title}`.toLowerCase().includes(sq))
+    const afterSearch = !sq
+      ? afterTg
+      : afterTg.filter((i) => `#${i.number} ${i.title} ${i.repoName ?? ""}`.toLowerCase().includes(sq))
     const afterMs = selectedMilestoneId ? afterSearch.filter((i) => i.milestoneId === selectedMilestoneId) : afterSearch
     const afterAuth = !selectedAuthor ? afterMs : afterMs.filter((i) => i.authorLogin === selectedAuthor)
-    const final = !selectedAssignee
+    const afterAssignee = !selectedAssignee
       ? afterAuth
       : afterAuth.filter((i) => (i.assignees ?? []).some((a) => a.login === selectedAssignee))
+    const final = !agentOnly || !hasActiveAgent ? afterAssignee : afterAssignee.filter(hasActiveAgent)
     return { afterState: afterSt, finalFiltered: final }
   }, [
     issues,
@@ -91,6 +98,8 @@ export function useIssueFilters({
     selectedMilestoneId,
     selectedAuthor,
     selectedAssignee,
+    agentOnly,
+    hasActiveAgent,
     issueType,
   ])
 

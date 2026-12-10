@@ -24,6 +24,7 @@ import { analyticsRoutes } from "./routes/analytics"
 import { baseAgents } from "./routes/base-agents"
 import { cloudRoutes } from "./routes/cloud"
 import { globalCustomAgents, repoCustomAgents } from "./routes/custom-agents"
+import { devRoutes } from "./routes/dev"
 import { events, globalEvents } from "./routes/events"
 import { eventWsHub, type WsClientData } from "./routes/events-ws"
 import { fsRoutes } from "./routes/fs"
@@ -91,6 +92,7 @@ app.route("/api/cloud", cloudRoutes)
 app.route("/api/analytics", analyticsRoutes)
 app.route("/api/inbox", inboxRoutes)
 app.route("/api/work", workRoutes)
+app.route("/api/dev", devRoutes)
 app.route("/api/scheduled-tasks", scheduledTaskRoutes)
 app.route("/api/transcribe", transcribeRoute)
 app.route("/api/agents-md", globalAgentsMd)

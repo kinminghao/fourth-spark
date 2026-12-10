@@ -105,9 +105,16 @@ export interface Session {
   revert?: { messageID: string }
 }
 
+export interface DevActiveAgentInfo {
+  id?: string
+  name: string
+  running: boolean
+}
+
 export interface Issue {
   id: string
   repoId: string
+  repoName?: string
   parentId?: string
   number: number
   title: string
@@ -120,6 +127,8 @@ export interface Issue {
   authorAvatar?: string
   assignees?: Array<{ login: string; avatar_url: string }>
   commentCount?: number
+  sessionCount?: number
+  activeAgent?: DevActiveAgentInfo | null
   createdAt: number
   updatedAt: number
 }
@@ -1019,6 +1028,7 @@ export async function deleteFragment(id: string): Promise<void> {
 export interface Tag {
   id: string
   repoId: string
+  repoName?: string
   name: string
   color: string
   description: string | null
@@ -1028,6 +1038,7 @@ export interface Tag {
 export interface Milestone {
   id: string
   repoId: string
+  repoName?: string
   number: number
   title: string
   description: string | null
@@ -1145,6 +1156,7 @@ export async function mergePullRequest(
 export interface PersistentPullRequest {
   id: string
   repoId: string
+  repoName?: string
   number: number
   title: string
   body?: string | null
@@ -1159,6 +1171,7 @@ export interface PersistentPullRequest {
   mergeable?: string | null
   draft: number
   commentCount: number
+  activeAgent?: DevActiveAgentInfo | null
   additions?: number | null
   deletions?: number | null
   changedFilesCount?: number | null
@@ -2082,5 +2095,50 @@ export async function previewCronExpr(cronExpr: string, timezone?: string, count
   return apiFetch<CronPreviewResponse>("/api/scheduled-tasks/preview-cron", {
     method: "POST",
     body: JSON.stringify({ cronExpr, timezone, count }),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Cross-Repo Dev API — /api/dev
+// ---------------------------------------------------------------------------
+
+export interface DevIssuesResponse {
+  items: Issue[]
+  total: number
+  tags: Tag[]
+  milestones: Milestone[]
+}
+
+export interface DevPullsResponse {
+  items: PersistentPullRequest[]
+  total: number
+}
+
+export interface DevSyncResponse {
+  synced: number
+  total: number
+  failed: Array<{ repoId: string; repoName: string; error: string }>
+}
+
+export async function listDevIssues(params?: { repoId?: string | null; state?: string }): Promise<DevIssuesResponse> {
+  const qs = new URLSearchParams()
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.state) qs.set("state", params.state)
+  const suffix = qs.toString()
+  return apiFetch<DevIssuesResponse>(`/api/dev/issues${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function listDevPulls(params?: { repoId?: string | null; state?: string }): Promise<DevPullsResponse> {
+  const qs = new URLSearchParams()
+  if (params?.repoId) qs.set("repoId", params.repoId)
+  if (params?.state) qs.set("state", params.state)
+  const suffix = qs.toString()
+  return apiFetch<DevPullsResponse>(`/api/dev/pulls${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function syncDev(repoId?: string | null): Promise<DevSyncResponse> {
+  return apiFetch<DevSyncResponse>("/api/dev/sync", {
+    method: "POST",
+    body: JSON.stringify(repoId ? { repoId } : {}),
   })
 }

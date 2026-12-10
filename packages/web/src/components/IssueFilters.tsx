@@ -1,8 +1,14 @@
 import clsx from "clsx"
 import { ChevronDown, Plus, RefreshCw } from "lucide-react"
+import { useMemo } from "react"
 import { useIssueStore } from "../stores/issue-store"
 import { useRepoStore } from "../stores/repo-store"
 import { IconButton, SearchInput, SegmentedControl } from "./ui"
+
+function shortRepo(name: string): string {
+  const idx = name.lastIndexOf("/")
+  return idx >= 0 ? name.slice(idx + 1) : name
+}
 
 export type StateFilter = "open" | "closed" | "all"
 export type TypeFilter = "all" | "epic" | "task" | "stray"
@@ -38,6 +44,9 @@ export function IssueFilters({
   afterStateCount,
   uniqueAuthors,
   uniqueAssignees,
+  scopeRepoId,
+  syncingOverride,
+  onSync,
 }: {
   stateFilter: StateFilter
   setStateFilter: (f: StateFilter) => void
@@ -62,8 +71,11 @@ export function IssueFilters({
   afterStateCount: number
   uniqueAuthors: Array<{ login: string; avatar: string | undefined }>
   uniqueAssignees: Array<{ login: string; avatar: string | undefined }>
+  scopeRepoId?: string | null
+  syncingOverride?: boolean
+  onSync?: () => void
 }) {
-  const syncing = useIssueStore((s) => s.syncing)
+  const storeSyncing = useIssueStore((s) => s.syncing)
   const syncIssues = useIssueStore((s) => s.syncIssues)
   const tags = useIssueStore((s) => s.tags)
   const tagFilterMode = useIssueStore((s) => s.tagFilterMode)
@@ -72,32 +84,53 @@ export function IssueFilters({
   const milestones = useIssueStore((s) => s.milestones)
   const selectedMilestoneId = useIssueStore((s) => s.selectedMilestoneId)
   const setMilestoneFilter = useIssueStore((s) => s.setMilestoneFilter)
+  const repos = useRepoStore((s) => s.repos)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
+
+  const syncing = syncingOverride ?? storeSyncing
+  const isCrossRepo = scopeRepoId === null
+
+  // Deduplicate tags by name in cross-repo mode so selecting a tag matches across all repos.
+  const displayTags = useMemo(() => {
+    if (!isCrossRepo) return tags
+    const byName = new Map<string, (typeof tags)[number]>()
+    for (const tag of tags) {
+      if (!byName.has(tag.name)) byName.set(tag.name, tag)
+    }
+    return [...byName.values()]
+  }, [tags, isCrossRepo])
+
+  const handleSync = () => {
+    if (onSync) onSync()
+    else if (activeRepoId) void syncIssues(activeRepoId)
+  }
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-base/45 px-4 py-2.5">
         {/* Sync/Create: right-aligned on mobile, end of row on desktop */}
-        {activeRepoId && (
+        {repos.length > 0 && (
           <div
             data-guide="issue-sync-create"
             className="ml-auto flex shrink-0 items-center gap-1 md:order-last md:ml-0"
           >
-            <IconButton
-              size="md"
-              variant="secondary"
-              onClick={() => activeRepoId && void syncIssues(activeRepoId)}
-              disabled={syncing}
-              title="同步 Issues"
-              aria-label="同步 Issues"
-            >
-              <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
-            </IconButton>
+            {!onSync && activeRepoId && (
+              <IconButton
+                size="md"
+                variant="secondary"
+                onClick={handleSync}
+                disabled={syncing}
+                title="同步 Issues"
+                aria-label="同步 Issues"
+              >
+                <RefreshCw className={clsx("h-3.5 w-3.5", syncing && "animate-spin")} />
+              </IconButton>
+            )}
             <IconButton
               size="md"
               variant={creating ? "primary" : "secondary"}
               onClick={() => setCreating(!creating)}
-              title="新建 Issue"
+              title="新建 Issue (C)"
               aria-label="新建 Issue"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -281,11 +314,11 @@ export function IssueFilters({
           className="flex items-center gap-2 overflow-x-auto border-b border-line px-4 py-2"
           style={{ scrollbarWidth: "none" }}
         >
-          {tags.length === 0 ? (
+          {displayTags.length === 0 ? (
             <span className="text-xs text-fg-5">暂无标签</span>
           ) : (
             <>
-              {tags.map((tag) => {
+              {displayTags.map((tag) => {
                 const mode = tagFilterMode.get(tag.id)
                 return (
                   <button
@@ -358,6 +391,9 @@ export function IssueFilters({
                         : "bg-elevated/60 text-fg-5 hover:bg-elevated hover:text-fg-3",
                     )}
                   >
+                    {isCrossRepo && ms.repoName && (
+                      <span className="mr-1 font-mono text-[10px] opacity-65">{shortRepo(ms.repoName)} ·</span>
+                    )}
                     {ms.title}
                     {ms.state === "closed" && <span className="ml-1 text-[10px] opacity-60">✓</span>}
                   </button>
