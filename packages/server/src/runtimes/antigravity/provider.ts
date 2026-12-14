@@ -7,7 +7,7 @@ import { getGlobalCommandBlacklist } from "./blacklist"
 import { AntigravityClient } from "./client"
 import { noopCredentialWriter } from "./credential"
 
-export function createAntigravityProvider(): RuntimeProvider {
+export function createAntigravityProvider(serverPort: number = PORT): RuntimeProvider {
   const clients = new Map<string, AntigravityClient>()
 
   return {
@@ -26,7 +26,7 @@ export function createAntigravityProvider(): RuntimeProvider {
           loadCommandBlacklist: () => getGlobalCommandBlacklist(),
           mcpServer: {
             name: "fourth-spark-git",
-            urlForSession: (sessionId) => `http://127.0.0.1:${PORT}/api/repos/${repoId}/mcp/s/${sessionId}`,
+            urlForSession: (sessionId) => `http://127.0.0.1:${serverPort}/api/repos/${repoId}/mcp/s/${sessionId}`,
           },
           loadSessionConfig: async (sessionId) => {
             const row = await getSessionFromDB(sessionId)

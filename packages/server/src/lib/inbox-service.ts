@@ -14,7 +14,6 @@ import {
   todos,
 } from "../db/schema"
 import { logger } from "../middleware/logger"
-import { runtimeManager } from "./process-manager"
 
 export type InboxItemType = "session" | "issue" | "pr"
 export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
@@ -1084,6 +1083,8 @@ async function backfillInitialInboxIfEmpty(): Promise<void> {
 export async function collectLiveStatusesAcrossRepos(repoIds: string[]): Promise<Map<string, string>> {
   const statusMap = new Map<string, string>()
   const uniqueRepoIds = Array.from(new Set(repoIds))
+  if (uniqueRepoIds.length === 0) return statusMap
+  const { runtimeManager } = await import("./process-manager")
   await Promise.all(
     uniqueRepoIds.map(async (repoId) => {
       const clients = runtimeManager.listClients(repoId)

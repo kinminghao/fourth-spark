@@ -958,7 +958,7 @@ export class AntigravityClient implements RuntimeClient {
     try {
       return await process.request(method, { ...baseParams, mcpServers }, timeoutMs)
     } catch (err) {
-      if (mcpServers.length > 0 && err instanceof AcpError) {
+      if (mcpServers.length > 0 && shouldRetryWithoutMcp(process, err)) {
         logger.warn({ err, method }, "Antigravity ACP rejected mcpServers; retrying with empty mcpServers")
         return await process.request(method, { ...baseParams, mcpServers: [] }, timeoutMs)
       }
@@ -981,7 +981,8 @@ export class AntigravityClient implements RuntimeClient {
       INITIALIZE_TIMEOUT_MS,
     )
     const agentCaps = isRecord(result) && isRecord(result.agentCapabilities) ? result.agentCapabilities : null
-    const mcpCaps = agentCaps && isRecord(agentCaps.mcpCapabilities) ? agentCaps.mcpCapabilities : null
+    const rawMcpCaps = agentCaps ? (agentCaps.mcpCapabilities ?? agentCaps.mcp_capabilities) : null
+    const mcpCaps = isRecord(rawMcpCaps) ? rawMcpCaps : null
     const supportsHttpMcp = mcpCaps?.http === true
     return { supportsHttpMcp }
   }
@@ -1814,4 +1815,13 @@ function hasOptionValue(options: unknown[], target: string): boolean {
     }
   }
   return false
+}
+
+function shouldRetryWithoutMcp(process: AcpProcess, err: unknown): boolean {
+  if (!process.alive || !(err instanceof AcpError)) return false
+  // Do not retry client-side timeouts (-32001), unsupported ACP methods (-32601),
+  // or authentication failures with an empty mcpServers list.
+  if (err.code === -32001 || err.code === -32601) return false
+  if (/authentication required/i.test(err.message)) return false
+  return true
 }
