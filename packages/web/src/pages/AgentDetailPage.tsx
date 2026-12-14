@@ -39,7 +39,7 @@ import type {
 import * as api from "../lib/api-client"
 import { agentAvatar, COPY_FEEDBACK_MS } from "../lib/constants"
 import { getConfigControls } from "../lib/session-config"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
@@ -1575,7 +1575,7 @@ export function AgentDetailPage() {
             </div>
 
             <div data-guide="agent-detail-actions" className="flex shrink-0 items-center gap-1.5">
-              {!isSystem && repos.length > 0 && (
+              {isCollaboratorAgent(agent) && repos.length > 0 && (
                 <Button variant="primary" size="md" onClick={() => setAssignOpen(true)}>
                   <Send className="h-3.5 w-3.5" />
                   派发任务

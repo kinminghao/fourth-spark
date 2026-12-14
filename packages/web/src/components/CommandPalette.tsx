@@ -21,7 +21,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { usePullRepo } from "../hooks/use-pull-repo"
 import { agentAvatar } from "../lib/constants"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useIssueStore } from "../stores/issue-store"
 import { usePrStore } from "../stores/pr-store"
@@ -98,7 +98,7 @@ export function CommandPalette({
 
   const allItems = useMemo<CommandItem[]>(() => {
     const result: CommandItem[] = []
-    const collaborators = agents.filter((a) => a.isSystem !== 1)
+    const collaborators = agents.filter(isCollaboratorAgent)
 
     // 1. Quick actions
     if (repos.length > 0 && collaborators.length > 0) {

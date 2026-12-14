@@ -18,7 +18,7 @@ import type { BoardCard, BoardColumn, BoardCounts, BoardResponse } from "../lib/
 import * as api from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
 import { eventTransport } from "../lib/event-transport"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useToastStore } from "../stores/toast-store"
 import { AgentBadge } from "./AgentBadge"
@@ -125,7 +125,7 @@ export function KanbanBoard({
   const navigate = useNavigate()
   const addToast = useToastStore((s) => s.addToast)
   const collaborators = useCustomAgentStore((s) => s.agents)
-  const hasCollaborators = useMemo(() => collaborators.some((a) => a.isSystem !== 1), [collaborators])
+  const hasCollaborators = useMemo(() => collaborators.some(isCollaboratorAgent), [collaborators])
 
   const [board, setBoard] = useState<BoardResponse | null>(null)
   const [loading, setLoading] = useState(true)

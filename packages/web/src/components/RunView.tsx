@@ -32,7 +32,7 @@ import { deriveDecisionSnapshot } from "../lib/decision-summary"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { getConfigControls } from "../lib/session-config"
 import { orchestrator } from "../lib/session-orchestrator"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useIssueStore } from "../stores/issue-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
@@ -154,7 +154,7 @@ function NewSessionInput({
   const activeRepoId = useRepoStore((state) => state.activeRepoId)
   const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId))
   const customAgents = useCustomAgentStore((state) => state.agents)
-  const visibleAgents = customAgents.filter((a) => a.isSystem < 2)
+  const visibleAgents = customAgents.filter(isCollaboratorAgent)
   const selectedAgent = visibleAgents.find((a) => a.id === customAgentId)
   const effectiveRuntime = runtimeOverride ?? selectedAgent?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
   const effectiveCapabilities = resolveCapabilities(effectiveRuntime, activeRepo, runtimes) ?? capabilities
@@ -889,7 +889,7 @@ export function RunView({
     ? customAgents.find((a) => a.id === session.customAgentId)
     : undefined
   const resolvedAgentName = resolvedCustomAgent?.name ?? (session?.agent?.trim() || null)
-  const hasCollaborators = customAgents.some((a) => a.isSystem !== 1)
+  const hasCollaborators = customAgents.some(isCollaboratorAgent)
   const linkedIssue = useIssueStore((state) =>
     session?.issueId ? state.issues.find((i) => i.id === session.issueId) : undefined,
   )

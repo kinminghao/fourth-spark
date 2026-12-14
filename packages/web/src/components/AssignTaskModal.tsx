@@ -6,7 +6,7 @@ import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import type { ChangedFileItem } from "../lib/decision-summary"
 import { buildHandoffPrompt } from "../lib/handoff"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useToastStore } from "../stores/toast-store"
@@ -65,8 +65,8 @@ export function AssignTaskModal({
   const agentsLoaded = useCustomAgentStore((s) => s.loaded)
   const loadAgents = useCustomAgentStore((s) => s.loadAgents)
 
-  // Exclude internal system agents like memory extractor / comment polisher from assignment targets
-  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+  // Exclude internal utility/background system agents (isSystem >= 2) while keeping user agents (0) & 默认助手 (1)
+  const collaborators = useMemo(() => allAgents.filter(isCollaboratorAgent), [allAgents])
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>("")
   const [selectedRepoId, setSelectedRepoId] = useState<string>("")
