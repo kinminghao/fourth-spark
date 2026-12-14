@@ -48,7 +48,7 @@ import type {
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
@@ -152,7 +152,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
   const repos = useRepoStore((s) => s.repos)
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const allAgents = useCustomAgentStore((s) => s.agents)
-  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+  const collaborators = useMemo(() => allAgents.filter(isCollaboratorAgent), [allAgents])
   const addToast = useToastStore((s) => s.addToast)
 
   const [name, setName] = useState("")

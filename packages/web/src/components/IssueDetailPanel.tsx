@@ -30,7 +30,7 @@ import {
 } from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { fmtDate } from "../lib/date-utils"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useIssueStore } from "../stores/issue-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
@@ -75,7 +75,7 @@ export function IssueDetailPanel({
   const assignMenuRef = useRef<HTMLDivElement>(null)
   const updateIssueState = useIssueStore((s) => s.updateIssueState)
   const allAgents = useCustomAgentStore((s) => s.agents)
-  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+  const collaborators = useMemo(() => allAgents.filter(isCollaboratorAgent), [allAgents])
 
   useEffect(() => {
     if (!assignMenuOpen) return

@@ -40,7 +40,7 @@ import {
 } from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { fmtDate, prStateColor, relativeTime } from "../lib/date-utils"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useIssueStore } from "../stores/issue-store"
 import { usePrStore } from "../stores/pr-store"
@@ -122,7 +122,7 @@ export function PrDetailPanel({
   const navigate = useNavigate()
   const unlinkIssue = usePrStore((s) => s.unlinkIssue)
   const allAgents = useCustomAgentStore((s) => s.agents)
-  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+  const collaborators = useMemo(() => allAgents.filter(isCollaboratorAgent), [allAgents])
 
   useEffect(() => {
     if (!assignMenuOpen) return

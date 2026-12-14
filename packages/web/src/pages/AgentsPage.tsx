@@ -40,7 +40,7 @@ import type {
 import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { getConfigControls } from "../lib/session-config"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useRepoStore } from "../stores/repo-store"
 
 // ---------------------------------------------------------------------------
@@ -170,7 +170,7 @@ function SortableAgentCard({
             <span className="font-mono text-[10px] tabular-nums text-fg-4">${stats.totalCost.toFixed(2)}</span>
           )}
           <div className="flex-1" />
-          {!isSystem && (
+          {isCollaboratorAgent(agent) && (
             <Button
               variant="secondary"
               size="xs"
@@ -1018,7 +1018,7 @@ export function AgentsPage() {
   const fragments = agentsData?.fragments ?? []
   const baseAgents = agentsData?.baseAgents ?? []
 
-  const visibleAgents = agents.filter((a) => a.isSystem < 2)
+  const visibleAgents = agents.filter(isCollaboratorAgent)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -1094,7 +1094,7 @@ export function AgentsPage() {
           description="全局通用的 AI 协作者，可跨所有仓库派发任务、积累经验记忆并相互转交协作。"
           actions={
             <div data-guide="agents-header" className="flex flex-wrap items-center justify-end gap-2">
-              {repos.length > 0 && visibleAgents.some((a) => a.isSystem === 0) && (
+              {repos.length > 0 && visibleAgents.length > 0 && (
                 <Button
                   variant="tint"
                   size="md"

@@ -7,7 +7,7 @@ import { Button, SearchInput } from "../components/ui"
 import type { BoardCounts } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useToastStore } from "../stores/toast-store"
 
@@ -19,7 +19,7 @@ function shortRepo(name: string): string {
 export function BoardPage() {
   const repos = useRepoStore((s) => s.repos)
   const allAgents = useCustomAgentStore((s) => s.agents)
-  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+  const collaborators = useMemo(() => allAgents.filter(isCollaboratorAgent), [allAgents])
   const addToast = useToastStore((s) => s.addToast)
 
   const [repoFilter, setRepoFilter] = useState<string | null>(null)

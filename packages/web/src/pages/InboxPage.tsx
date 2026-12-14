@@ -34,7 +34,7 @@ import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
 import { deriveDecisionSnapshot } from "../lib/decision-summary"
 import { countCompletedTodos } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
-import { useCustomAgentStore } from "../stores/custom-agent-store"
+import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { useRepoStore } from "../stores/repo-store"
@@ -183,7 +183,7 @@ export function InboxPage() {
   const sidePanelOpen = useLayoutStore((s) => s.sidePanelOpen)
   const toggleSidePanel = useLayoutStore((s) => s.toggleSidePanel)
   const allAgents = useCustomAgentStore((s) => s.agents)
-  const collaborators = useMemo(() => allAgents.filter((a) => a.isSystem !== 1), [allAgents])
+  const collaborators = useMemo(() => allAgents.filter(isCollaboratorAgent), [allAgents])
 
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [snoozeOpen, setSnoozeOpen] = useState(false)
