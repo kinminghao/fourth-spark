@@ -24,7 +24,7 @@ import { PORT } from "./config"
 const manager = createDefaultRuntimeManager()
 manager.registerProvider(createOpenCodeProvider(PORT))
 manager.registerProvider(createClaudeCodeProvider(PORT))
-manager.registerProvider(createAntigravityProvider())
+manager.registerProvider(createAntigravityProvider(PORT))
 
 export const runtimeManager = manager
 export const processManager = manager
