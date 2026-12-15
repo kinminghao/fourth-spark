@@ -24,7 +24,7 @@ import {
 } from "lucide-react"
 import type React from "react"
 import { useEffect, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { AssignTaskModal } from "../components/AssignTaskModal"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { Button, EmptyState, PageHeader, RuntimeBadge, StatusPill } from "../components/ui"
@@ -653,15 +653,23 @@ function CustomAgentForm({
 
 function FragmentRow({
   fragment,
+  highlighted,
   onEdit,
   onDelete,
 }: {
   fragment: PromptFragment
+  highlighted?: boolean
   onEdit: () => void
   onDelete: () => void
 }) {
   return (
-    <div className="group flex items-center gap-3 rounded-lg border border-line bg-base px-3 py-2">
+    <div
+      data-fragment-id={fragment.id}
+      className={clsx(
+        "group flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors",
+        highlighted ? "border-blue-500/60 bg-blue-500/8 ring-1 ring-blue-500/25" : "border-line bg-base",
+      )}
+    >
       <div className="min-w-0 flex-1">
         <span className="text-xs font-medium text-fg">{fragment.name}</span>
         {fragment.content && <p className="mt-0.5 truncate font-mono text-[11px] text-fg-5">{fragment.content}</p>}
@@ -987,13 +995,16 @@ function BaseAgentPresetPanel({
 export function AgentsPage() {
   const navigate = useNavigate()
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
+  const [searchParams] = useSearchParams()
+  const urlSection = searchParams.get("section")
+  const highlightFragmentId = searchParams.get("fragmentId")
   const repos = useRepoStore((s) => s.repos)
   const [showAgentForm, setShowAgentForm] = useState(false)
   const [showFragForm, setShowFragForm] = useState(false)
   const [editingFrag, setEditingFrag] = useState<PromptFragment | null>(null)
   const [showImport, setShowImport] = useState(false)
   const [showBaseConfig, setShowBaseConfig] = useState(false)
-  const [fragsOpen, setFragsOpen] = useState(false)
+  const [fragsOpen, setFragsOpen] = useState(() => urlSection === "fragments" || Boolean(highlightFragmentId))
   const [assignTargetAgentId, setAssignTargetAgentId] = useState<string | null>(null)
   const [assignModalOpen, setAssignModalOpen] = useState(false)
 
@@ -1017,6 +1028,27 @@ export function AgentsPage() {
   const agents = agentsData?.agents ?? []
   const fragments = agentsData?.fragments ?? []
   const baseAgents = agentsData?.baseAgents ?? []
+
+  useEffect(() => {
+    if (urlSection === "fragments" || highlightFragmentId) {
+      setFragsOpen(true)
+    }
+  }, [urlSection, highlightFragmentId])
+
+  useEffect(() => {
+    if (!highlightFragmentId || loading || !fragsOpen) return
+    const frame = requestAnimationFrame(() => {
+      const escaped =
+        typeof globalThis.CSS?.escape === "function"
+          ? globalThis.CSS.escape(highlightFragmentId)
+          : highlightFragmentId.replace(/"/g, '\\"')
+      const el = document.querySelector(`[data-fragment-id="${escaped}"]`)
+      if (el && "scrollIntoView" in el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [highlightFragmentId, loading, fragsOpen, fragments.length])
 
   const visibleAgents = agents.filter(isCollaboratorAgent)
 
@@ -1252,6 +1284,7 @@ export function AgentsPage() {
                     <FragmentRow
                       key={f.id}
                       fragment={f}
+                      highlighted={highlightFragmentId === f.id}
                       onEdit={() => setEditingFrag(f)}
                       onDelete={() => void handleDeleteFrag(f.id)}
                     />

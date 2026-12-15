@@ -1479,7 +1479,12 @@ export function Layout() {
   const reposCount = useRepoStore((s) => s.repos.length)
   const [commandOpen, setCommandOpen] = useState(false)
   const [assignModalOpen, setAssignModalOpen] = useState(false)
-  const [assignAgentId, setAssignAgentId] = useState<string | null>(null)
+  const [assignDefaults, setAssignDefaults] = useState<{
+    agentId?: string | null
+    repoId?: string | null
+    issueId?: string | null
+    instruction?: string
+  }>({})
 
   useEffect(() => {
     if (reposCount === 0) return
@@ -1512,8 +1517,12 @@ export function Layout() {
       <CommandPalette
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
-        onOpenAssignTask={(agentId) => {
-          setAssignAgentId(agentId ?? null)
+        onOpenAssignTask={(opts) => {
+          if (typeof opts === "string" || opts == null) {
+            setAssignDefaults({ agentId: opts ?? null })
+          } else {
+            setAssignDefaults(opts)
+          }
           setAssignModalOpen(true)
         }}
       />
@@ -1521,9 +1530,12 @@ export function Layout() {
         open={assignModalOpen}
         onClose={() => {
           setAssignModalOpen(false)
-          setAssignAgentId(null)
+          setAssignDefaults({})
         }}
-        defaultAgentId={assignAgentId}
+        defaultAgentId={assignDefaults.agentId ?? null}
+        defaultRepoId={assignDefaults.repoId ?? null}
+        issueId={assignDefaults.issueId ?? null}
+        defaultInstruction={assignDefaults.instruction ?? ""}
       />
       <GuideTour />
       <SpeechPlayer />

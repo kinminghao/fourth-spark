@@ -2243,3 +2243,182 @@ export async function getBoard(params?: {
   const suffix = qs.toString()
   return apiFetch<BoardResponse>(`/api/board${suffix ? `?${suffix}` : ""}`)
 }
+
+// ---------------------------------------------------------------------------
+// Global unified search (⌘K Command Palette)
+// ---------------------------------------------------------------------------
+
+export type GlobalSearchCategory =
+  | "sessions"
+  | "messages"
+  | "issues"
+  | "pulls"
+  | "schedules"
+  | "memories"
+  | "fragments"
+  | "files"
+
+export interface SearchGroupResult<T> {
+  items: T[]
+  total: number
+}
+
+export interface SearchSessionItem {
+  id: string
+  repoId: string | null
+  repoName: string | null
+  title: string
+  agent: string | null
+  customAgentId: string | null
+  customAgentName: string | null
+  runtimeType: string
+  triageStatus: string | null
+  eventType: string | null
+  readAt: number | null
+  pinnedAt: number | null
+  completedAt: number | null
+  previewText: string
+  updatedAt: number
+  score: number
+  matchSource?: string
+  snippet?: string
+}
+
+export interface SearchIssueItem {
+  id: string
+  repoId: string
+  repoName: string
+  number: number
+  title: string
+  state: string
+  htmlUrl: string | null
+  labels: Array<{ id: number; name: string; color: string }>
+  authorLogin: string | null
+  commentCount: number
+  updatedAt: number
+  score: number
+  matchSource?: string
+  snippet?: string
+}
+
+export interface SearchPrItem {
+  id: string
+  repoId: string
+  repoName: string
+  number: number
+  title: string
+  state: string
+  htmlUrl: string | null
+  headBranch: string
+  baseBranch: string
+  draft: number
+  authorLogin: string | null
+  labels: Array<{ id: number; name: string; color: string }>
+  updatedAt: number
+  score: number
+  matchSource?: string
+  snippet?: string
+}
+
+export interface SearchScheduleItem {
+  id: string
+  name: string
+  description: string
+  repoId: string
+  repoName: string
+  customAgentId: string | null
+  customAgentName: string | null
+  scheduleType: string
+  cronExpr: string | null
+  enabled: boolean
+  lastStatus: string | null
+  nextRunAt: number | null
+  updatedAt: number
+  score: number
+  matchSource?: string
+  snippet?: string
+}
+
+export interface SearchMemoryItem {
+  id: string
+  customAgentId: string
+  customAgentName: string
+  content: string
+  category: string
+  importance: number
+  updatedAt: number
+  score: number
+  matchSource?: string
+  snippet?: string
+}
+
+export interface SearchFragmentItem {
+  id: string
+  name: string
+  content: string
+  repoId: string | null
+  repoName: string | null
+  updatedAt: number
+  score: number
+  matchSource?: string
+  snippet?: string
+}
+
+export interface SearchMessageItem {
+  id: string
+  sessionId: string
+  repoId: string | null
+  repoName: string | null
+  sessionTitle: string
+  agentName: string | null
+  role: string
+  updatedAt: number
+  score: number
+  matchSource: "message" | "todo"
+  snippet: string
+}
+
+export interface SearchFileItem {
+  id: string
+  repoId: string
+  repoName: string
+  path: string
+  filename: string
+  directory: string
+  score: number
+}
+
+export interface GlobalSearchResponse {
+  query: string
+  tookMs: number
+  groups: {
+    sessions: SearchGroupResult<SearchSessionItem>
+    messages: SearchGroupResult<SearchMessageItem>
+    issues: SearchGroupResult<SearchIssueItem>
+    pulls: SearchGroupResult<SearchPrItem>
+    schedules: SearchGroupResult<SearchScheduleItem>
+    memories: SearchGroupResult<SearchMemoryItem>
+    fragments: SearchGroupResult<SearchFragmentItem>
+    files: SearchGroupResult<SearchFileItem>
+  }
+}
+
+export async function globalSearch(
+  params: {
+    q?: string
+    scope?: string
+    repoId?: string | null
+    limit?: number
+  },
+  init?: { signal?: AbortSignal },
+): Promise<GlobalSearchResponse> {
+  const qs = new URLSearchParams()
+  if (params.q !== undefined) qs.set("q", params.q)
+  if (params.scope) qs.set("scope", params.scope)
+  if (params.repoId) qs.set("repoId", params.repoId)
+  if (params.limit !== undefined) qs.set("limit", String(params.limit))
+  const suffix = qs.toString()
+  return apiFetch<GlobalSearchResponse>(`/api/search${suffix ? `?${suffix}` : ""}`, {
+    signal: init?.signal,
+  })
+}

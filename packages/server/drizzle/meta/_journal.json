@@ -99,6 +99,13 @@
       "when": 1796900000000,
       "tag": "0013_scheduled_tasks",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797000000000,
+      "tag": "0014_search_trgm_indexes",
+      "breakpoints": true
     }
   ]
 }
