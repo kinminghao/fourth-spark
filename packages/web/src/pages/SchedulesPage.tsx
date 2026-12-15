@@ -21,7 +21,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { AgentBadge } from "../components/AgentBadge"
 import {
   ActiveIndicator,
@@ -599,6 +599,8 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
 
 export function SchedulesPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const urlTaskId = searchParams.get("id")
   const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
   const addToast = useToastStore((s) => s.addToast)
 
@@ -607,7 +609,7 @@ export function SchedulesPage() {
   const [loading, setLoading] = useState(true)
   const [filterTab, setFilterTab] = useState<FilterTab>("all")
   const [search, setSearch] = useState("")
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(() => urlTaskId)
   const [runs, setRuns] = useState<ScheduledTaskRun[]>([])
   const [runsLoading, setRunsLoading] = useState(false)
   const [triggeringId, setTriggeringId] = useState<string | null>(null)
@@ -655,6 +657,11 @@ export function SchedulesPage() {
     }, 15_000)
     return () => clearInterval(timer)
   }, [loadTasks])
+
+  useEffect(() => {
+    if (!urlTaskId) return
+    setSelectedId(urlTaskId)
+  }, [urlTaskId])
 
   useEffect(() => {
     if (!selectedId) {

@@ -21,7 +21,7 @@ import {
   Zap,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { AssignTaskModal } from "../components/AssignTaskModal"
 import { GUIDE_AGENT_PREFIX, MOCK_MEMORIES } from "../components/guide-mock-data"
 import { InlineConfirm } from "../components/InlineConfirm"
@@ -148,11 +148,13 @@ function VersionHistoryModal({ memory, onClose }: { memory: AgentMemory; onClose
 function MemoryItem({
   memory,
   categories,
+  highlighted,
   onUpdate,
   onDelete,
 }: {
   memory: AgentMemory
   categories: string[]
+  highlighted?: boolean
   onUpdate: (memId: string, data: { content?: string; category?: string; importance?: number }) => Promise<void>
   onDelete: (memId: string) => Promise<void>
 }) {
@@ -223,7 +225,13 @@ function MemoryItem({
   }
 
   return (
-    <div className="group/mem rounded-lg border border-line bg-base px-3 py-2.5">
+    <div
+      data-memory-id={memory.id}
+      className={clsx(
+        "group/mem rounded-lg border px-3 py-2.5 transition-colors",
+        highlighted ? "border-blue-500/60 bg-blue-500/8 ring-1 ring-blue-500/25" : "border-line bg-base",
+      )}
+    >
       <div className="flex items-start gap-2">
         <span className={clsx("mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium", style.bg, style.text)}>
           {memory.category}
@@ -363,7 +371,7 @@ function ConsolidationStatsBar({
   )
 }
 
-function MemorySection({ agentId }: { agentId: string }) {
+function MemorySection({ agentId, highlightMemoryId }: { agentId: string; highlightMemoryId?: string | null }) {
   const isMockAgent = agentId.startsWith(GUIDE_AGENT_PREFIX)
   const [filter, setFilter] = useState<string | null>(null)
   const [showSuperseded, setShowSuperseded] = useState(false)
@@ -401,6 +409,21 @@ function MemorySection({ agentId }: { agentId: string }) {
   useEffect(() => {
     loadStats()
   }, [loadStats])
+
+  useEffect(() => {
+    if (!highlightMemoryId || loading) return
+    const frame = requestAnimationFrame(() => {
+      const escaped =
+        typeof globalThis.CSS?.escape === "function"
+          ? globalThis.CSS.escape(highlightMemoryId)
+          : highlightMemoryId.replace(/"/g, '\\"')
+      const el = document.querySelector(`[data-memory-id="${escaped}"]`)
+      if (el && "scrollIntoView" in el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [highlightMemoryId, loading, memories.length])
 
   const handleTriggerConsolidation = async () => {
     setConsolidationRunning(true)
@@ -550,7 +573,14 @@ function MemorySection({ agentId }: { agentId: string }) {
       ) : (
         <div className="space-y-1.5">
           {active.map((m) => (
-            <MemoryItem key={m.id} memory={m} categories={categories} onUpdate={handleUpdate} onDelete={handleDelete} />
+            <MemoryItem
+              key={m.id}
+              memory={m}
+              categories={categories}
+              highlighted={highlightMemoryId === m.id}
+              onUpdate={handleUpdate}
+              onDelete={handleDelete}
+            />
           ))}
           {superseded.length > 0 && (
             <div className="pt-1">
@@ -1416,6 +1446,7 @@ function ConfigSection({
 
 export function AgentDetailPage() {
   const { agentId } = useParams<{ agentId: string }>()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const repos = useRepoStore((s) => s.repos)
   const agents = useCustomAgentStore((s) => s.agents)
@@ -1423,7 +1454,11 @@ export function AgentDetailPage() {
   const agent = agents.find((a) => a.id === agentId)
   const isMockAgent = Boolean(agentId?.startsWith(GUIDE_AGENT_PREFIX))
 
-  const [activeTab, setActiveTab] = useState<"workbench" | "memory" | "config">(isMockAgent ? "memory" : "workbench")
+  const urlTab = searchParams.get("tab")
+  const highlightMemoryId = searchParams.get("memoryId")
+  const initialTab =
+    urlTab === "memory" || urlTab === "config" || urlTab === "workbench" ? urlTab : isMockAgent ? "memory" : "workbench"
+  const [activeTab, setActiveTab] = useState<"workbench" | "memory" | "config">(initialTab)
   const [assignOpen, setAssignOpen] = useState(false)
 
   const { data: fragmentsData } = useAsyncData(() => api.listGlobalFragments(), [agentId], {
@@ -1447,8 +1482,12 @@ export function AgentDetailPage() {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    if (isMockAgent) setActiveTab("memory")
-  }, [isMockAgent])
+    if (isMockAgent) {
+      setActiveTab("memory")
+    } else if (urlTab === "memory" || urlTab === "config" || urlTab === "workbench") {
+      setActiveTab(urlTab)
+    }
+  }, [isMockAgent, urlTab])
 
   useEffect(() => {
     if (agentsLoaded && agents.length > 0 && !agent) {
@@ -1647,7 +1686,7 @@ export function AgentDetailPage() {
           />
         )}
 
-        {activeTab === "memory" && <MemorySection agentId={agentId} />}
+        {activeTab === "memory" && <MemorySection agentId={agentId} highlightMemoryId={highlightMemoryId} />}
 
         {activeTab === "config" && (
           <ConfigSection agent={agent} fragments={fragments} baseAgents={baseAgentsData ?? []} onSave={handleSave} />

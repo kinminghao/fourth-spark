@@ -42,6 +42,7 @@ import { repoRoutes } from "./routes/repos"
 import { runRoutes } from "./routes/run"
 import { runtimeRoutes } from "./routes/runtimes"
 import { scheduledTaskRoutes } from "./routes/scheduled-tasks"
+import { searchRoutes } from "./routes/search"
 import { sessions } from "./routes/sessions"
 import { settingsRoutes } from "./routes/settings"
 import { tagRoutes } from "./routes/tags"
@@ -98,6 +99,7 @@ app.route("/api/dev", devRoutes)
 app.route("/api/run", runRoutes)
 app.route("/api/board", boardRoutes)
 app.route("/api/scheduled-tasks", scheduledTaskRoutes)
+app.route("/api/search", searchRoutes)
 app.route("/api/transcribe", transcribeRoute)
 app.route("/api/agents-md", globalAgentsMd)
 app.route("/api/base-agents", baseAgents)
