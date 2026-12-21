@@ -19,11 +19,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { AgentBadge } from "../components/AgentBadge"
 import { AssignTaskModal, type HandoffSource } from "../components/AssignTaskModal"
+import { FilePreviewModal } from "../components/FilePreviewContent"
 import { InputBar } from "../components/InputBar"
 import { type DetailTab, IssueDetailWithTabs } from "../components/IssueDetailWithTabs"
+import { MarkdownContent } from "../components/MarkdownContent"
 import { PrDetailPanel } from "../components/PrDetailPanel"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
-import { SidePanel } from "../components/SidePanel"
+import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
 import { Button, EmptyState, IconButton } from "../components/ui"
 import { WorkSidebar } from "../components/work/WorkSidebar"
@@ -32,6 +34,7 @@ import type { InboxItem, RuntimeInfo, WorkListItem, WorkProjectItemsResponse, Wo
 import * as api from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
 import { deriveDecisionSnapshot } from "../lib/decision-summary"
+import { getDirname } from "../lib/markdown-links"
 import { countCompletedTodos } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
@@ -188,6 +191,7 @@ export function InboxPage() {
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [snoozeOpen, setSnoozeOpen] = useState(false)
   const [mobileRightOpen, setMobileRightOpen] = useState(false)
+  const [previewFile, setPreviewFile] = useState<PreviewFileInfo | null>(null)
   const [assignModalOpen, setAssignModalOpen] = useState(false)
   const [assignDefaults, setAssignDefaults] = useState<{
     repoId?: string | null
@@ -1092,6 +1096,7 @@ export function InboxPage() {
                   }
                   onNavigatePr={(prId) => openLinkedPrInWorkbench(selectedItem.repoId, selectedItem.repoName, prId)}
                   onOpenTodoPanel={toggleRightPanel}
+                  onPreviewFile={setPreviewFile}
                 />
 
                 <InputBar
@@ -1123,6 +1128,7 @@ export function InboxPage() {
                       openLinkedIssueInWorkbench(selectedItem.repoId, selectedItem.repoName, issueId)
                     }
                     onNavigatePr={(prId) => openLinkedPrInWorkbench(selectedItem.repoId, selectedItem.repoName, prId)}
+                    onPreviewFile={setPreviewFile}
                   />
                 </div>
               )}
@@ -1147,12 +1153,36 @@ export function InboxPage() {
                     setMobileRightOpen(false)
                     openLinkedPrInWorkbench(selectedItem.repoId, selectedItem.repoName, prId)
                   }}
+                  onPreviewFile={(info) => {
+                    setMobileRightOpen(false)
+                    setPreviewFile(info)
+                  }}
                 />
               </SwipeDrawer>
             </div>
           </>
         )}
       </div>
+
+      {previewFile && (
+        <FilePreviewModal
+          file={previewFile}
+          onClose={() => setPreviewFile(null)}
+          renderMarkdown={(md, currentFile) => (
+            <MarkdownContent
+              fileContext={{
+                repoId: selectedItem?.repoId,
+                sessionId: selectedItem?.sessionId,
+                projectRoot: selectedItem?.repoLocalPath ?? null,
+                baseDir: currentFile.path ? getDirname(currentFile.path) : undefined,
+                onPreviewFile: setPreviewFile,
+              }}
+            >
+              {md}
+            </MarkdownContent>
+          )}
+        />
+      )}
 
       <AssignTaskModal
         open={assignModalOpen}

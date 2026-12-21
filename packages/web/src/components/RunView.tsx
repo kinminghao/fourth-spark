@@ -13,9 +13,7 @@ import {
   X,
 } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import ReactMarkdown from "react-markdown"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import remarkGfm from "remark-gfm"
 import { useVoiceInput } from "../hooks/use-voice-input"
 import type {
   Message as ApiMessage,
@@ -29,6 +27,7 @@ import type {
 import { getDefaultSessionConfig, listModels } from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { deriveDecisionSnapshot } from "../lib/decision-summary"
+import type { PreviewFileInfo } from "../lib/markdown-links"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { getConfigControls } from "../lib/session-config"
 import { orchestrator } from "../lib/session-orchestrator"
@@ -42,6 +41,7 @@ import { AgentBadge } from "./AgentBadge"
 import { AssignTaskModal, type HandoffSource } from "./AssignTaskModal"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
 import { InputBar } from "./InputBar"
+import { MarkdownContent } from "./MarkdownContent"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "./SessionConversationBody"
 import { VoiceButton } from "./VoiceButton"
 import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
@@ -685,7 +685,7 @@ function IssueBody({ body }: { body?: string }) {
   if (!body) return <p className="py-10 text-center font-mono text-xs text-fg-5">该 Issue 没有描述内容</p>
   return (
     <div className="markdown-body leading-relaxed">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+      <MarkdownContent highlight={false}>{body}</MarkdownContent>
     </div>
   )
 }
@@ -821,6 +821,7 @@ export interface RightPanelSummary {
 export function RunView({
   onToggleSidebar,
   onToggleRightPanel,
+  onPreviewFile,
   rightPanelOpen,
   rightPanelSummary,
   sessionLinks,
@@ -830,6 +831,7 @@ export function RunView({
 }: {
   onToggleSidebar?: () => void
   onToggleRightPanel?: () => void
+  onPreviewFile?: (info: PreviewFileInfo) => void
   rightPanelOpen?: boolean
   rightPanelSummary?: RightPanelSummary
   sessionLinks?: SessionLinks
@@ -1279,6 +1281,7 @@ export function RunView({
             : undefined
         }
         onOpenTodoPanel={onToggleRightPanel}
+        onPreviewFile={onPreviewFile}
       />
 
       <InputBar capabilities={capabilities} />

@@ -9,9 +9,10 @@ import {
   Square,
   XCircle,
 } from "lucide-react"
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Message as ApiMessage, Session, SessionLinks, Todo } from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
+import type { MarkdownFileContext, PreviewFileInfo } from "../lib/markdown-links"
 import type { RunViewMode } from "../stores/layout-store"
 import { ExecutionBlock } from "./ExecutionBlock"
 import { SessionDecisionView } from "./SessionDecisionView"
@@ -129,6 +130,7 @@ export interface SessionConversationBodyProps {
   onNavigateIssue?: (issueId: string) => void
   onNavigatePr?: (prId: string) => void
   onOpenTodoPanel?: () => void
+  onPreviewFile?: (info: PreviewFileInfo) => void
 }
 
 export function SessionConversationBody({
@@ -159,6 +161,7 @@ export function SessionConversationBody({
   onNavigateIssue,
   onNavigatePr,
   onOpenTodoPanel,
+  onPreviewFile,
 }: SessionConversationBodyProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
@@ -244,6 +247,11 @@ export function SessionConversationBody({
     })
   }, [onLoadMore, loadingMore, hasMoreMessages])
 
+  const fileContext = useMemo<MarkdownFileContext>(
+    () => ({ repoId, sessionId, projectRoot, onPreviewFile }),
+    [repoId, sessionId, projectRoot, onPreviewFile],
+  )
+
   const questionContextProps = useDirectQuestionApi
     ? {
         repoId: repoId ?? undefined,
@@ -311,6 +319,7 @@ export function SessionConversationBody({
               onNavigateIssue={onNavigateIssue}
               onNavigatePr={onNavigatePr}
               onOpenTodoPanel={onOpenTodoPanel}
+              onPreviewFile={onPreviewFile}
             />
           ) : (
             <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">
@@ -356,6 +365,7 @@ export function SessionConversationBody({
                       message={message}
                       isStreaming={stoppable && index === messages.length - 1}
                       queued={queuedIds.includes(message.id)}
+                      fileContext={fileContext}
                       {...questionContextProps}
                     />
                   </div>

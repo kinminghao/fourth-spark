@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs"
-import { extname, isAbsolute, relative, resolve } from "node:path"
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { eq } from "drizzle-orm"
 import type { Hono } from "hono"
 import { db } from "../../db/index"
@@ -10,6 +11,7 @@ import { workspaceManager } from "../../lib/workspace-manager"
 // Session file preview — previewable extension allowlist
 // ---------------------------------------------------------------------------
 
+/** Extensions shown in the sidebar changed-files preview panel. */
 export const PREVIEWABLE_EXTENSIONS = new Set([
   ".png",
   ".jpg",
@@ -17,28 +19,247 @@ export const PREVIEWABLE_EXTENSIONS = new Set([
   ".gif",
   ".webp",
   ".svg",
+  ".bmp",
+  ".ico",
   ".html",
   ".htm",
+  ".pdf",
   ".md",
   ".txt",
   ".log",
 ])
 
-export const PREVIEW_MIME_MAP: Record<string, string> = {
+/** Superset of extensions allowed to be served when linked from reports or HTML assets. */
+export const SERVABLE_MIME_MAP: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
+  ".pdf": "application/pdf",
   ".md": "text/markdown; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".log": "text/plain; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".yaml": "text/plain; charset=utf-8",
+  ".yml": "text/plain; charset=utf-8",
+  ".toml": "text/plain; charset=utf-8",
+  ".ts": "text/plain; charset=utf-8",
+  ".tsx": "text/plain; charset=utf-8",
+  ".jsx": "text/plain; charset=utf-8",
+  ".py": "text/plain; charset=utf-8",
+  ".sh": "text/plain; charset=utf-8",
+  ".sql": "text/plain; charset=utf-8",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
 }
 
+export const PREVIEW_MIME_MAP: Record<string, string> = SERVABLE_MIME_MAP
+
 export const HTML_EXTS = new Set([".html", ".htm"])
+export const SVG_EXTS = new Set([".svg"])
+export const PDF_EXTS = new Set([".pdf"])
+
+const SENSITIVE_PATH_SEGMENTS = new Set([
+  ".git",
+  ".ssh",
+  ".gnupg",
+  ".gpg",
+  ".aws",
+  ".azure",
+  ".kube",
+  ".docker",
+  ".password-store",
+  ".credentials",
+  ".secrets",
+])
+
+export function isSensitivePath(filePath: string): boolean {
+  const segments = filePath.split(/[/\\]+/).filter(Boolean)
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]
+    const lower = seg.toLowerCase()
+    if (SENSITIVE_PATH_SEGMENTS.has(lower)) return true
+    if (i === segments.length - 1 && (lower === ".env" || lower.startsWith(".env."))) {
+      return true
+    }
+  }
+  return false
+}
+
+export function isServableExtension(ext: string): boolean {
+  return Object.hasOwn(SERVABLE_MIME_MAP, ext.toLowerCase())
+}
+
+function isInsideRoot(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate)
+  return Boolean(rel) && !rel.startsWith("..") && !isAbsolute(rel)
+}
+
+export interface ResolvedPreviewFile {
+  absolutePath: string
+  relPath: string
+  rootPath: string
+  ext: string
+  isPrimaryRoot: boolean
+}
+
+/**
+ * Resolve a requested relative or absolute file path against an ordered list of
+ * allowed root directories. Enforces extension allowlist, sensitive path blocklist,
+ * symlink rejection, and realpath containment.
+ */
+export function resolveAllowedFilePath(
+  requestedPath: string,
+  roots: ReadonlyArray<{ path: string; isPrimary: boolean }>,
+): { ok: true; file: ResolvedPreviewFile } | { ok: false; status: 400 | 403 | 404; error: string } {
+  const trimmed = requestedPath.trim()
+  if (!trimmed) {
+    return { ok: false, status: 400, error: "File path required" }
+  }
+
+  const ext = extname(trimmed).toLowerCase()
+  if (!isServableExtension(ext)) {
+    return { ok: false, status: 403, error: "File type not allowed for preview" }
+  }
+
+  if (isSensitivePath(trimmed)) {
+    return { ok: false, status: 403, error: "Access to sensitive path not allowed" }
+  }
+
+  const requestedIsAbs = isAbsolute(trimmed)
+  let sawTraversal = false
+  let sawSymlink = false
+
+  for (const root of roots) {
+    if (!root.path || !existsSync(root.path)) continue
+    let realRoot: string
+    try {
+      realRoot = realpathSync(root.path)
+    } catch {
+      continue
+    }
+
+    let candidateAbs: string
+    if (requestedIsAbs) {
+      candidateAbs = resolve(trimmed)
+      // Match against either raw root path or realRoot (handles macOS /var -> /private/var)
+      const inRaw = isInsideRoot(resolve(root.path), candidateAbs)
+      const inReal = isInsideRoot(realRoot, candidateAbs)
+      if (!inRaw && !inReal) {
+        continue
+      }
+    } else {
+      candidateAbs = resolve(root.path, trimmed)
+      if (!isInsideRoot(resolve(root.path), candidateAbs)) {
+        sawTraversal = true
+        continue
+      }
+    }
+
+    if (!existsSync(candidateAbs)) continue
+
+    let stat: ReturnType<typeof lstatSync>
+    try {
+      stat = lstatSync(candidateAbs)
+    } catch {
+      continue
+    }
+
+    if (stat.isSymbolicLink()) {
+      sawSymlink = true
+      continue
+    }
+    if (!stat.isFile()) {
+      continue
+    }
+
+    // Ensure parent directories didn't escape the allowed root via symlink
+    let realFile: string
+    try {
+      realFile = realpathSync(candidateAbs)
+    } catch {
+      continue
+    }
+    if (!isInsideRoot(realRoot, realFile)) {
+      sawSymlink = true
+      continue
+    }
+
+    const relPath = relative(realRoot, realFile).split(sep).join("/")
+    if (isSensitivePath(relPath)) {
+      return { ok: false, status: 403, error: "Access to sensitive path not allowed" }
+    }
+
+    return {
+      ok: true,
+      file: {
+        absolutePath: realFile,
+        relPath,
+        rootPath: realRoot,
+        ext,
+        isPrimaryRoot: root.isPrimary,
+      },
+    }
+  }
+
+  if (sawSymlink) {
+    return { ok: false, status: 403, error: "Symlinks not allowed" }
+  }
+  if (sawTraversal) {
+    return { ok: false, status: 403, error: "Path traversal not allowed" }
+  }
+  if (requestedIsAbs) {
+    return { ok: false, status: 403, error: "Path outside allowed directories or not found" }
+  }
+  return { ok: false, status: 404, error: "File not found" }
+}
+
+export function encodeFileRoutePath(relPath: string): string {
+  return relPath
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")
+}
+
+export function buildPreviewHeaders(ext: string, relPath: string): Record<string, string> {
+  const contentType = SERVABLE_MIME_MAP[ext] || "application/octet-stream"
+  const headers: Record<string, string> = {
+    "Content-Type": contentType,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  }
+
+  const fileName = relPath.split("/").pop() || "file"
+  const asciiFallback = fileName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_")
+  const encodedName = encodeURIComponent(fileName)
+
+  if (HTML_EXTS.has(ext)) {
+    // Opaque origin sandbox: allows interactive scripts/charts & popups while preventing same-origin API/DOM access
+    headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    headers["Content-Disposition"] = `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`
+  } else if (SVG_EXTS.has(ext)) {
+    headers["Content-Security-Policy"] = "sandbox"
+    headers["Content-Disposition"] = `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`
+  } else if (PDF_EXTS.has(ext)) {
+    headers["Content-Disposition"] = `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`
+  }
+
+  return headers
+}
 
 export interface SessionFileDiff {
   path: string
@@ -114,6 +335,44 @@ async function resolveDiffRoot(
     return { cwd: repo.localPath }
   }
   return null
+}
+
+async function resolvePreviewRoots(
+  repoId: string | undefined,
+  sessionId: string,
+  includeExtendedRoots: boolean,
+): Promise<Array<{ path: string; isPrimary: boolean }>> {
+  const roots: Array<{ path: string; isPrimary: boolean }> = []
+  const seen = new Set<string>()
+  const push = (p: string | null | undefined, isPrimary: boolean) => {
+    if (!p || !existsSync(p)) return
+    const normalized = resolve(p)
+    if (seen.has(normalized)) return
+    seen.add(normalized)
+    roots.push({ path: normalized, isPrimary })
+  }
+
+  const ws = await resolveSessionWorkspace(sessionId)
+  if (ws) push(ws.localPath, true)
+
+  if (repoId) {
+    const [repo] = await db
+      .select({ localPath: reposTable.localPath })
+      .from(reposTable)
+      .where(eq(reposTable.id, repoId))
+    push(repo?.localPath, true)
+  }
+
+  if (includeExtendedRoots) {
+    const allRepos = await db.select({ localPath: reposTable.localPath }).from(reposTable)
+    for (const r of allRepos) {
+      push(r.localPath, false)
+    }
+    push(join(homedir(), ".gemini", "antigravity-cli", "brain"), false)
+    push(tmpdir(), false)
+  }
+
+  return roots
 }
 
 export function registerFileRoutes(app: Hono): void {
@@ -221,55 +480,64 @@ export function registerFileRoutes(app: Hono): void {
     return c.json(previewable)
   })
 
-  app.get("/:id/files/:path{.+}", async (c) => {
+  app.get("/:id/file", async (c) => {
+    const repoId = c.req.param("repoId")
     const sessionId = c.req.param("id")
-    const filePath = c.req.param("path")
-    if (!filePath) return c.json({ error: "File path required" }, 400)
+    const requestedPath = c.req.query("path")?.trim()
+    if (!requestedPath) return c.json({ error: "Query parameter 'path' is required" }, 400)
 
-    const ws = await resolveSessionWorkspace(sessionId)
-    if (!ws) return c.json({ error: "Session has no workspace" }, 404)
+    const roots = await resolvePreviewRoots(repoId, sessionId, isAbsolute(requestedPath))
+    if (roots.length === 0) return c.json({ error: "Session working directory not found" }, 404)
 
-    const ext = extname(filePath).toLowerCase()
-    if (!PREVIEWABLE_EXTENSIONS.has(ext)) {
-      return c.json({ error: "File type not allowed for preview" }, 403)
+    const resolved = resolveAllowedFilePath(requestedPath, roots)
+    if (!resolved.ok) {
+      return c.json({ error: resolved.error }, resolved.status)
     }
 
-    const absolutePath = resolve(ws.localPath, filePath)
-    const rel = relative(ws.localPath, absolutePath)
-    if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-      return c.json({ error: "Path traversal not allowed" }, 403)
+    // Redirect primary-root HTML to path-based URL so relative subresources (CSS/JS/images) resolve naturally
+    if (resolved.file.isPrimaryRoot && HTML_EXTS.has(resolved.file.ext)) {
+      const target = c.req.path.replace(/\/file$/, `/files/${encodeFileRoutePath(resolved.file.relPath)}`)
+      return c.redirect(target, 302)
     }
 
-    try {
-      if (lstatSync(absolutePath).isSymbolicLink()) {
-        return c.json({ error: "Symlinks not allowed" }, 403)
-      }
-    } catch {
-      return c.json({ error: "File not found" }, 404)
-    }
-
-    const changedFiles = await workspaceManager.getChangedFiles(ws.id)
-    if (!changedFiles.includes(rel)) {
-      return c.json({ error: "File not in session changeset" }, 403)
-    }
-
-    const file = Bun.file(absolutePath)
+    const file = Bun.file(resolved.file.absolutePath)
     if (!(await file.exists())) {
       return c.json({ error: "File not found" }, 404)
     }
 
-    const contentType = PREVIEW_MIME_MAP[ext] || "application/octet-stream"
-    const headers: Record<string, string> = {
-      "Content-Type": contentType,
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
+    return new Response(file, {
+      headers: buildPreviewHeaders(resolved.file.ext, resolved.file.relPath),
+    })
+  })
+
+  app.get("/:id/files/:path{.+}", async (c) => {
+    const repoId = c.req.param("repoId")
+    const sessionId = c.req.param("id")
+    const rawPath = c.req.param("path")
+    if (!rawPath) return c.json({ error: "File path required" }, 400)
+
+    let filePath = rawPath
+    try {
+      filePath = decodeURIComponent(rawPath)
+    } catch {
+      // keep rawPath if malformed percent-encoding
     }
 
-    if (HTML_EXTS.has(ext)) {
-      headers["Content-Security-Policy"] = "sandbox"
-      headers["Content-Disposition"] = `inline; filename="${rel.split("/").pop()}"`
+    const roots = await resolvePreviewRoots(repoId, sessionId, false)
+    if (roots.length === 0) return c.json({ error: "Session working directory not found" }, 404)
+
+    const resolved = resolveAllowedFilePath(filePath, roots)
+    if (!resolved.ok) {
+      return c.json({ error: resolved.error }, resolved.status)
     }
 
-    return new Response(file, { headers })
+    const file = Bun.file(resolved.file.absolutePath)
+    if (!(await file.exists())) {
+      return c.json({ error: "File not found" }, 404)
+    }
+
+    return new Response(file, {
+      headers: buildPreviewHeaders(resolved.file.ext, resolved.file.relPath),
+    })
   })
 }
