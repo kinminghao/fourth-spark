@@ -1,23 +1,59 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import type { McpToolProvider, ToolContext } from "../../core/types"
+import { buildMcpInstructions } from "../../lib/repo-discovery"
+import { logger } from "../../middleware/logger"
 import { registerIssueTools } from "./issue-tools"
 import { registerPrTools } from "./pr-tools"
+import { loadRepoCatalog, type RepoToolDeps, registerRepoTools } from "./repo-tools"
 import { registerScheduleTools } from "./schedule-tools"
 
 export const gitToolProvider: McpToolProvider = {
   id: "fourth-spark-git",
   register(server, context: ToolContext) {
+    registerRepoTools(server as McpServer, context.repoId, context.sessionId)
     registerIssueTools(server as McpServer, context.repoId, context.sessionId)
     registerPrTools(server as McpServer, context.repoId, context.sessionId)
     registerScheduleTools(server as McpServer, context.repoId, context.sessionId)
   },
 }
 
-export function buildGitMcpServer(repoId: string, sessionId?: string): McpServer {
-  const server = new McpServer({
-    name: "fourth-spark-git",
-    version: "1.0.0",
-  })
-  gitToolProvider.register(server, { repoId, sessionId })
+export interface BuildGitMcpServerOptions {
+  /** Override repo tool dependencies (used in unit tests without a live DB). */
+  repoDeps?: RepoToolDeps
+}
+
+export async function buildGitMcpServer(
+  repoId: string,
+  sessionId?: string,
+  opts?: BuildGitMcpServerOptions,
+): Promise<McpServer> {
+  let instructions: string | undefined
+  try {
+    const catalog = await loadRepoCatalog(repoId, opts?.repoDeps)
+    instructions = buildMcpInstructions(repoId, catalog)
+  } catch (err) {
+    logger.warn({ err, repoId }, "MCP: failed to build dynamic repository instructions, falling back to static")
+    instructions = buildMcpInstructions(repoId, [])
+  }
+
+  const server = new McpServer(
+    {
+      name: "fourth-spark-git",
+      version: "1.0.0",
+    },
+    {
+      instructions,
+    },
+  )
+
+  if (opts?.repoDeps) {
+    registerRepoTools(server, repoId, sessionId, opts.repoDeps)
+    registerIssueTools(server, repoId, sessionId)
+    registerPrTools(server, repoId, sessionId)
+    registerScheduleTools(server, repoId, sessionId)
+  } else {
+    gitToolProvider.register(server, { repoId, sessionId })
+  }
+
   return server
 }

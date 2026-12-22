@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server"
 import { asc, eq } from "drizzle-orm"
 import { z } from "zod"
 import { db } from "../../db/index"
-import { customAgents, repos } from "../../db/schema"
+import { customAgents } from "../../db/schema"
 import { getDefaultTimezone } from "../../lib/cron"
 import {
   createScheduledTask,
@@ -13,25 +13,7 @@ import {
   updateScheduledTask,
 } from "../../lib/scheduled-task-service"
 import { logger } from "../../middleware/logger"
-import { errorResult, textResult } from "./helpers"
-
-async function resolveRepoId(repoIdOrName: string | undefined, defaultRepoId: string): Promise<string> {
-  const input = repoIdOrName?.trim()
-  if (!input) return defaultRepoId
-  const all = await db.select({ id: repos.id, name: repos.name }).from(repos)
-  const byId = all.find((r) => r.id === input)
-  if (byId) return byId.id
-  const lower = input.toLowerCase()
-  const byExactName = all.find((r) => r.name.toLowerCase() === lower)
-  if (byExactName) return byExactName.id
-  const byShortName = all.find((r) => {
-    const idx = r.name.lastIndexOf("/")
-    const short = idx >= 0 ? r.name.slice(idx + 1) : r.name
-    return short.toLowerCase() === lower
-  })
-  if (byShortName) return byShortName.id
-  throw new Error(`Repository not found: "${input}". Call list_repos to see available repositories.`)
-}
+import { errorResult, resolveRepoId, textResult } from "./helpers"
 
 async function resolveCustomAgentId(
   agentIdOrName: string | undefined,
@@ -71,36 +53,6 @@ function parseRunAt(runAt?: string | number, delaySeconds?: number): number | nu
 }
 
 export function registerScheduleTools(server: McpServer, repoId: string, sessionId?: string): void {
-  // ── list_repos ───────────────────────────────────────────────────────────
-  server.registerTool(
-    "list_repos",
-    {
-      description:
-        "List all registered repositories in Fourth Spark so you can target a specific repo when creating a scheduled task",
-      inputSchema: z.object({}),
-    },
-    async () => {
-      try {
-        const rows = await db
-          .select({
-            id: repos.id,
-            name: repos.name,
-            localPath: repos.localPath,
-            runtimeType: repos.runtimeType,
-            status: repos.status,
-          })
-          .from(repos)
-          .orderBy(asc(repos.name))
-        return textResult({
-          currentRepoId: repoId,
-          repos: rows,
-        })
-      } catch (err) {
-        return errorResult(String(err))
-      }
-    },
-  )
-
   // ── list_agents ──────────────────────────────────────────────────────────
   server.registerTool(
     "list_agents",

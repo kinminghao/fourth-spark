@@ -1,15 +1,103 @@
-import { eq } from "drizzle-orm"
+import { basename } from "node:path"
+import { asc, eq } from "drizzle-orm"
 import { db } from "../../db/index"
-import { sessionLinks, sessions as sessionsTable, workspaces } from "../../db/schema"
+import { repos, sessionLinks, sessions as sessionsTable, workspaces } from "../../db/schema"
+import { parseGitUrl } from "../../lib/git-url"
 import { getRepoGitClient } from "../../lib/git-utils"
 import { runtimeManager } from "../../lib/process-manager"
+import type { RepoRecord } from "../../lib/repo-discovery"
 import { logger } from "../../middleware/logger"
 
 // Re-export shared helpers so tool files import from one place
 export { commentToDb, issueToDb, prToDb } from "../../lib/git-utils"
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Repository lookup & cross-repo resolution
+// ---------------------------------------------------------------------------
+
+export async function listAllRepoRecords(): Promise<RepoRecord[]> {
+  return db
+    .select({
+      id: repos.id,
+      name: repos.name,
+      gitUrl: repos.gitUrl,
+      localPath: repos.localPath,
+      runtimeType: repos.runtimeType,
+      status: repos.status,
+    })
+    .from(repos)
+    .orderBy(asc(repos.name))
+}
+
+/**
+ * Pure matching helper for resolving a user/agent-supplied repository identifier
+ * (repo ID, exact name, `owner/repo`, short name after `/`, or directory basename).
+ */
+export function matchRepoRecord(all: readonly RepoRecord[], rawInput: string): RepoRecord {
+  const input = rawInput.trim()
+  const lower = input.toLowerCase()
+
+  const byId = all.find((r) => r.id === input)
+  if (byId) return byId
+
+  const byExactName = all.find((r) => r.name.toLowerCase() === lower)
+  if (byExactName) return byExactName
+
+  const byOwnerRepo = all.filter((r) => {
+    const remote = parseGitUrl(r.gitUrl)
+    return remote ? `${remote.owner}/${remote.repo}`.toLowerCase() === lower : false
+  })
+  if (byOwnerRepo.length === 1) return byOwnerRepo[0]
+
+  const byShortName = all.filter((r) => {
+    const idx = r.name.lastIndexOf("/")
+    const shortName = (idx >= 0 ? r.name.slice(idx + 1) : r.name).toLowerCase()
+    if (shortName === lower) return true
+    const remote = parseGitUrl(r.gitUrl)
+    if (remote && remote.repo.toLowerCase() === lower) return true
+    const dirBase = basename(r.localPath.replace(/\/+$/, "")).toLowerCase()
+    return dirBase === lower
+  })
+
+  if (byShortName.length === 1) return byShortName[0]
+  if (byShortName.length > 1) {
+    const candidates = byShortName.map((r) => `"${r.name}" (${r.id})`).join(", ")
+    throw new Error(
+      `Ambiguous repository "${input}" — matches multiple repositories: ${candidates}. Specify the full name or ID.`,
+    )
+  }
+
+  throw new Error(`Repository not found: "${input}". Call list_repos to see available repositories.`)
+}
+
+export async function resolveRepoRecord(
+  repoIdOrName: string | undefined,
+  defaultRepoId: string,
+  preloadedRepos?: readonly RepoRecord[],
+): Promise<RepoRecord> {
+  const all = preloadedRepos ?? (await listAllRepoRecords())
+  const input = repoIdOrName?.trim()
+  if (!input) {
+    const current = all.find((r) => r.id === defaultRepoId)
+    if (!current) {
+      throw new Error(
+        `Current repository not found: "${defaultRepoId}". Call list_repos to see available repositories.`,
+      )
+    }
+    return current
+  }
+  return matchRepoRecord(all, input)
+}
+
+export async function resolveRepoId(repoIdOrName: string | undefined, defaultRepoId: string): Promise<string> {
+  const input = repoIdOrName?.trim()
+  if (!input) return defaultRepoId
+  const record = await resolveRepoRecord(input, defaultRepoId)
+  return record.id
+}
+
+// ---------------------------------------------------------------------------
+// Git platform client & session helpers
 // ---------------------------------------------------------------------------
 
 export async function getClientForRepo(repoId: string) {
