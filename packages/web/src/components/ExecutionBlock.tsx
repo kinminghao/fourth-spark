@@ -1,16 +1,14 @@
 import clsx from "clsx"
 import { AlertTriangle, Brain, ChevronRight, Paperclip, Pause, Play, Square, Volume2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
-import ReactMarkdown from "react-markdown"
-import rehypeHighlight from "rehype-highlight"
-import remarkGfm from "remark-gfm"
 import { useSpeechPlayback } from "../hooks/use-speech-playback"
 import type { Message, MessagePart } from "../lib/api-client"
 import { epochToDate, relativeTime } from "../lib/date-utils"
+import type { MarkdownFileContext } from "../lib/markdown-links"
 import { classifyPart, getPartText, isQuestionTool } from "../lib/message-parts"
 import { extractSpeakableMessageText } from "../lib/speech/speakable-text"
 import { PreviewableImage } from "./Attachments"
-import { MarkdownTable } from "./MarkdownTable"
+import { MarkdownContent } from "./MarkdownContent"
 import { QuestionPanel } from "./QuestionPanel"
 import { ToolCallPanel } from "./ToolCallPanel"
 
@@ -82,6 +80,7 @@ function PartView({
   isStreaming,
   repoId,
   sessionId,
+  fileContext,
   messagesOverride,
   onQuestionResolved,
 }: {
@@ -90,6 +89,7 @@ function PartView({
   isStreaming?: boolean
   repoId?: string
   sessionId?: string
+  fileContext?: MarkdownFileContext
   messagesOverride?: readonly Message[]
   onQuestionResolved?: () => void
 }) {
@@ -102,13 +102,7 @@ function PartView({
       }
       return (
         <div className="markdown-body leading-relaxed">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            rehypePlugins={[rehypeHighlight]}
-            components={{ table: MarkdownTable }}
-          >
-            {text}
-          </ReactMarkdown>
+          <MarkdownContent fileContext={fileContext}>{text}</MarkdownContent>
         </div>
       )
     }
@@ -207,6 +201,7 @@ export function ExecutionBlock({
   queued,
   repoId,
   sessionId,
+  fileContext,
   messagesOverride,
   onQuestionResolved,
 }: {
@@ -215,6 +210,7 @@ export function ExecutionBlock({
   queued?: boolean
   repoId?: string
   sessionId?: string
+  fileContext?: MarkdownFileContext
   messagesOverride?: readonly Message[]
   onQuestionResolved?: () => void
 }) {
@@ -309,6 +305,7 @@ export function ExecutionBlock({
                 isStreaming={isStreaming}
                 repoId={repoId}
                 sessionId={sessionId}
+                fileContext={fileContext}
                 messagesOverride={messagesOverride}
                 onQuestionResolved={onQuestionResolved}
               />

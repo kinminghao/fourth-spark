@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import type { Message, RuntimeCapabilities, Session, SessionFile, SessionLinks, Todo } from "../lib/api-client"
 import { getSessionFiles, getSessionFileUrl } from "../lib/api-client"
+import type { PreviewFileInfo } from "../lib/markdown-links"
 import { normalizeTodoStatus, type TodoStatus } from "../lib/message-parts"
 import { useIssueStore } from "../stores/issue-store"
 import { usePrStore } from "../stores/pr-store"
@@ -594,8 +595,8 @@ function SubtasksTab() {
   )
 }
 
-const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"])
-const OPENABLE_EXTS = new Set([".html", ".htm", ".md", ".txt", ".log"])
+const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"])
+const OPENABLE_EXTS = new Set([".html", ".htm", ".pdf", ".md", ".txt", ".log"])
 const FILES_PANEL_MIN_HEIGHT = 80
 const FILES_PANEL_DEFAULT_HEIGHT = 160
 const FILES_PANEL_MAX_RATIO = 0.4
@@ -605,11 +606,7 @@ function basename(path: string): string {
   return idx >= 0 ? path.slice(idx + 1) : path
 }
 
-export interface PreviewFileInfo {
-  url: string
-  name: string
-  ext: string
-}
+export type { PreviewFileInfo }
 
 function FileItem({
   file,
@@ -642,7 +639,7 @@ function FileItem({
         <button
           type="button"
           title={file.path}
-          onClick={() => onPreviewFile?.({ url, name, ext })}
+          onClick={() => onPreviewFile?.({ url, name, ext, path: file.path })}
           className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-elevated/60"
         >
           <FileText className="h-3.5 w-3.5 shrink-0 text-fg-4" />

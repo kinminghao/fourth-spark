@@ -1644,7 +1644,17 @@ export async function getSessionFiles(repoId: string, sessionId: string): Promis
 }
 
 export function getSessionFileUrl(repoId: string, sessionId: string, filePath: string): string {
-  return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/files/${filePath}`
+  const encodedPath = filePath
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")
+  return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/files/${encodedPath}`
+}
+
+export function getSessionAbsoluteFileUrl(repoId: string, sessionId: string, filePath: string): string {
+  const qs = new URLSearchParams({ path: filePath }).toString()
+  return `${getApiBaseUrl()}${repoBase(repoId)}/sessions/${encodeURIComponent(sessionId)}/file?${qs}`
 }
 
 export interface SessionFileDiff {

@@ -1,12 +1,10 @@
 import clsx from "clsx"
 import { Box, CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, Pin, Play, Plus, X } from "lucide-react"
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
-import ReactMarkdown from "react-markdown"
 import { useSearchParams } from "react-router-dom"
-import rehypeHighlight from "rehype-highlight"
-import remarkGfm from "remark-gfm"
 import { AgentBadge } from "../components/AgentBadge"
-import { MarkdownTable } from "../components/MarkdownTable"
+import { FilePreviewContent } from "../components/FilePreviewContent"
+import { MarkdownContent } from "../components/MarkdownContent"
 import { RunRepoTabBar, shortRepoName } from "../components/RunRepoTabBar"
 import { RunView } from "../components/RunView"
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
@@ -24,6 +22,7 @@ import { useSwipeDrawer } from "../hooks/use-swipe-drawer"
 import type { RuntimeInfo, Session, Todo } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS, SCROLL_DELAY_MS } from "../lib/constants"
+import { getDirname } from "../lib/markdown-links"
 import { countCompletedTodos, normalizeTodoStatus } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
@@ -775,52 +774,6 @@ function scrollToMessage(messageId: string) {
   setTimeout(() => el.classList.remove("fs-highlight"), HIGHLIGHT_DURATION_MS)
 }
 
-const HTML_PREVIEW_EXTS = new Set([".html", ".htm"])
-const MD_PREVIEW_EXT = ".md"
-
-function FilePreviewContent({ file }: { file: PreviewFileInfo }) {
-  const [textContent, setTextContent] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    if (HTML_PREVIEW_EXTS.has(file.ext)) return
-    setLoading(true)
-    setTextContent(null)
-    fetch(file.url)
-      .then((r) => r.text())
-      .then((t) => setTextContent(t))
-      .catch(() => setTextContent("加载失败"))
-      .finally(() => setLoading(false))
-  }, [file.url, file.ext])
-
-  if (HTML_PREVIEW_EXTS.has(file.ext)) {
-    return <iframe src={file.url} sandbox="" title={file.name} className="h-full w-full border-0 bg-white" />
-  }
-  if (loading) {
-    return <p className="p-8 text-center font-mono text-sm text-fg-5">加载中…</p>
-  }
-  if (file.ext === MD_PREVIEW_EXT) {
-    return (
-      <div className="h-full overflow-y-auto">
-        <div className="markdown-body mx-auto max-w-4xl p-6 leading-relaxed">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            rehypePlugins={[rehypeHighlight]}
-            components={{ table: MarkdownTable }}
-          >
-            {textContent ?? ""}
-          </ReactMarkdown>
-        </div>
-      </div>
-    )
-  }
-  return (
-    <pre className="h-full overflow-auto whitespace-pre-wrap p-6 font-mono text-xs leading-relaxed text-fg-2">
-      {textContent}
-    </pre>
-  )
-}
-
 type TabState = { tabs: PreviewFileInfo[]; activeIdx: number | null }
 type TabAction =
   | { type: "reset" }
@@ -849,12 +802,13 @@ function tabReducer(state: TabState, action: TabAction): TabState {
   }
 }
 
-function usePreviewTabs(_activeSessionId: string | null) {
+function usePreviewTabs(activeSessionId: string | null) {
   const [state, dispatch] = useReducer(tabReducer, { tabs: [], activeIdx: null })
 
   useEffect(() => {
+    void activeSessionId
     dispatch({ type: "reset" })
-  }, [])
+  }, [activeSessionId])
 
   const open = useCallback((info: PreviewFileInfo) => dispatch({ type: "open", info }), [])
   const close = useCallback((idx: number) => dispatch({ type: "close", idx }), [])
@@ -1066,6 +1020,10 @@ export function RunPage() {
               setRightOpen(false)
               setTimeout(() => scrollToMessage(id), SCROLL_DELAY_MS)
             }}
+            onPreviewFile={(info) => {
+              setRightOpen(false)
+              preview.open(info)
+            }}
           />
         </SwipeDrawer>
 
@@ -1122,6 +1080,7 @@ export function RunPage() {
             <RunView
               onToggleSidebar={() => setLeftOpen((v) => !v)}
               onToggleRightPanel={toggleRightPanel}
+              onPreviewFile={preview.open}
               rightPanelOpen={desktopSidePanelVisible}
               rightPanelSummary={{
                 todoDone,
@@ -1137,7 +1096,22 @@ export function RunPage() {
           </div>
           {preview.activeIdx !== null && preview.tabs[preview.activeIdx] && (
             <div className="min-h-0 flex-1 bg-base">
-              <FilePreviewContent file={preview.tabs[preview.activeIdx]} />
+              <FilePreviewContent
+                file={preview.tabs[preview.activeIdx]}
+                renderMarkdown={(md, currentFile) => (
+                  <MarkdownContent
+                    fileContext={{
+                      repoId: effectiveRepoId,
+                      sessionId: activeSessionId,
+                      projectRoot: activeRepo?.localPath ?? null,
+                      baseDir: currentFile.path ? getDirname(currentFile.path) : undefined,
+                      onPreviewFile: preview.open,
+                    }}
+                  >
+                    {md}
+                  </MarkdownContent>
+                )}
+              />
             </div>
           )}
         </div>

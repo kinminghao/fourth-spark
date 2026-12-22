@@ -22,9 +22,6 @@ import {
   XCircle,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import ReactMarkdown from "react-markdown"
-import rehypeHighlight from "rehype-highlight"
-import remarkGfm from "remark-gfm"
 import { useSpeechPlayback } from "../hooks/use-speech-playback"
 import type { Message, MessagePart, Session, SessionFileDiff, SessionLinks, Todo } from "../lib/api-client"
 import { getSessionFileDiff } from "../lib/api-client"
@@ -35,9 +32,10 @@ import {
   deriveDecisionSnapshot,
   type ExecutionTurn,
 } from "../lib/decision-summary"
+import type { MarkdownFileContext, PreviewFileInfo } from "../lib/markdown-links"
 import { extractSpeakableMessageText } from "../lib/speech/speakable-text"
 import { PreviewableImage } from "./Attachments"
-import { MarkdownTable } from "./MarkdownTable"
+import { MarkdownContent } from "./MarkdownContent"
 import { QuestionPanel } from "./QuestionPanel"
 import { ToolCallPanel } from "./ToolCallPanel"
 
@@ -63,6 +61,7 @@ export interface SessionDecisionViewProps {
   onNavigateIssue?: (issueId: string) => void
   onNavigatePr?: (prId: string) => void
   onOpenTodoPanel?: () => void
+  onPreviewFile?: (info: PreviewFileInfo) => void
   /** Optional header actions slot (e.g. Archive / Snooze triage bar in future Inbox view). */
   headerActions?: React.ReactNode
 }
@@ -549,10 +548,12 @@ function ArtifactsCard({
 function TurnAccordionRow({
   turn,
   isLatest,
+  fileContext,
   onJumpToTranscript,
 }: {
   turn: ExecutionTurn
   isLatest: boolean
+  fileContext?: MarkdownFileContext
   onJumpToTranscript: (messageId: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -647,13 +648,7 @@ function TurnAccordionRow({
                     )}
                   </div>
                   <div className={clsx("markdown-body leading-relaxed", !replyExpanded && isLong && "line-clamp-4")}>
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      rehypePlugins={[rehypeHighlight]}
-                      components={{ table: MarkdownTable }}
-                    >
-                      {turn.assistantText}
-                    </ReactMarkdown>
+                    <MarkdownContent fileContext={fileContext}>{turn.assistantText}</MarkdownContent>
                   </div>
                 </div>
               )
@@ -666,12 +661,14 @@ function TurnAccordionRow({
 
 function ExecutionTrailAccordion({
   snapshot,
+  fileContext,
   hasMoreMessages,
   loadingMore,
   onLoadMore,
   onOpenTranscript,
 }: {
   snapshot: DecisionSnapshot
+  fileContext?: MarkdownFileContext
   hasMoreMessages?: boolean
   loadingMore?: boolean
   onLoadMore?: () => void
@@ -735,6 +732,7 @@ function ExecutionTrailAccordion({
               key={turn.anchorMessageId}
               turn={turn}
               isLatest={idx === snapshot.turns.length - 1}
+              fileContext={fileContext}
               onJumpToTranscript={(messageId) => onOpenTranscript(messageId)}
             />
           ))}
@@ -765,9 +763,14 @@ export function SessionDecisionView({
   onNavigateIssue,
   onNavigatePr,
   onOpenTodoPanel,
+  onPreviewFile,
   headerActions,
 }: SessionDecisionViewProps) {
   const [promptExpanded, setPromptExpanded] = useState(false)
+  const fileContext = useMemo<MarkdownFileContext>(
+    () => ({ repoId, sessionId, projectRoot, onPreviewFile }),
+    [repoId, sessionId, projectRoot, onPreviewFile],
+  )
 
   const snapshot = useMemo(
     () => deriveDecisionSnapshot({ messages, todos, sessionLinks, projectRoot }),
@@ -939,13 +942,7 @@ export function SessionDecisionView({
             <div className="space-y-3">
               {latestDelivery.textBlocks.map((block, idx) => (
                 <div key={idx} className="markdown-body leading-relaxed">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    rehypePlugins={[rehypeHighlight]}
-                    components={{ table: MarkdownTable }}
-                  >
-                    {block}
-                  </ReactMarkdown>
+                  <MarkdownContent fileContext={fileContext}>{block}</MarkdownContent>
                 </div>
               ))}
             </div>
@@ -981,6 +978,7 @@ export function SessionDecisionView({
       {/* 4. Accordion execution trail */}
       <ExecutionTrailAccordion
         snapshot={snapshot}
+        fileContext={fileContext}
         hasMoreMessages={hasMoreMessages}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}

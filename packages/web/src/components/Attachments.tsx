@@ -1,5 +1,5 @@
 import clsx from "clsx"
-import { FileText, ImagePlus, X } from "lucide-react"
+import { ExternalLink, FileText, ImagePlus, X } from "lucide-react"
 import { type ClipboardEvent, useCallback, useEffect, useRef, useState } from "react"
 import type { PromptFile } from "../lib/api-client"
 import {
@@ -45,7 +45,8 @@ function readAsDataUrl(file: File): Promise<string> {
   })
 }
 
-function ImageLightbox({ url, label, onClose }: { url: string; label: string; onClose: () => void }) {
+export function ImageLightbox({ url, label, onClose }: { url: string; label: string; onClose: () => void }) {
+  const canOpenExternally = url.startsWith("http://") || url.startsWith("https://") || url.startsWith("/")
   useEffect(() => {
     // Capture phase + preventDefault so RunView's Escape-to-abort skips this keypress
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -67,9 +68,21 @@ function ImageLightbox({ url, label, onClose }: { url: string; label: string; on
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="fs-popover mb-3 flex items-center gap-3 rounded-full px-3.5 py-1.5 text-xs text-fg-2"
+        className="fs-popover mb-3 flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-xs text-fg-2"
       >
         <span className="max-w-[260px] truncate font-mono">{label}</span>
+        {canOpenExternally && (
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="在新标签页打开"
+            title="在新标签页打开"
+            className="flex h-5 w-5 items-center justify-center rounded-full text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+          >
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        )}
         <button
           type="button"
           onClick={onClose}
