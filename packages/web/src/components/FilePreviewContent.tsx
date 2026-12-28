@@ -3,7 +3,14 @@ import { type ReactNode, useEffect, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
 import remarkGfm from "remark-gfm"
-import { HTML_PREVIEW_EXTS, IMAGE_PREVIEW_EXTS, PDF_PREVIEW_EXTS, type PreviewFileInfo } from "../lib/markdown-links"
+import {
+  getNewTabPreviewUrl,
+  HTML_PREVIEW_EXTS,
+  IMAGE_PREVIEW_EXTS,
+  PDF_PREVIEW_EXTS,
+  type PreviewFileInfo,
+  type StandalonePreviewContext,
+} from "../lib/markdown-links"
 import { MarkdownTable } from "./MarkdownTable"
 import { MarkdownPre, REHYPE_HIGHLIGHT_OPTIONS } from "./MermaidBlock"
 
@@ -13,10 +20,12 @@ const HTML_IFRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-s
 export function FilePreviewContent({
   file,
   showHeader = true,
+  fileContext,
   renderMarkdown,
 }: {
   file: PreviewFileInfo
   showHeader?: boolean
+  fileContext?: StandalonePreviewContext
   renderMarkdown?: (content: string, file: PreviewFileInfo) => ReactNode
 }) {
   const ext = file.ext.toLowerCase()
@@ -24,6 +33,7 @@ export function FilePreviewContent({
   const isPdf = PDF_PREVIEW_EXTS.has(ext)
   const isImage = IMAGE_PREVIEW_EXTS.has(ext)
   const needsTextFetch = !isHtml && !isPdf && !isImage
+  const newTabUrl = getNewTabPreviewUrl(file, fileContext)
 
   const [textContent, setTextContent] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -76,7 +86,7 @@ export function FilePreviewContent({
             {file.path ?? file.name}
           </span>
           <a
-            href={file.url}
+            href={newTabUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-base px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-blue-500/40 hover:text-fg"
@@ -138,12 +148,15 @@ export function FilePreviewContent({
 export function FilePreviewModal({
   file,
   onClose,
+  fileContext,
   renderMarkdown,
 }: {
   file: PreviewFileInfo
   onClose: () => void
+  fileContext?: StandalonePreviewContext
   renderMarkdown?: (content: string, file: PreviewFileInfo) => ReactNode
 }) {
+  const newTabUrl = getNewTabPreviewUrl(file, fileContext)
   useEffect(() => {
     // Capture phase + preventDefault so RunView's Escape-to-abort skips this keypress
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -173,7 +186,7 @@ export function FilePreviewModal({
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <a
-              href={file.url}
+              href={newTabUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/40 hover:text-fg"
@@ -192,7 +205,12 @@ export function FilePreviewModal({
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-hidden">
-          <FilePreviewContent file={file} showHeader={false} renderMarkdown={renderMarkdown} />
+          <FilePreviewContent
+            file={file}
+            showHeader={false}
+            fileContext={fileContext}
+            renderMarkdown={renderMarkdown}
+          />
         </div>
       </div>
     </div>

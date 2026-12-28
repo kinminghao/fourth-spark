@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm"
 import {
   classifyMarkdownHref,
   getDirname,
+  getNewTabPreviewUrl,
   type MarkdownFileContext,
   markdownUrlTransform,
   type PreviewFileInfo,
@@ -95,7 +96,7 @@ export function MarkdownContent({ children, fileContext, highlight = true }: Mar
         return (
           <a
             {...rest}
-            href={target.url}
+            href={getNewTabPreviewUrl(info, ctx)}
             title={title ?? `点击预览文件：${target.localPath}`}
             target="_blank"
             rel="noopener noreferrer"
@@ -190,6 +191,7 @@ export function MarkdownContent({ children, fileContext, highlight = true }: Mar
         <FilePreviewModal
           file={modalFile}
           onClose={() => setModalFile(null)}
+          fileContext={{ repoId, sessionId, projectRoot }}
           renderMarkdown={(md, nestedFile) => (
             <MarkdownContent
               fileContext={{
