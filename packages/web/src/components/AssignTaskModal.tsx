@@ -19,6 +19,7 @@ import { useInboxStore } from "../stores/inbox-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useToastStore } from "../stores/toast-store"
 import { useWorkStore } from "../stores/work-store"
+import { AttachButton, AttachmentStrip, extractClipboardFiles, useAttachments } from "./Attachments"
 import { TargetRepoPicker } from "./TargetRepoPicker"
 
 export interface HandoffSource {
@@ -88,8 +89,32 @@ export function AssignTaskModal({
   const [instruction, setInstruction] = useState<string>("")
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const wasOpenRef = useRef(false)
+
+  const selectedRepoForCaps = useMemo(() => repos.find((r) => r.id === selectedRepoId) ?? null, [repos, selectedRepoId])
+  const imagesAllowed = selectedRepoForCaps?.capabilities?.attachments !== false
+  const {
+    attachments,
+    promptFiles,
+    error: attachError,
+    setError: setAttachError,
+    addFiles,
+    remove: removeAttachment,
+    clear: clearAttachments,
+  } = useAttachments(imagesAllowed)
+
+  const handleModalPaste = (event: React.ClipboardEvent<HTMLElement>) => {
+    const files = extractClipboardFiles(event.clipboardData)
+    if (files.length === 0) return
+    event.preventDefault()
+    if (!imagesAllowed) {
+      setAttachError("当前模型不支持图片")
+      return
+    }
+    void addFiles(files)
+  }
 
   const { activityCounts, runningCounts } = useMemo(() => {
     const activity: Record<string, number> = {}
@@ -146,7 +171,9 @@ export function AssignTaskModal({
       })[0]?.repo.id ?? ""
     setSelectedRepoId(validDefault ?? validActive ?? topRanked)
     setInstruction(defaultInstruction || (handoff ? HANDOFF_PRESETS[0] : ""))
+    clearAttachments()
     setError(null)
+    setDragOver(false)
     setTimeout(() => textareaRef.current?.focus(), 40)
   }, [
     open,
@@ -160,6 +187,7 @@ export function AssignTaskModal({
     projectOrder,
     activityCounts,
     runningCounts,
+    clearAttachments,
   ])
 
   useEffect(() => {
@@ -175,7 +203,7 @@ export function AssignTaskModal({
   useEffect(() => {
     if (!open) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) onClose()
+      if (e.key === "Escape" && !e.defaultPrevented && !submitting) onClose()
     }
     document.addEventListener("keydown", handler)
     return () => document.removeEventListener("keydown", handler)
@@ -184,12 +212,15 @@ export function AssignTaskModal({
   if (!open) return null
 
   const selectedAgent = collaborators.find((a) => a.id === selectedAgentId) ?? null
-  const selectedRepo = repos.find((r) => r.id === selectedRepoId) ?? null
+  const selectedRepo = selectedRepoForCaps
   const isHandoff = Boolean(handoff)
+  const canSubmit = Boolean(
+    selectedAgent && selectedRepo && (instruction.trim() || promptFiles.length > 0) && !submitting,
+  )
 
   const handleSubmit = async () => {
     const trimmed = instruction.trim()
-    if (!selectedAgent || !selectedRepo || !trimmed || submitting) return
+    if (!selectedAgent || !selectedRepo || (!trimmed && promptFiles.length === 0) || submitting) return
 
     setSubmitting(true)
     setError(null)
@@ -213,7 +244,7 @@ export function AssignTaskModal({
         selectedAgent.variant ?? undefined,
         issueId ?? handoff?.issueId ?? undefined,
         selectedAgent.id,
-        undefined,
+        imagesAllowed && promptFiles.length > 0 ? promptFiles : undefined,
         undefined,
         selectedAgent.runtimeType ?? undefined,
       )
@@ -248,6 +279,7 @@ export function AssignTaskModal({
         aria-label={isHandoff ? "转交给其他协作者" : "派发新任务"}
         className="fs-modal flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
+        onPaste={handleModalPaste}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
@@ -364,11 +396,14 @@ export function AssignTaskModal({
 
           {/* Task Instruction */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <label htmlFor="assign-instruction" className="text-xs font-medium text-fg-3">
                 {isHandoff ? "交接指令" : "任务说明"}
               </label>
-              <span className="font-mono text-[10px] text-fg-5">⌘/Ctrl + Enter 派发</span>
+              <div className="flex items-center gap-2">
+                <AttachButton onFiles={(files) => void addFiles(files)} disabled={submitting} allowed={imagesAllowed} />
+                <span className="font-mono text-[10px] text-fg-5">支持粘贴/拖拽图片 · ⌘/Ctrl + Enter 派发</span>
+              </div>
             </div>
             {isHandoff && (
               <div className="mb-2 flex flex-wrap gap-1">
@@ -384,20 +419,44 @@ export function AssignTaskModal({
                 ))}
               </div>
             )}
+            <AttachmentStrip attachments={attachments} error={attachError} onRemove={removeAttachment} />
             <textarea
               id="assign-instruction"
               ref={textareaRef}
               rows={4}
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
+              onDragOver={(e) => {
+                if (!imagesAllowed || submitting) return
+                if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) {
+                  e.preventDefault()
+                  setDragOver(true)
+                }
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                setDragOver(false)
+                if (!imagesAllowed || submitting) return
+                const dropped = Array.from(e.dataTransfer?.files ?? [])
+                if (dropped.length === 0) return
+                e.preventDefault()
+                void addFiles(dropped)
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault()
                   void handleSubmit()
                 }
               }}
-              placeholder={selectedAgent ? `告诉 ${selectedAgent.name} 要完成什么任务…` : "输入任务指令…"}
-              className="w-full resize-y rounded-lg border border-line bg-base px-3 py-2 text-xs leading-relaxed text-fg placeholder:text-fg-5 outline-none focus:border-blue-500"
+              placeholder={
+                selectedAgent
+                  ? `告诉 ${selectedAgent.name} 要完成什么任务…（可直接粘贴或拖拽截图）`
+                  : "输入任务指令…（可直接粘贴或拖拽截图）"
+              }
+              className={clsx(
+                "w-full resize-y rounded-lg border bg-base px-3 py-2 text-xs leading-relaxed text-fg placeholder:text-fg-5 outline-none transition-colors focus:border-blue-500",
+                dragOver ? "border-blue-500 ring-2 ring-blue-500/20" : "border-line",
+              )}
             />
           </div>
 
@@ -422,7 +481,7 @@ export function AssignTaskModal({
             </button>
             <button
               type="button"
-              disabled={!selectedAgent || !selectedRepo || !instruction.trim() || submitting}
+              disabled={!canSubmit}
               onClick={() => void handleSubmit()}
               className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
             >

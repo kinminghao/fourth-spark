@@ -64,7 +64,7 @@ export function ImageLightbox({ url, label, onClose }: { url: string; label: str
       aria-modal="true"
       aria-label={label}
       onClick={onClose}
-      className="fs-backdrop fixed inset-0 z-50 flex cursor-zoom-out flex-col items-center justify-center bg-black/75 p-6 backdrop-blur-md"
+      className="fs-backdrop fixed inset-0 z-[60] flex cursor-zoom-out flex-col items-center justify-center bg-black/75 p-6 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -114,6 +114,20 @@ export function PreviewableImage({ url, label, className }: { url: string; label
   )
 }
 
+export function extractClipboardFiles(clipboardData: DataTransfer | null | undefined): File[] {
+  if (!clipboardData) return []
+  const direct = Array.from(clipboardData.files ?? [])
+  if (direct.length > 0) return direct
+  const fromItems: File[] = []
+  for (const item of Array.from(clipboardData.items ?? [])) {
+    if (item.kind === "file") {
+      const file = item.getAsFile()
+      if (file) fromItems.push(file)
+    }
+  }
+  return fromItems
+}
+
 export function useAttachments(imagesAllowed = true) {
   const [attachments, setAttachments] = useState<AttachmentFile[]>([])
   const [foldedTexts, setFoldedTexts] = useState<FoldedText[]>([])
@@ -161,7 +175,7 @@ export function useAttachments(imagesAllowed = true) {
   }
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(event.clipboardData.files)
+    const files = extractClipboardFiles(event.clipboardData)
     if (files.length === 0) return
     event.preventDefault()
     if (!imagesAllowed) {
