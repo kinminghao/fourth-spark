@@ -1,15 +1,25 @@
 import clsx from "clsx"
-import { ArrowRightLeft, Box, Loader2, Send, Sparkles, X } from "lucide-react"
+import { ArrowRightLeft, Loader2, Send, Sparkles, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { CustomAgent, SessionLinks } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import type { ChangedFileItem } from "../lib/decision-summary"
 import { buildHandoffPrompt } from "../lib/handoff"
+import {
+  loadPinnedRepos,
+  loadRepoDispatchUsage,
+  type RepoUsageEntry,
+  rankReposForPicker,
+  recordRepoDispatch,
+  togglePinnedRepo,
+} from "../lib/repo-picker-prefs"
 import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useToastStore } from "../stores/toast-store"
+import { useWorkStore } from "../stores/work-store"
+import { TargetRepoPicker } from "./TargetRepoPicker"
 
 export interface HandoffSource {
   sourceAgentId?: string | null
@@ -64,16 +74,39 @@ export function AssignTaskModal({
   const allAgents = useCustomAgentStore((s) => s.agents)
   const agentsLoaded = useCustomAgentStore((s) => s.loaded)
   const loadAgents = useCustomAgentStore((s) => s.loadAgents)
+  const projectOrder = useWorkStore((s) => s.projectOrder)
+  const overviewProjects = useWorkStore((s) => s.overview?.projects)
+  const inboxItems = useInboxStore((s) => s.items)
 
   // Exclude internal utility/background system agents (isSystem >= 2) while keeping user agents (0) & 默认助手 (1)
   const collaborators = useMemo(() => allAgents.filter(isCollaboratorAgent), [allAgents])
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>("")
   const [selectedRepoId, setSelectedRepoId] = useState<string>("")
+  const [pinnedRepoIds, setPinnedRepoIds] = useState<string[]>([])
+  const [repoUsage, setRepoUsage] = useState<Record<string, RepoUsageEntry>>({})
   const [instruction, setInstruction] = useState<string>("")
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const wasOpenRef = useRef(false)
+
+  const { activityCounts, runningCounts } = useMemo(() => {
+    const activity: Record<string, number> = {}
+    const running: Record<string, number> = {}
+    for (const proj of overviewProjects ?? []) {
+      if (proj.activeSessionCount > 0) {
+        activity[proj.repoId] = (activity[proj.repoId] ?? 0) + proj.activeSessionCount
+      }
+      if (proj.runningCount > 0) {
+        running[proj.repoId] = proj.runningCount
+      }
+    }
+    for (const item of inboxItems) {
+      activity[item.repoId] = (activity[item.repoId] ?? 0) + 1
+    }
+    return { activityCounts: activity, runningCounts: running }
+  }, [overviewProjects, inboxItems])
 
   useEffect(() => {
     if (!open) return
@@ -81,7 +114,18 @@ export function AssignTaskModal({
   }, [open, agentsLoaded, loadAgents])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      wasOpenRef.current = false
+      return
+    }
+    if (wasOpenRef.current) return
+    wasOpenRef.current = true
+
+    const latestPinned = loadPinnedRepos()
+    const latestUsage = loadRepoDispatchUsage()
+    setPinnedRepoIds(latestPinned)
+    setRepoUsage(latestUsage)
+
     // Pick sensible default agent: explicit default > first collaborator different from handoff source > first
     const candidateAgent =
       (defaultAgentId && collaborators.find((a) => a.id === defaultAgentId)?.id) ??
@@ -89,11 +133,44 @@ export function AssignTaskModal({
       collaborators[0]?.id ??
       ""
     setSelectedAgentId(candidateAgent)
-    setSelectedRepoId(defaultRepoId ?? activeRepoId ?? repos[0]?.id ?? "")
+
+    const validDefault = defaultRepoId && repos.some((r) => r.id === defaultRepoId) ? defaultRepoId : null
+    const validActive = activeRepoId && repos.some((r) => r.id === activeRepoId) ? activeRepoId : null
+    const topRanked =
+      rankReposForPicker(repos, {
+        pinnedIds: latestPinned,
+        usage: latestUsage,
+        projectOrder,
+        activityCounts,
+        runningCounts,
+      })[0]?.repo.id ?? ""
+    setSelectedRepoId(validDefault ?? validActive ?? topRanked)
     setInstruction(defaultInstruction || (handoff ? HANDOFF_PRESETS[0] : ""))
     setError(null)
     setTimeout(() => textareaRef.current?.focus(), 40)
-  }, [open, defaultAgentId, defaultRepoId, activeRepoId, repos, collaborators, handoff, defaultInstruction])
+  }, [
+    open,
+    defaultAgentId,
+    defaultRepoId,
+    activeRepoId,
+    repos,
+    collaborators,
+    handoff,
+    defaultInstruction,
+    projectOrder,
+    activityCounts,
+    runningCounts,
+  ])
+
+  useEffect(() => {
+    if (!open || selectedAgentId || collaborators.length === 0) return
+    const fallbackAgent =
+      (defaultAgentId && collaborators.find((a) => a.id === defaultAgentId)?.id) ??
+      (handoff?.sourceAgentId ? collaborators.find((a) => a.id !== handoff.sourceAgentId)?.id : undefined) ??
+      collaborators[0]?.id ??
+      ""
+    if (fallbackAgent) setSelectedAgentId(fallbackAgent)
+  }, [open, selectedAgentId, collaborators, defaultAgentId, handoff])
 
   useEffect(() => {
     if (!open) return
@@ -141,6 +218,7 @@ export function AssignTaskModal({
         selectedAgent.runtimeType ?? undefined,
       )
 
+      setRepoUsage(recordRepoDispatch(selectedRepo.id))
       useToastStore
         .getState()
         .addToast(
@@ -168,11 +246,11 @@ export function AssignTaskModal({
         role="dialog"
         aria-modal="true"
         aria-label={isHandoff ? "转交给其他协作者" : "派发新任务"}
-        className="fs-modal w-full max-w-xl overflow-hidden rounded-t-2xl sm:rounded-2xl"
+        className="fs-modal flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
           <div className="flex items-center gap-2">
             {isHandoff ? (
               <ArrowRightLeft className="h-4 w-4 text-blue-400" />
@@ -194,7 +272,7 @@ export function AssignTaskModal({
           </button>
         </div>
 
-        <div className="space-y-4 p-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {/* Handoff context preview */}
           {handoff && (
             <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 px-3 py-2.5 text-xs">
@@ -272,28 +350,17 @@ export function AssignTaskModal({
           </div>
 
           {/* Select Target Repo */}
-          <div>
-            <label
-              htmlFor="assign-repo-select"
-              className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-fg-3"
-            >
-              <Box className="h-3.5 w-3.5 text-fg-4" />
-              目标仓库
-            </label>
-            <select
-              id="assign-repo-select"
-              value={selectedRepoId}
-              onChange={(e) => setSelectedRepoId(e.target.value)}
-              className="w-full rounded-lg border border-line bg-base px-3 py-2 text-xs text-fg outline-none focus:border-blue-500"
-            >
-              {repos.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                  {r.branch ? ` (${r.branch})` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
+          <TargetRepoPicker
+            repos={repos}
+            selectedRepoId={selectedRepoId}
+            onSelect={setSelectedRepoId}
+            pinnedIds={pinnedRepoIds}
+            onTogglePin={(repoId) => setPinnedRepoIds(togglePinnedRepo(repoId))}
+            usage={repoUsage}
+            projectOrder={projectOrder}
+            activityCounts={activityCounts}
+            runningCounts={runningCounts}
+          />
 
           {/* Task Instruction */}
           <div>
@@ -342,7 +409,7 @@ export function AssignTaskModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-line bg-base/40 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-t border-line bg-base/40 px-4 py-3">
           <span className="text-[11px] text-fg-5">后台启动，留在当前页；完成后自动推送到收件箱</span>
           <div className="flex items-center gap-2">
             <button
