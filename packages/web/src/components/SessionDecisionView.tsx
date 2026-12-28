@@ -10,6 +10,7 @@ import {
   GitPullRequest,
   Layers,
   Loader2,
+  MessageSquarePlus,
   Paperclip,
   Pause,
   Play,
@@ -34,6 +35,7 @@ import {
 } from "../lib/decision-summary"
 import type { MarkdownFileContext, PreviewFileInfo } from "../lib/markdown-links"
 import { extractSpeakableMessageText } from "../lib/speech/speakable-text"
+import { useReviewCommentStore } from "../stores/review-comment-store"
 import { PreviewableImage } from "./Attachments"
 import { MarkdownContent } from "./MarkdownContent"
 import { QuestionPanel } from "./QuestionPanel"
@@ -62,6 +64,8 @@ export interface SessionDecisionViewProps {
   onNavigatePr?: (prId: string) => void
   onOpenTodoPanel?: () => void
   onPreviewFile?: (info: PreviewFileInfo) => void
+  /** Enables paragraph-level inline commenting on the currently displayed delivery (Inbox only). */
+  enableParagraphComments?: boolean
   /** Optional header actions slot (e.g. Archive / Snooze triage bar in future Inbox view). */
   headerActions?: React.ReactNode
 }
@@ -764,9 +768,13 @@ export function SessionDecisionView({
   onNavigatePr,
   onOpenTodoPanel,
   onPreviewFile,
+  enableParagraphComments = false,
   headerActions,
 }: SessionDecisionViewProps) {
   const [promptExpanded, setPromptExpanded] = useState(false)
+  const annotationMode = useReviewCommentStore((s) => s.annotationMode)
+  const setAnnotationMode = useReviewCommentStore((s) => s.setAnnotationMode)
+  const setActiveComposer = useReviewCommentStore((s) => s.setActiveComposer)
   const fileContext = useMemo<MarkdownFileContext>(
     () => ({ repoId, sessionId, projectRoot, onPreviewFile }),
     [repoId, sessionId, projectRoot, onPreviewFile],
@@ -797,6 +805,39 @@ export function SessionDecisionView({
           : "执行已中断"
 
   const deliveryTime = latestDelivery.timestamp ?? null
+  const deliveryMessageId = latestDelivery.assistantMessage?.id ?? null
+  const canAnnotateDelivery = Boolean(
+    enableParagraphComments && sessionId && deliveryMessageId && latestDelivery.textBlocks.length > 0,
+  )
+
+  useEffect(() => {
+    setActiveComposer(null)
+  }, [sessionId, deliveryMessageId, setActiveComposer])
+
+  const annotationToggleButton = canAnnotateDelivery ? (
+    <button
+      type="button"
+      disabled={isStreaming}
+      aria-pressed={annotationMode}
+      aria-label={annotationMode ? "退出常显批注按钮" : "开启段落批注模式"}
+      title={
+        isStreaming
+          ? "回复完成后可按段落批注"
+          : annotationMode
+            ? "已常显每段批注入口（点击关闭，仍可悬停批注）"
+            : "点击常显每段批注按钮，或直接将鼠标悬停在任意段落上批注"
+      }
+      onClick={() => setAnnotationMode(!annotationMode)}
+      className={clsx(
+        "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors",
+        annotationMode ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated hover:text-fg",
+        isStreaming && "cursor-not-allowed opacity-40 hover:bg-transparent",
+      )}
+    >
+      <MessageSquarePlus className="h-3 w-3" />
+      <span>{annotationMode ? "批注中" : "段落批注"}</span>
+    </button>
+  ) : null
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-3.5 px-4 py-4">
@@ -912,6 +953,7 @@ export function SessionDecisionView({
             </button>
             <div className="flex shrink-0 items-center gap-2">
               {deliveryTime && <span className="font-mono text-[10px] text-fg-5">{relativeTime(deliveryTime)}</span>}
+              {annotationToggleButton}
               {latestDelivery.assistantMessage && speakableText && (
                 <DeliverySpeechButton
                   messageId={`decision-${latestDelivery.assistantMessage.id}`}
@@ -925,9 +967,10 @@ export function SessionDecisionView({
 
         {/* Main delivery content */}
         <div className="px-4 py-3.5">
-          {!latestDelivery.userPrompt && (deliveryTime || speakableText) && (
+          {!latestDelivery.userPrompt && (deliveryTime || speakableText || annotationToggleButton) && (
             <div className="mb-2 flex items-center justify-end gap-2">
               {deliveryTime && <span className="font-mono text-[10px] text-fg-5">{relativeTime(deliveryTime)}</span>}
+              {annotationToggleButton}
               {latestDelivery.assistantMessage && speakableText && (
                 <DeliverySpeechButton
                   messageId={`decision-${latestDelivery.assistantMessage.id}`}
@@ -942,7 +985,21 @@ export function SessionDecisionView({
             <div className="space-y-3">
               {latestDelivery.textBlocks.map((block, idx) => (
                 <div key={idx} className="markdown-body leading-relaxed">
-                  <MarkdownContent fileContext={fileContext}>{block}</MarkdownContent>
+                  <MarkdownContent
+                    fileContext={fileContext}
+                    annotationContext={
+                      canAnnotateDelivery && sessionId && deliveryMessageId
+                        ? {
+                            sessionId,
+                            messageId: deliveryMessageId,
+                            partIndex: idx,
+                            disabled: isStreaming,
+                          }
+                        : undefined
+                    }
+                  >
+                    {block}
+                  </MarkdownContent>
                 </div>
               ))}
             </div>

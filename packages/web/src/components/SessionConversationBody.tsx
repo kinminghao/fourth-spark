@@ -135,6 +135,8 @@ export interface SessionConversationBodyProps {
   showTodosInTranscript?: boolean
   /** When true, forwards repoId/sessionId/messagesOverride to QuestionPanel for direct cross-repo API calls */
   useDirectQuestionApi?: boolean
+  /** Enables paragraph-level inline commenting in decision view (Inbox only; never in transcript view). */
+  enableParagraphComments?: boolean
   onLoadMore?: () => Promise<unknown> | void
   onRevert?: (messageId: string) => Promise<unknown> | void
   onContinue?: () => void
@@ -166,6 +168,7 @@ export function SessionConversationBody({
   canRevert = false,
   showTodosInTranscript = true,
   useDirectQuestionApi = false,
+  enableParagraphComments = false,
   onLoadMore,
   onRevert,
   onContinue,
@@ -332,6 +335,7 @@ export function SessionConversationBody({
               onNavigatePr={onNavigatePr}
               onOpenTodoPanel={onOpenTodoPanel}
               onPreviewFile={onPreviewFile}
+              enableParagraphComments={enableParagraphComments}
             />
           ) : (
             <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-4">

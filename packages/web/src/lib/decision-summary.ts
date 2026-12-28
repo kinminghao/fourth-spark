@@ -208,6 +208,21 @@ function friendlyToolLabel(toolName: string): string {
   return toolName.charAt(0).toUpperCase() + toolName.slice(1)
 }
 
+export function getLatestDeliveryAssistantMessage(messages: readonly Message[]): Message | null {
+  let deliveryAssistant: Message | null = null
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role !== "assistant") continue
+    const hasText = (m.parts ?? []).some((p) => classifyPart(p) === "text" && getPartText(p).trim().length > 0)
+    const hasFile = (m.parts ?? []).some((p) => classifyPart(p) === "file" && Boolean(p.url))
+    if (hasText || hasFile) {
+      return m
+    }
+    if (!deliveryAssistant) deliveryAssistant = m
+  }
+  return deliveryAssistant
+}
+
 export function deriveDecisionSnapshot({
   messages,
   todos,
@@ -419,18 +434,7 @@ export function deriveDecisionSnapshot({
   }
 
   // 2. Find latest assistant delivery (prefer latest turn's assistant with text; fallback to last assistant message)
-  let deliveryAssistant: Message | null = null
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.role !== "assistant") continue
-    const hasText = (m.parts ?? []).some((p) => classifyPart(p) === "text" && getPartText(p).trim().length > 0)
-    const hasFile = (m.parts ?? []).some((p) => classifyPart(p) === "file" && Boolean(p.url))
-    if (hasText || hasFile) {
-      deliveryAssistant = m
-      break
-    }
-    if (!deliveryAssistant) deliveryAssistant = m
-  }
+  const deliveryAssistant = getLatestDeliveryAssistantMessage(messages)
 
   const deliveryTextBlocks: string[] = []
   const deliveryFileParts: MessagePart[] = []

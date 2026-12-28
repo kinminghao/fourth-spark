@@ -378,6 +378,25 @@ body {
   margin-bottom: 0;
 }
 
+.markdown-body div.fs-annotatable-block:not(:last-child) {
+  margin-bottom: 0.65rem;
+}
+
+.markdown-body .fs-annotatable-block > div > p,
+.markdown-body .fs-annotatable-block > div > blockquote,
+.markdown-body .fs-annotatable-block > div > pre,
+.markdown-body .fs-annotatable-block > div > .md-mermaid-card,
+.markdown-body .fs-annotatable-block > div > .md-table-wrap {
+  margin-bottom: 0;
+}
+
+.markdown-body .fs-annotatable-block > div > h1,
+.markdown-body .fs-annotatable-block > div > h2,
+.markdown-body .fs-annotatable-block > div > h3,
+.markdown-body .fs-annotatable-block > div > h4 {
+  margin-bottom: 0;
+}
+
 .markdown-body ul,
 .markdown-body ol {
   margin: 0 0 0.75rem;

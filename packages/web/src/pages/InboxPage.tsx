@@ -33,7 +33,7 @@ import { WorkViewList } from "../components/work/WorkViewList"
 import type { InboxItem, RuntimeInfo, WorkListItem, WorkProjectItemsResponse, WorkViewId } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
-import { deriveDecisionSnapshot } from "../lib/decision-summary"
+import { deriveDecisionSnapshot, getLatestDeliveryAssistantMessage } from "../lib/decision-summary"
 import { getDirname } from "../lib/markdown-links"
 import { countCompletedTodos } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
@@ -295,6 +295,10 @@ export function InboxPage() {
   const detailStreamingConnected = Boolean(detail?.streamingConnected)
   const isSelectedBusy = detailStatus === "busy" || detailStatus === "retry"
   const isSelectedRetrying = detailStatus === "retry"
+  const latestDeliveryMessageId = useMemo(
+    () => getLatestDeliveryAssistantMessage(detail?.messages ?? [])?.id ?? null,
+    [detail?.messages],
+  )
 
   // Subscribe to session-scoped SSE when viewing an actively running session
   const selectedRepoId = selectedItem?.repoId ?? null
@@ -1091,6 +1095,7 @@ export function InboxPage() {
                   canRevert={selectedCapabilities?.revert === true}
                   showTodosInTranscript={selectedCapabilities?.todo !== false}
                   useDirectQuestionApi
+                  enableParagraphComments
                   onLoadMore={loadMoreDetailMessages}
                   onRevert={revertSelected}
                   onContinue={isSelectedBusy ? undefined : () => void sendReply("继续")}
@@ -1113,6 +1118,8 @@ export function InboxPage() {
                   session={detail?.session ?? null}
                   messages={detail?.messages ?? []}
                   status={detailStatus}
+                  enableParagraphComments={runViewMode === "decision"}
+                  annotationMessageId={latestDeliveryMessageId}
                   onSend={sendReply}
                   textareaRef={replyInputRef}
                 />
