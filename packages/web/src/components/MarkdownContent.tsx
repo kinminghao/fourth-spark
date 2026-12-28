@@ -1,4 +1,4 @@
-import { type ComponentPropsWithoutRef, useMemo, useState } from "react"
+import { type ComponentPropsWithoutRef, useContext, useMemo, useState } from "react"
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
 import remarkGfm from "remark-gfm"
@@ -12,6 +12,8 @@ import {
 } from "../lib/markdown-links"
 import {
   type AnnotatableBlockType,
+  buildTableCellMetaLookup,
+  cleanTableCellMarkdown,
   extractMarkdownHeadings,
   findSectionHeading,
   type HastPosition,
@@ -20,6 +22,7 @@ import {
 } from "../lib/review-comments"
 import { useToastStore } from "../stores/toast-store"
 import { AnnotatableBlock } from "./AnnotatableBlock"
+import { AnnotatableTableCell, TableAnnotationContext } from "./AnnotatableTableCell"
 import { ImageLightbox, PreviewableImage } from "./Attachments"
 import { FilePreviewModal } from "./FilePreviewContent"
 import { MarkdownTable } from "./MarkdownTable"
@@ -41,6 +44,7 @@ export interface MarkdownContentProps {
 
 type HastLikeNode = {
   type?: string
+  tagName?: string
   value?: string
   position?: HastPosition
   children?: HastLikeNode[]
@@ -229,12 +233,15 @@ export function MarkdownContent({ children, fileContext, annotationContext, high
       return baseComponents
     }
 
+    const targetSessionId = annotSessionId
+    const targetMessageId = annotMessageId
+
     const resolveBlockMeta = (blockType: AnnotatableBlockType, node?: HastLikeNode) => {
       const position = getHastPosition(node)
       const fallbackText = extractHastText(node).trim()
       const quoteMarkdown = sliceMarkdownByPosition(children, position) || fallbackText
       const blockOrder = position?.start?.offset ?? (position?.start?.line ? position.start.line * 1000 : 0)
-      const blockKey = makeBlockKey(annotMessageId, annotPartIndex, blockType, position, quoteMarkdown)
+      const blockKey = makeBlockKey(targetMessageId, annotPartIndex, blockType, position, quoteMarkdown)
       const sectionHeading =
         typeof position?.start?.offset === "number" ? findSectionHeading(headings, position.start.offset) : undefined
       return { blockKey, blockOrder, quoteMarkdown, sectionHeading }
@@ -244,8 +251,8 @@ export function MarkdownContent({ children, fileContext, annotationContext, high
       const meta = resolveBlockMeta(blockType, node)
       return (
         <AnnotatableBlock
-          sessionId={annotSessionId}
-          messageId={annotMessageId}
+          sessionId={targetSessionId}
+          messageId={targetMessageId}
           partIndex={annotPartIndex}
           blockKey={meta.blockKey}
           blockType={blockType}
@@ -256,6 +263,74 @@ export function MarkdownContent({ children, fileContext, annotationContext, high
         >
           {content}
         </AnnotatableBlock>
+      )
+    }
+
+    function AnnotatableTh({ node, children: cellChildren, ...rest }: ComponentPropsWithoutRef<"th"> & ExtraProps) {
+      const tableLookup = useContext(TableAnnotationContext)
+      const hastNode = node as HastLikeNode | undefined
+      const position = getHastPosition(hastNode)
+      const cellMeta = tableLookup?.get(hastNode)
+      const rawQuote = sliceMarkdownByPosition(children, position)
+      const quoteMarkdown = cleanTableCellMarkdown(rawQuote) || extractHastText(hastNode).trim()
+      const blockOrder =
+        position?.start?.offset ??
+        (position?.start?.line ? position.start.line * 1000 + (position.start.column ?? 0) : 0)
+      const fallbackKey = cellMeta ? `${cellMeta.rowIndex}:${cellMeta.colIndex}:${quoteMarkdown}` : quoteMarkdown
+      const blockKey = makeBlockKey(targetMessageId, annotPartIndex, "cell", position, fallbackKey)
+      const sectionHeading =
+        typeof position?.start?.offset === "number" ? findSectionHeading(headings, position.start.offset) : undefined
+
+      return (
+        <AnnotatableTableCell
+          as="th"
+          cellProps={rest}
+          sessionId={targetSessionId}
+          messageId={targetMessageId}
+          partIndex={annotPartIndex}
+          blockKey={blockKey}
+          blockOrder={blockOrder}
+          sectionHeading={sectionHeading}
+          cellContext={cellMeta?.contextLabel}
+          quoteMarkdown={quoteMarkdown}
+          disabled={annotDisabled}
+        >
+          {cellChildren}
+        </AnnotatableTableCell>
+      )
+    }
+
+    function AnnotatableTd({ node, children: cellChildren, ...rest }: ComponentPropsWithoutRef<"td"> & ExtraProps) {
+      const tableLookup = useContext(TableAnnotationContext)
+      const hastNode = node as HastLikeNode | undefined
+      const position = getHastPosition(hastNode)
+      const cellMeta = tableLookup?.get(hastNode)
+      const rawQuote = sliceMarkdownByPosition(children, position)
+      const quoteMarkdown = cleanTableCellMarkdown(rawQuote) || extractHastText(hastNode).trim()
+      const blockOrder =
+        position?.start?.offset ??
+        (position?.start?.line ? position.start.line * 1000 + (position.start.column ?? 0) : 0)
+      const fallbackKey = cellMeta ? `${cellMeta.rowIndex}:${cellMeta.colIndex}:${quoteMarkdown}` : quoteMarkdown
+      const blockKey = makeBlockKey(targetMessageId, annotPartIndex, "cell", position, fallbackKey)
+      const sectionHeading =
+        typeof position?.start?.offset === "number" ? findSectionHeading(headings, position.start.offset) : undefined
+
+      return (
+        <AnnotatableTableCell
+          as="td"
+          cellProps={rest}
+          sessionId={targetSessionId}
+          messageId={targetMessageId}
+          partIndex={annotPartIndex}
+          blockKey={blockKey}
+          blockOrder={blockOrder}
+          sectionHeading={sectionHeading}
+          cellContext={cellMeta?.contextLabel}
+          quoteMarkdown={quoteMarkdown}
+          disabled={annotDisabled}
+        >
+          {cellChildren}
+        </AnnotatableTableCell>
       )
     }
 
@@ -275,8 +350,19 @@ export function MarkdownContent({ children, fileContext, annotationContext, high
         wrapBlock("blockquote", node as HastLikeNode | undefined, <blockquote {...rest} />),
       pre: ({ node, ...rest }: ComponentPropsWithoutRef<"pre"> & ExtraProps) =>
         wrapBlock("code", node as HastLikeNode | undefined, <MarkdownPre {...rest} />),
-      table: ({ node, ...rest }: ComponentPropsWithoutRef<"table"> & ExtraProps) =>
-        wrapBlock("table", node as HastLikeNode | undefined, <MarkdownTable {...rest} />),
+      table: ({ node, ...rest }: ComponentPropsWithoutRef<"table"> & ExtraProps) => {
+        const hastNode = node as HastLikeNode | undefined
+        const lookup = buildTableCellMetaLookup(hastNode)
+        return wrapBlock(
+          "table",
+          hastNode,
+          <TableAnnotationContext.Provider value={lookup}>
+            <MarkdownTable {...rest} />
+          </TableAnnotationContext.Provider>,
+        )
+      },
+      th: AnnotatableTh,
+      td: AnnotatableTd,
       li: ({ node, children: liChildren, ...rest }: ComponentPropsWithoutRef<"li"> & ExtraProps) => {
         const meta = resolveBlockMeta("li", node as HastLikeNode | undefined)
         return (

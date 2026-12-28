@@ -1,4 +1,4 @@
-export type AnnotatableBlockType = "p" | "heading" | "li" | "blockquote" | "code" | "table"
+export type AnnotatableBlockType = "p" | "heading" | "li" | "blockquote" | "code" | "table" | "cell"
 
 export type ReviewCommentStatus = "draft" | "sent"
 
@@ -11,6 +11,8 @@ export interface ReviewComment {
   blockType: AnnotatableBlockType
   blockOrder: number
   sectionHeading?: string
+  /** Human-readable table cell coordinate (e.g. "第 2 行「模块」·「状态」列"). */
+  cellContext?: string
   quoteMarkdown: string
   quotePreview: string
   comment: string
@@ -20,6 +22,15 @@ export interface ReviewComment {
   createdAt: number
   updatedAt: number
   sentAt?: number
+}
+
+export interface TableCellMeta {
+  isHeader: boolean
+  rowIndex: number
+  colIndex: number
+  columnHeader?: string
+  rowLabel?: string
+  contextLabel: string
 }
 
 export interface MarkdownHeading {
@@ -211,10 +222,164 @@ const BLOCK_TYPE_LABEL: Record<AnnotatableBlockType, string> = {
   blockquote: "引用",
   code: "代码块",
   table: "表格",
+  cell: "表格单元格",
 }
 
 export function getBlockTypeLabel(blockType: AnnotatableBlockType): string {
   return BLOCK_TYPE_LABEL[blockType] ?? "段落"
+}
+
+export function cleanTableCellMarkdown(raw: string): string {
+  return raw.trim().replace(/^\|+/, "").replace(/\|+$/, "").trim()
+}
+
+function truncateLabel(text: string, maxChars = 20): string {
+  const clean = text.replace(/\s+/g, " ").trim()
+  if (clean.length <= maxChars) return clean
+  return `${clean.slice(0, maxChars - 1).trimEnd()}…`
+}
+
+export function formatTableCellContext(meta: {
+  isHeader: boolean
+  rowIndex: number
+  colIndex: number
+  columnHeader?: string
+  rowLabel?: string
+}): string {
+  const colLabel = meta.columnHeader ? `「${truncateLabel(meta.columnHeader)}」列` : `第 ${meta.colIndex + 1} 列`
+  if (meta.isHeader) {
+    return `表头 · ${colLabel}`
+  }
+  const rowPart = meta.rowLabel ? `第 ${meta.rowIndex} 行「${truncateLabel(meta.rowLabel)}」` : `第 ${meta.rowIndex} 行`
+  return `${rowPart} · ${colLabel}`
+}
+
+type TableHastNode = {
+  type?: string
+  tagName?: string
+  value?: string
+  position?: HastPosition
+  children?: TableHastNode[]
+}
+
+function extractNodeText(node?: TableHastNode): string {
+  if (!node) return ""
+  if (typeof node.value === "string") return node.value
+  if (!Array.isArray(node.children)) return ""
+  return node.children.map(extractNodeText).join("")
+}
+
+function positionLookupKey(position?: HastPosition): string | null {
+  if (!position?.start || !position?.end) return null
+  if (typeof position.start.offset === "number" && typeof position.end.offset === "number") {
+    return `o:${position.start.offset}-${position.end.offset}`
+  }
+  if (
+    typeof position.start.line === "number" &&
+    typeof position.start.column === "number" &&
+    typeof position.end.line === "number" &&
+    typeof position.end.column === "number"
+  ) {
+    return `l:${position.start.line}:${position.start.column}-${position.end.line}:${position.end.column}`
+  }
+  return null
+}
+
+export interface TableCellMetaLookup {
+  get: (cellNode?: TableHastNode) => TableCellMeta | undefined
+}
+
+/**
+ * Walk a HAST `<table>` element once to map every `<th>` and `<td>` node
+ * to its row/column coordinates, column header title, and row lead label.
+ */
+export function buildTableCellMetaLookup(tableNode?: TableHastNode): TableCellMetaLookup {
+  const byRef = new WeakMap<object, TableCellMeta>()
+  const byPos = new Map<string, TableCellMeta>()
+
+  if (!tableNode?.children) {
+    return { get: () => undefined }
+  }
+
+  const record = (cell: TableHastNode, meta: TableCellMeta) => {
+    byRef.set(cell, meta)
+    const posKey = positionLookupKey(cell.position)
+    if (posKey) byPos.set(posKey, meta)
+  }
+
+  const collectRows = (container: TableHastNode): TableHastNode[] =>
+    (container.children ?? []).filter((child) => child.tagName === "tr")
+
+  const collectCells = (row: TableHastNode): TableHastNode[] =>
+    (row.children ?? []).filter((child) => child.tagName === "th" || child.tagName === "td")
+
+  const headers: string[] = []
+  let bodyRowCounter = 0
+
+  for (const section of tableNode.children) {
+    if (section.tagName === "thead") {
+      const rows = collectRows(section)
+      for (const row of rows) {
+        const cells = collectCells(row)
+        cells.forEach((cell, colIndex) => {
+          const text = extractNodeText(cell).replace(/\s+/g, " ").trim()
+          if (headers[colIndex] === undefined && text) {
+            headers[colIndex] = text
+          }
+          const columnHeader = text || headers[colIndex]
+          const meta: TableCellMeta = {
+            isHeader: true,
+            rowIndex: 0,
+            colIndex,
+            columnHeader,
+            contextLabel: formatTableCellContext({
+              isHeader: true,
+              rowIndex: 0,
+              colIndex,
+              columnHeader,
+            }),
+          }
+          record(cell, meta)
+        })
+      }
+    } else if (section.tagName === "tbody") {
+      const rows = collectRows(section)
+      for (const row of rows) {
+        bodyRowCounter += 1
+        const cells = collectCells(row)
+        const firstCellText = cells[0] ? extractNodeText(cells[0]).replace(/\s+/g, " ").trim() : ""
+        cells.forEach((cell, colIndex) => {
+          const columnHeader = headers[colIndex]
+          const rowLabel = colIndex > 0 && firstCellText ? firstCellText : undefined
+          const meta: TableCellMeta = {
+            isHeader: false,
+            rowIndex: bodyRowCounter,
+            colIndex,
+            columnHeader,
+            rowLabel,
+            contextLabel: formatTableCellContext({
+              isHeader: false,
+              rowIndex: bodyRowCounter,
+              colIndex,
+              columnHeader,
+              rowLabel,
+            }),
+          }
+          record(cell, meta)
+        })
+      }
+    }
+  }
+
+  return {
+    get: (cellNode) => {
+      if (!cellNode) return undefined
+      const direct = byRef.get(cellNode)
+      if (direct) return direct
+      const posKey = positionLookupKey(cellNode.position)
+      return posKey ? byPos.get(posKey) : undefined
+    },
+  }
 }
 
 function formatAsBlockquote(text: string): string {
@@ -241,7 +406,8 @@ export function formatReviewCommentsPrompt(comments: readonly ReviewComment[], o
     ordered.forEach((item, index) => {
       const typeLabel = getBlockTypeLabel(item.blockType)
       const headingSuffix = item.sectionHeading ? ` · ${item.sectionHeading}` : ""
-      const header = `### ${index + 1}. ${typeLabel}${headingSuffix}`
+      const cellSuffix = item.cellContext ? `（${item.cellContext}）` : ""
+      const header = `### ${index + 1}. ${typeLabel}${headingSuffix}${cellSuffix}`
       const quote = truncateQuoteForPrompt(item.quoteMarkdown)
       const quotedBlock = quote ? `${formatAsBlockquote(quote)}\n\n` : ""
       sections.push(`${header}\n${quotedBlock}**批注**：${item.comment.trim()}`)
