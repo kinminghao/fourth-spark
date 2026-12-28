@@ -13,6 +13,7 @@ import { useToastStore } from "../stores/toast-store"
 import { ImageLightbox, PreviewableImage } from "./Attachments"
 import { FilePreviewModal } from "./FilePreviewContent"
 import { MarkdownTable } from "./MarkdownTable"
+import { MarkdownPre, REHYPE_HIGHLIGHT_OPTIONS } from "./MermaidBlock"
 
 export interface MarkdownContentProps {
   children: string
@@ -167,6 +168,7 @@ export function MarkdownContent({ children, fileContext, highlight = true }: Mar
     }
 
     return {
+      pre: MarkdownPre,
       table: MarkdownTable,
       a: MarkdownLink,
       img: MarkdownImage,
@@ -177,7 +179,7 @@ export function MarkdownContent({ children, fileContext, highlight = true }: Mar
     <>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={highlight ? [rehypeHighlight] : undefined}
+        rehypePlugins={highlight ? [[rehypeHighlight, REHYPE_HIGHLIGHT_OPTIONS]] : undefined}
         urlTransform={markdownUrlTransform}
         components={components}
       >
