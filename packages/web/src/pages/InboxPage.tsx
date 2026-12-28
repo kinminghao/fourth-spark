@@ -183,6 +183,7 @@ export function InboxPage() {
   // Shared layout & agents
   const runViewMode = useLayoutStore((s) => s.runViewMode)
   const setRunViewMode = useLayoutStore((s) => s.setRunViewMode)
+  const toggleRunViewMode = useLayoutStore((s) => s.toggleRunViewMode)
   const sidePanelOpen = useLayoutStore((s) => s.sidePanelOpen)
   const toggleSidePanel = useLayoutStore((s) => s.toggleSidePanel)
   const allAgents = useCustomAgentStore((s) => s.agents)
@@ -508,9 +509,10 @@ export function InboxPage() {
     [stage, viewFilters, repos, openSessionDetail, openIssueDetail, openPrDetail],
   )
 
-  // Keyboard shortcuts for fast inbox triage (J/K navigate, E archive, H snooze, R reply)
+  // Keyboard shortcuts for fast inbox triage (J/K navigate, E archive, H snooze, R reply, V view mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -522,6 +524,7 @@ export function InboxPage() {
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (document.querySelector('[role="dialog"]')) return
 
       const key = e.key.toLowerCase()
       const activeKey =
@@ -559,6 +562,9 @@ export function InboxPage() {
       } else if (key === "r" && selectedItem) {
         e.preventDefault()
         replyInputRef.current?.focus()
+      } else if (key === "v" && !e.shiftKey && selectedItem && (stage.kind === "inbox" || stage.kind === "session")) {
+        e.preventDefault()
+        toggleRunViewMode()
       }
     }
 
@@ -573,6 +579,7 @@ export function InboxPage() {
     openInboxItem,
     performAction,
     performEntityAction,
+    toggleRunViewMode,
   ])
 
   const hasRightContent =
@@ -901,7 +908,7 @@ export function InboxPage() {
             className="flex-1"
             icon={<Inbox className="h-5 w-5" />}
             title="选择收件箱动态、跨仓视图或任意项目开始工作"
-            description="快捷键：J / K 切换 · E 完成 · H 延后 · R 快速回复"
+            description="快捷键：J / K 切换 · E 完成 · H 延后 · R 快速回复 · V 切换视图"
           />
         ) : (
           <>
@@ -1000,7 +1007,7 @@ export function InboxPage() {
 
                 <span className="mx-1 hidden h-4 w-px bg-line sm:inline-block" aria-hidden="true" />
 
-                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
+                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} shortcut="V" />
                 <StatusBadge
                   status={detailStatus}
                   outcome={detailOutcome}

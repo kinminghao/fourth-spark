@@ -80,24 +80,36 @@ export function StatusBadge({
 export function ViewModeSwitcher({
   mode,
   onChange,
+  shortcut,
   className,
 }: {
   mode: RunViewMode
   onChange: (mode: RunViewMode) => void
+  shortcut?: string
   className?: string
 }) {
+  const hint = shortcut ? ` (${shortcut})` : ""
   return (
-    <SegmentedControl
-      ariaLabel="切换对话视图模式"
-      size="xs"
-      value={mode}
-      onChange={onChange}
-      className={className}
-      options={[
-        { value: "decision", label: "决策" },
-        { value: "transcript", label: "完整对话" },
-      ]}
-    />
+    <div className={clsx("inline-flex shrink-0 items-center gap-1", className)}>
+      <SegmentedControl
+        ariaLabel="切换对话视图模式"
+        size="xs"
+        value={mode}
+        onChange={onChange}
+        options={[
+          { value: "decision", label: "决策", title: `切换到决策视图${hint}` },
+          { value: "transcript", label: "完整对话", title: `切换到完整对话${hint}` },
+        ]}
+      />
+      {shortcut && (
+        <kbd
+          title={`按 ${shortcut} 切换决策 / 完整对话`}
+          className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-4 lg:inline"
+        >
+          {shortcut}
+        </kbd>
+      )}
+    </div>
   )
 }
 
