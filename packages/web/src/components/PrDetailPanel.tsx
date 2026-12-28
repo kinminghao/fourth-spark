@@ -49,6 +49,7 @@ import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
 import { AssignTaskModal } from "./AssignTaskModal"
 import { MarkdownTable } from "./MarkdownTable"
+import { MarkdownPre, REHYPE_HIGHLIGHT_OPTIONS } from "./MermaidBlock"
 
 function buildPrAssignPrompt(
   pr: PersistentPullRequest,
@@ -541,8 +542,8 @@ export function PrDetailPanel({
             <div className="markdown-body leading-relaxed">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
-                rehypePlugins={[rehypeRaw, rehypeHighlight]}
-                components={{ table: MarkdownTable }}
+                rehypePlugins={[rehypeRaw, [rehypeHighlight, REHYPE_HIGHLIGHT_OPTIONS]]}
+                components={{ pre: MarkdownPre, table: MarkdownTable }}
               >
                 {pr.body}
               </ReactMarkdown>
@@ -570,8 +571,8 @@ export function PrDetailPanel({
                       <div className="markdown-body mt-2.5 text-sm leading-relaxed text-fg-2">
                         <ReactMarkdown
                           remarkPlugins={[remarkGfm]}
-                          rehypePlugins={[rehypeRaw, rehypeHighlight]}
-                          components={{ table: MarkdownTable }}
+                          rehypePlugins={[rehypeRaw, [rehypeHighlight, REHYPE_HIGHLIGHT_OPTIONS]]}
+                          components={{ pre: MarkdownPre, table: MarkdownTable }}
                         >
                           {c.body}
                         </ReactMarkdown>

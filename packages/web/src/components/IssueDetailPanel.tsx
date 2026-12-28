@@ -39,6 +39,7 @@ import { useToastStore } from "../stores/toast-store"
 import { AssignTaskModal } from "./AssignTaskModal"
 import { CommentComposer } from "./CommentComposer"
 import { MarkdownTable } from "./MarkdownTable"
+import { MarkdownPre, REHYPE_HIGHLIGHT_OPTIONS } from "./MermaidBlock"
 
 export function IssueDetailPanel({
   issue,
@@ -380,8 +381,8 @@ export function IssueDetailPanel({
             <div className="markdown-body leading-relaxed">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
-                rehypePlugins={[rehypeRaw, rehypeHighlight]}
-                components={{ table: MarkdownTable }}
+                rehypePlugins={[rehypeRaw, [rehypeHighlight, REHYPE_HIGHLIGHT_OPTIONS]]}
+                components={{ pre: MarkdownPre, table: MarkdownTable }}
               >
                 {issue.body}
               </ReactMarkdown>
@@ -409,8 +410,8 @@ export function IssueDetailPanel({
                       <div className="markdown-body mt-2.5 text-sm leading-relaxed text-fg-2">
                         <ReactMarkdown
                           remarkPlugins={[remarkGfm]}
-                          rehypePlugins={[rehypeRaw, rehypeHighlight]}
-                          components={{ table: MarkdownTable }}
+                          rehypePlugins={[rehypeRaw, [rehypeHighlight, REHYPE_HIGHLIGHT_OPTIONS]]}
+                          components={{ pre: MarkdownPre, table: MarkdownTable }}
                         >
                           {c.body}
                         </ReactMarkdown>

@@ -5,6 +5,7 @@ import rehypeHighlight from "rehype-highlight"
 import remarkGfm from "remark-gfm"
 import { HTML_PREVIEW_EXTS, IMAGE_PREVIEW_EXTS, PDF_PREVIEW_EXTS, type PreviewFileInfo } from "../lib/markdown-links"
 import { MarkdownTable } from "./MarkdownTable"
+import { MarkdownPre, REHYPE_HIGHLIGHT_OPTIONS } from "./MermaidBlock"
 
 const MD_PREVIEW_EXT = ".md"
 const HTML_IFRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
@@ -116,8 +117,8 @@ export function FilePreviewContent({
               ) : (
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[rehypeHighlight]}
-                  components={{ table: MarkdownTable }}
+                  rehypePlugins={[[rehypeHighlight, REHYPE_HIGHLIGHT_OPTIONS]]}
+                  components={{ pre: MarkdownPre, table: MarkdownTable }}
                 >
                   {textContent ?? ""}
                 </ReactMarkdown>
