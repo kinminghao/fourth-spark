@@ -24,6 +24,7 @@ interface LayoutState {
   toggleSidePanel: () => void
   setSidePanelOpen: (open: boolean) => void
   setRunViewMode: (mode: RunViewMode) => void
+  toggleRunViewMode: () => void
   startGuideTour: (section?: GuideSection | null) => void
   stopGuideTour: () => void
 }
@@ -76,5 +77,13 @@ export const useLayoutStore = create<LayoutState>((set) => ({
   setRunViewMode(mode) {
     localStorage.setItem(RUN_VIEW_MODE_KEY, mode)
     set({ runViewMode: mode })
+  },
+
+  toggleRunViewMode() {
+    set((state) => {
+      const next: RunViewMode = state.runViewMode === "decision" ? "transcript" : "decision"
+      localStorage.setItem(RUN_VIEW_MODE_KEY, next)
+      return { runViewMode: next }
+    })
   },
 }))

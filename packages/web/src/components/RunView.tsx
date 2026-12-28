@@ -844,6 +844,7 @@ export function RunView({
   const activeRepo = useRepoStore((state) => state.repos.find((r) => r.id === state.activeRepoId) ?? null)
   const runViewMode = useLayoutStore((state) => state.runViewMode)
   const setRunViewMode = useLayoutStore((state) => state.setRunViewMode)
+  const toggleRunViewMode = useLayoutStore((state) => state.toggleRunViewMode)
   const activeSessionId = useSessionStore((state) => state.activeSessionId)
   const session = useSessionStore((state) => state.sessions.find((item) => item.id === state.activeSessionId) ?? null)
   const messages = useSessionStore((state) => {
@@ -939,6 +940,29 @@ export function RunView({
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [status, abortSession, activeRepoId])
+
+  useEffect(() => {
+    if (!activeSessionId) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== "v") return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (document.querySelector('[role="dialog"]')) return
+      event.preventDefault()
+      toggleRunViewMode()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [activeSessionId, toggleRunViewMode])
 
   const matchingParentId = useIssueStore((state) => state.matchingParentId)
 
@@ -1054,7 +1078,7 @@ export function RunView({
               )}
               <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">View</span>
-                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
+                <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} shortcut="V" />
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-14 shrink-0 font-mono text-xs text-fg-5">Status</span>
@@ -1189,7 +1213,7 @@ export function RunView({
             转交
           </button>
         )}
-        <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} />
+        <ViewModeSwitcher mode={runViewMode} onChange={setRunViewMode} shortcut="V" />
         <StatusBadge status={status} outcome={outcome} stopping={stopping} reason={errorReason} />
         {onToggleRightPanel &&
           (() => {
