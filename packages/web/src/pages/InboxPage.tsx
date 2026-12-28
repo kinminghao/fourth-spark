@@ -1168,6 +1168,11 @@ export function InboxPage() {
         <FilePreviewModal
           file={previewFile}
           onClose={() => setPreviewFile(null)}
+          fileContext={{
+            repoId: selectedItem?.repoId,
+            sessionId: selectedItem?.sessionId,
+            projectRoot: selectedItem?.repoLocalPath ?? null,
+          }}
           renderMarkdown={(md, currentFile) => (
             <MarkdownContent
               fileContext={{

@@ -1,4 +1,5 @@
 import { getSessionAbsoluteFileUrl, getSessionFileUrl } from "./api-client"
+import { getApiBaseUrl } from "./config"
 
 export interface PreviewFileInfo {
   url: string
@@ -20,6 +21,7 @@ export interface MarkdownFileContext {
 export const IMAGE_PREVIEW_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"])
 export const HTML_PREVIEW_EXTS = new Set([".html", ".htm"])
 export const PDF_PREVIEW_EXTS = new Set([".pdf"])
+export const STANDALONE_PREVIEW_EXTS = new Set([".md"])
 export const TEXT_PREVIEW_EXTS = new Set([
   ".md",
   ".txt",
@@ -244,4 +246,74 @@ export function classifyMarkdownHref(rawHref: string | undefined, ctx?: Markdown
   }
 
   return { kind: "local-file", url: previewUrl, name, ext, localPath: resolvedLocalPath, hash }
+}
+
+const SESSION_FILE_URL_RE = /\/api\/repos\/([^/]+)\/sessions\/([^/]+)\/(?:file(?:\?|$)|files\/)/
+
+export type StandalonePreviewContext = Pick<MarkdownFileContext, "repoId" | "sessionId" | "projectRoot">
+
+export function isAllowedPreviewUrl(rawUrl: string): boolean {
+  const url = rawUrl.trim()
+  if (!url) return false
+  if (url.startsWith("/api/") && !url.startsWith("//")) return true
+  const apiBase = getApiBaseUrl()
+  if (apiBase && url.startsWith(`${apiBase}/api/`)) return true
+  return false
+}
+
+export function buildStandalonePreviewUrl(file: PreviewFileInfo, ctx?: StandalonePreviewContext): string {
+  const params = new URLSearchParams()
+  params.set("url", file.url)
+  params.set("name", file.name)
+  params.set("ext", file.ext)
+  if (file.path) params.set("path", file.path)
+  if (ctx?.repoId) params.set("repoId", ctx.repoId)
+  if (ctx?.sessionId) params.set("sessionId", ctx.sessionId)
+  if (ctx?.projectRoot) params.set("projectRoot", ctx.projectRoot)
+  return `/preview?${params.toString()}`
+}
+
+export function getNewTabPreviewUrl(file: PreviewFileInfo, ctx?: StandalonePreviewContext): string {
+  if (STANDALONE_PREVIEW_EXTS.has(file.ext.toLowerCase()) && isAllowedPreviewUrl(file.url)) {
+    return buildStandalonePreviewUrl(file, ctx)
+  }
+  return file.url
+}
+
+export interface ParsedStandalonePreview {
+  file: PreviewFileInfo
+  repoId?: string
+  sessionId?: string
+  projectRoot?: string
+}
+
+export function parseStandalonePreviewSearch(search: string): ParsedStandalonePreview | null {
+  const params = new URLSearchParams(search)
+  const rawUrl = params.get("url")?.trim() ?? ""
+  if (!isAllowedPreviewUrl(rawUrl)) return null
+
+  const path = params.get("path")?.trim() || undefined
+  const inferredSource = path ?? splitPathAndSuffix(rawUrl).pathPart
+  const name = params.get("name")?.trim() || getBasename(inferredSource) || "file"
+  const rawExt = params.get("ext")?.trim() || getExtension(name) || getExtension(inferredSource)
+  const ext = rawExt.toLowerCase()
+
+  let repoId = params.get("repoId")?.trim() || undefined
+  let sessionId = params.get("sessionId")?.trim() || undefined
+  const projectRoot = params.get("projectRoot")?.trim() || undefined
+
+  if (!repoId || !sessionId) {
+    const match = rawUrl.match(SESSION_FILE_URL_RE)
+    if (match) {
+      repoId = repoId ?? safeDecodeURIComponent(match[1])
+      sessionId = sessionId ?? safeDecodeURIComponent(match[2])
+    }
+  }
+
+  return {
+    file: { url: rawUrl, name, ext, path },
+    repoId,
+    sessionId,
+    projectRoot,
+  }
 }

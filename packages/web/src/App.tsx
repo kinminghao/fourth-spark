@@ -11,6 +11,7 @@ import { AnalyticsPage } from "./pages/AnalyticsPage"
 import { BoardPage } from "./pages/BoardPage"
 import { DevPage } from "./pages/DevPage"
 import { InboxPage } from "./pages/InboxPage"
+import { PreviewPage } from "./pages/PreviewPage"
 import { ReposPage } from "./pages/ReposPage"
 import { RunPage } from "./pages/RunPage"
 import { SchedulesPage } from "./pages/SchedulesPage"
@@ -173,11 +174,24 @@ function AppInner() {
   )
 }
 
+function AppEntry() {
+  const location = useLocation()
+  if (location.pathname === "/preview") {
+    return (
+      <>
+        {guarded(PreviewPage)}
+        <ToastContainer />
+      </>
+    )
+  }
+  return <AppInner />
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <ErrorBoundary fallback={(error, reset) => <AppCrashFallback error={error} reset={reset} />}>
-        <AppInner />
+        <AppEntry />
       </ErrorBoundary>
     </BrowserRouter>
   )

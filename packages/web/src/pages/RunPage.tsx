@@ -1098,6 +1098,11 @@ export function RunPage() {
             <div className="min-h-0 flex-1 bg-base">
               <FilePreviewContent
                 file={preview.tabs[preview.activeIdx]}
+                fileContext={{
+                  repoId: effectiveRepoId,
+                  sessionId: activeSessionId,
+                  projectRoot: activeRepo?.localPath ?? null,
+                }}
                 renderMarkdown={(md, currentFile) => (
                   <MarkdownContent
                     fileContext={{
