@@ -1,15 +1,28 @@
 import clsx from "clsx"
 import { ArrowUp } from "lucide-react"
-import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import { useVoiceInput } from "../hooks/use-voice-input"
 import type { Message, ModelInfo, PromptFile, RuntimeCapabilities, Session, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
 import { classifyPart, getQuestions, isQuestionPendingInMessages } from "../lib/message-parts"
+import { formatReviewCommentsPrompt } from "../lib/review-comments"
 import { getConfigControls } from "../lib/session-config"
 import { useDraftStore } from "../stores/draft-store"
 import { useRepoStore } from "../stores/repo-store"
+import { EMPTY_REVIEW_COMMENTS, useReviewCommentStore } from "../stores/review-comment-store"
 import { EMPTY_MESSAGES, useSessionStore } from "../stores/session-store"
+import { useToastStore } from "../stores/toast-store"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
+import { ReviewCommentTray } from "./ReviewCommentTray"
 import { VoiceButton } from "./VoiceButton"
 import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
 
@@ -55,6 +68,10 @@ export interface InputBarProps {
   session?: Session | null
   messages?: readonly Message[]
   status?: string
+  /** Enables paragraph review comment tray & batch sending (Inbox decision view only). */
+  enableParagraphComments?: boolean
+  /** Message ID currently displayed for paragraph comments; drafts are strictly scoped to this message. */
+  annotationMessageId?: string | null
   onSend?: (content: string, opts?: { model?: string; variant?: string; files?: PromptFile[] }) => Promise<boolean>
   textareaRef?: RefObject<HTMLTextAreaElement | null>
 }
@@ -66,6 +83,8 @@ export function InputBar({
   session: sessionProp,
   messages: messagesProp,
   status: statusProp,
+  enableParagraphComments = false,
+  annotationMessageId = null,
   onSend,
   textareaRef: externalTextareaRef,
 }: InputBarProps) {
@@ -109,6 +128,15 @@ export function InputBar({
   const sendMessage = useSessionStore((state) => state.sendMessage)
   const setDraft = useDraftStore((s) => s.setDraft)
   const clearDraft = useDraftStore((s) => s.clearDraft)
+  const sessionReviewComments = useReviewCommentStore((s) =>
+    activeSessionId ? (s.commentsBySession[activeSessionId] ?? EMPTY_REVIEW_COMMENTS) : EMPTY_REVIEW_COMMENTS,
+  )
+  const markMessageDraftsSent = useReviewCommentStore((s) => s.markMessageDraftsSent)
+  const pendingReviewComments = useMemo(() => {
+    if (!enableParagraphComments || !annotationMessageId) return EMPTY_REVIEW_COMMENTS
+    return sessionReviewComments.filter((item) => item.messageId === annotationMessageId && item.status === "draft")
+  }, [enableParagraphComments, annotationMessageId, sessionReviewComments])
+  const hasPendingReviewComments = pendingReviewComments.length > 0
   const hasPendingQuestion = useHasPendingQuestion(activeSessionId, messagesProp)
   const hasPendingPermission = useHasPendingPermission(activeSessionId, messagesProp)
 
@@ -422,10 +450,18 @@ export function InputBar({
   }
 
   const submit = async () => {
-    const content = expandFoldedTexts(value.trim())
-    if (disabled || busyBlocked || hasPendingPermission || (!content && attachments.length === 0)) {
+    const expandedInput = expandFoldedTexts(value.trim())
+    if (
+      disabled ||
+      busyBlocked ||
+      hasPendingPermission ||
+      (!expandedInput && attachments.length === 0 && !hasPendingReviewComments)
+    ) {
       return
     }
+    const content = hasPendingReviewComments
+      ? formatReviewCommentsPrompt(pendingReviewComments, expandedInput)
+      : expandedInput
     const ok = await dispatchMessage(
       content,
       selectedModel || undefined,
@@ -433,10 +469,21 @@ export function InputBar({
       attachmentsSupported && promptFiles.length > 0 ? promptFiles : undefined,
     )
     if (ok) {
+      if (hasPendingReviewComments && activeSessionId && annotationMessageId) {
+        markMessageDraftsSent(activeSessionId, annotationMessageId)
+      }
       setValue("")
       clear()
       if (activeSessionId) clearDraft(activeSessionId)
     }
+  }
+
+  const handleInsertReviewComments = (formattedPrompt: string) => {
+    const nextValue = value.trim() ? `${formattedPrompt}\n\n---\n**补充说明**：\n${value.trim()}` : formattedPrompt
+    setValue(nextValue)
+    if (activeSessionId) setDraft(activeSessionId, nextValue)
+    useToastStore.getState().addToast("已将批注汇总填入输入框", "info")
+    requestAnimationFrame(() => textareaRef.current?.focus())
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -457,7 +504,9 @@ export function InputBar({
           ? queueingSupported
             ? "输入消息将排队等待处理…"
             : "当前任务正在运行，请等待完成或点击停止…"
-          : "enter a command…"
+          : hasPendingReviewComments
+            ? `可补充总体说明，或直接发送已批注的 ${pendingReviewComments.length} 处内容…`
+            : "enter a command…"
 
   const promptColor = !activeSessionId
     ? "text-fg-5"
@@ -479,6 +528,17 @@ export function InputBar({
         textareaRef={voice.textareaRef}
         wrapperClassName="fs-glass absolute bottom-full left-0 right-0 z-20 border-t border-line"
       />
+
+      {enableParagraphComments && activeSessionId && (
+        <ReviewCommentTray
+          sessionId={activeSessionId}
+          activeMessageId={annotationMessageId}
+          sendDisabled={disabled || busyBlocked || hasPendingPermission}
+          onSendComments={() => void submit()}
+          onInsertIntoInput={handleInsertReviewComments}
+          className="mx-auto max-w-4xl"
+        />
+      )}
 
       <AttachmentStrip
         attachments={attachments}
@@ -552,7 +612,10 @@ export function InputBar({
             disabled ||
             busyBlocked ||
             hasPendingPermission ||
-            (value.trim().length === 0 && attachments.length === 0 && foldedTexts.length === 0)
+            (value.trim().length === 0 &&
+              attachments.length === 0 &&
+              foldedTexts.length === 0 &&
+              !hasPendingReviewComments)
           }
           aria-label="Send message"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-fg-5 disabled:shadow-none"
