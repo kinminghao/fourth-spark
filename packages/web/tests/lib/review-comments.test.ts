@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
   buildQuotePreview,
+  buildTableCellMetaLookup,
+  cleanTableCellMarkdown,
   extractMarkdownHeadings,
   findSectionHeading,
   formatReviewCommentsPrompt,
@@ -124,5 +126,49 @@ describe("review-comments helpers", () => {
     expect(prompt).toContain("> - POST /api/comments 返回全部列表")
     expect(prompt).toContain("**批注**：需要支持分页")
     expect(prompt).toContain("请更新后列出改动摘要")
+  })
+
+  test("extracts table cell coordinates and formats cell comments with row/column context", () => {
+    expect(cleanTableCellMarkdown("|  未做  |")).toBe("未做")
+
+    const th1 = { tagName: "th", children: [{ type: "text", value: "模块" }] }
+    const th2 = { tagName: "th", children: [{ type: "text", value: "状态" }] }
+    const td1 = { tagName: "td", children: [{ type: "text", value: "跨设备同步" }] }
+    const td2 = { tagName: "td", children: [{ type: "text", value: "未做" }] }
+    const tableNode = {
+      tagName: "table",
+      children: [
+        { tagName: "thead", children: [{ tagName: "tr", children: [th1, th2] }] },
+        { tagName: "tbody", children: [{ tagName: "tr", children: [td1, td2] }] },
+      ],
+    }
+
+    const lookup = buildTableCellMetaLookup(tableNode)
+    expect(lookup.get(th2)?.contextLabel).toBe("表头 · 「状态」列")
+    expect(lookup.get(td1)?.contextLabel).toBe("第 1 行 · 「模块」列")
+    expect(lookup.get(td2)?.contextLabel).toBe("第 1 行「跨设备同步」 · 「状态」列")
+
+    const cellComment: ReviewComment = {
+      id: "cell-1",
+      sessionId: "s1",
+      messageId: "m1",
+      partIndex: 0,
+      blockKey: "m1:p0:cell:10-20",
+      blockType: "cell",
+      blockOrder: 10,
+      sectionHeading: "当前进展",
+      cellContext: lookup.get(td2)?.contextLabel,
+      quoteMarkdown: "未做",
+      quotePreview: "未做",
+      comment: "这一项排进下周迭代",
+      status: "draft",
+      createdAt: 1,
+      updatedAt: 1,
+    }
+
+    const prompt = formatReviewCommentsPrompt([cellComment])
+    expect(prompt).toContain("### 1. 表格单元格 · 当前进展（第 1 行「跨设备同步」 · 「状态」列）")
+    expect(prompt).toContain("> 未做")
+    expect(prompt).toContain("**批注**：这一项排进下周迭代")
   })
 })

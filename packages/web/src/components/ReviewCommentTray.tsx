@@ -28,7 +28,7 @@ export function scrollToAnnotationBlock(blockKey: string): boolean {
   const selector = `[data-annotation-block="${escapeAttrValue(blockKey)}"]`
   const target = document.querySelector(selector)
   if (!target) return false
-  target.scrollIntoView?.({ behavior: "smooth", block: "center" })
+  target.scrollIntoView?.({ behavior: "smooth", block: "center", inline: "center" })
   target.classList.add("fs-highlight")
   window.setTimeout(() => target.classList.remove("fs-highlight"), HIGHLIGHT_DURATION_MS)
   return true
@@ -151,7 +151,7 @@ export function ReviewCommentTray({
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-4">
                       <span className="shrink-0 rounded bg-elevated px-1 py-px font-mono text-[10px] text-fg-3">
-                        {item.sectionHeading ?? getBlockTypeLabel(item.blockType)}
+                        {item.cellContext ?? item.sectionHeading ?? getBlockTypeLabel(item.blockType)}
                       </span>
                       <span className="truncate font-mono text-[10px] text-fg-5">{item.quotePreview}</span>
                     </div>
@@ -244,7 +244,7 @@ export function ReviewCommentTray({
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-fg-5">
                         <span className="shrink-0 rounded bg-elevated px-1 py-px font-mono text-fg-4">
-                          {item.sectionHeading ?? getBlockTypeLabel(item.blockType)}
+                          {item.cellContext ?? item.sectionHeading ?? getBlockTypeLabel(item.blockType)}
                         </span>
                         <span className="truncate font-mono">{item.quotePreview}</span>
                       </div>

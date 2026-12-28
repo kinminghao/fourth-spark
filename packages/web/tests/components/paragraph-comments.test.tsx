@@ -197,4 +197,124 @@ describe("Inbox paragraph comments workflow", () => {
     })
     expect(container.textContent).toContain("已核对 1/2")
   })
+
+  test("supports commenting on individual table cells with row/column context and folds after sending", async () => {
+    const tableMessages: Message[] = [
+      { id: "u1", role: "user", parts: [{ type: "text", text: "列出方案对比表" }] },
+      {
+        id: "a-table",
+        role: "assistant",
+        parts: [
+          {
+            type: "text",
+            text: [
+              "## 当前进展",
+              "",
+              "| 模块 | 状态 | 说明 |",
+              "| --- | --- | --- |",
+              "| 段落批注 | 已完成 | 支持原地批注 |",
+              "| 跨设备同步 | 未做 | 仅本地存储 |",
+            ].join("\n"),
+          },
+        ],
+      },
+    ]
+
+    // Disabled by default when enableParagraphComments is not set
+    const { container: disabledView } = render(
+      <SessionDecisionView sessionId="s-tbl" messages={tableMessages} todos={[]} onOpenTranscript={() => {}} />,
+    )
+    expect(disabledView.querySelectorAll('button[aria-label^="备注单元格"]')).toHaveLength(0)
+
+    const sentPayloads: string[] = []
+    const { container } = render(
+      <div>
+        <SessionDecisionView
+          sessionId="s-tbl"
+          messages={tableMessages}
+          todos={[]}
+          enableParagraphComments
+          onOpenTranscript={() => {}}
+        />
+        <InputBar
+          repoId="r1"
+          sessionId="s-tbl"
+          messages={tableMessages}
+          status="idle"
+          enableParagraphComments
+          annotationMessageId="a-table"
+          onSend={async (content) => {
+            sentPayloads.push(content)
+            return true
+          }}
+        />
+      </div>,
+    )
+
+    // 3 header cells + 6 body cells = 9 annotatable cells
+    const cellButtons = Array.from(
+      container.querySelectorAll('button[aria-label^="备注单元格"]'),
+    ) as HTMLButtonElement[]
+    expect(cellButtons).toHaveLength(9)
+
+    // Click cell (row 2 "跨设备同步", col "状态" -> "未做")
+    const targetCellBtn = cellButtons.find((btn) =>
+      btn.getAttribute("aria-label")?.includes("第 2 行「跨设备同步」 · 「状态」列"),
+    )
+    expect(targetCellBtn).toBeDefined()
+    act(() => {
+      targetCellBtn?.click()
+    })
+
+    // Portal popover opens in document.body
+    const popover = document.body.querySelector('[role="dialog"][aria-label="单元格备注"]')
+    expect(popover).not.toBeNull()
+    expect(popover?.textContent).toContain("第 2 行「跨设备同步」 · 「状态」列")
+
+    const cellInput = popover?.querySelector('textarea[aria-label="输入单元格备注"]') as HTMLTextAreaElement
+    expect(cellInput).not.toBeNull()
+    act(() => {
+      setTextareaValue(cellInput, "这项需要补到下个版本")
+    })
+    const saveCellBtn = Array.from(popover?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("保存备注"),
+    )
+    act(() => {
+      saveCellBtn?.click()
+    })
+
+    // Cell is highlighted as draft and tray displays the coordinate
+    expect(container.querySelectorAll(".fs-annotatable-cell-draft")).toHaveLength(1)
+    expect(container.textContent).toContain("待发批注 (1)")
+    expect(container.textContent).toContain("第 2 行「跨设备同步」 · 「状态」列")
+
+    // Send via tray
+    const sendAllBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("汇总发送"))
+    await act(async () => {
+      sendAllBtn?.click()
+    })
+
+    expect(sentPayloads).toHaveLength(1)
+    expect(sentPayloads[0]).toContain("表格单元格 · 当前进展（第 2 行「跨设备同步」 · 「状态」列）")
+    expect(sentPayloads[0]).toContain("> 未做")
+    expect(sentPayloads[0]).toContain("这项需要补到下个版本")
+
+    // After sending: cell switches to folded sent indicator
+    expect(container.querySelectorAll(".fs-annotatable-cell-draft")).toHaveLength(0)
+    expect(container.querySelectorAll(".fs-annotatable-cell-sent")).toHaveLength(1)
+    const sentCellBadge = container.querySelector(
+      'button[aria-label="查看单元格已发批注（1 条）"]',
+    ) as HTMLButtonElement
+    expect(sentCellBadge).not.toBeNull()
+
+    // Re-opening the sent cell popover shows folded "已发批注 (1)"
+    act(() => {
+      sentCellBadge.click()
+    })
+    const sentPopover = document.body.querySelector('[role="dialog"][aria-label="单元格备注"]')
+    const sentToggleInPopover = Array.from(sentPopover?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("已发批注 (1)"),
+    )
+    expect(sentToggleInPopover?.getAttribute("aria-expanded")).toBe("false")
+  })
 })

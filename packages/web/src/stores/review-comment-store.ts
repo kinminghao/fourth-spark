@@ -12,6 +12,7 @@ export interface AddReviewCommentInput {
   blockType: AnnotatableBlockType
   blockOrder: number
   sectionHeading?: string
+  cellContext?: string
   quoteMarkdown: string
   comment: string
 }
@@ -110,6 +111,7 @@ export const useReviewCommentStore = create<ReviewCommentState>((set, get) => ({
       blockType: input.blockType,
       blockOrder: input.blockOrder,
       sectionHeading: input.sectionHeading,
+      cellContext: input.cellContext,
       quoteMarkdown: input.quoteMarkdown,
       quotePreview: buildQuotePreview(input.quoteMarkdown),
       comment: text,
