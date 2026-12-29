@@ -32,6 +32,20 @@ const SYNC_ITEMS: Array<{ key: keyof PeerSyncScope; label: string; description: 
   { key: "settings", label: "通用配置与运维规则", description: "钉选模型、智能运维参数、命令黑名单等偏好" },
 ]
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "")
+  if (!raw) return fallback
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown }
+    if (typeof parsed?.error === "string" && parsed.error.trim()) {
+      return parsed.error.trim()
+    }
+  } catch {
+    // plain text error message
+  }
+  return raw
+}
+
 function formatRelative(ts: number | null): string {
   if (!ts) return "从未"
   const diff = Math.max(0, Date.now() - ts)
@@ -174,7 +188,7 @@ export function PeersSettingsSection() {
       setNewName("")
       addToast(`已与 ${created.name} 建立双向互联，正在同步资产`, "success")
     } catch (err) {
-      setAddError(err instanceof Error ? err.message : "连接失败")
+      setAddError(extractErrorMessage(err, "连接失败"))
     } finally {
       setAdding(false)
     }

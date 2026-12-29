@@ -6,7 +6,7 @@ import {
   rewriteRemoteRepoUrls,
 } from "../../../../src/lib/peers/federation"
 import { parseSyncScope } from "../../../../src/lib/peers/identity"
-import { constantTimeTokenMatch } from "../../../../src/lib/peers/peer-manager"
+import { constantTimeTokenMatch, shouldBypassLanHttpsRedirect } from "../../../../src/lib/peers/peer-manager"
 import { incomingWinsLww, isSyncableSettingKey, mergeMemoryHistory } from "../../../../src/lib/peers/sync-engine"
 import {
   DEFAULT_SYNC_SCOPE,
@@ -251,6 +251,26 @@ describe("peer security & WebSocket bridging", () => {
     expect(constantTimeTokenMatch("abc123", "abc124")).toBe(false)
     expect(constantTimeTokenMatch("abc123", "abc12")).toBe(false)
     expect(constantTimeTokenMatch("", "abc")).toBe(false)
+  })
+
+  test("shouldBypassLanHttpsRedirect skips HTTP->HTTPS redirect for peer calls but keeps browser redirect", () => {
+    const handshakeUrl = new URL("http://100.64.0.67:3000/api/peers/handshake")
+    expect(shouldBypassLanHttpsRedirect(new Request(handshakeUrl, { method: "POST" }), handshakeUrl)).toBe(true)
+
+    const forwardedUrl = new URL("http://100.64.0.67:3000/api/repos")
+    expect(
+      shouldBypassLanHttpsRedirect(
+        new Request(forwardedUrl, { headers: { [PEER_HEADER_FORWARDED]: "1" } }),
+        forwardedUrl,
+      ),
+    ).toBe(true)
+
+    const peerWsUrl = new URL("http://100.64.0.67:3000/api/ws?peerId=p1&token=t1")
+    expect(shouldBypassLanHttpsRedirect(new Request(peerWsUrl), peerWsUrl)).toBe(true)
+
+    // Normal browser page visit on LAN/Tailscale IP should still redirect to HTTPS
+    const browserUrl = new URL("http://100.64.0.67:3000/inbox")
+    expect(shouldBypassLanHttpsRedirect(new Request(browserUrl), browserUrl)).toBe(false)
   })
 
   test("peerRoutes rejects multi-hop forwarded proxy requests with 403", async () => {

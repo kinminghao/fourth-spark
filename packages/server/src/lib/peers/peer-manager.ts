@@ -108,6 +108,38 @@ export function isPeerForwardedRequest(req: Request): boolean {
   return req.headers.get(PEER_HEADER_FORWARDED) === "1"
 }
 
+/**
+ * Returns true when an incoming HTTP/WS request is a peer-to-peer server call
+ * that MUST NOT be redirected from HTTP (:3000) to self-signed LAN HTTPS (:3443).
+ */
+export function shouldBypassLanHttpsRedirect(req: Request, url: URL): boolean {
+  if (isPeerForwardedRequest(req)) return true
+  if (url.pathname.startsWith("/api/peers/")) return true
+  if (url.pathname === "/api/ws" && url.searchParams.has("peerId")) return true
+  return false
+}
+
+/**
+ * Fetch wrapper for peer-to-peer calls on Tailscale/LAN.
+ * Allows connecting to peers serving Fourth Spark's self-signed LAN HTTPS (:3443)
+ * in addition to plain HTTP (:3000), while relying on pairToken authentication.
+ */
+function peerFetch(url: string, init?: RequestInit): Promise<Response> {
+  if (url.startsWith("https://")) {
+    return fetch(url, { ...init, tls: { rejectUnauthorized: false } } as RequestInit)
+  }
+  return fetch(url, init)
+}
+
+function createPeerWebSocket(wsUrl: string): WebSocket {
+  if (wsUrl.startsWith("wss://")) {
+    return new (WebSocket as unknown as new (url: string, opts?: Record<string, unknown>) => WebSocket)(wsUrl, {
+      tls: { rejectUnauthorized: false },
+    })
+  }
+  return new WebSocket(wsUrl)
+}
+
 export function extractPeerScopeParam(urlOrReq: Request | string): string | null {
   try {
     const url = typeof urlOrReq === "string" ? new URL(urlOrReq) : new URL(urlOrReq.url)
@@ -431,7 +463,7 @@ class PeerManagerImpl {
     const startTs = Date.now()
     let resp: Response
     try {
-      resp = await fetch(`${normalizedUrl}/api/peers/handshake`, {
+      resp = await peerFetch(`${normalizedUrl}/api/peers/handshake`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -566,7 +598,7 @@ class PeerManagerImpl {
 
     try {
       const self = await getLocalPeerIdentity()
-      const resp = await fetch(`${peer.url}/api/peers/internal/ping`, {
+      const resp = await peerFetch(`${peer.url}/api/peers/internal/ping`, {
         method: "GET",
         headers: {
           [PEER_HEADER_ID]: self.peerId,
@@ -666,7 +698,7 @@ class PeerManagerImpl {
       }
 
       const targetUrl = `${peer.url}${path.startsWith("/") ? path : `/${path}`}`
-      const resp = await fetch(targetUrl, {
+      const resp = await peerFetch(targetUrl, {
         ...init,
         headers,
         signal: init?.signal ?? AbortSignal.timeout(init?.timeoutMs ?? FANOUT_TIMEOUT_MS),
@@ -747,7 +779,7 @@ class PeerManagerImpl {
 
     let upstream: Response
     try {
-      upstream = await fetch(targetUrl, {
+      upstream = await peerFetch(targetUrl, {
         method,
         headers: outHeaders,
         body: forwardedBody,
@@ -816,7 +848,7 @@ class PeerManagerImpl {
 
     let socket: WebSocket
     try {
-      socket = new WebSocket(wsUrl)
+      socket = createPeerWebSocket(wsUrl)
     } catch {
       this.schedulePeerWsReconnect(peer, pool)
       return
