@@ -3,6 +3,7 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { db } from "../db/index"
 import { gitHosts } from "../db/schema"
+import { notifyAssetChanged, recordSyncTombstone } from "../lib/peers/sync-engine"
 import { parseBody } from "../lib/validation"
 
 const CreateGitHostBody = z.object({
@@ -41,6 +42,7 @@ gitHostRoutes.post("/", async (c) => {
     updatedAt: now,
   }
   await db.insert(gitHosts).values(values)
+  notifyAssetChanged("git_host")
   return c.json({ ...values, token: maskToken(values.token) }, 201)
 })
 
@@ -58,11 +60,15 @@ gitHostRoutes.put("/:id", async (c) => {
   await db.update(gitHosts).set(updates).where(eq(gitHosts.id, id))
   const [row] = await db.select().from(gitHosts).where(eq(gitHosts.id, id))
   if (!row) return c.json({ error: "not found" }, 404)
+  notifyAssetChanged("git_host")
   return c.json({ ...row, token: maskToken(row.token) })
 })
 
 gitHostRoutes.delete("/:id", async (c) => {
-  await db.delete(gitHosts).where(eq(gitHosts.id, c.req.param("id")))
+  const id = c.req.param("id")
+  await db.delete(gitHosts).where(eq(gitHosts.id, id))
+  await recordSyncTombstone("git_host", id)
+  notifyAssetChanged("git_host")
   return c.json({ ok: true })
 })
 

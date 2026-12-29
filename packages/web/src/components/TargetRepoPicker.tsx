@@ -9,6 +9,7 @@ import {
   repoVisual,
   splitRepoDisplay,
 } from "../lib/repo-picker-prefs"
+import { PeerBadge } from "./PeerBadge"
 
 export interface TargetRepoPickerProps {
   repos: readonly Repo[]
@@ -68,6 +69,7 @@ function RepoCard({
             <span className={clsx("truncate text-xs font-semibold", selected ? "text-fg" : "text-fg-2")}>
               {shortName}
             </span>
+            <PeerBadge peerName={repo.peerName} isLocal={repo.isLocal} />
             {selected && (
               <span
                 aria-hidden="true"

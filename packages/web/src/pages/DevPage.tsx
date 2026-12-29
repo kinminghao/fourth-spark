@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { KanbanBoard } from "../components/KanbanBoard"
+import { PeerBadge } from "../components/PeerBadge"
 import { Button, CountBadge, SearchInput, SegmentedControl } from "../components/ui"
 import * as api from "../lib/api-client"
 import { useIssueStore } from "../stores/issue-store"
@@ -167,6 +168,7 @@ function DevRepoSelector({
                     <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={repo.name}>
                       {shortRepo(repo.name)}
                     </span>
+                    <PeerBadge peerName={repo.peerName} isLocal={repo.isLocal} />
                     {cnt > 0 && <CountBadge count={cnt} highlight={active} />}
                     {active && <Check className="h-3.5 w-3.5 shrink-0" />}
                   </button>

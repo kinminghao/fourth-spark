@@ -25,6 +25,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { AgentBadge } from "../components/AgentBadge"
+import { PeerBadge } from "../components/PeerBadge"
 import {
   ActiveIndicator,
   Button,
@@ -52,6 +53,7 @@ import type {
 import * as api from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
 import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
+import { usePeerStore } from "../stores/peer-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
@@ -378,6 +380,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
               {repos.map((r) => (
                 <option key={r.id} value={r.id}>
                   {shortRepo(r.name)}
+                  {r.isLocal === false && r.peerName ? ` (${r.peerName})` : ""}
                 </option>
               ))}
             </select>
@@ -659,6 +662,7 @@ export function SchedulesPage() {
   const [confirmDelete, setConfirmDelete] = useState<ScheduledTask | null>(null)
   const [deleting, setDeleting] = useState(false)
 
+  const peerScope = usePeerStore((s) => s.peerScope)
   const loadTasks = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true)
@@ -674,7 +678,7 @@ export function SchedulesPage() {
         if (!silent) setLoading(false)
       }
     },
-    [addToast],
+    [addToast, peerScope],
   )
 
   const loadDetail = useCallback(async (id: string) => {
@@ -946,6 +950,7 @@ export function SchedulesPage() {
                           <Box className="h-2.5 w-2.5 shrink-0" />
                           <span className="truncate">{shortRepo(task.repoName)}</span>
                         </span>
+                        <PeerBadge peerName={task.peerName} isLocal={task.isLocal} />
                         {task.customAgentName && (
                           <AgentBadge
                             name={task.customAgentName}

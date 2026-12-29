@@ -12,6 +12,9 @@ import {
   sessions as sessionsTable,
 } from "../db/schema"
 import { validateBaseAgent } from "../lib/base-agents"
+import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
+import { notifyAssetChanged, recordSyncTombstone } from "../lib/peers/sync-engine"
+import { qualifyId } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
 import { MAX_CONTENT_LENGTH, MAX_NAME_LENGTH, parseBody } from "../lib/validation"
 
@@ -227,6 +230,37 @@ globalCustomAgents.get("/overview", async (c) => {
     }
   })
 
+  if (!isPeerForwardedRequest(c.req.raw)) {
+    const remoteBatches = await peerManager.fanOutToPeers(extractPeerScopeParam(c.req.raw), async (peer) => {
+      const res = await peerManager.fetchPeerJson<typeof overview>(peer, "/api/custom-agents/overview")
+      return res.ok && Array.isArray(res.data) ? res.data : null
+    })
+    const byId = new Map(overview.map((a) => [a.id, a]))
+    for (const { peer, result } of remoteBatches) {
+      for (const remoteAgent of result) {
+        const local = byId.get(remoteAgent.id)
+        if (!local) continue
+        local.stats.runningCount += remoteAgent.stats.runningCount ?? 0
+        local.stats.needsInputCount += remoteAgent.stats.needsInputCount ?? 0
+        local.stats.unreadCount += remoteAgent.stats.unreadCount ?? 0
+        local.stats.totalSessions += remoteAgent.stats.totalSessions ?? 0
+        local.stats.totalCost += remoteAgent.stats.totalCost ?? 0
+        if (
+          remoteAgent.stats.lastActiveAt !== null &&
+          (local.stats.lastActiveAt === null || remoteAgent.stats.lastActiveAt > local.stats.lastActiveAt)
+        ) {
+          local.stats.lastActiveAt = remoteAgent.stats.lastActiveAt
+        }
+        for (const r of remoteAgent.stats.activeRepos ?? []) {
+          const qId = qualifyId(peer.id, r.id)
+          if (local.stats.activeRepos.length < 6 && !local.stats.activeRepos.some((x) => x.id === qId)) {
+            local.stats.activeRepos.push({ id: qId, name: `${r.name} (${peer.name})` })
+          }
+        }
+      }
+    }
+  }
+
   return c.json(overview)
 })
 
@@ -238,6 +272,7 @@ globalCustomAgents.patch("/reorder", async (c) => {
   for (const item of body.items) {
     await db.update(customAgents).set({ sortOrder: item.sortOrder, updatedAt: now }).where(eq(customAgents.id, item.id))
   }
+  notifyAssetChanged("custom_agent")
   return c.json({ ok: true })
 })
 
@@ -272,6 +307,7 @@ globalCustomAgents.post("/", async (c) => {
   }
   await db.insert(customAgents).values(row)
   if (body.fragmentIds?.length) await syncFragmentIds(row.id, body.fragmentIds)
+  notifyAssetChanged("custom_agent")
   const [result] = await attachFragments([row])
   return c.json(result, 201)
 })
@@ -320,6 +356,7 @@ globalCustomAgents.put("/:id", async (c) => {
   if (!isSystem && body.fragmentIds !== undefined) await syncFragmentIds(id, body.fragmentIds)
   const [row] = await db.select().from(customAgents).where(eq(customAgents.id, id))
   if (!row) return c.json({ error: "not found" }, 404)
+  if (row.repoId === null) notifyAssetChanged("custom_agent")
   const [result] = await attachFragments([row])
   return c.json(result)
 })
@@ -327,13 +364,17 @@ globalCustomAgents.put("/:id", async (c) => {
 globalCustomAgents.delete("/:id", async (c) => {
   const id = c.req.param("id")
   const [existing] = await db
-    .select({ isSystem: customAgents.isSystem })
+    .select({ isSystem: customAgents.isSystem, repoId: customAgents.repoId })
     .from(customAgents)
     .where(eq(customAgents.id, id))
   if (existing?.isSystem === 1) {
     return c.json({ error: "系统内置 Agent 不可删除" }, 403)
   }
   await db.delete(customAgents).where(eq(customAgents.id, id))
+  if (existing && existing.repoId === null) {
+    await recordSyncTombstone("custom_agent", id)
+    notifyAssetChanged("custom_agent")
+  }
   return c.json({ ok: true })
 })
 
@@ -449,6 +490,7 @@ globalCustomAgents.post("/import", async (c) => {
   }
   await db.insert(customAgents).values(row)
   if (fragmentIds.length > 0) await syncFragmentIds(row.id, fragmentIds)
+  notifyAssetChanged("custom_agent")
 
   const [result] = await attachFragments([row])
   return c.json(result, 201)
@@ -503,6 +545,7 @@ repoCustomAgents.post("/", async (c) => {
   }
   await db.insert(customAgents).values(row)
   if (body.fragmentIds?.length) await syncFragmentIds(row.id, body.fragmentIds)
+  notifyAssetChanged("custom_agent")
   const [result] = await attachFragments([row])
   return c.json(result, 201)
 })

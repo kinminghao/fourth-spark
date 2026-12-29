@@ -36,6 +36,7 @@ import { AssignTaskModal } from "./AssignTaskModal"
 import { CommandPalette } from "./CommandPalette"
 import { GuideTour } from "./GuideTour"
 import { sectionFromPath } from "./guide-steps"
+import { PeerStatusMenu } from "./PeerStatusMenu"
 import { SpeechPlayer } from "./SpeechPlayer"
 
 interface NavItem {
@@ -1384,6 +1385,8 @@ function DesktopIconRail({
               description="项目源码与文档"
             />
           </a>
+
+          <PeerStatusMenu expanded={expanded} />
 
           <NavLink
             to="/settings"

@@ -17,6 +17,7 @@ import {
   GitBranch,
   Keyboard,
   Loader2,
+  Network,
   Plus,
   RefreshCw,
   Save,
@@ -32,10 +33,12 @@ import {
 } from "lucide-react"
 import type { ReactNode } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import { AntigravityBlacklistSection } from "../components/AntigravityBlacklistSection"
 import { AntigravityUsageSection } from "../components/AntigravityUsageSection"
 import { CodexUsageSection } from "../components/CodexUsageSection"
 import { InlineConfirm } from "../components/InlineConfirm"
+import { PeersSettingsSection } from "../components/PeersSettingsSection"
 import { SpeechSettingsSection } from "../components/SpeechSettingsSection"
 import { Button, PageHeader, SectionCard } from "../components/ui"
 import type { AccountUsage, GitHost, ModelInfo, UsageResult, UsageWindow } from "../lib/api-client"
@@ -55,10 +58,11 @@ function formatElapsed(ts: number): string {
   return `${Math.floor(m / 60)} 小时前`
 }
 
-type Tab = "repos" | "usage" | "git" | "models" | "agents" | "general" | "server" | "diagnostics"
+type Tab = "repos" | "peers" | "usage" | "git" | "models" | "agents" | "general" | "server" | "diagnostics"
 
 const BASE_TABS: { id: Tab; label: string; icon: typeof Zap }[] = [
   { id: "repos", label: "仓库", icon: Box },
+  { id: "peers", label: "设备互联", icon: Network },
   { id: "usage", label: "账号", icon: Zap },
   { id: "git", label: "Git 源站", icon: GitBranch },
   { id: "models", label: "模型", icon: Cpu },
@@ -2399,8 +2403,31 @@ function DiagnosticsSection() {
 }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<Tab>("usage")
+  const [searchParams, setSearchParams] = useSearchParams()
   const tabs = useMemo(() => (isNativePlatform() || getServerUrl() ? [...BASE_TABS, SERVER_TAB] : BASE_TABS), [])
+  const rawTab = searchParams.get("tab") as Tab | null
+  const [tab, setTabState] = useState<Tab>(() => (rawTab && tabs.some((t) => t.id === rawTab) ? rawTab : "usage"))
+
+  useEffect(() => {
+    if (rawTab && tabs.some((t) => t.id === rawTab) && rawTab !== tab) {
+      setTabState(rawTab)
+    }
+  }, [rawTab, tabs, tab])
+
+  const setTab = useCallback(
+    (next: Tab) => {
+      setTabState(next)
+      setSearchParams(
+        (prev) => {
+          const p = new URLSearchParams(prev)
+          p.set("tab", next)
+          return p
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
 
   return (
     <div className="flex-1 overflow-y-auto p-4 md:p-6">
@@ -2432,6 +2459,7 @@ export function SettingsPage() {
 
         <div>
           {tab === "repos" && <RepoListContent embedded />}
+          {tab === "peers" && <PeersSettingsSection />}
           {tab === "usage" && <AccountSection />}
           {tab === "git" && <GitHostSection />}
           {tab === "models" && <ModelManagementSection />}

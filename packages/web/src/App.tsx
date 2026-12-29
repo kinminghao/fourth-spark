@@ -19,6 +19,7 @@ import { SettingsPage } from "./pages/SettingsPage"
 import { useCustomAgentStore } from "./stores/custom-agent-store"
 import { useIssueStore } from "./stores/issue-store"
 import { setNotificationHandler } from "./stores/notifications"
+import { usePeerStore } from "./stores/peer-store"
 import { usePrStore } from "./stores/pr-store"
 import { useRepoStore } from "./stores/repo-store"
 import { useSessionStore } from "./stores/session-store"
@@ -87,9 +88,11 @@ function AppInner() {
     setNotificationHandler(useToastStore.getState().addToast, useToastStore.getState().removeToast)
     void useRepoStore.getState().loadRepos()
     void useCustomAgentStore.getState().loadAgents()
+    const cleanupPeers = usePeerStore.getState().init()
     const cleanupTheme = useThemeStore.getState().init()
     return () => {
       freezeMonitor.stop()
+      cleanupPeers()
       cleanupTheme()
     }
   }, [])

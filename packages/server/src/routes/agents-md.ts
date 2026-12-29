@@ -7,6 +7,7 @@ import { z } from "zod"
 import { db } from "../db/index"
 import { repos } from "../db/schema"
 import { globalOpencodeConfigDir } from "../lib/opencode-config"
+import { notifyAssetChanged, recordAgentsMdUpdated } from "../lib/peers/sync-engine"
 import { parseBody } from "../lib/validation"
 
 async function safeRead(path: string): Promise<string> {
@@ -83,6 +84,9 @@ export function createGlobalAgentsMdRoute(
       return c.json({ error: `Instruction files are not supported by the ${body.runtimeType} runtime` }, 403)
     }
     await safeWrite(resolvePath(body.runtimeType), body.content)
+    const rt = body.runtimeType ?? "opencode"
+    await recordAgentsMdUpdated(rt)
+    notifyAssetChanged("agents_md")
     return c.json({ ok: true })
   })
 

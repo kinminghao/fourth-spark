@@ -54,6 +54,7 @@ import { relativeTime } from "../../lib/date-utils"
 import type { WorkStage } from "../../stores/work-store"
 import { applyProjectOrder, WORK_VIEW_LABELS } from "../../stores/work-store"
 import { AgentBadge } from "../AgentBadge"
+import { PeerBadge } from "../PeerBadge"
 import { ActiveIndicator, Button, CountBadge, IconButton, PanelHeader, StatusPill } from "../ui"
 
 const INBOX_COLLAPSED_LIMIT = 6
@@ -202,6 +203,7 @@ function SidebarInboxRow({ item, selected, onSelect }: { item: InboxItem; select
             <Box className="h-2.5 w-2.5 shrink-0" />
             <span className="truncate">{shortRepo(item.repoName)}</span>
           </span>
+          <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
           {agentLabel && (
             <AgentBadge
               name={agentLabel}
@@ -308,6 +310,7 @@ function SortableProjectItem({
           <span className="min-w-0 flex-1 truncate font-medium" title={proj.repoName}>
             {shortRepo(proj.repoName)}
           </span>
+          <PeerBadge peerName={proj.peerName} isLocal={proj.isLocal} />
           {proj.runningCount > 0 && (
             <span
               title={`${proj.runningCount} 个任务运行中`}

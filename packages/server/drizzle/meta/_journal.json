@@ -113,6 +113,13 @@
       "when": 1797100000000,
       "tag": "0015_scheduled_task_inbox_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797200000000,
+      "tag": "0016_peers_and_sync",
+      "breakpoints": true
     }
   ]
 }

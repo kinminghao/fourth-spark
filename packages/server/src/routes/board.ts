@@ -11,6 +11,9 @@ import {
   sessionLinks,
   sessions,
 } from "../db/schema"
+import { getLocalPeerIdentity } from "../lib/peers/identity"
+import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
+import { parseQualifiedId, qualifyId } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
 
 export type BoardColumn = "backlog" | "in_progress" | "in_review" | "done"
@@ -37,6 +40,9 @@ export interface BoardCard {
   issueId: string
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   number: number
   title: string
   state: string
@@ -176,7 +182,7 @@ async function collectLiveStatusBySession(repoIds: string[]): Promise<Map<string
 
 export const boardRoutes = new Hono()
 
-// GET /api/board?repoId=<optional>&agentId=<optional>&q=<optional>&agentOnly=<optional>&doneLimit=<optional>
+// GET /api/board?repoId=<optional>&agentId=<optional>&q=<optional>&agentOnly=<optional>&doneLimit=<optional>&peerId=<optional>
 boardRoutes.get("/", async (c) => {
   const repoIdFilter = c.req.query("repoId")?.trim() || undefined
   const agentFilter = c.req.query("agentId")?.trim() || undefined
@@ -185,123 +191,56 @@ boardRoutes.get("/", async (c) => {
   const rawDoneLimit = Number(c.req.query("doneLimit") ?? 30)
   const doneLimit = Number.isFinite(rawDoneLimit) ? Math.max(0, Math.min(200, rawDoneLimit)) : 30
 
-  const repoRows = repoIdFilter
-    ? await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.id, repoIdFilter))
-    : await db.select({ id: repos.id, name: repos.name }).from(repos)
-
-  if (repoRows.length === 0) {
+  const remoteRepo = parseQualifiedId(repoIdFilter)
+  if (remoteRepo) {
+    const peer = await peerManager.getPeerRow(remoteRepo.peerId)
+    if (!peer || peer.enabled !== 1) {
+      return c.json({
+        columns: { backlog: [], in_progress: [], in_review: [], done: [] },
+        counts: { backlog: 0, in_progress: 0, in_review: 0, done: 0, needsAction: 0, running: 0, total: 0 },
+        updatedAt: Date.now(),
+      })
+    }
+    const qs = new URLSearchParams({ repoId: remoteRepo.innerId, doneLimit: String(doneLimit) })
+    if (agentFilter) qs.set("agentId", agentFilter)
+    if (query) qs.set("q", query)
+    if (agentOnly) qs.set("agentOnly", "true")
+    const res = await peerManager.fetchPeerJson<{
+      columns: Record<BoardColumn, BoardCard[]>
+      counts: Record<string, number>
+      updatedAt: number
+    }>(peer, `/api/board?${qs.toString()}`)
+    if (!res.ok) {
+      return c.json({
+        columns: { backlog: [], in_progress: [], in_review: [], done: [] },
+        counts: { backlog: 0, in_progress: 0, in_review: 0, done: 0, needsAction: 0, running: 0, total: 0 },
+        updatedAt: Date.now(),
+      })
+    }
+    const qualifyCards = (list: BoardCard[]) =>
+      list.map((card) => ({
+        ...card,
+        repoId: qualifyId(peer.id, card.repoId),
+        peerId: peer.id,
+        peerName: peer.name,
+        isLocal: false,
+      }))
     return c.json({
-      columns: { backlog: [], in_progress: [], in_review: [], done: [] },
-      counts: { backlog: 0, in_progress: 0, in_review: 0, done: 0, needsAction: 0, running: 0, total: 0 },
+      columns: {
+        backlog: qualifyCards(res.data.columns?.backlog ?? []),
+        in_progress: qualifyCards(res.data.columns?.in_progress ?? []),
+        in_review: qualifyCards(res.data.columns?.in_review ?? []),
+        done: qualifyCards(res.data.columns?.done ?? []),
+      },
+      counts: res.data.counts,
       updatedAt: Date.now(),
     })
   }
 
-  const repoIds = repoRows.map((r) => r.id)
-  const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
-
-  const [issueRows, prRows, prLinkRows, sessionRows, sessionLinkRows, liveStatusMap] = await Promise.all([
-    db.select().from(issues).where(inArray(issues.repoId, repoIds)).orderBy(desc(issues.updatedAt)).limit(500),
-    db.select().from(pullRequests).where(inArray(pullRequests.repoId, repoIds)),
-    db.select().from(prIssueLinks),
-    db
-      .select({
-        id: sessions.id,
-        repoId: sessions.repoId,
-        issueId: sessions.issueId,
-        parentId: sessions.parentId,
-        title: sessions.title,
-        agent: sessions.agent,
-        customAgentId: sessions.customAgentId,
-        customAgentName: customAgents.name,
-        completedAt: sessions.completedAt,
-        timeUpdated: sessions.timeUpdated,
-        inboxEventType: inboxStates.eventType,
-      })
-      .from(sessions)
-      .leftJoin(customAgents, eq(sessions.customAgentId, customAgents.id))
-      .leftJoin(inboxStates, eq(inboxStates.sessionId, sessions.id))
-      .where(inArray(sessions.repoId, repoIds))
-      .orderBy(desc(sessions.timeUpdated)),
-    db.select().from(sessionLinks),
-    collectLiveStatusBySession(repoIds),
-  ])
-
-  const issueIdSet = new Set(issueRows.map((i) => i.id))
-  const prById = new Map<string, BoardLinkedPr>()
-  for (const pr of prRows) {
-    prById.set(pr.id, {
-      id: pr.id,
-      number: pr.number,
-      title: pr.title,
-      state: pr.state,
-      draft: pr.draft,
-      mergeable: pr.mergeable ?? null,
-      mergedAt: pr.mergedAt ?? null,
-      htmlUrl: pr.htmlUrl ?? null,
-    })
-  }
-
-  // Collect PRs linked directly via pr_issue_links
-  const prsByIssue = new Map<string, Map<string, BoardLinkedPr>>()
-  const addPrForIssue = (issueId: string, pr: BoardLinkedPr) => {
-    let map = prsByIssue.get(issueId)
-    if (!map) {
-      map = new Map()
-      prsByIssue.set(issueId, map)
-    }
-    map.set(pr.id, pr)
-  }
-
-  for (const link of prLinkRows) {
-    if (!issueIdSet.has(link.issueId)) continue
-    const pr = prById.get(link.prId)
-    if (pr) addPrForIssue(link.issueId, pr)
-  }
-
-  // Map session -> linked issue IDs & linked PR IDs (from session_links)
-  const extraIssuesBySession = new Map<string, string[]>()
-  const prsBySession = new Map<string, BoardLinkedPr[]>()
-  for (const sl of sessionLinkRows) {
-    if (sl.type === "issue" && issueIdSet.has(sl.targetId)) {
-      const list = extraIssuesBySession.get(sl.sessionId) ?? []
-      list.push(sl.targetId)
-      extraIssuesBySession.set(sl.sessionId, list)
-    } else if (sl.type === "pr") {
-      const pr = prById.get(sl.targetId)
-      if (pr) {
-        const list = prsBySession.get(sl.sessionId) ?? []
-        list.push(pr)
-        prsBySession.set(sl.sessionId, list)
-      }
-    }
-  }
-
-  // Group top-level sessions by issue and propagate session-linked PRs to the issue
-  type SessionRecord = (typeof sessionRows)[number]
-  const sessionsByIssue = new Map<string, SessionRecord[]>()
-  const attachSessionToIssue = (issueId: string, row: SessionRecord) => {
-    const list = sessionsByIssue.get(issueId) ?? []
-    if (!list.some((existing) => existing.id === row.id)) {
-      list.push(row)
-      sessionsByIssue.set(issueId, list)
-    }
-    const sessionPrs = prsBySession.get(row.id)
-    if (sessionPrs) {
-      for (const pr of sessionPrs) addPrForIssue(issueId, pr)
-    }
-  }
-
-  for (const s of sessionRows) {
-    if (s.parentId) continue
-    if (s.issueId && issueIdSet.has(s.issueId)) {
-      attachSessionToIssue(s.issueId, s)
-    }
-    const extra = extraIssuesBySession.get(s.id)
-    if (extra) {
-      for (const iid of extra) attachSessionToIssue(iid, s)
-    }
-  }
+  const self = await getLocalPeerIdentity()
+  const forwarded = isPeerForwardedRequest(c.req.raw)
+  const peerScope = forwarded ? "local" : extractPeerScopeParam(c.req.raw)
+  const includeLocal = !peerScope || peerScope === "all" || peerScope === "local" || peerScope === self.peerId
 
   const columns: Record<BoardColumn, BoardCard[]> = {
     backlog: [],
@@ -310,89 +249,228 @@ boardRoutes.get("/", async (c) => {
     done: [],
   }
 
-  for (const issue of issueRows) {
-    const repoName = repoNameMap.get(issue.repoId) ?? ""
-    const linkedPrs = Array.from(prsByIssue.get(issue.id)?.values() ?? []).sort((a, b) => b.number - a.number)
-    const issueSessions = sessionsByIssue.get(issue.id) ?? []
+  const repoRows = includeLocal
+    ? repoIdFilter
+      ? await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.id, repoIdFilter))
+      : await db.select({ id: repos.id, name: repos.name }).from(repos)
+    : []
 
-    const signals: BoardSessionSignal[] = issueSessions.map((s) => ({
-      sessionId: s.id,
-      liveStatus: liveStatusMap.get(s.id) ?? null,
-      inboxEventType: s.inboxEventType ?? null,
-      completedAt: s.completedAt ?? null,
-    }))
+  if (repoRows.length > 0) {
+    const repoIds = repoRows.map((r) => r.id)
+    const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
 
-    // Pick best representative session (running/attention first, then most recently updated)
-    let activeAgent: BoardActiveAgent | null = null
-    let representativeSession: SessionRecord | null = issueSessions[0] ?? null
-    for (const s of issueSessions) {
-      const live = liveStatusMap.get(s.id)
-      const isRunning = live === "busy" || live === "retry"
-      const isNeedsAction = s.inboxEventType === "needs_input" || s.inboxEventType === "error"
-      if (isNeedsAction) {
-        representativeSession = s
-      } else if (isRunning && representativeSession && liveStatusMap.get(representativeSession.id) !== "busy") {
-        representativeSession = s
+    const [issueRows, prRows, prLinkRows, sessionRows, sessionLinkRows, liveStatusMap] = await Promise.all([
+      db.select().from(issues).where(inArray(issues.repoId, repoIds)).orderBy(desc(issues.updatedAt)).limit(500),
+      db.select().from(pullRequests).where(inArray(pullRequests.repoId, repoIds)),
+      db.select().from(prIssueLinks),
+      db
+        .select({
+          id: sessions.id,
+          repoId: sessions.repoId,
+          issueId: sessions.issueId,
+          parentId: sessions.parentId,
+          title: sessions.title,
+          agent: sessions.agent,
+          customAgentId: sessions.customAgentId,
+          customAgentName: customAgents.name,
+          completedAt: sessions.completedAt,
+          timeUpdated: sessions.timeUpdated,
+          inboxEventType: inboxStates.eventType,
+        })
+        .from(sessions)
+        .leftJoin(customAgents, eq(sessions.customAgentId, customAgents.id))
+        .leftJoin(inboxStates, eq(inboxStates.sessionId, sessions.id))
+        .where(inArray(sessions.repoId, repoIds))
+        .orderBy(desc(sessions.timeUpdated)),
+      db.select().from(sessionLinks),
+      collectLiveStatusBySession(repoIds),
+    ])
+
+    const issueIdSet = new Set(issueRows.map((i) => i.id))
+    const prById = new Map<string, BoardLinkedPr>()
+    for (const pr of prRows) {
+      prById.set(pr.id, {
+        id: pr.id,
+        number: pr.number,
+        title: pr.title,
+        state: pr.state,
+        draft: pr.draft,
+        mergeable: pr.mergeable ?? null,
+        mergedAt: pr.mergedAt ?? null,
+        htmlUrl: pr.htmlUrl ?? null,
+      })
+    }
+
+    const prsByIssue = new Map<string, Map<string, BoardLinkedPr>>()
+    const addPrForIssue = (issueId: string, pr: BoardLinkedPr) => {
+      let map = prsByIssue.get(issueId)
+      if (!map) {
+        map = new Map()
+        prsByIssue.set(issueId, map)
       }
+      map.set(pr.id, pr)
+    }
 
-      const label = s.customAgentName ?? (s.agent?.trim() || "")
-      if (label && (!activeAgent || (isRunning && !activeAgent.running))) {
-        activeAgent = {
-          id: s.customAgentId ?? undefined,
-          name: label,
-          running: isRunning,
+    for (const link of prLinkRows) {
+      if (!issueIdSet.has(link.issueId)) continue
+      const pr = prById.get(link.prId)
+      if (pr) addPrForIssue(link.issueId, pr)
+    }
+
+    const extraIssuesBySession = new Map<string, string[]>()
+    const prsBySession = new Map<string, BoardLinkedPr[]>()
+    for (const sl of sessionLinkRows) {
+      if (sl.type === "issue" && issueIdSet.has(sl.targetId)) {
+        const list = extraIssuesBySession.get(sl.sessionId) ?? []
+        list.push(sl.targetId)
+        extraIssuesBySession.set(sl.sessionId, list)
+      } else if (sl.type === "pr") {
+        const pr = prById.get(sl.targetId)
+        if (pr) {
+          const list = prsBySession.get(sl.sessionId) ?? []
+          list.push(pr)
+          prsBySession.set(sl.sessionId, list)
         }
       }
     }
 
-    const derived = deriveBoardState({
-      issueState: issue.state,
-      linkedPrs,
-      sessions: signals,
+    type SessionRecord = (typeof sessionRows)[number]
+    const sessionsByIssue = new Map<string, SessionRecord[]>()
+    const attachSessionToIssue = (issueId: string, row: SessionRecord) => {
+      const list = sessionsByIssue.get(issueId) ?? []
+      if (!list.some((existing) => existing.id === row.id)) {
+        list.push(row)
+        sessionsByIssue.set(issueId, list)
+      }
+      const sessionPrs = prsBySession.get(row.id)
+      if (sessionPrs) {
+        for (const pr of sessionPrs) addPrForIssue(issueId, pr)
+      }
+    }
+
+    for (const s of sessionRows) {
+      if (s.parentId) continue
+      if (s.issueId && issueIdSet.has(s.issueId)) {
+        attachSessionToIssue(s.issueId, s)
+      }
+      const extra = extraIssuesBySession.get(s.id)
+      if (extra) {
+        for (const iid of extra) attachSessionToIssue(iid, s)
+      }
+    }
+
+    for (const issue of issueRows) {
+      const repoName = repoNameMap.get(issue.repoId) ?? ""
+      const linkedPrs = Array.from(prsByIssue.get(issue.id)?.values() ?? []).sort((a, b) => b.number - a.number)
+      const issueSessions = sessionsByIssue.get(issue.id) ?? []
+
+      const signals: BoardSessionSignal[] = issueSessions.map((s) => ({
+        sessionId: s.id,
+        liveStatus: liveStatusMap.get(s.id) ?? null,
+        inboxEventType: s.inboxEventType ?? null,
+        completedAt: s.completedAt ?? null,
+      }))
+
+      let activeAgent: BoardActiveAgent | null = null
+      let representativeSession: SessionRecord | null = issueSessions[0] ?? null
+      for (const s of issueSessions) {
+        const live = liveStatusMap.get(s.id)
+        const isRunning = live === "busy" || live === "retry"
+        const isNeedsAction = s.inboxEventType === "needs_input" || s.inboxEventType === "error"
+        if (isNeedsAction) {
+          representativeSession = s
+        } else if (isRunning && representativeSession && liveStatusMap.get(representativeSession.id) !== "busy") {
+          representativeSession = s
+        }
+
+        const label = s.customAgentName ?? (s.agent?.trim() || "")
+        if (label && (!activeAgent || (isRunning && !activeAgent.running))) {
+          activeAgent = {
+            id: s.customAgentId ?? undefined,
+            name: label,
+            running: isRunning,
+          }
+        }
+      }
+
+      const derived = deriveBoardState({
+        issueState: issue.state,
+        linkedPrs,
+        sessions: signals,
+      })
+
+      if (agentOnly && !activeAgent) continue
+      if (agentFilter) {
+        const matchesAgent =
+          activeAgent?.id === agentFilter ||
+          activeAgent?.name === agentFilter ||
+          issueSessions.some((s) => s.customAgentId === agentFilter || s.customAgentName === agentFilter)
+        if (!matchesAgent) continue
+      }
+      if (query) {
+        const labelText = (issue.labels ?? []).map((l) => l.name).join(" ")
+        const prText = linkedPrs.map((p) => `pr#${p.number} #${p.number} ${p.title}`).join(" ")
+        const hay =
+          `#${issue.number} ${issue.title} ${repoName} ${labelText} ${activeAgent?.name ?? ""} ${prText}`.toLowerCase()
+        if (!hay.includes(query)) continue
+      }
+
+      const card: BoardCard = {
+        issueId: issue.id,
+        repoId: issue.repoId,
+        repoName,
+        peerId: self.peerId,
+        peerName: self.peerName,
+        isLocal: true,
+        number: issue.number,
+        title: issue.title,
+        state: issue.state,
+        htmlUrl: issue.htmlUrl ?? null,
+        labels: issue.labels ?? [],
+        authorLogin: issue.authorLogin ?? null,
+        authorAvatar: issue.authorAvatar ?? null,
+        commentCount: issue.commentCount,
+        createdAt: issue.createdAt,
+        updatedAt: issue.updatedAt,
+        column: derived.column,
+        attention: derived.attention,
+        liveStatus: derived.liveStatus,
+        latestSessionId: representativeSession?.id ?? null,
+        latestSessionTitle: representativeSession?.title ?? null,
+        sessionCount: issueSessions.length,
+        activeAgent,
+        linkedPrs,
+      }
+
+      columns[card.column].push(card)
+    }
+  }
+
+  if (!forwarded && !repoIdFilter && peerScope !== "local" && peerScope !== self.peerId) {
+    const qs = new URLSearchParams({ doneLimit: String(doneLimit) })
+    if (agentFilter) qs.set("agentId", agentFilter)
+    if (query) qs.set("q", query)
+    if (agentOnly) qs.set("agentOnly", "true")
+    const remoteBatches = await peerManager.fanOutToPeers(peerScope, async (peer) => {
+      const res = await peerManager.fetchPeerJson<{ columns: Record<BoardColumn, BoardCard[]> }>(
+        peer,
+        `/api/board?${qs.toString()}`,
+      )
+      return res.ok ? res.data : null
     })
-
-    // Apply optional filters
-    if (agentOnly && !activeAgent) continue
-    if (agentFilter) {
-      const matchesAgent =
-        activeAgent?.id === agentFilter ||
-        activeAgent?.name === agentFilter ||
-        issueSessions.some((s) => s.customAgentId === agentFilter || s.customAgentName === agentFilter)
-      if (!matchesAgent) continue
+    for (const { peer, result } of remoteBatches) {
+      for (const col of ["backlog", "in_progress", "in_review", "done"] as BoardColumn[]) {
+        for (const card of result.columns?.[col] ?? []) {
+          columns[col].push({
+            ...card,
+            repoId: qualifyId(peer.id, card.repoId),
+            peerId: peer.id,
+            peerName: peer.name,
+            isLocal: false,
+          })
+        }
+      }
     }
-    if (query) {
-      const labelText = (issue.labels ?? []).map((l) => l.name).join(" ")
-      const prText = linkedPrs.map((p) => `pr#${p.number} #${p.number} ${p.title}`).join(" ")
-      const hay =
-        `#${issue.number} ${issue.title} ${repoName} ${labelText} ${activeAgent?.name ?? ""} ${prText}`.toLowerCase()
-      if (!hay.includes(query)) continue
-    }
-
-    const card: BoardCard = {
-      issueId: issue.id,
-      repoId: issue.repoId,
-      repoName,
-      number: issue.number,
-      title: issue.title,
-      state: issue.state,
-      htmlUrl: issue.htmlUrl ?? null,
-      labels: issue.labels ?? [],
-      authorLogin: issue.authorLogin ?? null,
-      authorAvatar: issue.authorAvatar ?? null,
-      commentCount: issue.commentCount,
-      createdAt: issue.createdAt,
-      updatedAt: issue.updatedAt,
-      column: derived.column,
-      attention: derived.attention,
-      liveStatus: derived.liveStatus,
-      latestSessionId: representativeSession?.id ?? null,
-      latestSessionTitle: representativeSession?.title ?? null,
-      sessionCount: issueSessions.length,
-      activeAgent,
-      linkedPrs,
-    }
-
-    columns[card.column].push(card)
   }
 
   const sortedBacklog = sortBoardCards("backlog", columns.backlog)

@@ -293,9 +293,19 @@ const SYSTEM_AGENTS: Array<{
 
 async function seedOnce(): Promise<void> {
   for (const agent of SYSTEM_AGENTS) {
-    const [existing] = await db.select({ id: customAgents.id }).from(customAgents).where(eq(customAgents.id, agent.id))
+    const [existing] = await db.select().from(customAgents).where(eq(customAgents.id, agent.id))
 
     if (existing) {
+      const unchanged =
+        existing.description === agent.description &&
+        existing.baseAgent === agent.baseAgent &&
+        existing.systemPrompt === agent.systemPrompt &&
+        existing.isSystem === agent.isSystem &&
+        existing.memoryEnabled === agent.memoryEnabled &&
+        existing.memoryModel === agent.memoryModel &&
+        existing.sortOrder === agent.sortOrder
+      if (unchanged) continue
+
       await db
         .update(customAgents)
         .set({

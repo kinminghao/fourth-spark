@@ -3,6 +3,7 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { db } from "../db/index"
 import { promptFragments } from "../db/schema"
+import { notifyAssetChanged, recordSyncTombstone } from "../lib/peers/sync-engine"
 import { MAX_CONTENT_LENGTH, MAX_NAME_LENGTH, parseBody } from "../lib/validation"
 
 const CreateFragmentBody = z.object({
@@ -42,6 +43,7 @@ globalFragments.post("/", async (c) => {
     updatedAt: now,
   }
   await db.insert(promptFragments).values(row)
+  notifyAssetChanged("prompt_fragment")
   return c.json(row, 201)
 })
 
@@ -58,11 +60,21 @@ globalFragments.put("/:id", async (c) => {
   await db.update(promptFragments).set(updates).where(eq(promptFragments.id, id))
   const [row] = await db.select().from(promptFragments).where(eq(promptFragments.id, id))
   if (!row) return c.json({ error: "not found" }, 404)
+  if (row.repoId === null) notifyAssetChanged("prompt_fragment")
   return c.json(row)
 })
 
 globalFragments.delete("/:id", async (c) => {
-  await db.delete(promptFragments).where(eq(promptFragments.id, c.req.param("id")))
+  const id = c.req.param("id")
+  const [existing] = await db
+    .select({ repoId: promptFragments.repoId })
+    .from(promptFragments)
+    .where(eq(promptFragments.id, id))
+  await db.delete(promptFragments).where(eq(promptFragments.id, id))
+  if (existing && existing.repoId === null) {
+    await recordSyncTombstone("prompt_fragment", id)
+    notifyAssetChanged("prompt_fragment")
+  }
   return c.json({ ok: true })
 })
 

@@ -5,6 +5,8 @@ import { db } from "../db/index"
 import { sessions as sessionsTable, workspaces } from "../db/schema"
 import { syncSseEvent } from "../db/sync"
 import { type InboxChangeBroadcast, subscribeInboxEvents } from "../lib/inbox-service"
+import { type PeerChangeBroadcast, type PeerInboxForward, peerManager } from "../lib/peers/peer-manager"
+import { parseQualifiedId } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
 import { getSessionRuntimeClientNoLoad } from "../lib/session-runtime"
 import { logger } from "../middleware/logger"
@@ -32,6 +34,7 @@ type ClientMessage =
   | { type: "ping" }
   | { type: "unsubscribe"; key: string }
   | { type: "subscribe"; key: string; kind: "inbox" }
+  | { type: "subscribe"; key: string; kind: "peers" }
   | { type: "subscribe"; key: string; kind: "repo"; repoId: string }
   | { type: "subscribe"; key: string; kind: "session"; repoId: string; sessionId: string }
 
@@ -46,6 +49,9 @@ type ServerMessage =
 
 export interface EventWsHubDeps {
   subscribeInbox: (listener: (evt: InboxChangeBroadcast) => void) => () => void
+  subscribeRemoteInbox?: (listener: (evt: PeerInboxForward) => void) => () => void
+  subscribePeers?: (listener: (evt: PeerChangeBroadcast) => void) => () => void
+  subscribeRemoteStream?: typeof peerManager.subscribeRemoteStream
   listRepoClients: (repoId: string) => RuntimeClient[]
   onClientStarted?: (listener: (repoId: string, providerId: string, client: RuntimeClient) => void) => () => void
   getSessionClient: (repoId: string, sessionId: string) => Promise<RuntimeClient | null>
@@ -103,6 +109,9 @@ function decodeRawMessage(raw: string | Buffer | Uint8Array): ClientMessage | nu
     if (parsed.type === "subscribe" && typeof parsed.key === "string" && parsed.key.length > 0) {
       if (parsed.kind === "inbox") {
         return { type: "subscribe", key: parsed.key, kind: "inbox" }
+      }
+      if (parsed.kind === "peers") {
+        return { type: "subscribe", key: parsed.key, kind: "peers" }
       }
       if (parsed.kind === "repo" && typeof parsed.repoId === "string" && parsed.repoId.length > 0) {
         return { type: "subscribe", key: parsed.key, kind: "repo", repoId: parsed.repoId }
@@ -164,15 +173,68 @@ export function createEventWebSocketHub(deps: EventWsHubDeps) {
   }
 
   function subscribeInboxChannel(ws: ServerWebSocket<WsClientData>, key: string): void {
-    const unsubscribe = deps.subscribeInbox((evt) => {
+    const unsubLocal = deps.subscribeInbox((evt) => {
       if (ws.data.closed) return
       sendJson(ws, { type: "event", key, event: evt.type, data: evt })
     })
-    ws.data.subscriptions.set(key, unsubscribe)
+    const unsubRemote = deps.subscribeRemoteInbox?.((evt) => {
+      if (ws.data.closed) return
+      sendJson(ws, { type: "event", key, event: evt.event, data: evt.data })
+    })
+    ws.data.subscriptions.set(key, () => {
+      unsubLocal()
+      unsubRemote?.()
+    })
+    sendJson(ws, { type: "subscribed", key })
+  }
+
+  function subscribePeersChannel(ws: ServerWebSocket<WsClientData>, key: string): void {
+    const unsub = deps.subscribePeers?.((evt) => {
+      if (ws.data.closed) return
+      sendJson(ws, { type: "event", key, event: evt.type, data: evt })
+    })
+    ws.data.subscriptions.set(key, () => {
+      unsub?.()
+    })
     sendJson(ws, { type: "subscribed", key })
   }
 
   function subscribeRepoChannel(ws: ServerWebSocket<WsClientData>, key: string, repoId: string): void {
+    const remote = parseQualifiedId(repoId)
+    if (remote && deps.subscribeRemoteStream) {
+      let sentSubscribed = false
+      const unsub = deps.subscribeRemoteStream(
+        remote.peerId,
+        { kind: "repo", repoId: remote.innerId },
+        {
+          onOpen: () => {
+            if (ws.data.closed) return
+            if (!sentSubscribed) {
+              sentSubscribed = true
+              sendJson(ws, { type: "subscribed", key })
+            }
+          },
+          onEvent: (event, data) => {
+            if (ws.data.closed) return
+            sendJson(ws, { type: "event", key, event, data })
+          },
+          onError: (error, retryable) => {
+            if (ws.data.closed) return
+            sendJson(ws, { type: "channel_error", key, error, retryable })
+          },
+          onClose: () => {
+            if (ws.data.closed) return
+            sendJson(ws, { type: "channel_closed", key })
+          },
+        },
+      )
+      ws.data.subscriptions.set(key, unsub)
+      if (!sentSubscribed) {
+        sentSubscribed = true
+        sendJson(ws, { type: "subscribed", key })
+      }
+      return
+    }
     const controller = new AbortController()
     let closed = false
     const attached = new Set<RuntimeClient>()
@@ -282,6 +344,45 @@ export function createEventWebSocketHub(deps: EventWsHubDeps) {
     repoId: string,
     sessionId: string,
   ): void {
+    const remote = parseQualifiedId(repoId)
+    if (remote && deps.subscribeRemoteStream) {
+      let unsub: (() => void) | null = null
+      let ended = false
+      const release = () => {
+        ended = true
+        if (unsub && ws.data.subscriptions.get(key) === unsub) {
+          ws.data.subscriptions.delete(key)
+        }
+      }
+      unsub = deps.subscribeRemoteStream(
+        remote.peerId,
+        { kind: "session", repoId: remote.innerId, sessionId },
+        {
+          onOpen: () => {
+            if (ws.data.closed) return
+            sendJson(ws, { type: "subscribed", key })
+          },
+          onEvent: (event, data) => {
+            if (ws.data.closed) return
+            sendJson(ws, { type: "event", key, event, data })
+          },
+          onError: (error, retryable) => {
+            if (ws.data.closed) return
+            release()
+            sendJson(ws, { type: "channel_error", key, error, retryable })
+          },
+          onClose: () => {
+            if (ws.data.closed) return
+            release()
+            sendJson(ws, { type: "channel_closed", key })
+          },
+        },
+      )
+      if (!ended) {
+        ws.data.subscriptions.set(key, unsub)
+      }
+      return
+    }
     const controller = new AbortController()
     let closed = false
 
@@ -465,6 +566,8 @@ export function createEventWebSocketHub(deps: EventWsHubDeps) {
           }
           if (msg.kind === "inbox") {
             subscribeInboxChannel(ws, msg.key)
+          } else if (msg.kind === "peers") {
+            subscribePeersChannel(ws, msg.key)
           } else if (msg.kind === "repo") {
             subscribeRepoChannel(ws, msg.key, msg.repoId)
           } else if (msg.kind === "session") {
@@ -523,6 +626,9 @@ export function createEventWebSocketHub(deps: EventWsHubDeps) {
 
 export const eventWsHub = createEventWebSocketHub({
   subscribeInbox: subscribeInboxEvents,
+  subscribeRemoteInbox: (listener) => peerManager.subscribeRemoteInbox(listener),
+  subscribePeers: (listener) => peerManager.subscribeChanges(listener),
+  subscribeRemoteStream: (peerId, spec, handlers) => peerManager.subscribeRemoteStream(peerId, spec, handlers),
   listRepoClients: (repoId) => runtimeManager.listClients(repoId),
   onClientStarted: (listener) => runtimeManager.onClientStarted?.(listener) ?? (() => {}),
   getSessionClient: getSessionRuntimeClientNoLoad,

@@ -3,6 +3,10 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { db } from "../db/index"
 import { customAgents, issues, milestones, pullRequests, repos, sessionLinks, sessions, tags } from "../db/schema"
+import { type DeduplicatableDevItem, dedupeDevItemsByGitUrl, rewriteRemoteRepoUrls } from "../lib/peers/federation"
+import { getLocalPeerIdentity } from "../lib/peers/identity"
+import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
+import { parseQualifiedId, qualifyId } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
 import { syncRepo } from "../lib/sync-scheduler"
 import { parseOptionalBody } from "../lib/validation"
@@ -128,110 +132,281 @@ async function buildPrActiveAgentMap(
 
 export const devRoutes = new Hono()
 
-// GET /api/dev/issues?repoId=<optional>&state=<open|closed|all>
+// GET /api/dev/issues?repoId=<optional>&state=<open|closed|all>&peerId=<optional>
 devRoutes.get("/issues", async (c) => {
   const repoIdFilter = c.req.query("repoId")?.trim() || undefined
   const state = c.req.query("state") ?? "all"
 
-  const repoRows = repoIdFilter
-    ? await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.id, repoIdFilter))
-    : await db.select({ id: repos.id, name: repos.name }).from(repos)
-
-  if (repoRows.length === 0) {
-    return c.json({ items: [], total: 0, tags: [], milestones: [] })
+  const remoteRepo = parseQualifiedId(repoIdFilter)
+  if (remoteRepo) {
+    const peer = await peerManager.getPeerRow(remoteRepo.peerId)
+    if (!peer || peer.enabled !== 1) return c.json({ items: [], total: 0, tags: [], milestones: [] })
+    const res = await peerManager.fetchPeerJson<{
+      items: Array<Record<string, unknown>>
+      tags: Array<Record<string, unknown>>
+      milestones: Array<Record<string, unknown>>
+    }>(peer, `/api/dev/issues?repoId=${encodeURIComponent(remoteRepo.innerId)}&state=${encodeURIComponent(state)}`)
+    if (!res.ok) return c.json({ items: [], total: 0, tags: [], milestones: [] })
+    const qRepo = qualifyId(peer.id, remoteRepo.innerId)
+    const items = (res.data.items ?? []).map((item) => ({
+      ...item,
+      ...(typeof item.body === "string" ? { body: rewriteRemoteRepoUrls(item.body, remoteRepo.innerId, qRepo) } : {}),
+      repoId: qRepo,
+      peerId: peer.id,
+      peerName: peer.name,
+      isLocal: false,
+    }))
+    return c.json({
+      items,
+      total: items.length,
+      tags: (res.data.tags ?? []).map((t) => ({ ...t, repoId: qRepo })),
+      milestones: (res.data.milestones ?? []).map((m) => ({ ...m, repoId: qRepo })),
+    })
   }
 
-  const repoIds = repoRows.map((r) => r.id)
-  const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
+  const self = await getLocalPeerIdentity()
+  const forwarded = isPeerForwardedRequest(c.req.raw)
+  const peerScope = forwarded ? "local" : extractPeerScopeParam(c.req.raw)
+  const includeLocal = !peerScope || peerScope === "all" || peerScope === "local" || peerScope === self.peerId
 
-  const conds = [inArray(issues.repoId, repoIds)]
-  if (state !== "all") conds.push(eq(issues.state, state))
+  const repoGitUrlMap = new Map<string, string>()
+  const allItems: Array<DeduplicatableDevItem & Record<string, unknown>> = []
+  const allTags: Array<Record<string, unknown>> = []
+  const allMilestones: Array<Record<string, unknown>> = []
 
-  const [issueRows, tagRows, milestoneRows, liveStatusMap] = await Promise.all([
-    db
-      .select()
-      .from(issues)
-      .where(and(...conds))
-      .orderBy(desc(issues.updatedAt))
-      .limit(500),
-    db.select().from(tags).where(inArray(tags.repoId, repoIds)),
-    db.select().from(milestones).where(inArray(milestones.repoId, repoIds)).orderBy(desc(milestones.updatedAt)),
-    collectLiveStatusBySession(repoIds),
-  ])
+  if (includeLocal) {
+    const repoRows = repoIdFilter
+      ? await db
+          .select({ id: repos.id, name: repos.name, gitUrl: repos.gitUrl })
+          .from(repos)
+          .where(eq(repos.id, repoIdFilter))
+      : await db.select({ id: repos.id, name: repos.name, gitUrl: repos.gitUrl }).from(repos)
 
-  const { sessionCountMap, activeAgentMap } = await buildIssueSessionMeta(repoIds, liveStatusMap)
+    for (const r of repoRows) repoGitUrlMap.set(r.id, r.gitUrl)
 
-  const items = issueRows.map((row) => ({
-    ...row,
-    body: rewriteIssueAttachments(row.body, row.repoId),
-    repoName: repoNameMap.get(row.repoId) ?? row.repoId,
-    sessionCount: sessionCountMap.get(row.id) ?? 0,
-    activeAgent: activeAgentMap.get(row.id) ?? null,
-  }))
+    if (repoRows.length > 0) {
+      const repoIds = repoRows.map((r) => r.id)
+      const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
+      const conds = [inArray(issues.repoId, repoIds)]
+      if (state !== "all") conds.push(eq(issues.state, state))
 
-  const enrichedMilestones = milestoneRows.map((m) => ({
-    ...m,
-    repoName: repoNameMap.get(m.repoId) ?? m.repoId,
-  }))
+      const [issueRows, tagRows, milestoneRows, liveStatusMap] = await Promise.all([
+        db
+          .select()
+          .from(issues)
+          .where(and(...conds))
+          .orderBy(desc(issues.updatedAt))
+          .limit(500),
+        db.select().from(tags).where(inArray(tags.repoId, repoIds)),
+        db.select().from(milestones).where(inArray(milestones.repoId, repoIds)).orderBy(desc(milestones.updatedAt)),
+        collectLiveStatusBySession(repoIds),
+      ])
 
-  const enrichedTags = tagRows.map((t) => ({
-    ...t,
-    repoName: repoNameMap.get(t.repoId) ?? t.repoId,
-  }))
+      const { sessionCountMap, activeAgentMap } = await buildIssueSessionMeta(repoIds, liveStatusMap)
+
+      for (const row of issueRows) {
+        allItems.push({
+          ...row,
+          body: rewriteIssueAttachments(row.body, row.repoId),
+          repoName: repoNameMap.get(row.repoId) ?? row.repoId,
+          gitUrl: repoGitUrlMap.get(row.repoId) ?? "",
+          peerId: self.peerId,
+          peerName: self.peerName,
+          isLocal: true,
+          sessionCount: sessionCountMap.get(row.id) ?? 0,
+          activeAgent: activeAgentMap.get(row.id) ?? null,
+        })
+      }
+      for (const m of milestoneRows) {
+        allMilestones.push({ ...m, repoName: repoNameMap.get(m.repoId) ?? m.repoId })
+      }
+      for (const t of tagRows) {
+        allTags.push({ ...t, repoName: repoNameMap.get(t.repoId) ?? t.repoId })
+      }
+    }
+  }
+
+  if (!forwarded && !repoIdFilter && peerScope !== "local" && peerScope !== self.peerId) {
+    const remoteBatches = await peerManager.fanOutToPeers(peerScope, async (peer) => {
+      const res = await peerManager.fetchPeerJson<{
+        items: Array<DeduplicatableDevItem & Record<string, unknown>>
+        tags: Array<Record<string, unknown>>
+        milestones: Array<Record<string, unknown>>
+      }>(peer, `/api/dev/issues?state=${encodeURIComponent(state)}`)
+      return res.ok ? res.data : null
+    })
+
+    for (const { peer, result } of remoteBatches) {
+      for (const item of result.items ?? []) {
+        const innerRepoId = item.repoId
+        const qRepoId = qualifyId(peer.id, innerRepoId)
+        if (typeof item.gitUrl === "string" && item.gitUrl) {
+          repoGitUrlMap.set(qRepoId, item.gitUrl)
+        }
+        allItems.push({
+          ...item,
+          ...(typeof item.body === "string" ? { body: rewriteRemoteRepoUrls(item.body, innerRepoId, qRepoId) } : {}),
+          repoId: qRepoId,
+          peerId: peer.id,
+          peerName: peer.name,
+          isLocal: false,
+        })
+      }
+      for (const t of result.tags ?? []) {
+        allTags.push({ ...t, repoId: qualifyId(peer.id, String(t.repoId ?? "")) })
+      }
+      for (const m of result.milestones ?? []) {
+        allMilestones.push({ ...m, repoId: qualifyId(peer.id, String(m.repoId ?? "")) })
+      }
+    }
+  }
+
+  const deduped = !forwarded && !repoIdFilter ? dedupeDevItemsByGitUrl(allItems, repoGitUrlMap) : allItems
 
   return c.json({
-    items,
-    total: items.length,
-    tags: enrichedTags,
-    milestones: enrichedMilestones,
+    items: deduped,
+    total: deduped.length,
+    tags: allTags,
+    milestones: allMilestones,
   })
 })
 
-// GET /api/dev/pulls?repoId=<optional>&state=<open|closed|merged|all>
+// GET /api/dev/pulls?repoId=<optional>&state=<open|closed|merged|all>&peerId=<optional>
 devRoutes.get("/pulls", async (c) => {
   const repoIdFilter = c.req.query("repoId")?.trim() || undefined
   const state = c.req.query("state") ?? "all"
 
-  const repoRows = repoIdFilter
-    ? await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.id, repoIdFilter))
-    : await db.select({ id: repos.id, name: repos.name }).from(repos)
-
-  if (repoRows.length === 0) {
-    return c.json({ items: [], total: 0 })
+  const remoteRepo = parseQualifiedId(repoIdFilter)
+  if (remoteRepo) {
+    const peer = await peerManager.getPeerRow(remoteRepo.peerId)
+    if (!peer || peer.enabled !== 1) return c.json({ items: [], total: 0 })
+    const res = await peerManager.fetchPeerJson<{ items: Array<Record<string, unknown>> }>(
+      peer,
+      `/api/dev/pulls?repoId=${encodeURIComponent(remoteRepo.innerId)}&state=${encodeURIComponent(state)}`,
+    )
+    if (!res.ok) return c.json({ items: [], total: 0 })
+    const qRepo = qualifyId(peer.id, remoteRepo.innerId)
+    const items = (res.data.items ?? []).map((item) => ({
+      ...item,
+      ...(typeof item.body === "string" ? { body: rewriteRemoteRepoUrls(item.body, remoteRepo.innerId, qRepo) } : {}),
+      repoId: qRepo,
+      peerId: peer.id,
+      peerName: peer.name,
+      isLocal: false,
+    }))
+    return c.json({ items, total: items.length })
   }
 
-  const repoIds = repoRows.map((r) => r.id)
-  const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
+  const self = await getLocalPeerIdentity()
+  const forwarded = isPeerForwardedRequest(c.req.raw)
+  const peerScope = forwarded ? "local" : extractPeerScopeParam(c.req.raw)
+  const includeLocal = !peerScope || peerScope === "all" || peerScope === "local" || peerScope === self.peerId
 
-  const conds = [inArray(pullRequests.repoId, repoIds)]
-  if (state !== "all") conds.push(eq(pullRequests.state, state))
+  const repoGitUrlMap = new Map<string, string>()
+  const allItems: Array<DeduplicatableDevItem & Record<string, unknown>> = []
 
-  const [prRows, liveStatusMap] = await Promise.all([
-    db
-      .select()
-      .from(pullRequests)
-      .where(and(...conds))
-      .orderBy(desc(pullRequests.updatedAt))
-      .limit(500),
-    collectLiveStatusBySession(repoIds),
-  ])
+  if (includeLocal) {
+    const repoRows = repoIdFilter
+      ? await db
+          .select({ id: repos.id, name: repos.name, gitUrl: repos.gitUrl })
+          .from(repos)
+          .where(eq(repos.id, repoIdFilter))
+      : await db.select({ id: repos.id, name: repos.name, gitUrl: repos.gitUrl }).from(repos)
 
-  const activeAgentMap = await buildPrActiveAgentMap(repoIds, liveStatusMap)
+    for (const r of repoRows) repoGitUrlMap.set(r.id, r.gitUrl)
 
-  const items = prRows.map((row) => ({
-    ...row,
-    body: rewritePrAttachments(row.body, row.repoId),
-    repoName: repoNameMap.get(row.repoId) ?? row.repoId,
-    activeAgent: activeAgentMap.get(row.id) ?? null,
-  }))
+    if (repoRows.length > 0) {
+      const repoIds = repoRows.map((r) => r.id)
+      const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
+      const conds = [inArray(pullRequests.repoId, repoIds)]
+      if (state !== "all") conds.push(eq(pullRequests.state, state))
 
-  return c.json({ items, total: items.length })
+      const [prRows, liveStatusMap] = await Promise.all([
+        db
+          .select()
+          .from(pullRequests)
+          .where(and(...conds))
+          .orderBy(desc(pullRequests.updatedAt))
+          .limit(500),
+        collectLiveStatusBySession(repoIds),
+      ])
+
+      const activeAgentMap = await buildPrActiveAgentMap(repoIds, liveStatusMap)
+
+      for (const row of prRows) {
+        allItems.push({
+          ...row,
+          body: rewritePrAttachments(row.body, row.repoId),
+          repoName: repoNameMap.get(row.repoId) ?? row.repoId,
+          gitUrl: repoGitUrlMap.get(row.repoId) ?? "",
+          peerId: self.peerId,
+          peerName: self.peerName,
+          isLocal: true,
+          activeAgent: activeAgentMap.get(row.id) ?? null,
+        })
+      }
+    }
+  }
+
+  if (!forwarded && !repoIdFilter && peerScope !== "local" && peerScope !== self.peerId) {
+    const remoteBatches = await peerManager.fanOutToPeers(peerScope, async (peer) => {
+      const res = await peerManager.fetchPeerJson<{
+        items: Array<DeduplicatableDevItem & Record<string, unknown>>
+      }>(peer, `/api/dev/pulls?state=${encodeURIComponent(state)}`)
+      return res.ok ? res.data : null
+    })
+    for (const { peer, result } of remoteBatches) {
+      for (const item of result.items ?? []) {
+        const innerRepoId = item.repoId
+        const qRepoId = qualifyId(peer.id, innerRepoId)
+        if (typeof item.gitUrl === "string" && item.gitUrl) {
+          repoGitUrlMap.set(qRepoId, item.gitUrl)
+        }
+        allItems.push({
+          ...item,
+          ...(typeof item.body === "string" ? { body: rewriteRemoteRepoUrls(item.body, innerRepoId, qRepoId) } : {}),
+          repoId: qRepoId,
+          peerId: peer.id,
+          peerName: peer.name,
+          isLocal: false,
+        })
+      }
+    }
+  }
+
+  const deduped = !forwarded && !repoIdFilter ? dedupeDevItemsByGitUrl(allItems, repoGitUrlMap) : allItems
+  return c.json({ items: deduped, total: deduped.length })
 })
 
-// POST /api/dev/sync — sync one repo or all repos concurrently
+// POST /api/dev/sync — sync one repo (local or remote) or all repos across online peers
 devRoutes.post("/sync", async (c) => {
   const [body, err] = await parseOptionalBody(c, DevSyncBody)
   if (err) return err
+
+  const remoteRepo = parseQualifiedId(body.repoId)
+  if (remoteRepo) {
+    const peer = await peerManager.getPeerRow(remoteRepo.peerId)
+    if (!peer || peer.enabled !== 1)
+      return c.json({
+        synced: 0,
+        total: 1,
+        failed: [{ repoId: body.repoId, repoName: body.repoId, error: "目标设备离线" }],
+      })
+    const res = await peerManager.fetchPeerJson<{
+      synced: number
+      total: number
+      failed: Array<{ repoId: string; repoName: string; error: string }>
+    }>(peer, "/api/dev/sync", {
+      method: "POST",
+      body: JSON.stringify({ repoId: remoteRepo.innerId }),
+      timeoutMs: 30_000,
+    })
+    return c.json(
+      res.ok
+        ? res.data
+        : { synced: 0, total: 1, failed: [{ repoId: body.repoId, repoName: body.repoId, error: res.error }] },
+    )
+  }
 
   const targetRepos = body.repoId
     ? await db
@@ -240,45 +415,63 @@ devRoutes.post("/sync", async (c) => {
         .where(eq(repos.id, body.repoId))
     : await db.select({ id: repos.id, name: repos.name, gitUrl: repos.gitUrl }).from(repos)
 
-  if (targetRepos.length === 0) {
-    return c.json({ synced: 0, total: 0, failed: [] })
-  }
-
-  const CONCURRENCY = 3
-  const queue = [...targetRepos]
-  let active = 0
   let synced = 0
+  let total = targetRepos.length
   const failed: Array<{ repoId: string; repoName: string; error: string }> = []
 
-  await new Promise<void>((resolve) => {
-    let finished = 0
-    const total = queue.length
-    function next() {
-      while (active < CONCURRENCY && queue.length > 0) {
-        const repo = queue.shift()!
-        active++
-        syncRepo(repo.id, repo.gitUrl)
-          .then(() => {
-            synced++
-          })
-          .catch((e) => {
-            logger.warn({ err: e, repoId: repo.id }, "[dev/sync] repo sync failed")
-            failed.push({
-              repoId: repo.id,
-              repoName: repo.name,
-              error: e instanceof Error ? e.message : String(e),
+  if (targetRepos.length > 0) {
+    const CONCURRENCY = 3
+    const queue = [...targetRepos]
+    let active = 0
+
+    await new Promise<void>((resolve) => {
+      let finished = 0
+      const localTotal = queue.length
+      function next() {
+        while (active < CONCURRENCY && queue.length > 0) {
+          const repo = queue.shift()!
+          active++
+          syncRepo(repo.id, repo.gitUrl)
+            .then(() => {
+              synced++
             })
-          })
-          .finally(() => {
-            active--
-            finished++
-            if (finished === total) resolve()
-            else next()
-          })
+            .catch((e) => {
+              logger.warn({ err: e, repoId: repo.id }, "[dev/sync] repo sync failed")
+              failed.push({
+                repoId: repo.id,
+                repoName: repo.name,
+                error: e instanceof Error ? e.message : String(e),
+              })
+            })
+            .finally(() => {
+              active--
+              finished++
+              if (finished === localTotal) resolve()
+              else next()
+            })
+        }
+      }
+      next()
+    })
+  }
+
+  if (!isPeerForwardedRequest(c.req.raw) && !body.repoId) {
+    const remoteBatches = await peerManager.fanOutToPeers(extractPeerScopeParam(c.req.raw), async (peer) => {
+      const res = await peerManager.fetchPeerJson<{
+        synced: number
+        total: number
+        failed: Array<{ repoId: string; repoName: string; error: string }>
+      }>(peer, "/api/dev/sync", { method: "POST", body: "{}", timeoutMs: 30_000 })
+      return res.ok ? res.data : null
+    })
+    for (const { peer, result } of remoteBatches) {
+      synced += result.synced ?? 0
+      total += result.total ?? 0
+      for (const f of result.failed ?? []) {
+        failed.push({ ...f, repoId: qualifyId(peer.id, f.repoId) })
       }
     }
-    next()
-  })
+  }
 
-  return c.json({ synced, total: targetRepos.length, failed })
+  return c.json({ synced, total, failed })
 })

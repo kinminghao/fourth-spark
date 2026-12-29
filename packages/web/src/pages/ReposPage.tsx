@@ -24,11 +24,13 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { AddRepoModal } from "../components/AddRepoModal"
 import { AgentsMdModal } from "../components/AgentsMdModal"
+import { PeerBadge } from "../components/PeerBadge"
 import { Button, EmptyState, PageHeader, StatusPill } from "../components/ui"
 import { useAsyncData } from "../hooks/use-async-data"
 import { usePullRepo } from "../hooks/use-pull-repo"
 import * as api from "../lib/api-client"
 import { extractHostFromGitUrl } from "../lib/git-url"
+import { usePeerStore } from "../stores/peer-store"
 import { useRepoStore } from "../stores/repo-store"
 
 const BYTES_PER_KB = 1024
@@ -296,6 +298,27 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
     setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500)
   }
 
+  const [selectedDevice, setSelectedDevice] = useState<string>("all")
+  const peers = usePeerStore((s) => s.peers)
+  const deviceTabs = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; isLocal: boolean; count: number }>()
+    for (const r of repos) {
+      const id = r.isLocal === false && r.peerId ? r.peerId : "local"
+      const name = r.peerName || (id === "local" ? "本机" : id)
+      const existing = map.get(id)
+      if (existing) existing.count += 1
+      else map.set(id, { id, name, isLocal: id === "local", count: 1 })
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.isLocal === b.isLocal ? a.name.localeCompare(b.name) : a.isLocal ? -1 : 1,
+    )
+  }, [repos])
+  const visibleRepos = useMemo(() => {
+    if (selectedDevice === "all") return repos
+    if (selectedDevice === "local") return repos.filter((r) => r.isLocal !== false)
+    return repos.filter((r) => r.peerId === selectedDevice)
+  }, [repos, selectedDevice])
+
   return (
     <>
       {embedded ? (
@@ -324,7 +347,44 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
         />
       )}
 
-      {repos.length === 0 ? (
+      {deviceTabs.length > 1 && (
+        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedDevice("all")}
+            className={clsx(
+              "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+              selectedDevice === "all"
+                ? "border-blue-500/40 bg-blue-500/12 text-accent"
+                : "border-line bg-surface text-fg-3 hover:border-line-hard hover:text-fg",
+            )}
+          >
+            全部设备 ({repos.length})
+          </button>
+          {deviceTabs.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => setSelectedDevice(d.id)}
+              className={clsx(
+                "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                selectedDevice === d.id
+                  ? d.isLocal
+                    ? "border-blue-500/40 bg-blue-500/12 text-accent"
+                    : "border-violet-500/40 bg-violet-500/12 text-violet-400"
+                  : "border-line bg-surface text-fg-3 hover:border-line-hard hover:text-fg",
+              )}
+            >
+              {d.isLocal ? `本机 · ${d.name}` : d.name} ({d.count})
+            </button>
+          ))}
+          {peers.some((p) => p.enabled && p.status !== "online") && (
+            <span className="ml-1 text-[11px] text-fg-4">部分离线设备的仓库暂未显示</span>
+          )}
+        </div>
+      )}
+
+      {visibleRepos.length === 0 ? (
         <div className="fs-card rounded-2xl border-dashed">
           <EmptyState
             icon={<Box className="h-5 w-5" />}
@@ -340,7 +400,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          {repos.map((repo, repoIdx) => {
+          {visibleRepos.map((repo, repoIdx) => {
             const isActive = repo.id === activeRepoId
             return (
               <div
@@ -364,6 +424,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                     <span className={clsx("truncate text-sm font-semibold", isActive ? "text-fg" : "text-fg-2")}>
                       {repo.name}
                     </span>
+                    <PeerBadge peerName={repo.peerName} isLocal={repo.isLocal} />
                   </button>
                   <StatusPill
                     tone={repo.running ? "success" : "neutral"}
@@ -398,7 +459,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                       </button>
                     </dd>
                   </div>
-                  {repo.running && repo.port && (
+                  {repo.isLocal !== false && repo.running && repo.port && (
                     <div className="flex items-center gap-2">
                       <dt className="w-8 shrink-0 text-fg-4">直连</dt>
                       <dd className="flex min-w-0 items-center gap-1.5">

@@ -27,6 +27,7 @@ import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
 import { applyRepoOrder, useWorkStore } from "../stores/work-store"
 import { BranchSwitcher, PullRepoButton } from "./Layout"
+import { PeerBadge } from "./PeerBadge"
 import { CountBadge, SearchInput } from "./ui"
 
 export function shortRepoName(name: string): string {
@@ -94,6 +95,9 @@ function SortableRepoTab({
           )}
         />
         <span className="max-w-[136px] truncate font-mono text-[11.5px]">{label}</span>
+        {repo.isLocal === false && repo.peerName && (
+          <PeerBadge peerName={repo.peerName} isLocal={false} forceShow className="px-1 py-0 text-[9px]" />
+        )}
 
         {badges.runningCount > 0 && (
           <span

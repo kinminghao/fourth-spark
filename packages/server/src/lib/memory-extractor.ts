@@ -4,6 +4,7 @@ import { getMessagesFromDB, getTodosFromDB } from "../db/query"
 import type { MemoryVersion } from "../db/schema"
 import { agentMemories, customAgents, sessions as sessionsTable } from "../db/schema"
 import { logger } from "../middleware/logger"
+import { notifyAssetChanged } from "./peers/sync-engine"
 
 export type ExtractionAction =
   | { action: "add"; content: string; category: string; importance: number }
@@ -564,6 +565,10 @@ export async function processExtractionOutput(
   const exec = await executeActions(customAgentId, sessionId, output.actions)
   if (exec.failed > 0) {
     return { kind: "failed", error: `${exec.failed} of ${output.actions.length} actions failed to persist` }
+  }
+
+  if (exec.applied > 0) {
+    notifyAssetChanged("agent_memory")
   }
 
   return {

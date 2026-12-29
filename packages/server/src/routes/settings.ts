@@ -3,6 +3,7 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { db } from "../db/index"
 import { settings } from "../db/schema"
+import { isSyncableSettingKey, notifyAssetChanged, recordSyncTombstone } from "../lib/peers/sync-engine"
 import { MAX_SETTING_VALUE_LENGTH, parseBody } from "../lib/validation"
 import { ANTIGRAVITY_BLACKLIST_SETTING_KEY, invalidateCommandBlacklistCache } from "../runtimes/antigravity/blacklist"
 
@@ -31,6 +32,9 @@ settingsRoutes.put("/:key", async (c) => {
   if (key === ANTIGRAVITY_BLACKLIST_SETTING_KEY) {
     invalidateCommandBlacklistCache()
   }
+  if (isSyncableSettingKey(key)) {
+    notifyAssetChanged("setting")
+  }
   return c.json({ ok: true })
 })
 
@@ -39,6 +43,10 @@ settingsRoutes.delete("/:key", async (c) => {
   await db.delete(settings).where(eq(settings.key, key))
   if (key === ANTIGRAVITY_BLACKLIST_SETTING_KEY) {
     invalidateCommandBlacklistCache()
+  }
+  if (isSyncableSettingKey(key)) {
+    await recordSyncTombstone("setting", key)
+    notifyAssetChanged("setting")
   }
   return c.json({ ok: true })
 })

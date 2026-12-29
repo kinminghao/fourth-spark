@@ -20,6 +20,10 @@ import {
   settleExtractionFailure,
   settleExtractionSuccess,
 } from "../lib/memory-extractor"
+import { getLocalPeerIdentity } from "../lib/peers/identity"
+import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
+import { notifyAssetChanged } from "../lib/peers/sync-engine"
+import { qualifyId } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
 import { getSessionClient } from "../lib/session-runtime"
 import { MEMORY_EXTRACTOR_ID, MEMORY_EXTRACTOR_PROMPT } from "../lib/system-agents"
@@ -157,6 +161,7 @@ agentMemoryRoutes.post("/", async (c) => {
     })
     .returning()
 
+  notifyAssetChanged("agent_memory")
   return c.json(row, 201)
 })
 
@@ -194,6 +199,7 @@ agentMemoryRoutes.put("/:memId", async (c) => {
   updates.history = history
 
   const [row] = await db.update(agentMemories).set(updates).where(eq(agentMemories.id, memId)).returning()
+  notifyAssetChanged("agent_memory")
   return c.json(row)
 })
 
@@ -215,6 +221,7 @@ agentMemoryRoutes.delete("/:memId", async (c) => {
     .update(agentMemories)
     .set({ supersededBy: "user-deleted", updatedAt: Date.now() })
     .where(eq(agentMemories.id, memId))
+  notifyAssetChanged("agent_memory")
   return c.json({ ok: true })
 })
 
@@ -416,10 +423,36 @@ agentSessionRoutes.get("/", async (c) => {
     }),
   )
 
-  return c.json(
-    rows.map((r) => ({
-      ...r,
-      liveStatus: liveStatusMap.get(r.id) ?? "idle",
-    })),
-  )
+  const self = await getLocalPeerIdentity()
+  const items: Array<Record<string, unknown>> = rows.map((r) => ({
+    ...r,
+    liveStatus: liveStatusMap.get(r.id) ?? "idle",
+    peerId: self.peerId,
+    peerName: self.peerName,
+    isLocal: true,
+  }))
+
+  if (!isPeerForwardedRequest(c.req.raw)) {
+    const remoteBatches = await peerManager.fanOutToPeers(extractPeerScopeParam(c.req.raw), async (peer) => {
+      const res = await peerManager.fetchPeerJson<Array<Record<string, unknown>>>(
+        peer,
+        `/api/custom-agents/${encodeURIComponent(agentId)}/sessions`,
+      )
+      return res.ok && Array.isArray(res.data) ? res.data : null
+    })
+    for (const { peer, result } of remoteBatches) {
+      for (const s of result) {
+        items.push({
+          ...s,
+          ...(typeof s.repoId === "string" && s.repoId ? { repoId: qualifyId(peer.id, s.repoId) } : {}),
+          peerId: peer.id,
+          peerName: peer.name,
+          isLocal: false,
+        })
+      }
+    }
+    items.sort((a, b) => Number(b.timeUpdated ?? 0) - Number(a.timeUpdated ?? 0))
+  }
+
+  return c.json(items)
 })
