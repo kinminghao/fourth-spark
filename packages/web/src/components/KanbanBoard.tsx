@@ -20,9 +20,11 @@ import { relativeTime } from "../lib/date-utils"
 import { eventTransport } from "../lib/event-transport"
 import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
 import { useInboxStore } from "../stores/inbox-store"
+import { usePeerStore } from "../stores/peer-store"
 import { useToastStore } from "../stores/toast-store"
 import { AgentBadge } from "./AgentBadge"
 import { AssignTaskModal } from "./AssignTaskModal"
+import { PeerBadge } from "./PeerBadge"
 import { ConfirmDialog, CountBadge } from "./ui"
 
 interface ColumnMeta {
@@ -125,6 +127,7 @@ export function KanbanBoard({
   const navigate = useNavigate()
   const addToast = useToastStore((s) => s.addToast)
   const collaborators = useCustomAgentStore((s) => s.agents)
+  const peerScope = usePeerStore((s) => s.peerScope)
   const hasCollaborators = useMemo(() => collaborators.some(isCollaboratorAgent), [collaborators])
 
   const [board, setBoard] = useState<BoardResponse | null>(null)
@@ -170,7 +173,7 @@ export function KanbanBoard({
 
   useEffect(() => {
     void loadBoard(false)
-  }, [loadBoard, refreshKey])
+  }, [loadBoard, refreshKey, peerScope])
 
   // Real-time auto-flow: subscribe to global inbox/session event stream and silently refresh board
   useEffect(() => {
@@ -476,13 +479,14 @@ export function KanbanBoard({
                           </button>
                         )}
 
-                        {/* Top metadata: repo + issue number + relative time */}
+                        {/* Top metadata: repo + peer + issue number + relative time */}
                         <div className="flex items-center gap-1.5 text-[11px]">
                           {showRepoBadge && (
                             <span className="max-w-[110px] truncate rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
                               {shortRepo(card.repoName)}
                             </span>
                           )}
+                          <PeerBadge peerName={card.peerName} isLocal={card.isLocal} />
                           <span className="flex items-center gap-0.5 font-mono text-[10px] font-semibold text-fg-4">
                             {card.state === "closed" ? (
                               <CheckCircle2 className="h-3 w-3 text-purple-400" />

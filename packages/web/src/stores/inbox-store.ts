@@ -69,6 +69,15 @@ function saveSourceFilterToStorage(sources: InboxSource[] | null): void {
 
 const OPTIMISTIC_BUSY_WINDOW_MS = 4_000
 const optimisticBusyUntil: Record<string, number> = {}
+const remoteInboxKeyBySession = new Map<string, string>()
+
+function resolveInboxTargetKey(item: InboxItem | undefined, sessionId: string): string {
+  if (item?.isLocal === false && item.itemKey) {
+    remoteInboxKeyBySession.set(sessionId, item.itemKey)
+    return item.itemKey
+  }
+  return remoteInboxKeyBySession.get(sessionId) ?? sessionId
+}
 
 function isActiveStatus(type: string | undefined): type is "busy" | "retry" {
   return type === "busy" || type === "retry"
@@ -377,7 +386,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
             ? { ...state.counts, unread: Math.max(0, state.counts.unread - 1) }
             : state.counts,
       }))
-      void api.updateInboxItem(sessionId, "read").catch(() => {})
+      void api.updateInboxItem(resolveInboxTargetKey(item, sessionId), "read").catch(() => {})
     }
 
     try {
@@ -637,8 +646,11 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       }
     }
 
+    const targetItem = idx >= 0 ? state.items[idx] : state.detail?.item
+    const targetKey = resolveInboxTargetKey(targetItem, sessionId)
+
     try {
-      await api.updateInboxItem(sessionId, action, opts)
+      await api.updateInboxItem(targetKey, action, opts)
       await get().loadInbox({ silent: true })
       if (removesFromCurrentBucket && state.selectedSessionId === sessionId) {
         await get().selectItem(nextSessionId)

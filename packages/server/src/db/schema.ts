@@ -508,3 +508,47 @@ export const scheduledTaskRuns = pgTable(
     index("scheduled_task_runs_session_idx").on(t.sessionId),
   ],
 )
+
+export type PeerCapabilities = {
+  runtimes: string[]
+  version?: string
+  hostname?: string
+  platform?: string
+}
+
+export type PeerSyncScope = {
+  customAgents: boolean
+  promptFragments: boolean
+  agentMemories: boolean
+  agentsMd: boolean
+  settings: boolean
+  gitHosts: boolean
+}
+
+export const peers = pgTable(
+  "peers",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    authToken: text("auth_token").notNull(),
+    enabled: integer("enabled").notNull().default(1),
+    capabilities: jsonb("capabilities").$type<PeerCapabilities>(),
+    lastSeenAt: bigint("last_seen_at", { mode: "number" }),
+    lastSyncAt: bigint("last_sync_at", { mode: "number" }),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [uniqueIndex("peers_url_idx").on(t.url)],
+)
+
+export const syncTombstones = pgTable(
+  "sync_tombstones",
+  {
+    entityType: text("entity_type").notNull(), // "custom_agent" | "prompt_fragment" | "agent_memory" | "git_host" | "setting"
+    entityId: text("entity_id").notNull(),
+    deletedAt: bigint("deleted_at", { mode: "number" }).notNull(),
+    deletedByPeerId: text("deleted_by_peer_id"),
+  },
+  (t) => [primaryKey({ columns: [t.entityType, t.entityId] }), index("sync_tombstones_deleted_at_idx").on(t.deletedAt)],
+)

@@ -16,7 +16,9 @@ import {
   Edit3,
   GripVertical,
   Loader2,
+  Network,
   Plus,
+  RefreshCw,
   Send,
   Sparkles,
   Upload,
@@ -41,7 +43,9 @@ import * as api from "../lib/api-client"
 import { agentAvatar } from "../lib/constants"
 import { getConfigControls } from "../lib/session-config"
 import { isCollaboratorAgent, useCustomAgentStore } from "../stores/custom-agent-store"
+import { usePeerStore } from "../stores/peer-store"
 import { useRepoStore } from "../stores/repo-store"
+import { useToastStore } from "../stores/toast-store"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1136,6 +1140,30 @@ export function AgentsPage() {
     load()
   }
 
+  const peers = usePeerStore((s) => s.peers)
+  const peerSyncing = usePeerStore((s) => s.syncing)
+  const syncAllPeers = usePeerStore((s) => s.syncAll)
+  const addToast = useToastStore((s) => s.addToast)
+  const onlinePeerCount = peers.filter((p) => p.enabled && p.status === "online").length
+
+  const handlePeerSync = async () => {
+    try {
+      const results = await syncAllPeers()
+      const ok = results.filter((r) => r.ok).length
+      if (results.length === 0) {
+        addToast("当前没有在线的互联设备", "info")
+      } else {
+        addToast(
+          `已与 ${ok}/${results.length} 台设备同步 Agent、片段与记忆`,
+          ok === results.length ? "success" : "warning",
+        )
+        load()
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "同步失败", "error")
+    }
+  }
+
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-5xl space-y-6 p-6">
@@ -1143,9 +1171,27 @@ export function AgentsPage() {
         <PageHeader
           icon={<Bot className="h-4 w-4" />}
           title="协作者团队"
-          description="全局通用的 AI 协作者，可跨所有仓库派发任务、积累经验记忆并相互转交协作。"
+          description="全局通用的 AI 协作者，可跨所有仓库与互联设备派发任务、自动同步配置与经验记忆。"
           actions={
             <div data-guide="agents-header" className="flex flex-wrap items-center justify-end gap-2">
+              {peers.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  disabled={peerSyncing || onlinePeerCount === 0}
+                  onClick={() => void handlePeerSync()}
+                  title="点击立即与所有在线互联设备同步 Agent、Prompt 片段与记忆"
+                >
+                  {peerSyncing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : onlinePeerCount > 0 ? (
+                    <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Network className="h-3.5 w-3.5 text-fg-4" />
+                  )}
+                  <span>{onlinePeerCount > 0 ? `已联 ${onlinePeerCount} 台设备` : "对端离线"}</span>
+                </Button>
+              )}
               {repos.length > 0 && visibleAgents.length > 0 && (
                 <Button
                   variant="tint"

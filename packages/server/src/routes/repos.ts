@@ -17,6 +17,9 @@ import {
   withRepoLock,
 } from "../lib/git-runner"
 import { normalizeGitUrl, parseGitUrl } from "../lib/git-url"
+import { getLocalPeerIdentity } from "../lib/peers/identity"
+import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
+import { qualifyId } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
 import { parseBody } from "../lib/validation"
 
@@ -165,19 +168,53 @@ repoRoutes.post("/", async (c) => {
   return c.json({ ...repo, capabilities: capabilitiesFor(repo.runtimeType) }, 201)
 })
 
-// GET /api/repos — list all repos.
+// GET /api/repos — list local + online peer repos.
 repoRoutes.get("/", async (c) => {
-  const all = await db.select().from(repos)
-  // Augment with live running status.
-  const result = all.map((r) => ({
-    ...r,
-    worktreeEnabled: Boolean(r.worktreeEnabled),
-    running: runtimeManager.isRunning(r.id),
-    runningRuntimes: runtimeManager.listRunningRuntimes(r.id),
-    branch: getBranch(r.localPath),
-    capabilities: capabilitiesFor(r.runtimeType),
-  }))
-  return c.json(result)
+  const self = await getLocalPeerIdentity()
+  const forwarded = isPeerForwardedRequest(c.req.raw)
+  const peerScope = forwarded ? "local" : extractPeerScopeParam(c.req.raw)
+  const includeLocal = !peerScope || peerScope === "all" || peerScope === "local" || peerScope === self.peerId
+
+  const localResult = includeLocal
+    ? (await db.select().from(repos)).map((r) => ({
+        ...r,
+        worktreeEnabled: Boolean(r.worktreeEnabled),
+        running: runtimeManager.isRunning(r.id),
+        runningRuntimes: runtimeManager.listRunningRuntimes(r.id),
+        branch: getBranch(r.localPath),
+        capabilities: capabilitiesFor(r.runtimeType),
+        peerId: self.peerId,
+        peerName: self.peerName,
+        isLocal: true,
+        remoteRepoId: r.id,
+      }))
+    : []
+
+  if (forwarded || peerScope === "local" || peerScope === self.peerId) {
+    return c.json(localResult)
+  }
+
+  const remoteBatches = await peerManager.fanOutToPeers(peerScope, async (peer) => {
+    const res = await peerManager.fetchPeerJson<Array<Record<string, unknown>>>(peer, "/api/repos")
+    if (!res.ok || !Array.isArray(res.data)) return null
+    return res.data.map((r) => {
+      const innerId = String(r.id ?? "")
+      return {
+        ...r,
+        id: qualifyId(peer.id, innerId),
+        remoteRepoId: innerId,
+        peerId: peer.id,
+        peerName: peer.name,
+        isLocal: false,
+      }
+    })
+  })
+
+  const combined = [...localResult]
+  for (const batch of remoteBatches) {
+    combined.push(...(batch.result as typeof localResult))
+  }
+  return c.json(combined)
 })
 
 // GET /api/repos/:id — get a single repo.

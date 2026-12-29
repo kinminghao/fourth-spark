@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom"
 import { AgentBadge } from "../components/AgentBadge"
 import { FilePreviewContent } from "../components/FilePreviewContent"
 import { MarkdownContent } from "../components/MarkdownContent"
+import { PeerBadge } from "../components/PeerBadge"
 import { RunRepoTabBar, shortRepoName } from "../components/RunRepoTabBar"
 import { RunView } from "../components/RunView"
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
@@ -373,7 +374,7 @@ function SessionItemInner({
                 startEditing()
               }}
             >
-              {(repoBadge || issue || linkedItems) && (
+              {(repoBadge || session.isLocal === false || issue || linkedItems) && (
                 <div className="mb-0.5 flex flex-wrap items-center gap-1">
                   {repoBadge && (
                     <span
@@ -397,6 +398,7 @@ function SessionItemInner({
                       <span className="truncate">{repoBadge}</span>
                     </span>
                   )}
+                  <PeerBadge peerName={session.peerName} isLocal={session.isLocal} />
                   {issue && (
                     <span
                       className={clsx(

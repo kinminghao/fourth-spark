@@ -4,6 +4,7 @@ import { memo } from "react"
 import type { PersistentPullRequest } from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
 import { AgentBadge } from "./AgentBadge"
+import { PeerBadge } from "./PeerBadge"
 import { ActiveIndicator, StatusPill, TagPill } from "./ui"
 
 export interface PrActiveAgent {
@@ -93,9 +94,18 @@ function CompactPrRowInner({
             {pr.title}
           </span>
         </div>
-        {repoBadge && (
-          <div className="mt-1 flex items-center gap-1">
-            <RepoBadgeChip name={repoBadge} onClick={onClickRepo} />
+        {(repoBadge || pr.isLocal === false || (pr.availablePeers && pr.availablePeers.length > 1)) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {repoBadge && <RepoBadgeChip name={repoBadge} onClick={onClickRepo} />}
+            <PeerBadge peerName={pr.peerName} isLocal={pr.isLocal} />
+            {pr.availablePeers && pr.availablePeers.length > 1 && (
+              <span
+                title={`已在多台设备克隆：${pr.availablePeers.map((p) => p.peerName).join("、")}`}
+                className="rounded bg-blue-500/10 px-1 py-0.5 text-[9.5px] font-medium text-blue-400"
+              >
+                {pr.availablePeers.length} 端可用
+              </span>
+            )}
           </div>
         )}
         <div className="mt-1 flex items-center gap-1.5">

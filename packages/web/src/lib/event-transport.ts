@@ -2,6 +2,7 @@ import { eventsWsUrl, inboxEventsUrl, repoEventsUrl, sessionEventsUrl } from "./
 
 export type EventChannelSpec =
   | { kind: "inbox" }
+  | { kind: "peers" }
   | { kind: "repo"; repoId: string }
   | { kind: "session"; repoId: string; sessionId: string }
 
@@ -54,6 +55,7 @@ const DEFAULT_WS_FALLBACK_THRESHOLD = 2
 
 const SSE_KNOWN_EVENTS: Record<EventChannelSpec["kind"], readonly string[]> = {
   inbox: ["inbox.changed"],
+  peers: ["peers.changed", "sync.updated"],
   repo: [
     "message.updated",
     "message.part.updated",
@@ -80,12 +82,14 @@ const SSE_KNOWN_EVENTS: Record<EventChannelSpec["kind"], readonly string[]> = {
 
 export function channelKey(spec: EventChannelSpec): string {
   if (spec.kind === "inbox") return "inbox"
+  if (spec.kind === "peers") return "peers"
   if (spec.kind === "repo") return `repo:${encodeURIComponent(spec.repoId)}`
   return `session:${encodeURIComponent(spec.repoId)}:${encodeURIComponent(spec.sessionId)}`
 }
 
 function defaultResolveSseUrl(spec: EventChannelSpec): string {
   if (spec.kind === "inbox") return inboxEventsUrl()
+  if (spec.kind === "peers") return inboxEventsUrl()
   if (spec.kind === "repo") return repoEventsUrl(spec.repoId)
   return sessionEventsUrl(spec.repoId, spec.sessionId)
 }
@@ -414,6 +418,8 @@ export class EventTransport {
     const { spec, key } = entry
     if (spec.kind === "inbox") {
       this.sendWs({ type: "subscribe", key, kind: "inbox" })
+    } else if (spec.kind === "peers") {
+      this.sendWs({ type: "subscribe", key, kind: "peers" })
     } else if (spec.kind === "repo") {
       this.sendWs({ type: "subscribe", key, kind: "repo", repoId: spec.repoId })
     } else {

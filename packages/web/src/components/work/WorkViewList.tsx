@@ -31,6 +31,7 @@ import { relativeTime } from "../../lib/date-utils"
 import type { WorkViewFilters } from "../../stores/work-store"
 import { WORK_VIEW_LABELS } from "../../stores/work-store"
 import { AgentBadge } from "../AgentBadge"
+import { PeerBadge } from "../PeerBadge"
 import { Button, CountBadge, EmptyState, IconButton, SearchInput, SegmentedControl, StatusPill } from "../ui"
 
 function shortRepo(name: string): string {
@@ -93,6 +94,7 @@ function SessionListRow({ item, onSelect }: { item: WorkSessionItem; onSelect: (
             <Box className="h-2.5 w-2.5" />
             {shortRepo(item.repoName)}
           </span>
+          <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
           {agentLabel && (
             <AgentBadge name={agentLabel} agentId={item.customAgentId} size="xs" running={isBusy} clickable={false} />
           )}
@@ -166,6 +168,7 @@ function IssueListRow({
             <Box className="h-2.5 w-2.5" />
             {shortRepo(item.repoName)}
           </span>
+          <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
           {item.activeAgentName && (
             <AgentBadge name={item.activeAgentName} size="xs" running={item.activeAgentRunning} clickable={false} />
           )}
@@ -238,6 +241,7 @@ function PrListRow({ item, onSelect }: { item: WorkPrItem; onSelect: () => void 
             <Box className="h-2.5 w-2.5" />
             {shortRepo(item.repoName)}
           </span>
+          <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
           <span className="truncate font-mono text-[10px] text-fg-5">
             {item.headBranch} → {item.baseBranch}
           </span>

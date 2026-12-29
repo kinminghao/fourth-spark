@@ -7,6 +7,10 @@ import { initRegistry } from "./core/registry"
 import { runMigrations } from "./db/migrate"
 import { BIND_HOST, HTTPS_PORT, initWorkerConfig, isAccountPoolMaster, PORT } from "./lib/config"
 import { acquireInstanceLock } from "./lib/instance-lock"
+import { qualifyRemoteRepoPayload } from "./lib/peers/federation"
+import { isPeerForwardedRequest, peerManager } from "./lib/peers/peer-manager"
+import { flushPendingAssetPush, initAssetSyncHooks } from "./lib/peers/sync-engine"
+import { parseQualifiedId } from "./lib/peers/types"
 import { runtimeManager } from "./lib/process-manager"
 import { startScheduledTaskEngine, stopScheduledTaskEngine } from "./lib/scheduled-task-service"
 import { ensureSenseVoice } from "./lib/sensevoice-manager"
@@ -36,6 +40,7 @@ import { issueRoutes } from "./routes/issues"
 import { mcpRoute } from "./routes/mcp"
 import { milestoneRoutes } from "./routes/milestones"
 import { modelRoutes } from "./routes/models"
+import { peerRoutes } from "./routes/peers"
 import { globalFragments, repoFragments } from "./routes/prompt-fragments"
 import { pullRoutes } from "./routes/pulls"
 import { repoRoutes } from "./routes/repos"
@@ -57,6 +62,48 @@ const app = new Hono()
 app.use("*", corsMiddleware)
 app.use("*", requestLogger)
 app.onError(onError)
+
+// Authenticate peer-to-peer forwarded requests (except handshake which verifies body.token).
+app.use("/api/*", async (c, next) => {
+  if (!isPeerForwardedRequest(c.req.raw)) return next()
+  const path = new URL(c.req.url).pathname
+  if (path === "/api/peers/handshake") return next()
+  const auth = await peerManager.verifyIncomingPeerAuth(c.req.raw)
+  if (!auth.ok) {
+    return c.json({ error: "Unauthorized peer request" }, 401)
+  }
+  return next()
+})
+
+// Transparently proxy per-repo routes targeting a remote peer (repoId = peer~<peerId>~<remoteRepoId>).
+async function proxyQualifiedRepoMiddleware(
+  c: { req: { param: (name: string) => string; raw: Request; url: string } },
+  next: () => Promise<void>,
+) {
+  const rawRepoId = c.req.param("repoId")
+  const parsed = parseQualifiedId(rawRepoId)
+  if (!parsed) return next()
+  const reqUrl = new URL(c.req.url)
+  const encodedRaw = encodeURIComponent(rawRepoId)
+  let rewrittenPath = reqUrl.pathname
+  if (rewrittenPath.includes(`/api/repos/${encodedRaw}`)) {
+    rewrittenPath = rewrittenPath.replace(
+      `/api/repos/${encodedRaw}`,
+      `/api/repos/${encodeURIComponent(parsed.innerId)}`,
+    )
+  } else {
+    rewrittenPath = rewrittenPath.replace(`/api/repos/${rawRepoId}`, `/api/repos/${encodeURIComponent(parsed.innerId)}`)
+  }
+  // Ensure freshly created/updated Custom Agents are pushed before creating a remote session
+  if (c.req.raw.method.toUpperCase() === "POST" && rewrittenPath.endsWith("/sessions")) {
+    await flushPendingAssetPush()
+  }
+  return peerManager.proxyRequestToPeer(parsed.peerId, `${rewrittenPath}${reqUrl.search}`, c.req.raw, (json, peer) =>
+    qualifyRemoteRepoPayload(json, peer.id, peer.name, rawRepoId, parsed.innerId),
+  )
+}
+app.use("/api/repos/:repoId", proxyQualifiedRepoMiddleware)
+app.use("/api/repos/:repoId/*", proxyQualifiedRepoMiddleware)
 
 if (isAccountPoolMaster()) {
   logger.fatal("ACCOUNT_POOL_MASTER is reserved for `fourth-spark account serve`; refusing to start the full server")
@@ -85,6 +132,7 @@ app.get(
 // Global routes
 // ---------------------------------------------------------------------------
 app.route("/api/repos", repoRoutes)
+app.route("/api/peers", peerRoutes)
 app.route("/api/runtimes", runtimeRoutes)
 app.route("/api/fs", fsRoutes)
 app.route("/api/settings", settingsRoutes)
@@ -253,6 +301,8 @@ async function startup() {
 
   startSyncScheduler()
   startScheduledTaskEngine()
+  initAssetSyncHooks()
+  await peerManager.start()
 
   // Start HTTP/HTTPS servers only after all initialization is complete.
   // This prevents clients from hitting 500s during the startup window.
@@ -267,7 +317,12 @@ async function startup() {
           cert: Bun.file(tls.cert),
           key: Bun.file(tls.key),
         },
-        fetch(req, server) {
+        async fetch(req, server) {
+          const reqUrl = new URL(req.url)
+          if (reqUrl.pathname === "/api/ws" && (reqUrl.searchParams.has("peerId") || isPeerForwardedRequest(req))) {
+            const auth = await peerManager.verifyIncomingPeerAuth(req)
+            if (!auth.ok) return Response.json({ error: "Unauthorized peer WebSocket" }, { status: 401 })
+          }
           const upgraded = eventWsHub.handleUpgrade(req, server)
           if (upgraded !== null) return upgraded
           return app.fetch(req)
@@ -290,7 +345,7 @@ async function startup() {
     port: PORT,
     ...(BIND_HOST ? { hostname: BIND_HOST } : {}),
     idleTimeout: 0,
-    fetch(req, server) {
+    async fetch(req, server) {
       const url = new URL(req.url)
       const hostname = url.hostname
 
@@ -302,6 +357,11 @@ async function startup() {
         if (httpsReady) {
           return Response.redirect(`https://${hostname}:${HTTPS_PORT}${url.pathname}${url.search}`, 302)
         }
+      }
+
+      if (url.pathname === "/api/ws" && (url.searchParams.has("peerId") || isPeerForwardedRequest(req))) {
+        const auth = await peerManager.verifyIncomingPeerAuth(req)
+        if (!auth.ok) return Response.json({ error: "Unauthorized peer WebSocket" }, { status: 401 })
       }
 
       const upgraded = eventWsHub.handleUpgrade(req, server)
@@ -328,6 +388,7 @@ async function gracefulShutdown(signal: string) {
   logger.info({ signal }, "shutting down — stopping all opencode processes")
   stopSyncScheduler()
   stopScheduledTaskEngine()
+  peerManager.stop()
   eventWsHub.closeAll()
   await Promise.race([runtimeManager.stopAll(), new Promise<void>((resolve) => setTimeout(resolve, 10_000))])
   await instanceLock.release().catch(() => undefined)

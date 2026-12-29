@@ -4,6 +4,7 @@ import { memo } from "react"
 import type { Issue, Milestone } from "../lib/api-client"
 import { relativeTime } from "../lib/date-utils"
 import { AgentBadge } from "./AgentBadge"
+import { PeerBadge } from "./PeerBadge"
 import { ActiveIndicator, CountBadge, TagPill } from "./ui"
 
 export interface IssueActiveAgent {
@@ -100,9 +101,18 @@ function IssueRowInner({
           </span>
         </div>
 
-        {repoBadge && (
-          <div className="mt-1 flex items-center gap-1">
-            <RepoBadgeChip name={repoBadge} onClick={onClickRepo} />
+        {(repoBadge || issue.isLocal === false || (issue.availablePeers && issue.availablePeers.length > 1)) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {repoBadge && <RepoBadgeChip name={repoBadge} onClick={onClickRepo} />}
+            <PeerBadge peerName={issue.peerName} isLocal={issue.isLocal} />
+            {issue.availablePeers && issue.availablePeers.length > 1 && (
+              <span
+                title={`已在多台设备克隆：${issue.availablePeers.map((p) => p.peerName).join("、")}`}
+                className="rounded bg-blue-500/10 px-1 py-0.5 text-[9.5px] font-medium text-blue-400"
+              >
+                {issue.availablePeers.length} 端可用
+              </span>
+            )}
           </div>
         )}
 

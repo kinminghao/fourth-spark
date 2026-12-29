@@ -61,6 +61,108 @@ export interface SessionConfig {
   loaded?: boolean
 }
 
+export interface PeerTargetRef {
+  peerId: string
+  peerName: string
+  repoId: string
+  isLocal: boolean
+}
+
+export interface PeerSyncScope {
+  customAgents: boolean
+  promptFragments: boolean
+  agentMemories: boolean
+  agentsMd: boolean
+  settings: boolean
+  gitHosts: boolean
+}
+
+export interface PeerCapabilities {
+  runtimes: string[]
+  version?: string
+  hostname?: string
+  platform?: string
+}
+
+export interface PeerSelfInfo {
+  peerId: string
+  peerName: string
+  hostname: string
+  platform: string
+  version: string
+  pairToken: string
+  advertisedUrl: string | null
+  detectedUrls: string[]
+  runtimes: string[]
+  syncScope: PeerSyncScope
+}
+
+export interface PeerSyncSummary {
+  syncedAt: number
+  pulled: number
+  pushed: number
+  conflictsResolved: number
+  details: {
+    promptFragments: number
+    customAgents: number
+    agentMemories: number
+    gitHosts: number
+    settings: number
+    agentsMd: number
+    tombstones: number
+  }
+}
+
+export type PeerStatus = "online" | "connecting" | "offline" | "auth_error"
+
+export interface PeerInfo {
+  id: string
+  name: string
+  url: string
+  enabled: boolean
+  status: PeerStatus
+  latencyMs: number | null
+  repoCount: number
+  runningCount: number
+  capabilities: PeerCapabilities | null
+  lastSeenAt: number | null
+  lastSyncAt: number | null
+  lastError: string | null
+  lastSyncError: string | null
+  lastSyncSummary: PeerSyncSummary | null
+  createdAt: number
+  updatedAt: number
+}
+
+const PEER_SCOPE_STORAGE_KEY = "fs:peer-scope"
+let activePeerScopeCache: string | null = null
+
+export function getActivePeerScope(): string {
+  if (activePeerScopeCache !== null) return activePeerScopeCache
+  try {
+    activePeerScopeCache = localStorage.getItem(PEER_SCOPE_STORAGE_KEY) || "all"
+  } catch {
+    activePeerScopeCache = "all"
+  }
+  return activePeerScopeCache
+}
+
+export function setActivePeerScope(scope: string): void {
+  activePeerScopeCache = scope || "all"
+  try {
+    localStorage.setItem(PEER_SCOPE_STORAGE_KEY, activePeerScopeCache)
+  } catch {
+    // ignore
+  }
+}
+
+function appendPeerScope(qs: URLSearchParams): void {
+  const scope = getActivePeerScope()
+  if (scope && scope !== "all" && !qs.has("peerId")) {
+    qs.set("peerId", scope)
+  }
+}
+
 export interface Repo {
   id: string
   name: string
@@ -74,6 +176,10 @@ export interface Repo {
   worktreeEnabled: boolean
   runtimeType?: string
   capabilities: RuntimeCapabilities
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
+  remoteRepoId?: string
   createdAt: number
   updatedAt: number
 }
@@ -89,6 +195,9 @@ export interface Session {
   id: string
   repoId?: string
   repoName?: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   title?: string
   agent?: string
   customAgentId?: string
@@ -117,6 +226,10 @@ export interface Issue {
   id: string
   repoId: string
   repoName?: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
+  availablePeers?: PeerTargetRef[]
   parentId?: string
   number: number
   title: string
@@ -337,7 +450,10 @@ function unwrapPaginated<T>(payload: unknown, ...keys: string[]): PaginatedList<
 // ---------------------------------------------------------------------------
 
 export async function listRepos(): Promise<Repo[]> {
-  return unwrapList<Repo>(await apiFetch<unknown>("/api/repos"), "repos")
+  const qs = new URLSearchParams()
+  appendPeerScope(qs)
+  const suffix = qs.toString()
+  return unwrapList<Repo>(await apiFetch<unknown>(`/api/repos${suffix ? `?${suffix}` : ""}`), "repos")
 }
 
 export async function listRuntimes(): Promise<{ runtimes: RuntimeInfo[]; defaultRuntime: string }> {
@@ -1158,6 +1274,10 @@ export async function mergePullRequest(
 export interface PersistentPullRequest {
   id: string
   repoId: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
+  availablePeers?: PeerTargetRef[]
   repoName?: string
   number: number
   title: string
@@ -1791,6 +1911,9 @@ export interface InboxItem {
   sessionId: string
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   repoLocalPath: string
   sessionTitle: string
   agent: string | null
@@ -1844,6 +1967,7 @@ export async function listInbox(params?: {
   if (params?.sources && params.sources.length > 0 && params.sources.length < ALL_INBOX_SOURCES.length) {
     qs.set("sources", params.sources.join(","))
   }
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<InboxListResponse>(`/api/inbox${suffix ? `?${suffix}` : ""}`)
 }
@@ -1885,6 +2009,9 @@ export interface WorkViewCounts {
 export interface WorkProjectSummary {
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   localPath: string
   branch: string | null
   runningCount: number
@@ -1903,6 +2030,9 @@ export interface WorkSessionItem {
   id: string
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   title: string
   agent: string | null
   customAgentId: string | null
@@ -1923,6 +2053,9 @@ export interface WorkIssueItem {
   id: string
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   number: number
   title: string
   state: string
@@ -1941,6 +2074,9 @@ export interface WorkPrItem {
   id: string
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   number: number
   title: string
   state: string
@@ -1977,7 +2113,10 @@ export interface WorkViewResponse {
 }
 
 export async function getWorkOverview(): Promise<WorkOverviewResponse> {
-  return apiFetch<WorkOverviewResponse>("/api/work/overview")
+  const qs = new URLSearchParams()
+  appendPeerScope(qs)
+  const suffix = qs.toString()
+  return apiFetch<WorkOverviewResponse>(`/api/work/overview${suffix ? `?${suffix}` : ""}`)
 }
 
 export async function saveWorkProjectOrder(repoIds: string[]): Promise<{ ok: boolean; repoIds: string[] }> {
@@ -2009,6 +2148,7 @@ export async function listWorkViewItems(
   if (params?.state) qs.set("state", params.state)
   if (params?.limit != null) qs.set("limit", String(params.limit))
   if (params?.offset != null) qs.set("offset", String(params.offset))
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<WorkViewResponse>(`/api/work/views/${encodeURIComponent(viewId)}${suffix ? `?${suffix}` : ""}`)
 }
@@ -2028,6 +2168,9 @@ export interface ScheduledTask {
   description: string
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   customAgentId: string | null
   customAgentName: string | null
   agent: string | null
@@ -2118,6 +2261,7 @@ export async function listScheduledTasks(params?: {
   if (params?.customAgentId) qs.set("customAgentId", params.customAgentId)
   if (params?.enabled !== undefined) qs.set("enabled", String(params.enabled))
   if (params?.createdBy) qs.set("createdBy", params.createdBy)
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<ScheduledTaskListResponse>(`/api/scheduled-tasks${suffix ? `?${suffix}` : ""}`)
 }
@@ -2186,6 +2330,7 @@ export async function listDevIssues(params?: { repoId?: string | null; state?: s
   const qs = new URLSearchParams()
   if (params?.repoId) qs.set("repoId", params.repoId)
   if (params?.state) qs.set("state", params.state)
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<DevIssuesResponse>(`/api/dev/issues${suffix ? `?${suffix}` : ""}`)
 }
@@ -2194,6 +2339,7 @@ export async function listDevPulls(params?: { repoId?: string | null; state?: st
   const qs = new URLSearchParams()
   if (params?.repoId) qs.set("repoId", params.repoId)
   if (params?.state) qs.set("state", params.state)
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<DevPullsResponse>(`/api/dev/pulls${suffix ? `?${suffix}` : ""}`)
 }
@@ -2219,6 +2365,7 @@ export async function listRunSessions(params?: {
   const qs = new URLSearchParams()
   if (params?.repoId) qs.set("repoId", params.repoId)
   if (params?.limit) qs.set("limit", String(params.limit))
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<RunSessionsResponse>(`/api/run/sessions${suffix ? `?${suffix}` : ""}`)
 }
@@ -2251,6 +2398,9 @@ export interface BoardCard {
   issueId: string
   repoId: string
   repoName: string
+  peerId?: string
+  peerName?: string
+  isLocal?: boolean
   number: number
   title: string
   state: string
@@ -2300,6 +2450,7 @@ export async function getBoard(params?: {
   if (params?.q?.trim()) qs.set("q", params.q.trim())
   if (params?.agentOnly) qs.set("agentOnly", "true")
   if (params?.doneLimit !== undefined) qs.set("doneLimit", String(params.doneLimit))
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<BoardResponse>(`/api/board${suffix ? `?${suffix}` : ""}`)
 }
@@ -2477,8 +2628,84 @@ export async function globalSearch(
   if (params.scope) qs.set("scope", params.scope)
   if (params.repoId) qs.set("repoId", params.repoId)
   if (params.limit !== undefined) qs.set("limit", String(params.limit))
+  appendPeerScope(qs)
   const suffix = qs.toString()
   return apiFetch<GlobalSearchResponse>(`/api/search${suffix ? `?${suffix}` : ""}`, {
     signal: init?.signal,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Device Peer Federation API — /api/peers
+// ---------------------------------------------------------------------------
+
+export interface PeersListResponse {
+  self: PeerSelfInfo
+  peers: PeerInfo[]
+}
+
+export async function listPeers(): Promise<PeersListResponse> {
+  return apiFetch<PeersListResponse>("/api/peers")
+}
+
+export async function updateSelfPeer(patch: {
+  peerName?: string
+  advertisedUrl?: string | null
+  regenerateToken?: boolean
+  syncScope?: Partial<PeerSyncScope>
+}): Promise<PeerSelfInfo> {
+  return apiFetch<PeerSelfInfo>("/api/peers/self", {
+    method: "PUT",
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function addPeer(payload: { url: string; pairToken: string; name?: string }): Promise<PeerInfo> {
+  return apiFetch<PeerInfo>("/api/peers", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function updatePeer(
+  peerId: string,
+  patch: { name?: string; url?: string; authToken?: string; enabled?: boolean },
+): Promise<PeerInfo> {
+  return apiFetch<PeerInfo>(`/api/peers/${encodeURIComponent(peerId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function deletePeer(peerId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/peers/${encodeURIComponent(peerId)}`, {
+    method: "DELETE",
+  })
+}
+
+export async function pingPeer(peerId: string): Promise<{ online: boolean; peer: PeerInfo | null }> {
+  return apiFetch<{ online: boolean; peer: PeerInfo | null }>(`/api/peers/${encodeURIComponent(peerId)}/ping`, {
+    method: "POST",
+  })
+}
+
+export async function syncPeer(peerId: string, full = false): Promise<{ ok: boolean; summary: PeerSyncSummary }> {
+  return apiFetch<{ ok: boolean; summary: PeerSyncSummary }>(
+    `/api/peers/${encodeURIComponent(peerId)}/sync${full ? "?full=true" : ""}`,
+    { method: "POST" },
+  )
+}
+
+export interface PeerSyncAllResultItem {
+  peerId: string
+  peerName: string
+  ok: boolean
+  summary?: PeerSyncSummary
+  error?: string
+}
+
+export async function syncAllPeers(full = false): Promise<{ ok: boolean; results: PeerSyncAllResultItem[] }> {
+  return apiFetch<{ ok: boolean; results: PeerSyncAllResultItem[] }>(`/api/peers/sync-all${full ? "?full=true" : ""}`, {
+    method: "POST",
   })
 }

@@ -1,0 +1,630 @@
+import clsx from "clsx"
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Laptop,
+  Loader2,
+  Monitor,
+  Network,
+  Plus,
+  Power,
+  RefreshCw,
+  RotateCw,
+  Save,
+  ShieldCheck,
+} from "lucide-react"
+import { useEffect, useState } from "react"
+import type { PeerInfo, PeerSyncScope } from "../lib/api-client"
+import { usePeerStore } from "../stores/peer-store"
+import { useToastStore } from "../stores/toast-store"
+import { InlineConfirm } from "./InlineConfirm"
+import { Button, SectionCard } from "./ui"
+
+const SYNC_ITEMS: Array<{ key: keyof PeerSyncScope; label: string; description: string }> = [
+  { key: "customAgents", label: "自定义 Agent", description: "全局协作者定义、模型选择、Prompt 与片段组合" },
+  { key: "promptFragments", label: "Prompt 片段", description: "全局可复用提示词片段" },
+  { key: "agentMemories", label: "Agent 记忆", description: "跨会话积累的经验、偏好与决策记忆" },
+  { key: "agentsMd", label: "全局 AGENTS.md / CLAUDE.md", description: "各运行时的全局指令文件" },
+  { key: "gitHosts", label: "Git 源站与凭证", description: "GitHub / Gitea / GitLab 地址与访问令牌" },
+  { key: "settings", label: "通用配置与运维规则", description: "钉选模型、智能运维参数、命令黑名单等偏好" },
+]
+
+function formatRelative(ts: number | null): string {
+  if (!ts) return "从未"
+  const diff = Math.max(0, Date.now() - ts)
+  const sec = Math.floor(diff / 1000)
+  if (sec < 10) return "刚刚"
+  if (sec < 60) return `${sec} 秒前`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr} 小时前`
+  return new Date(ts).toLocaleDateString()
+}
+
+function statusMeta(peer: PeerInfo): { label: string; dot: string; badge: string } {
+  if (!peer.enabled) {
+    return { label: "已停用", dot: "bg-fg-5", badge: "bg-elevated text-fg-4" }
+  }
+  switch (peer.status) {
+    case "online":
+      return {
+        label: peer.latencyMs != null ? `在线 · ${peer.latencyMs}ms` : "在线",
+        dot: "bg-emerald-500",
+        badge: "bg-emerald-500/12 text-emerald-400",
+      }
+    case "connecting":
+      return { label: "连接中…", dot: "bg-amber-500 animate-pulse", badge: "bg-amber-500/12 text-amber-400" }
+    case "auth_error":
+      return { label: "密钥不匹配", dot: "bg-red-500", badge: "bg-red-500/12 text-red-400" }
+    default:
+      return { label: "离线", dot: "bg-fg-5", badge: "bg-elevated text-fg-4" }
+  }
+}
+
+export function PeersSettingsSection() {
+  const self = usePeerStore((s) => s.self)
+  const peers = usePeerStore((s) => s.peers)
+  const syncing = usePeerStore((s) => s.syncing)
+  const loadPeers = usePeerStore((s) => s.loadPeers)
+  const updateSelf = usePeerStore((s) => s.updateSelf)
+  const addPeer = usePeerStore((s) => s.addPeer)
+  const updatePeer = usePeerStore((s) => s.updatePeer)
+  const removePeer = usePeerStore((s) => s.removePeer)
+  const pingPeer = usePeerStore((s) => s.pingPeer)
+  const syncPeer = usePeerStore((s) => s.syncPeer)
+  const syncAll = usePeerStore((s) => s.syncAll)
+  const addToast = useToastStore((s) => s.addToast)
+
+  const [peerName, setPeerName] = useState("")
+  const [advertisedUrl, setAdvertisedUrl] = useState("")
+  const [showToken, setShowToken] = useState(false)
+  const [copiedField, setCopiedField] = useState<string | null>(null)
+  const [savingSelf, setSavingSelf] = useState(false)
+  const [regenerating, setRegenerating] = useState(false)
+  const [confirmRegen, setConfirmRegen] = useState(false)
+
+  // Add peer form
+  const [newUrl, setNewUrl] = useState("")
+  const [newToken, setNewToken] = useState("")
+  const [newName, setNewName] = useState("")
+  const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState<string | null>(null)
+
+  // Per-peer busy states
+  const [busyPeerId, setBusyPeerId] = useState<string | null>(null)
+
+  useEffect(() => {
+    void loadPeers()
+  }, [loadPeers])
+
+  useEffect(() => {
+    if (!self) return
+    setPeerName(self.peerName)
+    setAdvertisedUrl(self.advertisedUrl ?? self.detectedUrls[0] ?? "")
+  }, [self])
+
+  const copyValue = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text)
+    setCopiedField(key)
+    setTimeout(() => setCopiedField((prev) => (prev === key ? null : prev)), 1800)
+  }
+
+  const handleSaveSelf = async () => {
+    if (!peerName.trim()) {
+      addToast("设备名称不能为空", "error")
+      return
+    }
+    setSavingSelf(true)
+    try {
+      await updateSelf({
+        peerName: peerName.trim(),
+        advertisedUrl: advertisedUrl.trim() || null,
+      })
+      addToast("本机身份信息已保存", "success")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "保存失败", "error")
+    } finally {
+      setSavingSelf(false)
+    }
+  }
+
+  const handleRegenerateToken = async () => {
+    setRegenerating(true)
+    try {
+      await updateSelf({ regenerateToken: true })
+      setConfirmRegen(false)
+      addToast("已重新生成本机配对密钥（旧设备需更新密钥）", "warning")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "重置密钥失败", "error")
+    } finally {
+      setRegenerating(false)
+    }
+  }
+
+  const handleToggleSyncItem = async (key: keyof PeerSyncScope) => {
+    if (!self) return
+    const nextValue = !self.syncScope[key]
+    try {
+      await updateSelf({ syncScope: { [key]: nextValue } })
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "更新同步选项失败", "error")
+    }
+  }
+
+  const handleAddPeer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newUrl.trim() || !newToken.trim()) {
+      setAddError("请填写对端 Tailscale 地址与配对密钥")
+      return
+    }
+    setAdding(true)
+    setAddError(null)
+    try {
+      const created = await addPeer({
+        url: newUrl.trim(),
+        pairToken: newToken.trim(),
+        name: newName.trim() || undefined,
+      })
+      setNewUrl("")
+      setNewToken("")
+      setNewName("")
+      addToast(`已与 ${created.name} 建立双向互联，正在同步资产`, "success")
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "连接失败")
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  const handleSyncSingle = async (peer: PeerInfo, full = false) => {
+    setBusyPeerId(peer.id)
+    try {
+      await syncPeer(peer.id, full)
+      addToast(`已与 ${peer.name} 完成双向同步`, "success")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "同步失败", "error")
+    } finally {
+      setBusyPeerId(null)
+    }
+  }
+
+  const handlePingSingle = async (peer: PeerInfo) => {
+    setBusyPeerId(peer.id)
+    try {
+      const online = await pingPeer(peer.id)
+      addToast(online ? `${peer.name} 连接正常` : `${peer.name} 当前不可达`, online ? "success" : "warning")
+    } finally {
+      setBusyPeerId(null)
+    }
+  }
+
+  const handleToggleEnabled = async (peer: PeerInfo) => {
+    setBusyPeerId(peer.id)
+    try {
+      await updatePeer(peer.id, { enabled: !peer.enabled })
+      addToast(peer.enabled ? `已停用 ${peer.name}` : `已启用 ${peer.name}`, "info")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "操作失败", "error")
+    } finally {
+      setBusyPeerId(null)
+    }
+  }
+
+  const handleDeletePeer = async (peer: PeerInfo) => {
+    setBusyPeerId(peer.id)
+    try {
+      await removePeer(peer.id)
+      addToast(`已移除设备 ${peer.name}`, "info")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "移除失败", "error")
+    } finally {
+      setBusyPeerId(null)
+    }
+  }
+
+  const handleSyncAll = async (full = false) => {
+    try {
+      const results = await syncAll(full)
+      const ok = results.filter((r) => r.ok).length
+      if (results.length === 0) {
+        addToast("当前没有在线的互联设备", "info")
+      } else if (ok === results.length) {
+        addToast(`已与 ${ok} 台设备完成${full ? "全量" : ""}双向同步`, "success")
+      } else {
+        addToast(`同步完成 ${ok}/${results.length} 台，部分设备失败`, "warning")
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "同步失败", "error")
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* 1. Local Device Identity & Pairing Info */}
+      <SectionCard
+        title="本机设备身份"
+        description="将本机 Tailscale 地址与配对密钥填入另一台电脑的「添加对端设备」，即可建立对等双向互联"
+      >
+        {!self ? (
+          <div className="flex items-center gap-2 py-4 text-xs text-fg-4">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            正在读取本机设备身份…
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-fg-3">设备显示名称</span>
+                <input
+                  type="text"
+                  value={peerName}
+                  onChange={(e) => setPeerName(e.target.value)}
+                  placeholder="例如：MacBook-Pro / Office-Mac"
+                  className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-blue-500"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-fg-3">本机内网地址（Tailscale URL）</span>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={advertisedUrl}
+                    onChange={(e) => setAdvertisedUrl(e.target.value)}
+                    placeholder="http://100.x.y.z:3000"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+                  />
+                  {advertisedUrl && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => copyValue("url", advertisedUrl)}
+                      title="复制本机地址"
+                    >
+                      {copiedField === "url" ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  )}
+                </div>
+              </label>
+            </div>
+
+            {self.detectedUrls.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-fg-4">检测到的地址：</span>
+                {self.detectedUrls.map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => setAdvertisedUrl(u)}
+                    className={clsx(
+                      "rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
+                      advertisedUrl === u
+                        ? "border-blue-500/50 bg-blue-500/12 text-blue-400"
+                        : "border-line bg-base text-fg-3 hover:border-line-hard hover:text-fg",
+                    )}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-line bg-base/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                  <span className="text-xs font-medium text-fg-2">本机配对密钥</span>
+                  <span className="font-mono text-[10px] text-fg-5">ID: {self.peerId.slice(0, 8)}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((v) => !v)}
+                    className="flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11px] text-fg-3 hover:text-fg"
+                  >
+                    {showToken ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                    {showToken ? "隐藏" : "显示"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyValue("token", self.pairToken)}
+                    className="flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11px] text-fg-3 hover:text-fg"
+                  >
+                    {copiedField === "token" ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    复制密钥
+                  </button>
+                  {confirmRegen ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={regenerating}
+                        onClick={() => void handleRegenerateToken()}
+                        className="flex h-7 items-center gap-1 rounded-md border border-red-500/40 bg-red-500/12 px-2 text-[11px] font-medium text-danger hover:bg-red-500/20 disabled:opacity-50"
+                      >
+                        确认重置
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRegen(false)}
+                        className="flex h-7 items-center rounded-md border border-line bg-surface px-2 text-[11px] text-fg-3 hover:text-fg"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRegen(true)}
+                      className="flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11px] text-fg-3 hover:border-red-500/30 hover:text-danger"
+                    >
+                      重置密钥
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-2 rounded-lg bg-surface px-3 py-2 font-mono text-xs text-fg-2 select-all">
+                {showToken
+                  ? self.pairToken
+                  : `${self.pairToken.slice(0, 6)}••••••••••••••••••••${self.pairToken.slice(-4)}`}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] text-fg-4">
+                <Laptop className="h-3.5 w-3.5" />
+                <span>本机已就绪运行时：{self.runtimes.join(" · ") || "无"}</span>
+              </div>
+              <Button size="sm" onClick={() => void handleSaveSelf()} disabled={savingSelf}>
+                {savingSelf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                保存本机配置
+              </Button>
+            </div>
+          </div>
+        )}
+      </SectionCard>
+
+      {/* 2. Add Peer Form */}
+      <SectionCard
+        title="添加对端设备"
+        description="输入同一 Tailscale 内网中另一台 Fourth Spark 设备的地址与配对密钥，握手后将自动双向建立连接"
+      >
+        <form onSubmit={(e) => void handleAddPeer(e)} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-fg-3">对端地址 *</span>
+              <input
+                type="text"
+                value={newUrl}
+                onChange={(e) => setNewUrl(e.target.value)}
+                placeholder="http://100.x.y.z:3000"
+                className="h-9 w-full rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-fg-3">对端配对密钥 *</span>
+              <input
+                type="password"
+                value={newToken}
+                onChange={(e) => setNewToken(e.target.value)}
+                placeholder="粘贴对端的配对密钥"
+                className="h-9 w-full rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-fg-3">自定义备注名（可选）</span>
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="留空则使用对端设备名"
+                className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-blue-500"
+              />
+            </label>
+          </div>
+
+          {addError && (
+            <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-2 text-xs text-danger">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{addError}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <Button type="submit" size="sm" disabled={adding}>
+              {adding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              配对并连接
+            </Button>
+          </div>
+        </form>
+      </SectionCard>
+
+      {/* 3. Connected Peers List */}
+      <SectionCard
+        title={`已互联设备 (${peers.length})`}
+        description="在线设备的仓库、会话、收件箱、看板与定时任务会自动聚合到你的所有入口界面"
+        actions={
+          peers.length > 0 ? (
+            <div className="flex items-center gap-1.5">
+              <Button variant="secondary" size="sm" disabled={syncing} onClick={() => void handleSyncAll(false)}>
+                {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                增量同步全部
+              </Button>
+              <Button variant="ghost" size="sm" disabled={syncing} onClick={() => void handleSyncAll(true)}>
+                全量对齐
+              </Button>
+            </div>
+          ) : null
+        }
+      >
+        {peers.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line py-8 text-center">
+            <Network className="mb-2 h-6 w-6 text-fg-5" />
+            <p className="text-xs font-medium text-fg-3">尚未连接其他设备</p>
+            <p className="mt-1 max-w-sm text-[11px] text-fg-4">
+              在上方输入同一 Tailscale 内网里另一台电脑的地址和配对密钥，即可实现跨电脑提需求、远端执行以及 Agent
+              记忆双向流动。
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {peers.map((peer) => {
+              const meta = statusMeta(peer)
+              const busy = busyPeerId === peer.id
+              return (
+                <div
+                  key={peer.id}
+                  className="rounded-xl border border-line bg-base/70 p-3.5 transition-colors hover:border-line-hard"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Monitor className="h-4 w-4 shrink-0 text-violet-400" />
+                        <span className="text-sm font-semibold text-fg">{peer.name}</span>
+                        <span
+                          className={clsx(
+                            "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium",
+                            meta.badge,
+                          )}
+                        >
+                          <span className={clsx("h-1.5 w-1.5 rounded-full", meta.dot)} />
+                          {meta.label}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-fg-4">
+                        <span className="font-mono">{peer.url}</span>
+                        {peer.status === "online" && (
+                          <span>
+                            {peer.repoCount} 个仓库 · {peer.runningCount} 个运行中
+                          </span>
+                        )}
+                        <span>上次同步：{formatRelative(peer.lastSyncAt)}</span>
+                      </div>
+
+                      {peer.capabilities?.runtimes && peer.capabilities.runtimes.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {peer.capabilities.runtimes.map((rt) => (
+                            <span
+                              key={rt}
+                              className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3"
+                            >
+                              {rt}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {(peer.lastError || peer.lastSyncError) && (
+                        <p className="pt-0.5 text-[11px] text-amber-400">{peer.lastSyncError || peer.lastError}</p>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy || !peer.enabled || peer.status !== "online"}
+                        onClick={() => void handleSyncSingle(peer, false)}
+                        title="与该设备双向同步配置与记忆"
+                      >
+                        {busy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        同步
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || !peer.enabled}
+                        onClick={() => void handlePingSingle(peer)}
+                        title="立即检测连通性"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void handleToggleEnabled(peer)}
+                        title={peer.enabled ? "停用该设备" : "启用该设备"}
+                      >
+                        <Power className={clsx("h-3.5 w-3.5", peer.enabled ? "text-emerald-400" : "text-fg-5")} />
+                      </Button>
+                      <InlineConfirm
+                        title="移除互联设备"
+                        onConfirm={() => void handleDeletePeer(peer)}
+                        disabled={busy}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </SectionCard>
+
+      {/* 4. Asset Sync Scope */}
+      <SectionCard
+        title="跨设备资产与配置流动"
+        description="开启的项目会在编辑时实时推送，并在设备上线重连时自动双向增量对齐"
+      >
+        {self && (
+          <div className="space-y-3">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {SYNC_ITEMS.map((item) => {
+                const enabled = self.syncScope[item.key]
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => void handleToggleSyncItem(item.key)}
+                    className={clsx(
+                      "flex items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors",
+                      enabled
+                        ? "border-blue-500/35 bg-blue-500/6 hover:bg-blue-500/10"
+                        : "border-line bg-base/50 opacity-70 hover:opacity-100",
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-fg">{item.label}</div>
+                      <div className="mt-0.5 text-[11px] text-fg-4">{item.description}</div>
+                    </div>
+                    <span
+                      className={clsx(
+                        "mt-0.5 flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors",
+                        enabled ? "bg-blue-500 justify-end" : "bg-elevated justify-start",
+                      )}
+                    >
+                      <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="rounded-lg border border-line bg-elevated/40 px-3 py-2 text-[11px] text-fg-4">
+              <strong className="font-medium text-fg-3">不同步范围说明：</strong>
+              各运行时的账号登录状态与 OAuth 凭证（Claude / OpenAI / OpenCode Go / Codex /
+              Antigravity）以及本机路径、端口与账号池设置仅在本机生效，不会在设备间流动。
+            </div>
+          </div>
+        )}
+      </SectionCard>
+    </div>
+  )
+}

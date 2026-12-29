@@ -81,6 +81,7 @@ export function BoardPage() {
           {repos.map((r) => (
             <option key={r.id} value={r.id}>
               {shortRepo(r.name)}
+              {r.isLocal === false && r.peerName ? ` (${r.peerName})` : ""}
             </option>
           ))}
         </select>

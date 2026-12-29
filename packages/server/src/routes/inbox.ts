@@ -9,6 +9,9 @@ import {
   parseInboxSources,
   subscribeInboxEvents,
 } from "../lib/inbox-service"
+import { getLocalPeerIdentity } from "../lib/peers/identity"
+import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
+import { parseQualifiedId, qualifyId } from "../lib/peers/types"
 
 const VALID_BUCKETS = new Set<InboxBucket>(["inbox", "running", "snoozed", "archived"])
 const VALID_ACTIONS = new Set<string>(["read", "unread", "archive", "unarchive", "complete", "reopen", "snooze"])
@@ -32,13 +35,116 @@ inboxRoutes.get("/", async (c) => {
   const bucket: InboxBucket = rawBucket && VALID_BUCKETS.has(rawBucket) ? rawBucket : "inbox"
   const repoId = c.req.query("repoId") || undefined
   const agent = c.req.query("agent") || undefined
-  const sources = parseInboxSources(c.req.query("sources"))
-  const result = await listInboxItems({ bucket, repoId, agent, sources })
-  return c.json(result)
+  const rawSources = c.req.query("sources") || undefined
+  const sources = parseInboxSources(rawSources)
+
+  const remoteRepo = parseQualifiedId(repoId)
+  if (remoteRepo) {
+    const peer = await peerManager.getPeerRow(remoteRepo.peerId)
+    if (!peer || peer.enabled !== 1) {
+      return c.json({ items: [], counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 } })
+    }
+    const qs = new URLSearchParams({ bucket, repoId: remoteRepo.innerId })
+    if (agent) qs.set("agent", agent)
+    if (rawSources) qs.set("sources", rawSources)
+    const res = await peerManager.fetchPeerJson<{
+      items: Array<Record<string, unknown>>
+      counts: { inbox: number; unread: number; running: number; snoozed: number; archived: number }
+    }>(peer, `/api/inbox?${qs.toString()}`)
+    if (!res.ok) {
+      return c.json({ items: [], counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 } })
+    }
+    const items = (res.data.items ?? []).map((item) => ({
+      ...item,
+      itemKey: qualifyId(peer.id, String(item.itemKey ?? "")),
+      repoId: qualifyId(peer.id, String(item.repoId ?? "")),
+      peerId: peer.id,
+      peerName: peer.name,
+      isLocal: false,
+    }))
+    return c.json({ items, counts: res.data.counts })
+  }
+
+  const self = await getLocalPeerIdentity()
+  const forwarded = isPeerForwardedRequest(c.req.raw)
+  const peerScope = forwarded ? "local" : extractPeerScopeParam(c.req.raw)
+  const includeLocal = !peerScope || peerScope === "all" || peerScope === "local" || peerScope === self.peerId
+
+  const localRes = includeLocal
+    ? await listInboxItems({ bucket, repoId, agent, sources })
+    : { items: [], counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 } }
+
+  const items: Array<Record<string, unknown>> = localRes.items.map((item) => ({
+    ...item,
+    peerId: self.peerId,
+    peerName: self.peerName,
+    isLocal: true,
+  }))
+  const counts = { ...localRes.counts }
+
+  if (!forwarded && !repoId && peerScope !== "local" && peerScope !== self.peerId) {
+    const qs = new URLSearchParams({ bucket })
+    if (agent) qs.set("agent", agent)
+    if (rawSources) qs.set("sources", rawSources)
+    const remoteBatches = await peerManager.fanOutToPeers(peerScope, async (peer) => {
+      const res = await peerManager.fetchPeerJson<{
+        items: Array<Record<string, unknown>>
+        counts: { inbox: number; unread: number; running: number; snoozed: number; archived: number }
+      }>(peer, `/api/inbox?${qs.toString()}`)
+      return res.ok ? res.data : null
+    })
+
+    for (const { peer, result } of remoteBatches) {
+      for (const item of result.items ?? []) {
+        items.push({
+          ...item,
+          itemKey: qualifyId(peer.id, String(item.itemKey ?? "")),
+          repoId: qualifyId(peer.id, String(item.repoId ?? "")),
+          peerId: peer.id,
+          peerName: peer.name,
+          isLocal: false,
+        })
+      }
+      if (result.counts) {
+        counts.inbox += result.counts.inbox ?? 0
+        counts.unread += result.counts.unread ?? 0
+        counts.running += result.counts.running ?? 0
+        counts.snoozed += result.counts.snoozed ?? 0
+        counts.archived += result.counts.archived ?? 0
+      }
+    }
+
+    items.sort((a, b) => Number(b.lastEventAt ?? 0) - Number(a.lastEventAt ?? 0))
+  }
+
+  return c.json({ items, counts })
 })
 
 inboxRoutes.patch("/:sessionId", async (c) => {
   const idOrKey = decodeURIComponent(c.req.param("sessionId"))
+  const remote = parseQualifiedId(idOrKey)
+  if (remote) {
+    return peerManager.proxyRequestToPeer(
+      remote.peerId,
+      `/api/inbox/${encodeURIComponent(remote.innerId)}`,
+      c.req.raw,
+      (json, peer) => {
+        if (json && typeof json === "object") {
+          const obj = json as Record<string, unknown>
+          return {
+            ...obj,
+            ...(typeof obj.itemKey === "string" ? { itemKey: qualifyId(peer.id, obj.itemKey) } : {}),
+            ...(typeof obj.repoId === "string" ? { repoId: qualifyId(peer.id, obj.repoId) } : {}),
+            peerId: peer.id,
+            peerName: peer.name,
+            isLocal: false,
+          }
+        }
+        return json
+      },
+    )
+  }
+
   const body = (await c.req.json().catch(() => null)) as {
     action?: string
     snoozedUntil?: number
@@ -73,13 +179,66 @@ inboxRoutes.post("/batch", async (c) => {
     return c.json({ error: "Invalid batch action" }, 400)
   }
 
-  const affected = await batchApplyInboxAction({
+  const remoteRepo = parseQualifiedId(body.repoId)
+  if (remoteRepo) {
+    const peer = await peerManager.getPeerRow(remoteRepo.peerId)
+    if (!peer || peer.enabled !== 1) return c.json({ ok: true, affected: 0 })
+    const res = await peerManager.fetchPeerJson<{ ok: boolean; affected: number }>(peer, "/api/inbox/batch", {
+      method: "POST",
+      body: JSON.stringify({ ...body, repoId: remoteRepo.innerId }),
+    })
+    return c.json(res.ok ? res.data : { ok: true, affected: 0 })
+  }
+
+  // Partition itemKeys by peer when explicit keys are provided
+  if (Array.isArray(body.itemKeys) && body.itemKeys.length > 0) {
+    const localKeys: string[] = []
+    const byPeer = new Map<string, string[]>()
+    for (const k of body.itemKeys) {
+      const parsed = parseQualifiedId(k)
+      if (parsed) {
+        const list = byPeer.get(parsed.peerId) ?? []
+        list.push(parsed.innerId)
+        byPeer.set(parsed.peerId, list)
+      } else {
+        localKeys.push(k)
+      }
+    }
+
+    let totalAffected = 0
+    if (localKeys.length > 0) {
+      totalAffected += await batchApplyInboxAction({ action: resolvedAction, itemKeys: localKeys })
+    }
+    for (const [peerId, innerKeys] of byPeer.entries()) {
+      const peer = await peerManager.getPeerRow(peerId)
+      if (!peer || peer.enabled !== 1) continue
+      const res = await peerManager.fetchPeerJson<{ ok: boolean; affected: number }>(peer, "/api/inbox/batch", {
+        method: "POST",
+        body: JSON.stringify({ action: resolvedAction, itemKeys: innerKeys }),
+      })
+      if (res.ok) totalAffected += res.data.affected ?? 0
+    }
+    return c.json({ ok: true, affected: totalAffected })
+  }
+
+  let affected = await batchApplyInboxAction({
     action: resolvedAction,
     sessionIds: Array.isArray(body.sessionIds) ? body.sessionIds : undefined,
-    itemKeys: Array.isArray(body.itemKeys) ? body.itemKeys : undefined,
     repoId: typeof body.repoId === "string" && body.repoId ? body.repoId : undefined,
     sources: Array.isArray(body.sources) ? parseInboxSources(body.sources) : undefined,
   })
+
+  if (!isPeerForwardedRequest(c.req.raw) && !body.repoId && !body.sessionIds?.length) {
+    const remoteBatches = await peerManager.fanOutToPeers(extractPeerScopeParam(c.req.raw), async (peer) => {
+      const res = await peerManager.fetchPeerJson<{ ok: boolean; affected: number }>(peer, "/api/inbox/batch", {
+        method: "POST",
+        body: JSON.stringify({ action: resolvedAction }),
+      })
+      return res.ok ? (res.data.affected ?? 0) : 0
+    })
+    for (const b of remoteBatches) affected += b.result
+  }
+
   return c.json({ ok: true, affected })
 })
 
@@ -89,6 +248,10 @@ inboxRoutes.get("/events", (c) => {
     const unsubscribe = subscribeInboxEvents((evt) => {
       if (closed) return
       void stream.writeSSE({ event: evt.type, data: JSON.stringify(evt) }).catch(() => {})
+    })
+    const unsubscribeRemote = peerManager.subscribeRemoteInbox((evt) => {
+      if (closed) return
+      void stream.writeSSE({ event: evt.event, data: JSON.stringify(evt.data) }).catch(() => {})
     })
 
     const heartbeat = setInterval(() => {
@@ -105,6 +268,7 @@ inboxRoutes.get("/events", (c) => {
           closed = true
           clearInterval(heartbeat)
           unsubscribe()
+          unsubscribeRemote()
           resolve()
         },
         { once: true },
