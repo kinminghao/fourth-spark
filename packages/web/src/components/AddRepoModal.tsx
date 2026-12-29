@@ -374,9 +374,11 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
               ? "正在加载运行时…"
               : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "antigravity"
                 ? "需要本地安装 Antigravity CLI (agy) 并完成登录"
-                : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "claude-code"
-                  ? "需要本地安装 Claude Code CLI"
-                  : "需要本地安装 OpenCode CLI"}
+                : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "codex"
+                  ? "需要本地安装 Codex CLI (codex) 并完成登录"
+                  : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "claude-code"
+                    ? "需要本地安装 Claude Code CLI"
+                    : "需要本地安装 OpenCode CLI"}
           </span>
           {runtimesError && (
             <span className="text-[11px] text-warn">运行时列表暂不可用，仍可使用默认 OpenCode。{runtimesError}</span>

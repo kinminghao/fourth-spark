@@ -25,6 +25,28 @@ describe("runtime capabilities", () => {
     })
   })
 
+  test("returns the Codex capability profile", () => {
+    expect(capabilitiesFor("codex")).toMatchObject({
+      todo: true,
+      revert: true,
+      subSessions: false,
+      models: true,
+      mcp: true,
+      customAgents: true,
+      multiSession: true,
+      questions: true,
+      permission: true,
+      systemPrompt: true,
+      automation: false,
+      instructionFile: true,
+      attachments: true,
+      queueing: true,
+      sessionConfig: true,
+      costTracking: false,
+      issueContext: true,
+    })
+  })
+
   test("keeps the existing runtime defaults", () => {
     expect(capabilitiesFor("opencode")).toMatchObject({
       revert: true,
@@ -53,6 +75,6 @@ describe("runtime capabilities", () => {
     const body = (await response.json()) as { runtimes: typeof RUNTIME_INFO; defaultRuntime: string }
     expect(response.status).toBe(200)
     expect(body.defaultRuntime).toBe("opencode")
-    expect(body.runtimes.map((runtime) => runtime.id)).toEqual(["opencode", "claude-code", "antigravity"])
+    expect(body.runtimes.map((runtime) => runtime.id)).toEqual(["opencode", "claude-code", "antigravity", "codex"])
   })
 })

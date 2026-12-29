@@ -1,5 +1,6 @@
 import { and, eq, isNotNull } from "drizzle-orm"
 import type { Hono } from "hono"
+import { isSessionConfigRuntime } from "../../core/runtime-capabilities"
 import type { PromptFile } from "../../core/runtime-types"
 import { db } from "../../db/index"
 import { getMessagesFromDB, getMessagesPaginated, getSessionFromDB } from "../../db/query"
@@ -13,6 +14,7 @@ import { getSessionClient, getSessionRuntimeType, requireSessionClient } from ".
 import { parseBody } from "../../lib/validation"
 import { logger } from "../../middleware/logger"
 import { mergePersistedSessionConfig, readAntigravityConfigCache } from "../../runtimes/antigravity/config-cache"
+import { mergePersistedCodexConfig, readCodexConfigCache } from "../../runtimes/codex/config-cache"
 import {
   QuestionRejectBody,
   QuestionReplyBody,
@@ -44,7 +46,7 @@ export function registerMessageRoutes(app: Hono): void {
     await client.prompt(
       sessionId,
       body.content,
-      runtimeType === "antigravity"
+      isSessionConfigRuntime(runtimeType)
         ? { files }
         : {
             agent: body.agent,
@@ -85,22 +87,31 @@ export function registerMessageRoutes(app: Hono): void {
     }
     const dbSession = await getSessionFromDB(sessionId)
     if (!dbSession) return c.json({ error: "Session not found" }, 404)
-    if (dbSession.runtimeType !== "antigravity") {
+    if (!isSessionConfigRuntime(dbSession.runtimeType)) {
       return c.json({ error: "Session config is not supported by this runtime" }, 501)
     }
-    const repoClient = repoId ? runtimeManager.getClient(repoId, "antigravity") : null
+    const rt = dbSession.runtimeType ?? "antigravity"
+    const repoClient = repoId ? runtimeManager.getClient(repoId, rt) : null
+    const persisted = {
+      modelId: dbSession.model?.modelID,
+      thoughtLevel: dbSession.model?.variant,
+      mode: dbSession.mode ?? dbSession.model?.mode,
+    }
+    if (rt === "codex") {
+      const defaults =
+        (await repoClient?.discoverDefaultConfig?.()) ??
+        repoClient?.getDefaultConfig?.() ??
+        (await readCodexConfigCache())
+      return c.json({
+        ...mergePersistedCodexConfig(persisted, defaults),
+        loaded: false,
+      })
+    }
     const defaults =
       (await repoClient?.discoverDefaultConfig?.()) ??
       repoClient?.getDefaultConfig?.() ??
       (await readAntigravityConfigCache())
-    const merged = mergePersistedSessionConfig(
-      {
-        modelId: dbSession.model?.modelID,
-        thoughtLevel: dbSession.model?.variant,
-        mode: dbSession.mode ?? dbSession.model?.mode,
-      },
-      defaults,
-    )
+    const merged = mergePersistedSessionConfig(persisted, defaults)
     return c.json({
       ...merged,
       loaded: false,

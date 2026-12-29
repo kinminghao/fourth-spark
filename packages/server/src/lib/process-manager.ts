@@ -18,6 +18,7 @@
 import { createDefaultRuntimeManager } from "../core/runtime-manager"
 import { createAntigravityProvider } from "../runtimes/antigravity/provider"
 import { createClaudeCodeProvider } from "../runtimes/claude-code/provider"
+import { createCodexProvider } from "../runtimes/codex/provider"
 import { createOpenCodeProvider } from "../runtimes/opencode/provider"
 import { PORT } from "./config"
 
@@ -25,6 +26,7 @@ const manager = createDefaultRuntimeManager()
 manager.registerProvider(createOpenCodeProvider(PORT))
 manager.registerProvider(createClaudeCodeProvider(PORT))
 manager.registerProvider(createAntigravityProvider(PORT))
+manager.registerProvider(createCodexProvider(PORT))
 
 export const runtimeManager = manager
 export const processManager = manager

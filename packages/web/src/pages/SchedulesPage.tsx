@@ -395,6 +395,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
             >
               <option value="">继承 Agent / 仓库</option>
               <option value="antigravity">Antigravity</option>
+              <option value="codex">Codex</option>
               <option value="opencode">OpenCode</option>
               <option value="claude-code">Claude Code</option>
             </select>

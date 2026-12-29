@@ -124,7 +124,8 @@ function SortableAgentCard({
             </div>
             <p className="mt-0.5 truncate text-[11px] text-fg-4">
               <span className="font-mono">
-                {agent.baseAgent || (agent.runtimeType === "antigravity" ? "default" : "")}
+                {agent.baseAgent ||
+                  (agent.runtimeType === "antigravity" || agent.runtimeType === "codex" ? "default" : "")}
               </span>
               {agent.mode && <span className="ml-1.5 text-success">· {agent.mode}</span>}
               {agent.model && <span className="ml-1.5 text-fg-4">· {agent.model}</span>}
@@ -238,34 +239,38 @@ function CustomAgentForm({
   const [showPreview, setShowPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
-  const [agyModelChoices, setAgyModelChoices] = useState<Array<{ value: string; label: string }>>([])
+  const [sessionConfigModelChoices, setSessionConfigModelChoices] = useState<Array<{ value: string; label: string }>>(
+    [],
+  )
   const isAntigravity = runtimeType === "antigravity"
+  const isCodex = runtimeType === "codex"
+  const usesSessionConfig = isAntigravity || isCodex
 
   useEffect(() => {
-    if (!isAntigravity && !baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
-  }, [isAntigravity, baseAgent, baseAgents])
+    if (!usesSessionConfig && !baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
+  }, [usesSessionConfig, baseAgent, baseAgents])
 
   useEffect(() => {
-    if (!activeRepoId || !isAntigravity) {
-      setAgyModelChoices([])
+    if (!activeRepoId || !usesSessionConfig) {
+      setSessionConfigModelChoices([])
       return
     }
     let cancelled = false
     void api
-      .getDefaultSessionConfig(activeRepoId, "antigravity")
+      .getDefaultSessionConfig(activeRepoId, runtimeType)
       .then((cfg) => {
         if (cancelled) return
         const controls = getConfigControls(cfg)
         const modelCtrl = controls.find((c) => c.configId === "model")
-        setAgyModelChoices(modelCtrl?.options ?? [])
+        setSessionConfigModelChoices(modelCtrl?.options ?? [])
       })
       .catch(() => {
-        if (!cancelled) setAgyModelChoices([])
+        if (!cancelled) setSessionConfigModelChoices([])
       })
     return () => {
       cancelled = true
     }
-  }, [activeRepoId, isAntigravity])
+  }, [activeRepoId, usesSessionConfig, runtimeType])
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -332,17 +337,17 @@ function CustomAgentForm({
 
   const submit = async () => {
     if (!name.trim()) return
-    if (!isAntigravity && !baseAgent) return
+    if (!usesSessionConfig && !baseAgent) return
     setSaving(true)
     try {
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
         runtimeType: runtimeType || null,
-        baseAgent: isAntigravity ? baseAgent.trim() : baseAgent,
+        baseAgent: usesSessionConfig ? baseAgent.trim() : baseAgent,
         model: model.trim() || undefined,
         variant: variant.trim() || undefined,
-        mode: isAntigravity ? mode.trim() || null : null,
+        mode: usesSessionConfig ? mode.trim() || null : null,
         systemPrompt,
         systemPromptPosition: spPosition,
         fragmentIds: selectedIds,
@@ -383,7 +388,8 @@ function CustomAgentForm({
               setRuntimeType(next)
               setModel("")
               setVariant("")
-              if (next === "antigravity") {
+              setMode("")
+              if (next === "antigravity" || next === "codex") {
                 setBaseAgent("")
               } else if (!baseAgent && baseAgents.length > 0) {
                 setBaseAgent(baseAgents[0].name)
@@ -394,6 +400,7 @@ function CustomAgentForm({
             <option value="">跟随仓库默认</option>
             <option value="opencode">OpenCode</option>
             <option value="antigravity">Antigravity</option>
+            <option value="codex">Codex</option>
             <option value="claude-code">Claude Code</option>
           </select>
         </label>
@@ -408,7 +415,7 @@ function CustomAgentForm({
               className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
             />
           </label>
-        ) : (
+        ) : isCodex ? null : (
           <label className="w-36">
             <span className="text-xs font-medium text-fg-3">Base Agent</span>
             <select
@@ -438,15 +445,17 @@ function CustomAgentForm({
       <div className="flex flex-wrap gap-3">
         <div className="min-w-44 flex-1">
           <span className="text-xs font-medium text-fg-3">模型（可选）</span>
-          {isAntigravity ? (
+          {usesSessionConfig ? (
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
               className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
             >
               <option value="">默认模型</option>
-              {model && !agyModelChoices.some((m) => m.value === model) && <option value={model}>{model}</option>}
-              {agyModelChoices.map((m) => (
+              {model && !sessionConfigModelChoices.some((m) => m.value === model) && (
+                <option value={model}>{model}</option>
+              )}
+              {sessionConfigModelChoices.map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.label}
                 </option>
@@ -473,20 +482,20 @@ function CustomAgentForm({
           )}
         </div>
         <div className="w-28">
-          <span className="text-xs font-medium text-fg-3">{isAntigravity ? "Thinking" : "Variant"}</span>
+          <span className="text-xs font-medium text-fg-3">{usesSessionConfig ? "Thinking" : "Variant"}</span>
           <select
             value={variant}
             onChange={(e) => setVariant(e.target.value)}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">默认</option>
-            {isAntigravity ? (
+            {usesSessionConfig ? (
               <>
                 <option value="low">low</option>
                 <option value="medium">medium</option>
                 <option value="high">high</option>
                 <option value="xhigh">xhigh</option>
-                <option value="max">max</option>
+                {isAntigravity && <option value="max">max</option>}
               </>
             ) : (
               <>
@@ -496,8 +505,8 @@ function CustomAgentForm({
             )}
           </select>
         </div>
-        {isAntigravity && (
-          <div className="w-32">
+        {usesSessionConfig && (
+          <div className="w-36">
             <span className="text-xs font-medium text-fg-3">默认模式</span>
             <select
               value={mode}
@@ -505,11 +514,22 @@ function CustomAgentForm({
               className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
             >
               <option value="">默认</option>
-              <option value="bypass">bypass（免审）</option>
-              <option value="auto">auto</option>
-              <option value="plan">plan</option>
-              <option value="accept-edits">accept-edits</option>
-              <option value="default">default</option>
+              {isCodex ? (
+                <>
+                  <option value="on-request">on-request（按需审批）</option>
+                  <option value="untrusted">untrusted（严格审批）</option>
+                  <option value="read-only">read-only（只读）</option>
+                  <option value="bypass">bypass（免审）</option>
+                </>
+              ) : (
+                <>
+                  <option value="bypass">bypass（免审）</option>
+                  <option value="auto">auto</option>
+                  <option value="plan">plan</option>
+                  <option value="accept-edits">accept-edits</option>
+                  <option value="default">default</option>
+                </>
+              )}
             </select>
           </div>
         )}

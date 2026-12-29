@@ -15,7 +15,7 @@ import { validateBaseAgent } from "../lib/base-agents"
 import { runtimeManager } from "../lib/process-manager"
 import { MAX_CONTENT_LENGTH, MAX_NAME_LENGTH, parseBody } from "../lib/validation"
 
-const RuntimeTypeSchema = z.enum(["opencode", "antigravity", "claude-code"])
+const RuntimeTypeSchema = z.enum(["opencode", "antigravity", "claude-code", "codex"])
 
 const CreateCustomAgentBody = z.object({
   name: z.string().min(1).max(MAX_NAME_LENGTH),
@@ -247,7 +247,7 @@ globalCustomAgents.post("/", async (c) => {
 
   const runtimeType = body.runtimeType ?? null
   const baseAgent = body.baseAgent?.trim() ?? ""
-  if (runtimeType !== "antigravity") {
+  if (runtimeType !== "antigravity" && runtimeType !== "codex") {
     if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
     const baseAgentError = await validateBaseAgent(baseAgent)
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
@@ -289,7 +289,7 @@ globalCustomAgents.put("/:id", async (c) => {
   if (err) return err
 
   const nextRuntimeType = body.runtimeType !== undefined ? body.runtimeType : (existing?.runtimeType ?? null)
-  if (body.baseAgent?.trim() && nextRuntimeType !== "antigravity") {
+  if (body.baseAgent?.trim() && nextRuntimeType !== "antigravity" && nextRuntimeType !== "codex") {
     const baseAgentError = await validateBaseAgent(body.baseAgent.trim())
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
   }
@@ -395,7 +395,7 @@ globalCustomAgents.post("/import", async (c) => {
   const { agent: agentData, fragments: fragData = [] } = body
   const importRuntimeType = agentData.runtimeType ?? null
   const importBaseAgent = agentData.baseAgent?.trim() ?? ""
-  if (importRuntimeType !== "antigravity") {
+  if (importRuntimeType !== "antigravity" && importRuntimeType !== "codex") {
     if (!importBaseAgent) return c.json({ error: "baseAgent is required" }, 400)
     const baseAgentError = await validateBaseAgent(importBaseAgent)
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
@@ -478,7 +478,7 @@ repoCustomAgents.post("/", async (c) => {
 
   const runtimeType = body.runtimeType ?? null
   const baseAgent = body.baseAgent?.trim() ?? ""
-  if (runtimeType !== "antigravity") {
+  if (runtimeType !== "antigravity" && runtimeType !== "codex") {
     if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
     const baseAgentError = await validateBaseAgent(baseAgent)
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)

@@ -103,7 +103,7 @@ function createLeaseAccountPool(leaseClient: LeaseClient, keeper: LeaseKeeper): 
 // ---------------------------------------------------------------------------
 
 const DEFAULT_RUNTIME_ID = "opencode"
-const COMPANION_RUNTIMES = ["opencode", "antigravity"] as const
+const COMPANION_RUNTIMES = ["opencode", "antigravity", "codex"] as const
 
 export function createDefaultRuntimeManager(): RuntimeManager {
   const providers = new Map<string, RuntimeProvider>()
@@ -393,11 +393,13 @@ export function createDefaultRuntimeManager(): RuntimeManager {
         if (repoAttached) {
           attachedCount += 1
           // When an already-running OpenCode process is attached, also prepare
-          // zero-process Antigravity client if available on this machine.
-          if (providers.has("antigravity")) {
-            await manager.ensureRuntime(repo.id, repo.localPath, "antigravity").catch((err) => {
-              logger.warn({ err, repoId: repo.id }, "companion antigravity init failed on attach")
-            })
+          // zero-process companion clients (Antigravity, Codex) if available on this machine.
+          for (const companion of ["antigravity", "codex"] as const) {
+            if (providers.has(companion)) {
+              await manager.ensureRuntime(repo.id, repo.localPath, companion).catch((err) => {
+                logger.warn({ err, repoId: repo.id, runtimeId: companion }, "companion runtime init failed on attach")
+              })
+            }
           }
           if (repo.status !== "active") {
             await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repo.id))

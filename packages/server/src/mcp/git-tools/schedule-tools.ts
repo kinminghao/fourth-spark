@@ -109,7 +109,7 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
           .optional()
           .describe("Target Custom Agent ID or name (optional; call list_agents to inspect available collaborators)"),
         runtime_type: z
-          .enum(["opencode", "claude-code", "antigravity"])
+          .enum(["opencode", "claude-code", "antigravity", "codex"])
           .optional()
           .describe("Optional runtime override (otherwise inherits from Agent or Repository default)"),
         schedule_type: z
@@ -226,7 +226,7 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
         prompt: z.string().min(1).optional(),
         repo: z.string().optional().describe("New target repository ID or name"),
         agent: z.string().nullable().optional().describe("New target Custom Agent ID or name (or null to clear)"),
-        runtime_type: z.enum(["opencode", "claude-code", "antigravity"]).nullable().optional(),
+        runtime_type: z.enum(["opencode", "claude-code", "antigravity", "codex"]).nullable().optional(),
         schedule_type: z.enum(["cron", "once"]).optional(),
         cron_expr: z.string().nullable().optional(),
         run_at: z.union([z.string(), z.number()]).nullable().optional(),

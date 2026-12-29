@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, isNull } from "drizzle-orm"
+import { capabilitiesFor, isSessionConfigRuntime } from "../core/runtime-capabilities"
 import type { PromptFile, Session } from "../core/runtime-types"
 import { db } from "../db/index"
 import {
@@ -86,13 +87,18 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
   // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default
   const runtimeType = params.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? "opencode"
   const isAntigravity = runtimeType === "antigravity"
+  const usesSessionConfig = isSessionConfigRuntime(runtimeType)
+  const runtimeCaps = capabilitiesFor(runtimeType)
 
-  if (isAntigravity && !message && !customAgentRow && !hasFiles) {
-    throw new SessionLaunchError("A non-empty message or image attachment is required for the Antigravity runtime", 400)
+  if (usesSessionConfig && !message && !customAgentRow && !hasFiles) {
+    throw new SessionLaunchError(
+      `A non-empty message or image attachment is required for the ${runtimeType} runtime`,
+      400,
+    )
   }
 
-  let agent = isAntigravity ? undefined : params.agent
-  let model = isAntigravity ? undefined : params.model
+  let agent = usesSessionConfig ? undefined : params.agent
+  let model = usesSessionConfig ? undefined : params.model
   let systemPrompt: string | undefined
   let systemPromptPosition = -1
   let customAgentId: string | null = null
@@ -101,19 +107,19 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
   const requestedTitle = params.title?.trim() ?? ""
   const fallbackFileTitle = hasFiles ? files[0]?.filename?.trim() || "图片对话" : ""
   const initialTitle =
-    requestedTitle || (isAntigravity ? deriveSessionTitle(message || fallbackFileTitle) : "") || undefined
+    requestedTitle || (usesSessionConfig ? deriveSessionTitle(message || fallbackFileTitle) : "") || undefined
 
   if (customAgentRow) {
     customAgentId = customAgentRow.id
     memoryEnabled = customAgentRow.memoryEnabled === 1
-    if (isAntigravity) {
+    if (usesSessionConfig) {
       // Only forward baseAgent as native `agy --agent <name>` when this Custom Agent is explicitly Antigravity-scoped.
-      if (customAgentRow.runtimeType === "antigravity" && customAgentRow.baseAgent?.trim()) {
+      if (isAntigravity && customAgentRow.runtimeType === "antigravity" && customAgentRow.baseAgent?.trim()) {
         agent = customAgentRow.baseAgent.trim()
       }
     } else {
       if (customAgentRow.baseAgent?.trim()) agent = customAgentRow.baseAgent.trim()
-      if (customAgentRow.model && customAgentRow.runtimeType !== "antigravity") model = customAgentRow.model
+      if (customAgentRow.model && !isSessionConfigRuntime(customAgentRow.runtimeType)) model = customAgentRow.model
     }
     if (customAgentRow.systemPrompt) systemPrompt = customAgentRow.systemPrompt
     systemPromptPosition = customAgentRow.systemPromptPosition
@@ -150,7 +156,7 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
       )
     }
   }
-  if (params.issueId && !isAntigravity) {
+  if (params.issueId && runtimeCaps.issueContext) {
     const context = await buildIssueContext(params.issueId)
     if (context) parts.push(context)
   }
@@ -160,7 +166,7 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
   if (repo.status !== "active") {
     await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repoId))
   }
-  if (!isAntigravity) {
+  if (!usesSessionConfig) {
     agent = await resolveAgent(client, agent)
   }
 
@@ -211,11 +217,11 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
       set: { repoId, workspaceId, issueId: params.issueId ?? null, customAgentId, timeUpdated: now },
     })
 
-  // Merge Antigravity Custom Agent config defaults with explicit request overrides
+  // Merge session-config Custom Agent defaults (Antigravity / Codex) with explicit request overrides
   const effectiveConfigOptions: Array<{ configId: string; value: string }> = []
-  if (isAntigravity) {
+  if (usesSessionConfig) {
     const merged = new Map<string, string>()
-    if (customAgentRow?.runtimeType === "antigravity") {
+    if (customAgentRow?.runtimeType === runtimeType) {
       if (customAgentRow.model?.trim()) merged.set("model", customAgentRow.model.trim())
       if (customAgentRow.variant?.trim()) merged.set("thought_level", customAgentRow.variant.trim())
       if (customAgentRow.mode?.trim()) merged.set("mode", customAgentRow.mode.trim())
@@ -240,7 +246,7 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     await client.prompt(
       session.id,
       prompt,
-      isAntigravity ? { files } : { agent, model, variant: params.variant ?? DEFAULT_VARIANT, files },
+      usesSessionConfig ? { files } : { agent, model, variant: params.variant ?? DEFAULT_VARIANT, files },
     )
   } catch (e) {
     logger.error({ err: e, sessionId: session.id, agent, model }, "prompt failed after session creation, cleaning up")

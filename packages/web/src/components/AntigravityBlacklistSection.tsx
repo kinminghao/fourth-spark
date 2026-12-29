@@ -178,9 +178,9 @@ export function AntigravityBlacklistSection() {
             <ShieldAlert className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-fg">Antigravity 高危命令黑名单</h2>
+            <h2 className="text-sm font-semibold text-fg">Bypass 高危命令黑名单（Antigravity / Codex）</h2>
             <p className="mt-0.5 text-xs text-fg-4">
-              在 <span className="font-mono text-fg-3">Bypass (免审)</span>{" "}
+              在 Antigravity 或 Codex 的 <span className="font-mono text-fg-3">Bypass (免审)</span>{" "}
               模式下自动放行普通权限，但命中以下规则的命令仍会强制拦截并弹窗确认。支持子串（忽略大小写）和{" "}
               <span className="font-mono text-fg-3">/regex/i</span> 正则。
             </p>

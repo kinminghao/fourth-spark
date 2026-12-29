@@ -114,10 +114,12 @@ const MAX_NEW_HEIGHT_PX = 144
 const RUNTIME_SWITCH_OPTIONS: Array<{ id: string; shortLabel: string; label: string }> = [
   { id: "opencode", shortLabel: "OC", label: "OpenCode" },
   { id: "antigravity", shortLabel: "AGY", label: "Antigravity" },
+  { id: "codex", shortLabel: "CDX", label: "Codex" },
 ]
 
 function runtimeShortTag(runtimeType: string | null | undefined): string | null {
   if (runtimeType === "antigravity") return "AGY"
+  if (runtimeType === "codex") return "CDX"
   if (runtimeType === "opencode") return "OC"
   if (runtimeType === "claude-code") return "CC"
   return null
@@ -158,7 +160,8 @@ function NewSessionInput({
   const selectedAgent = visibleAgents.find((a) => a.id === customAgentId)
   const effectiveRuntime = runtimeOverride ?? selectedAgent?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
   const effectiveCapabilities = resolveCapabilities(effectiveRuntime, activeRepo, runtimes) ?? capabilities
-  const usesSessionConfig = effectiveCapabilities?.sessionConfig === true || effectiveRuntime === "antigravity"
+  const usesSessionConfig =
+    effectiveCapabilities?.sessionConfig === true || effectiveRuntime === "antigravity" || effectiveRuntime === "codex"
   const attachmentsSupported = effectiveCapabilities?.attachments !== false
   const selectedIssueId = useIssueStore((state) => state.selectedIssueId)
   const linkedIssueLabel = useIssueStore((state) => {
@@ -169,7 +172,7 @@ function NewSessionInput({
   const [searchParams, setSearchParams] = useSearchParams()
 
   const buildAgentConfigOverrides = useCallback((agent: typeof selectedAgent, runtime: string) => {
-    if (!agent || runtime !== "antigravity" || agent.runtimeType !== "antigravity") return {}
+    if (!agent || (runtime !== "antigravity" && runtime !== "codex") || agent.runtimeType !== runtime) return {}
     const next: Record<string, string> = {}
     if (agent.model?.trim()) next.model = agent.model.trim()
     if (agent.variant?.trim()) next.thought_level = agent.variant.trim()
@@ -502,9 +505,11 @@ function NewSessionInput({
                             "rounded px-1 py-px font-mono text-[9px] leading-tight",
                             a.runtimeType === "antigravity"
                               ? "bg-emerald-500/12 text-success"
-                              : a.runtimeType === "claude-code"
-                                ? "bg-purple-500/12 text-purple"
-                                : "bg-blue-500/12 text-accent",
+                              : a.runtimeType === "codex"
+                                ? "bg-amber-500/12 text-warn"
+                                : a.runtimeType === "claude-code"
+                                  ? "bg-purple-500/12 text-purple"
+                                  : "bg-blue-500/12 text-accent",
                           )}
                         >
                           {tag}
@@ -575,13 +580,18 @@ function NewSessionInput({
                     key={rt.id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setRuntimeOverride(rt.id)}
+                    onClick={() => {
+                      setRuntimeOverride(rt.id)
+                      setConfigOverrides(buildAgentConfigOverrides(selectedAgent, rt.id))
+                    }}
                     className={clsx(
                       "rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-all duration-150",
                       active
                         ? rt.id === "antigravity"
                           ? "bg-base text-success shadow-xs ring-1 ring-line/60"
-                          : "bg-base text-accent shadow-xs ring-1 ring-line/60"
+                          : rt.id === "codex"
+                            ? "bg-base text-warn shadow-xs ring-1 ring-line/60"
+                            : "bg-base text-accent shadow-xs ring-1 ring-line/60"
                         : "text-fg-4 hover:text-fg-2",
                     )}
                   >

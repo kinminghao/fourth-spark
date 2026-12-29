@@ -50,18 +50,29 @@ export function RuntimeBadge({
   className?: string
 }) {
   if (!runtimeType) return null
-  const tone: PillTone = runtimeType === "antigravity" ? "success" : runtimeType === "claude-code" ? "purple" : "accent"
+  const tone: PillTone =
+    runtimeType === "antigravity"
+      ? "success"
+      : runtimeType === "codex"
+        ? "warn"
+        : runtimeType === "claude-code"
+          ? "purple"
+          : "accent"
   const label = compact
     ? runtimeType === "antigravity"
       ? "AGY"
-      : runtimeType === "claude-code"
-        ? "CC"
-        : "OC"
+      : runtimeType === "codex"
+        ? "CDX"
+        : runtimeType === "claude-code"
+          ? "CC"
+          : "OC"
     : runtimeType === "antigravity"
       ? "Antigravity"
-      : runtimeType === "claude-code"
-        ? "Claude"
-        : "OpenCode"
+      : runtimeType === "codex"
+        ? "Codex"
+        : runtimeType === "claude-code"
+          ? "Claude"
+          : "OpenCode"
 
   return (
     <span

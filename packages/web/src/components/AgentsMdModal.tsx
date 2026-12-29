@@ -22,6 +22,11 @@ function repoInstructionMeta(runtimeType?: string | null) {
         fileName: "AGENTS.md",
         description: "仅对此仓库生效，Antigravity 会自动从仓库目录加载 AGENTS.md。",
       }
+    case "codex":
+      return {
+        fileName: "AGENTS.md",
+        description: "仅对此仓库生效，Codex 会自动从仓库目录加载 AGENTS.md。",
+      }
     default:
       return {
         fileName: "AGENTS.md",

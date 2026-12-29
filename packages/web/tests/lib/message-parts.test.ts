@@ -115,4 +115,70 @@ describe("getPermissionResolution", () => {
     expect(classifyPart({ id: "t1", type: "tool-invocation" })).toBe("tool")
     expect(classifyPart({ id: "t2", type: "tool_invocation" })).toBe("tool")
   })
+
+  test("maps Codex permission resolutions including execpolicy amendment and bypass auto-approve", () => {
+    const codexQuestions = [
+      {
+        question: "Allow command: git status?",
+        header: "Permission",
+        options: [
+          { id: "accept", label: "允许一次", kind: "allow_once" },
+          { id: "acceptWithExecpolicyAmendment", label: "永久允许此类命令", kind: "allow_always" },
+          { id: "decline", label: "拒绝", kind: "reject_once" },
+        ],
+        multiple: false,
+      },
+    ]
+    const makePart = (overrides: Record<string, unknown>) => ({
+      id: "codex-p1",
+      type: "tool-invocation",
+      toolName: "question",
+      input: { questions: codexQuestions },
+      ...overrides,
+    })
+
+    expect(
+      getPermissionResolution(
+        makePart({
+          state: { status: "completed", resolution: "user" },
+          output: { outcome: { outcome: "selected", optionId: "accept" }, decision: "accept" },
+        }),
+      ),
+    ).toMatchObject({ status: "allowed", label: "已允许：允许一次" })
+
+    expect(
+      getPermissionResolution(
+        makePart({
+          state: { status: "completed", resolution: "user" },
+          output: {
+            outcome: { outcome: "selected", optionId: "acceptWithExecpolicyAmendment" },
+            decision: "acceptWithExecpolicyAmendment",
+            execpolicyAmendment: ["git", "status"],
+          },
+        }),
+      ),
+    ).toMatchObject({ status: "allowed", label: "已允许并写入 Codex execpolicy（git status）" })
+
+    expect(
+      getPermissionResolution(
+        makePart({
+          state: { status: "completed", resolution: "user" },
+          output: {
+            outcome: { outcome: "selected", optionId: "accept" },
+            decision: "accept",
+            autoApprovedByBypass: true,
+          },
+        }),
+      ),
+    ).toMatchObject({ status: "allowed", label: "已由 Bypass 自动放行" })
+
+    expect(
+      getPermissionResolution(
+        makePart({
+          state: { status: "completed", resolution: "user" },
+          output: { decision: "decline" },
+        }),
+      ),
+    ).toMatchObject({ status: "denied", label: "已拒绝：拒绝" })
+  })
 })
