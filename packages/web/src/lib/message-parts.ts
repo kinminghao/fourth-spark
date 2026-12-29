@@ -256,16 +256,27 @@ export function getPermissionResolution(part: MessagePart): PermissionResolution
   const outputRecord = asRecord(getToolOutput(part))
   const outcome = asRecord(outputRecord?.outcome)
   const result = typeof outcome?.outcome === "string" ? outcome.outcome : undefined
+  const decision = typeof outputRecord?.decision === "string" ? outputRecord.decision : undefined
+  const reason = part.state?.resolution
+
+  if (reason === "aborted") return { status: "cancelled", label: "已取消" }
+  if (reason === "deleted") return { status: "expired", label: "会话已删除" }
+  if (reason === "restored") return { status: "expired", label: "会话已重启，权限请求已失效" }
+  if (reason === "process_exit") return { status: "expired", label: "会话进程已退出" }
+
   if (result === "cancelled" || result === "canceled") {
     return { status: "cancelled", label: "已取消" }
   }
 
-  const optionId = typeof outcome?.optionId === "string" ? outcome.optionId : undefined
+  const optionId = typeof outcome?.optionId === "string" ? outcome.optionId : decision
   const option = optionId ? questions[0]?.options.find((item) => item.id === optionId) : undefined
   const optionLabel = option?.label ?? optionId
-  const reason = part.state?.resolution
   const persistedToSettings = outputRecord?.persistedToSettings === true
   const persistedTarget = typeof outputRecord?.persistedTarget === "string" ? outputRecord.persistedTarget : undefined
+  const autoApprovedByBypass = outputRecord?.autoApprovedByBypass === true
+  const execpolicyAmendment = Array.isArray(outputRecord?.execpolicyAmendment)
+    ? outputRecord.execpolicyAmendment.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : undefined
 
   if (reason === "timeout") {
     return {
@@ -275,12 +286,16 @@ export function getPermissionResolution(part: MessagePart): PermissionResolution
       optionLabel,
     }
   }
-  if (reason === "aborted") return { status: "cancelled", label: "已取消" }
-  if (reason === "deleted") return { status: "expired", label: "会话已删除" }
-  if (reason === "restored") return { status: "expired", label: "会话已重启，权限请求已失效" }
-  if (reason === "process_exit") return { status: "expired", label: "会话进程已退出" }
 
-  if (result === "selected") {
+  if (result === "selected" || decision) {
+    if (autoApprovedByBypass) {
+      return {
+        status: "allowed",
+        label: "已由 Bypass 自动放行",
+        optionId,
+        optionLabel,
+      }
+    }
     if (persistedToSettings) {
       return {
         status: "allowed",
@@ -289,9 +304,29 @@ export function getPermissionResolution(part: MessagePart): PermissionResolution
         optionLabel,
       }
     }
+    if (execpolicyAmendment && execpolicyAmendment.length > 0) {
+      return {
+        status: "allowed",
+        label: `已允许并写入 Codex execpolicy（${execpolicyAmendment.join(" ")}）`,
+        optionId,
+        optionLabel,
+      }
+    }
     const kind = option?.kind ?? ""
-    const denied = kind.includes("reject") || kind.includes("deny")
-    const allowed = kind.includes("allow")
+    const denied =
+      kind.includes("reject") ||
+      kind.includes("deny") ||
+      decision === "decline" ||
+      decision === "cancel" ||
+      decision === "denied" ||
+      decision === "abort"
+    const allowed =
+      kind.includes("allow") ||
+      decision === "accept" ||
+      decision === "acceptForSession" ||
+      decision === "acceptWithExecpolicyAmendment" ||
+      decision === "approved" ||
+      decision === "approved_for_session"
     const prefix = denied ? "已拒绝" : allowed ? "已允许" : "已回复"
     return {
       status: denied ? "denied" : allowed ? "allowed" : "ended",

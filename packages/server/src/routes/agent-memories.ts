@@ -2,6 +2,7 @@ import { unlink } from "node:fs/promises"
 import { and, desc, eq, inArray, isNull } from "drizzle-orm"
 import { Hono } from "hono"
 import { z } from "zod"
+import { capabilitiesFor } from "../core/runtime-capabilities"
 import type { RuntimeClient } from "../core/runtime-client"
 import { db } from "../db/index"
 import type { MemoryVersion } from "../db/schema"
@@ -104,8 +105,8 @@ agentMemoryRoutes.post("/consolidate", async (c) => {
     .where(eq(customAgents.id, agentId))
   if (agentRow?.repoId) {
     const [repo] = await db.select({ runtimeType: repos.runtimeType }).from(repos).where(eq(repos.id, agentRow.repoId))
-    if (repo?.runtimeType === "antigravity") {
-      return c.json({ error: "Automation is disabled for the Antigravity runtime" }, 403)
+    if (repo?.runtimeType && !capabilitiesFor(repo.runtimeType).automation) {
+      return c.json({ error: `Automation is disabled for the ${repo.runtimeType} runtime` }, 403)
     }
   }
 

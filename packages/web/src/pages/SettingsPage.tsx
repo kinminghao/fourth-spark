@@ -34,6 +34,7 @@ import type { ReactNode } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AntigravityBlacklistSection } from "../components/AntigravityBlacklistSection"
 import { AntigravityUsageSection } from "../components/AntigravityUsageSection"
+import { CodexUsageSection } from "../components/CodexUsageSection"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { SpeechSettingsSection } from "../components/SpeechSettingsSection"
 import { Button, PageHeader, SectionCard } from "../components/ui"
@@ -1314,6 +1315,13 @@ const GLOBAL_INSTRUCTION_RUNTIMES = [
     description: "此内容会作为全局常驻规则被 Antigravity 自动加载到所有项目中。",
   },
   {
+    id: "codex",
+    label: "Codex",
+    fileName: "AGENTS.md",
+    path: "~/.codex/AGENTS.md",
+    description: "此内容会作为全局常驻规则被 Codex 自动加载到所有项目中。",
+  },
+  {
     id: "claude-code",
     label: "Claude Code",
     fileName: "CLAUDE.md",
@@ -1855,6 +1863,7 @@ function AccountSection() {
       {loaded && mode === "local" && <UsageSection />}
       {loaded && mode === "cloud" && <CloudPoolSection onStatusChange={handleStatusChange} />}
       {loaded && <AntigravityUsageSection localOnly={isWorker} />}
+      {loaded && <CodexUsageSection localOnly={isWorker} />}
       {loaded && <OpencodeGoSection localOnly={isWorker} />}
       {loaded && <OpenAiSection localOnly={isWorker} />}
     </div>

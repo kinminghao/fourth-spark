@@ -114,6 +114,16 @@ function checkAntigravity(errors: string[]): void {
   }
 }
 
+function checkCodex(errors: string[]): void {
+  try {
+    execFileSync(process.env.FOURTH_SPARK_CODEX_BIN ?? "codex", ["--version"], { stdio: "pipe" })
+  } catch {
+    errors.push(
+      "Codex CLI (codex) is not installed (required by a Codex repo)\n" + "  Install: https://github.com/openai/codex",
+    )
+  }
+}
+
 export async function ensureDependencies(options: DependencyCheckOptions = {}): Promise<void> {
   const errors: string[] = []
 
@@ -153,6 +163,7 @@ export async function ensureDependencies(options: DependencyCheckOptions = {}): 
 
   if (runtimes.includes("opencode")) checkOpenCode(errors)
   if (runtimes.includes("antigravity")) checkAntigravity(errors)
+  if (runtimes.includes("codex")) checkCodex(errors)
 
   if (errors.length > 0) {
     console.error("Cannot start: missing required dependencies\n")

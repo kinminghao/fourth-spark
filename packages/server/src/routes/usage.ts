@@ -11,6 +11,7 @@ import { writeLease } from "../lib/lease-writer"
 import { runtimeManager } from "../lib/process-manager"
 import { parseBody } from "../lib/validation"
 import { collectAntigravityUsage } from "../runtimes/antigravity/usage"
+import { collectCodexUsage } from "../runtimes/codex/usage"
 
 const SwitchAccountBody = z.object({
   accountId: z.string().min(1),
@@ -53,6 +54,13 @@ usageRoutes.get("/antigravity", async (c) => {
   const refreshParam = c.req.query("refresh")
   const forceRefresh = refreshParam === "1" || refreshParam === "true"
   const result = await collectAntigravityUsage({ forceRefresh })
+  return c.json(result)
+})
+
+usageRoutes.get("/codex", async (c) => {
+  const refreshParam = c.req.query("refresh")
+  const forceRefresh = refreshParam === "1" || refreshParam === "true"
+  const result = await collectCodexUsage({ forceRefresh })
   return c.json(result)
 })
 

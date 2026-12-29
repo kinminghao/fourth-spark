@@ -38,6 +38,7 @@ const INSTRUCTION_FILES: Record<string, { fileName: string; globalDir: (home: st
   },
   "claude-code": { fileName: "CLAUDE.md", globalDir: (home) => join(home, ".claude") },
   antigravity: { fileName: "AGENTS.md", globalDir: (home) => join(home, ".gemini") },
+  codex: { fileName: "AGENTS.md", globalDir: (home) => join(home, ".codex") },
 }
 
 const INSTRUCTION_SYMLINK_DISABLED = new Set<string>()

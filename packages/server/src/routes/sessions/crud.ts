@@ -1,6 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm"
 import type { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
+import { isSessionConfigRuntime } from "../../core/runtime-capabilities"
 import type { RuntimeClient } from "../../core/runtime-client"
 import type { PromptFile, Session, SessionStatus } from "../../core/runtime-types"
 import { db } from "../../db/index"
@@ -323,7 +324,7 @@ export function registerCrudRoutes(app: Hono): void {
         .from(repos)
         .where(eq(repos.id, repoId))
       const targetRuntime = requestedRuntime ?? repo?.runtimeType ?? undefined
-      if (repo && targetRuntime === "antigravity") {
+      if (repo && isSessionConfigRuntime(targetRuntime)) {
         try {
           client = await runtimeManager.ensureRuntime(repoId, repo.localPath, targetRuntime)
         } catch {}

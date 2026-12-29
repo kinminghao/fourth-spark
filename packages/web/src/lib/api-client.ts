@@ -1509,12 +1509,49 @@ export interface AntigravityUsageResult {
   errorCode?: AntigravityUsageErrorCode
 }
 
+export interface CodexQuotaBucket {
+  id: string
+  name: string
+  window: string
+  remainingFraction: number
+  remainingPercent: number
+  usedPercent: number
+  resetTime?: string
+}
+
+export interface CodexQuotaGroup {
+  name: string
+  description?: string
+  planType?: string
+  buckets: CodexQuotaBucket[]
+}
+
+export type CodexUsageErrorCode = "not_installed" | "not_authenticated" | "timeout" | "command_failed" | "parse_failed"
+
+export interface CodexUsageResult {
+  available: boolean
+  fetchedAt: number
+  planType?: string
+  credits?: {
+    hasCredits: boolean
+    unlimited: boolean
+    balance?: string
+  }
+  groups: CodexQuotaGroup[]
+  error?: string
+  errorCode?: CodexUsageErrorCode
+}
+
 export async function fetchUsage(provider?: string): Promise<UsageResult> {
   return apiFetch<UsageResult>(`/api/usage${provider ? `?provider=${encodeURIComponent(provider)}` : ""}`)
 }
 
 export async function fetchAntigravityUsage(options?: { refresh?: boolean }): Promise<AntigravityUsageResult> {
   return apiFetch<AntigravityUsageResult>(`/api/usage/antigravity${options?.refresh ? "?refresh=1" : ""}`)
+}
+
+export async function fetchCodexUsage(options?: { refresh?: boolean }): Promise<CodexUsageResult> {
+  return apiFetch<CodexUsageResult>(`/api/usage/codex${options?.refresh ? "?refresh=1" : ""}`)
 }
 
 interface OAuthLoginHandle {
