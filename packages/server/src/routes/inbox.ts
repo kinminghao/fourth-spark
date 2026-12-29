@@ -6,6 +6,7 @@ import {
   type InboxAction,
   type InboxBucket,
   listInboxItems,
+  parseInboxSources,
   subscribeInboxEvents,
 } from "../lib/inbox-service"
 
@@ -31,7 +32,8 @@ inboxRoutes.get("/", async (c) => {
   const bucket: InboxBucket = rawBucket && VALID_BUCKETS.has(rawBucket) ? rawBucket : "inbox"
   const repoId = c.req.query("repoId") || undefined
   const agent = c.req.query("agent") || undefined
-  const result = await listInboxItems({ bucket, repoId, agent })
+  const sources = parseInboxSources(c.req.query("sources"))
+  const result = await listInboxItems({ bucket, repoId, agent, sources })
   return c.json(result)
 })
 
@@ -63,6 +65,7 @@ inboxRoutes.post("/batch", async (c) => {
     sessionIds?: string[]
     itemKeys?: string[]
     repoId?: string
+    sources?: string[]
   } | null
 
   const resolvedAction = body?.action ? BATCH_ACTION_ALIASES[body.action] : undefined
@@ -75,6 +78,7 @@ inboxRoutes.post("/batch", async (c) => {
     sessionIds: Array.isArray(body.sessionIds) ? body.sessionIds : undefined,
     itemKeys: Array.isArray(body.itemKeys) ? body.itemKeys : undefined,
     repoId: typeof body.repoId === "string" && body.repoId ? body.repoId : undefined,
+    sources: Array.isArray(body.sources) ? parseInboxSources(body.sources) : undefined,
   })
   return c.json({ ok: true, affected })
 })

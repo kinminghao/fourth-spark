@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   ArrowUpRight,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Inbox,
@@ -133,6 +134,7 @@ export function InboxPage() {
   const counts = useInboxStore((s) => s.counts)
   const bucket = useInboxStore((s) => s.bucket)
   const agentFilter = useInboxStore((s) => s.agentFilter)
+  const sourceFilter = useInboxStore((s) => s.sourceFilter)
   const selectedSessionId = useInboxStore((s) => s.selectedSessionId)
   const loading = useInboxStore((s) => s.loading)
   const loaded = useInboxStore((s) => s.loaded)
@@ -140,6 +142,8 @@ export function InboxPage() {
 
   const setBucket = useInboxStore((s) => s.setBucket)
   const setAgentFilter = useInboxStore((s) => s.setAgentFilter)
+  const setSourceFilter = useInboxStore((s) => s.setSourceFilter)
+  const toggleSourceFilter = useInboxStore((s) => s.toggleSourceFilter)
   const loadInbox = useInboxStore((s) => s.loadInbox)
   const selectItem = useInboxStore((s) => s.selectItem)
   const refreshSelectedDetail = useInboxStore((s) => s.refreshSelectedDetail)
@@ -642,6 +646,7 @@ export function InboxPage() {
         inboxCounts={counts}
         inboxBucket={bucket}
         agentFilter={agentFilter}
+        sourceFilter={sourceFilter}
         inboxLoading={loading}
         inboxLoaded={loaded}
         overview={overview}
@@ -656,6 +661,8 @@ export function InboxPage() {
           resetToInbox()
         }}
         onChangeAgentFilter={setAgentFilter}
+        onChangeSourceFilter={setSourceFilter}
+        onToggleSourceFilter={toggleSourceFilter}
         onMarkAllRead={() => void batchAction("mark_all_read")}
         onRefreshAll={handleRefreshAll}
         onOpenAssignModal={(repoId) => handleOpenAssignModal({ repoId })}
@@ -942,6 +949,21 @@ export function InboxPage() {
                   <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg">
                     {selectedItem.sessionTitle?.trim() || "未命名任务"}
                   </h2>
+                  {selectedItem.source === "scheduled" && selectedItem.scheduledTaskId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedItem.scheduledTaskId) {
+                          navigate(`/schedules?id=${encodeURIComponent(selectedItem.scheduledTaskId)}`)
+                        }
+                      }}
+                      title="前往定时任务页面查看执行记录与通知策略"
+                      className="hidden shrink-0 items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500 transition-colors hover:bg-amber-500/20 sm:inline-flex"
+                    >
+                      <CalendarClock className="h-3 w-3" />
+                      <span>定时任务</span>
+                    </button>
+                  )}
                   {(selectedItem.customAgentName ?? selectedItem.agent) && (
                     <AgentBadge
                       name={selectedItem.customAgentName ?? selectedItem.agent ?? ""}

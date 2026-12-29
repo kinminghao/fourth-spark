@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
+  Bell,
+  BellOff,
   Bot,
   Box,
   CalendarClock,
@@ -40,6 +42,7 @@ import {
 import type {
   CreateScheduledTaskPayload,
   CronPreviewResponse,
+  InboxNotifyPolicy,
   OverlapPolicy,
   ScheduledTask,
   ScheduledTaskRun,
@@ -54,6 +57,16 @@ import { useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
 
 type FilterTab = "all" | "enabled" | "paused" | "ai"
+
+const INBOX_NOTIFY_POLICY_OPTIONS: Array<{ value: InboxNotifyPolicy; label: string; shortLabel: string }> = [
+  { value: "errors_only", label: "仅出错或需确认时通知（推荐）", shortLabel: "仅异常/需确认" },
+  { value: "always", label: "始终通知收件箱", shortLabel: "始终通知" },
+  { value: "never", label: "不通知收件箱（仅在定时任务页查看）", shortLabel: "不通知" },
+]
+
+function inboxNotifyPolicyShortLabel(policy: InboxNotifyPolicy | undefined): string {
+  return INBOX_NOTIFY_POLICY_OPTIONS.find((o) => o.value === policy)?.shortLabel ?? "仅异常/需确认"
+}
 
 const CRON_PRESETS: Array<{ label: string; expr: string }> = [
   { label: "每天 09:00", expr: "0 9 * * *" },
@@ -166,6 +179,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
   const [runAtLocal, setRunAtLocal] = useState(() => toDatetimeLocalValue(Date.now() + 60 * 60 * 1000))
   const [timezone, setTimezone] = useState(defaultTimezone)
   const [overlapPolicy, setOverlapPolicy] = useState<OverlapPolicy>("skip")
+  const [inboxNotifyPolicy, setInboxNotifyPolicy] = useState<InboxNotifyPolicy>("errors_only")
   const [maxConsecutiveFailures, setMaxConsecutiveFailures] = useState(3)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -186,6 +200,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
       setRunAtLocal(toDatetimeLocalValue(editing.runAt ?? Date.now() + 60 * 60 * 1000))
       setTimezone(editing.timezone || defaultTimezone)
       setOverlapPolicy(editing.overlapPolicy)
+      setInboxNotifyPolicy(editing.inboxNotifyPolicy ?? "errors_only")
       setMaxConsecutiveFailures(editing.maxConsecutiveFailures)
     } else {
       setName("")
@@ -199,6 +214,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
       setRunAtLocal(toDatetimeLocalValue(Date.now() + 60 * 60 * 1000))
       setTimezone(defaultTimezone)
       setOverlapPolicy("skip")
+      setInboxNotifyPolicy("errors_only")
       setMaxConsecutiveFailures(3)
     }
     setError(null)
@@ -277,6 +293,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
       runAt: scheduleType === "once" ? parsedRunAt : null,
       timezone: timezone.trim() || defaultTimezone,
       overlapPolicy,
+      inboxNotifyPolicy,
       maxConsecutiveFailures,
     }
 
@@ -301,7 +318,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
         if (!saving) onClose()
       }}
       title={editing ? "编辑定时任务" : "新建定时任务"}
-      subtitle="按计划自动在指定仓库中唤醒 Agent 新建独立会话执行，结果自动进入工作台收件箱"
+      subtitle="按计划自动在指定仓库中唤醒 Agent 新建独立会话执行，可在执行记录中随时查看，并按需推送到收件箱"
       icon={<CalendarClock className="h-4 w-4 text-accent" />}
       size="lg"
       footer={
@@ -556,6 +573,27 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
           />
         </div>
 
+        <div>
+          <label htmlFor="sched-inbox-notify" className="mb-1 block text-xs font-medium text-fg-2">
+            收件箱通知策略
+          </label>
+          <select
+            id="sched-inbox-notify"
+            value={inboxNotifyPolicy}
+            onChange={(e) => setInboxNotifyPolicy(e.target.value as InboxNotifyPolicy)}
+            className="fs-input w-full px-2.5 py-1.5 text-xs"
+          >
+            {INBOX_NOTIFY_POLICY_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-[11px] text-fg-4">
+            无论选择哪种策略，所有触发记录均可在本页的「执行记录」中直接查看与打开会话。
+          </p>
+        </div>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="sched-overlap" className="mb-1 block text-xs font-medium text-fg-2">
@@ -615,6 +653,7 @@ export function SchedulesPage() {
   const [runsLoading, setRunsLoading] = useState(false)
   const [triggeringId, setTriggeringId] = useState<string | null>(null)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [updatingPolicyId, setUpdatingPolicyId] = useState<string | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState<ScheduledTask | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<ScheduledTask | null>(null)
@@ -719,6 +758,20 @@ export function SchedulesPage() {
       addToast(err instanceof Error ? err.message : "切换状态失败", "error")
     } finally {
       setTogglingId(null)
+    }
+  }
+
+  const handleChangeNotifyPolicy = async (task: ScheduledTask, nextPolicy: InboxNotifyPolicy) => {
+    if (nextPolicy === task.inboxNotifyPolicy) return
+    setUpdatingPolicyId(task.id)
+    try {
+      const updated = await api.updateScheduledTask(task.id, { inboxNotifyPolicy: nextPolicy })
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)))
+      addToast(`已将「${updated.name}」收件箱通知调整为「${inboxNotifyPolicyShortLabel(nextPolicy)}」`, "success")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "更新通知策略失败", "error")
+    } finally {
+      setUpdatingPolicyId(null)
     }
   }
 
@@ -1079,6 +1132,30 @@ export function SchedulesPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-xs font-semibold text-fg">执行指令（Prompt）</h2>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-fg-4">
+                      <label className="inline-flex items-center gap-1 text-fg-3">
+                        {selectedTask.inboxNotifyPolicy === "never" ? (
+                          <BellOff className="h-3 w-3 text-fg-4" />
+                        ) : (
+                          <Bell className="h-3 w-3 text-fg-4" />
+                        )}
+                        <span>收件箱：</span>
+                        <select
+                          aria-label="收件箱通知策略"
+                          value={selectedTask.inboxNotifyPolicy ?? "errors_only"}
+                          disabled={updatingPolicyId === selectedTask.id}
+                          onChange={(e) =>
+                            void handleChangeNotifyPolicy(selectedTask, e.target.value as InboxNotifyPolicy)
+                          }
+                          className="rounded-md border border-line bg-base px-1.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-line-hard focus:border-blue-500 focus:outline-none disabled:opacity-60"
+                        >
+                          {INBOX_NOTIFY_POLICY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <span>·</span>
                       <span>防重入：{selectedTask.overlapPolicy === "skip" ? "运行中跳过" : "允许并发"}</span>
                       <span>·</span>
                       <span>连续失败 {selectedTask.maxConsecutiveFailures} 次自动暂停</span>

@@ -467,6 +467,7 @@ export const scheduledTasks = pgTable(
     timezone: text("timezone").notNull().default("UTC"),
     enabled: integer("enabled").notNull().default(1),
     overlapPolicy: text("overlap_policy").notNull().default("skip"), // "skip" | "allow"
+    inboxNotifyPolicy: text("inbox_notify_policy").notNull().default("errors_only"), // "always" | "errors_only" | "never"
     maxConsecutiveFailures: integer("max_consecutive_failures").notNull().default(3),
     consecutiveFailures: integer("consecutive_failures").notNull().default(0),
     createdBy: text("created_by").notNull().default("user"), // "user" | "ai"
@@ -504,5 +505,6 @@ export const scheduledTaskRuns = pgTable(
   (t) => [
     index("scheduled_task_runs_task_idx").on(t.taskId, t.startedAt),
     index("scheduled_task_runs_status_idx").on(t.status),
+    index("scheduled_task_runs_session_idx").on(t.sessionId),
   ],
 )

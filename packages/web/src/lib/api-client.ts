@@ -1759,6 +1759,8 @@ export async function fetchAnalyticsSummary(
 // ---------------------------------------------------------------------------
 
 export type InboxItemType = "session" | "issue" | "pr"
+export const ALL_INBOX_SOURCES = ["session", "scheduled", "issue", "pr"] as const
+export type InboxSource = (typeof ALL_INBOX_SOURCES)[number]
 export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
 export type InboxEventType =
   | "needs_input"
@@ -1783,6 +1785,9 @@ export interface InboxLinkedRef {
 export interface InboxItem {
   itemKey: string
   itemType?: InboxItemType
+  source?: InboxSource
+  scheduledTaskId?: string | null
+  scheduledTaskName?: string | null
   sessionId: string
   repoId: string
   repoName: string
@@ -1830,11 +1835,15 @@ export async function listInbox(params?: {
   bucket?: InboxBucket
   repoId?: string
   agent?: string
+  sources?: InboxSource[]
 }): Promise<InboxListResponse> {
   const qs = new URLSearchParams()
   if (params?.bucket) qs.set("bucket", params.bucket)
   if (params?.repoId) qs.set("repoId", params.repoId)
   if (params?.agent) qs.set("agent", params.agent)
+  if (params?.sources && params.sources.length > 0 && params.sources.length < ALL_INBOX_SOURCES.length) {
+    qs.set("sources", params.sources.join(","))
+  }
   const suffix = qs.toString()
   return apiFetch<InboxListResponse>(`/api/inbox${suffix ? `?${suffix}` : ""}`)
 }
@@ -1855,6 +1864,7 @@ export async function batchUpdateInbox(params: {
   sessionIds?: string[]
   itemKeys?: string[]
   repoId?: string
+  sources?: InboxSource[]
 }): Promise<{ ok: boolean; affected: number }> {
   return apiFetch<{ ok: boolean; affected: number }>("/api/inbox/batch", {
     method: "POST",
@@ -2009,6 +2019,7 @@ export async function listWorkViewItems(
 
 export type ScheduleType = "cron" | "once"
 export type OverlapPolicy = "skip" | "allow"
+export type InboxNotifyPolicy = "always" | "errors_only" | "never"
 export type ScheduledTaskRunStatus = "running" | "succeeded" | "failed" | "skipped"
 
 export interface ScheduledTask {
@@ -2030,6 +2041,7 @@ export interface ScheduledTask {
   timezone: string
   enabled: boolean
   overlapPolicy: OverlapPolicy
+  inboxNotifyPolicy: InboxNotifyPolicy
   maxConsecutiveFailures: number
   consecutiveFailures: number
   createdBy: "user" | "ai"
@@ -2089,6 +2101,7 @@ export interface CreateScheduledTaskPayload {
   timezone?: string
   enabled?: boolean
   overlapPolicy?: OverlapPolicy
+  inboxNotifyPolicy?: InboxNotifyPolicy
   maxConsecutiveFailures?: number
 }
 

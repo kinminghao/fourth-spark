@@ -13,6 +13,8 @@ import {
   Activity,
   AlertTriangle,
   Box,
+  CalendarClock,
+  Check,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
@@ -31,18 +33,21 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  X,
 } from "lucide-react"
 import type React from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
-import type {
-  CustomAgent,
-  InboxBucket,
-  InboxItem,
-  Repo,
-  WorkOverviewResponse,
-  WorkProjectItemsResponse,
-  WorkProjectSummary,
-  WorkViewId,
+import {
+  ALL_INBOX_SOURCES,
+  type CustomAgent,
+  type InboxBucket,
+  type InboxItem,
+  type InboxSource,
+  type Repo,
+  type WorkOverviewResponse,
+  type WorkProjectItemsResponse,
+  type WorkProjectSummary,
+  type WorkViewId,
 } from "../../lib/api-client"
 import { agentAvatar } from "../../lib/constants"
 import { relativeTime } from "../../lib/date-utils"
@@ -59,6 +64,35 @@ const BUCKET_OPTIONS: Array<{ key: InboxBucket; label: string }> = [
   { key: "snoozed", label: "延后" },
   { key: "archived", label: "归档" },
 ]
+
+const SOURCE_OPTIONS: Array<{
+  key: InboxSource
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}> = [
+  { key: "session", label: "普通会话", icon: MessageSquare },
+  { key: "scheduled", label: "定时任务", icon: CalendarClock },
+  { key: "issue", label: "Issue", icon: CircleDot },
+  { key: "pr", label: "PR", icon: GitPullRequest },
+]
+
+const HIDE_SCHEDULED_SOURCES: InboxSource[] = ["session", "issue", "pr"]
+const ONLY_SCHEDULED_SOURCES: InboxSource[] = ["scheduled"]
+
+function isSameSources(a: InboxSource[] | null, b: InboxSource[]): boolean {
+  if (!a || a.length !== b.length) return false
+  return b.every((s) => a.includes(s))
+}
+
+function describeSourceFilter(sourceFilter: InboxSource[] | null): string | null {
+  if (!sourceFilter) return null
+  if (isSameSources(sourceFilter, HIDE_SCHEDULED_SOURCES)) return "已隐藏定时"
+  if (isSameSources(sourceFilter, ONLY_SCHEDULED_SOURCES)) return "仅定时任务"
+  if (sourceFilter.length <= 2) {
+    return sourceFilter.map((k) => SOURCE_OPTIONS.find((o) => o.key === k)?.label ?? k).join(" · ")
+  }
+  return `已选 ${sourceFilter.length}/${ALL_INBOX_SOURCES.length} 来源`
+}
 
 function shortRepo(name: string): string {
   const idx = name.lastIndexOf("/")
@@ -155,6 +189,15 @@ function SidebarInboxRow({ item, selected, onSelect }: { item: InboxItem; select
 
         <div className="flex flex-wrap items-center gap-1 pl-3">
           <InboxEventBadge item={item} />
+          {item.source === "scheduled" && (
+            <span
+              title={item.scheduledTaskName ? `定时任务：${item.scheduledTaskName}` : "定时任务触发"}
+              className="inline-flex items-center gap-0.5 rounded bg-amber-500/12 px-1 py-0.5 text-[10px] text-amber-500"
+            >
+              <CalendarClock className="h-2.5 w-2.5 shrink-0" />
+              <span>定时</span>
+            </span>
+          )}
           <span className="inline-flex max-w-[88px] items-center gap-0.5 truncate rounded border border-line/70 bg-base/80 px-1 py-0.5 font-mono text-[10px] text-fg-4">
             <Box className="h-2.5 w-2.5 shrink-0" />
             <span className="truncate">{shortRepo(item.repoName)}</span>
@@ -453,6 +496,7 @@ export interface WorkSidebarProps {
   inboxCounts: { inbox: number; unread: number; running: number; snoozed: number; archived: number }
   inboxBucket: InboxBucket
   agentFilter: string | null
+  sourceFilter: InboxSource[] | null
   inboxLoading: boolean
   inboxLoaded: boolean
   overview: WorkOverviewResponse | null
@@ -464,6 +508,8 @@ export interface WorkSidebarProps {
   selectedSessionId: string | null
   onChangeBucket: (bucket: InboxBucket) => void
   onChangeAgentFilter: (agent: string | null) => void
+  onChangeSourceFilter: (sources: InboxSource[] | null) => void
+  onToggleSourceFilter: (source: InboxSource) => void
   onMarkAllRead: () => void
   onRefreshAll: () => void
   onOpenAssignModal: (defaultRepoId?: string | null) => void
@@ -485,6 +531,7 @@ export function WorkSidebar({
   inboxCounts,
   inboxBucket,
   agentFilter,
+  sourceFilter,
   inboxLoading,
   inboxLoaded,
   overview,
@@ -496,6 +543,8 @@ export function WorkSidebar({
   selectedSessionId,
   onChangeBucket,
   onChangeAgentFilter,
+  onChangeSourceFilter,
+  onToggleSourceFilter,
   onMarkAllRead,
   onRefreshAll,
   onOpenAssignModal,
@@ -612,8 +661,14 @@ export function WorkSidebar({
     },
   ]
 
-  const hasActiveFilter = inboxBucket !== "inbox" || agentFilter !== null
+  const hasActiveFilter = inboxBucket !== "inbox" || agentFilter !== null || sourceFilter !== null
   const currentBucketLabel = BUCKET_OPTIONS.find((b) => b.key === inboxBucket)?.label ?? "待处理"
+  const sourceFilterLabel = describeSourceFilter(sourceFilter)
+  const activeAgentLabel = useMemo(() => {
+    if (!agentFilter) return null
+    return collaborators.find((c) => c.id === agentFilter || c.name === agentFilter)?.name ?? agentFilter
+  }, [agentFilter, collaborators])
+  const activeSources = sourceFilter ?? [...ALL_INBOX_SOURCES]
 
   const isInboxRowSelected = (item: InboxItem): boolean => {
     if (stage.kind === "inbox") {
@@ -702,7 +757,7 @@ export function WorkSidebar({
                 <button
                   type="button"
                   onClick={() => setFilterOpen((v) => !v)}
-                  title="筛选收件箱状态与协作者"
+                  title="筛选收件箱状态、来源与协作者"
                   aria-label="筛选收件箱"
                   className={clsx(
                     "relative rounded p-1 transition-colors",
@@ -718,7 +773,7 @@ export function WorkSidebar({
                 </button>
 
                 {filterOpen && (
-                  <div className="fs-popover absolute right-0 top-full z-40 mt-1.5 w-56 overflow-hidden rounded-xl p-2">
+                  <div className="fs-popover absolute right-0 top-full z-40 mt-1.5 w-64 overflow-hidden rounded-xl p-2.5">
                     <div className="mb-1.5 flex items-center gap-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-fg-5">
                       <Filter className="h-3 w-3" />
                       收件箱分类
@@ -753,6 +808,92 @@ export function WorkSidebar({
                         )
                       })}
                     </div>
+
+                    <div className="my-2 border-t border-line" />
+                    <div className="mb-1.5 flex items-center justify-between px-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-fg-5">按来源筛选</span>
+                      {sourceFilter !== null && (
+                        <button
+                          type="button"
+                          onClick={() => onChangeSourceFilter(null)}
+                          className="text-[10px] font-medium text-accent hover:underline"
+                        >
+                          重置
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Quick presets */}
+                    <div className="mb-1.5 grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onChangeSourceFilter(null)}
+                        className={clsx(
+                          "rounded-md px-1.5 py-1 text-[11px] transition-colors",
+                          sourceFilter === null
+                            ? "bg-blue-500/12 font-medium text-accent"
+                            : "bg-base text-fg-3 hover:bg-elevated hover:text-fg",
+                        )}
+                      >
+                        全部
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeSourceFilter(HIDE_SCHEDULED_SOURCES)}
+                        className={clsx(
+                          "rounded-md px-1.5 py-1 text-[11px] transition-colors",
+                          isSameSources(sourceFilter, HIDE_SCHEDULED_SOURCES)
+                            ? "bg-blue-500/12 font-medium text-accent"
+                            : "bg-base text-fg-3 hover:bg-elevated hover:text-fg",
+                        )}
+                      >
+                        隐藏定时
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeSourceFilter(ONLY_SCHEDULED_SOURCES)}
+                        className={clsx(
+                          "rounded-md px-1.5 py-1 text-[11px] transition-colors",
+                          isSameSources(sourceFilter, ONLY_SCHEDULED_SOURCES)
+                            ? "bg-blue-500/12 font-medium text-accent"
+                            : "bg-base text-fg-3 hover:bg-elevated hover:text-fg",
+                        )}
+                      >
+                        仅定时
+                      </button>
+                    </div>
+
+                    {/* Fine-grained source toggles */}
+                    <div className="grid grid-cols-2 gap-1">
+                      {SOURCE_OPTIONS.map((opt) => {
+                        const checked = activeSources.includes(opt.key)
+                        const isLastChecked = checked && activeSources.length === 1
+                        const Icon = opt.icon
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            disabled={isLastChecked}
+                            onClick={() => onToggleSourceFilter(opt.key)}
+                            title={isLastChecked ? "至少保留一个来源" : `切换显示「${opt.label}」`}
+                            className={clsx(
+                              "flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-[11px] transition-colors",
+                              checked
+                                ? "border-blue-500/35 bg-blue-500/10 font-medium text-fg"
+                                : "border-transparent bg-base text-fg-4 hover:border-line hover:text-fg-2",
+                              isLastChecked && "cursor-not-allowed opacity-80",
+                            )}
+                          >
+                            <Icon className={clsx("h-3 w-3 shrink-0", checked ? "text-accent" : "text-fg-5")} />
+                            <span className="min-w-0 flex-1 truncate">{opt.label}</span>
+                            {checked && <Check className="h-3 w-3 shrink-0 text-accent" />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <p className="mt-1.5 px-1 text-[10px] leading-snug text-fg-5">
+                      隐藏的来源不计入未读红点，筛选配置已自动保存。
+                    </p>
 
                     {collaborators.length > 0 && (
                       <>
@@ -818,6 +959,46 @@ export function WorkSidebar({
 
           {inboxSectionOpen && (
             <div>
+              {(sourceFilterLabel || activeAgentLabel) && (
+                <div className="mb-1.5 flex flex-wrap items-center gap-1 px-1.5">
+                  {sourceFilterLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-blue-500/25 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                      <button
+                        type="button"
+                        onClick={() => setFilterOpen(true)}
+                        className="hover:underline"
+                        title="修改来源筛选"
+                      >
+                        {sourceFilterLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeSourceFilter(null)}
+                        aria-label="清除来源筛选"
+                        title="恢复显示全部来源"
+                        className="rounded hover:bg-blue-500/20"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  )}
+                  {activeAgentLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-line bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-fg-2">
+                      <span className="max-w-[96px] truncate">{activeAgentLabel}</span>
+                      <button
+                        type="button"
+                        onClick={() => onChangeAgentFilter(null)}
+                        aria-label="清除协作者筛选"
+                        title="显示全部协作者"
+                        className="rounded hover:bg-base"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              )}
+
               {inboxLoading && !inboxLoaded ? (
                 <div className="flex items-center justify-center py-5">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-4" />
@@ -825,14 +1006,28 @@ export function WorkSidebar({
               ) : inboxItems.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-line/70 px-3 py-3 text-center">
                   <p className="text-[11px] font-medium text-fg-4">
-                    {inboxBucket === "inbox"
-                      ? "收件箱已清空"
-                      : inboxBucket === "running"
-                        ? "暂无运行中任务"
-                        : inboxBucket === "snoozed"
-                          ? "暂无延后提醒"
-                          : "暂无已归档动态"}
+                    {sourceFilter !== null || agentFilter !== null
+                      ? "当前筛选条件下暂无动态"
+                      : inboxBucket === "inbox"
+                        ? "收件箱已清空"
+                        : inboxBucket === "running"
+                          ? "暂无运行中任务"
+                          : inboxBucket === "snoozed"
+                            ? "暂无延后提醒"
+                            : "暂无已归档动态"}
                   </p>
+                  {(sourceFilter !== null || agentFilter !== null) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeSourceFilter(null)
+                        onChangeAgentFilter(null)
+                      }}
+                      className="mt-1.5 text-[11px] font-medium text-accent hover:underline"
+                    >
+                      重置筛选
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>

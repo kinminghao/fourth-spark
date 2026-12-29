@@ -9,13 +9,23 @@ import {
   parts,
   pullRequests,
   repos,
+  scheduledTaskRuns,
+  scheduledTasks,
   sessionLinks,
   sessions,
   todos,
 } from "../db/schema"
 import { logger } from "../middleware/logger"
+import {
+  type InboxNotifyPolicy,
+  normalizeInboxNotifyPolicy,
+  shouldNotifyInboxForScheduledTask,
+} from "./scheduled-task-logic"
 
 export type InboxItemType = "session" | "issue" | "pr"
+export const ALL_INBOX_SOURCES = ["session", "scheduled", "issue", "pr"] as const
+export type InboxSource = (typeof ALL_INBOX_SOURCES)[number]
+const VALID_INBOX_SOURCES = new Set<string>(ALL_INBOX_SOURCES)
 export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
 export type InboxEventType =
   | "needs_input"
@@ -75,6 +85,9 @@ export interface InboxChangeBroadcast {
 export interface InboxItemDto {
   itemKey: string
   itemType?: InboxItemType
+  source?: InboxSource
+  scheduledTaskId?: string | null
+  scheduledTaskName?: string | null
   sessionId: string
   repoId: string
   repoName: string
@@ -123,6 +136,84 @@ const EVENT_DEDUP_WINDOW_MS = 3_000
 const INITIAL_BACKFILL_LIMIT = 20
 const INITIAL_BACKFILL_WINDOW_MS = 3 * 24 * 60 * 60 * 1_000
 const QUESTION_TOOL_NAMES = new Set(["question", "mcp_question", "ask_question"])
+const PENDING_POLICY_TTL_MS = 60_000
+const RECENT_ERROR_TTL_MS = 10 * 60_000
+const MAX_RECENT_ERRORS = 500
+
+// Short-lived policy registry covering the brief window between client.prompt()
+// and scheduled_task_runs persistence so early SSE events respect task policy.
+const pendingSessionInboxPolicies = new Map<string, { policy: InboxNotifyPolicy; expiresAt: number }>()
+// Recent runtime error cache so scheduled tasks with inboxNotifyPolicy="never"
+// still accurately detect errors during reconciliation and auto-pause.
+const recentSessionErrors = new Map<string, { message: string; expiresAt: number }>()
+
+export function registerSessionInboxPolicy(sessionId: string, policy: InboxNotifyPolicy): void {
+  const now = Date.now()
+  if (pendingSessionInboxPolicies.size > 200) {
+    for (const [sid, entry] of pendingSessionInboxPolicies) {
+      if (entry.expiresAt <= now) pendingSessionInboxPolicies.delete(sid)
+    }
+  }
+  pendingSessionInboxPolicies.set(sessionId, { policy, expiresAt: now + PENDING_POLICY_TTL_MS })
+}
+
+function getPendingSessionInboxPolicy(sessionId: string): InboxNotifyPolicy | null {
+  const entry = pendingSessionInboxPolicies.get(sessionId)
+  if (!entry) return null
+  if (entry.expiresAt <= Date.now()) {
+    pendingSessionInboxPolicies.delete(sessionId)
+    return null
+  }
+  return entry.policy
+}
+
+function recordRecentSessionError(sessionId: string, message: string): void {
+  const now = Date.now()
+  if (recentSessionErrors.size >= MAX_RECENT_ERRORS) {
+    for (const [sid, entry] of recentSessionErrors) {
+      if (entry.expiresAt <= now) recentSessionErrors.delete(sid)
+    }
+    if (recentSessionErrors.size >= MAX_RECENT_ERRORS) {
+      const oldestKey = recentSessionErrors.keys().next().value
+      if (oldestKey) recentSessionErrors.delete(oldestKey)
+    }
+  }
+  recentSessionErrors.set(sessionId, { message, expiresAt: now + RECENT_ERROR_TTL_MS })
+}
+
+export function getRecentSessionError(sessionId: string): string | null {
+  const entry = recentSessionErrors.get(sessionId)
+  if (!entry) return null
+  if (entry.expiresAt <= Date.now()) {
+    recentSessionErrors.delete(sessionId)
+    return null
+  }
+  return entry.message
+}
+
+export function parseInboxSources(raw?: string | string[] | null): InboxSource[] | undefined {
+  if (!raw) return undefined
+  const tokens = Array.isArray(raw) ? raw.flatMap((s) => s.split(",")) : raw.split(",")
+  const out: InboxSource[] = []
+  for (const token of tokens) {
+    const trimmed = token.trim()
+    if (VALID_INBOX_SOURCES.has(trimmed) && !out.includes(trimmed as InboxSource)) {
+      out.push(trimmed as InboxSource)
+    }
+  }
+  if (out.length === 0 || out.length === ALL_INBOX_SOURCES.length) return undefined
+  return out
+}
+
+export function resolveInboxItemSource(
+  item: Pick<InboxItemDto, "itemType" | "source" | "scheduledTaskId" | "sessionTitle">,
+): InboxSource {
+  if (item.source && VALID_INBOX_SOURCES.has(item.source)) return item.source
+  if (item.itemType === "issue") return "issue"
+  if (item.itemType === "pr") return "pr"
+  if (item.scheduledTaskId || item.sessionTitle?.startsWith("[定时] ")) return "scheduled"
+  return "session"
+}
 
 // ---------------------------------------------------------------------------
 // In-process event bus for single-stream global SSE (/api/inbox/events)
@@ -636,6 +727,10 @@ export async function recordInboxEvent(params: {
   eventAt?: number
 }): Promise<void> {
   try {
+    if (params.eventType === "error") {
+      recordRecentSessionError(params.sessionId, truncatePreview(params.previewText ?? "") || "执行出错")
+    }
+
     const [sessionRow] = await db
       .select({
         id: sessions.id,
@@ -655,6 +750,26 @@ export async function recordInboxEvent(params: {
 
     const key = inboxItemKey(params.sessionId)
     const [existingRow] = await db.select().from(inboxStates).where(eq(inboxStates.itemKey, key)).limit(1)
+
+    // Gate NEW inbox entries for scheduled-task sessions using the task's inboxNotifyPolicy.
+    // Once a session has already entered inbox (e.g. via needs_input or error), subsequent
+    // status transitions still update its row so it does not remain stuck in an outdated state.
+    if (!existingRow) {
+      const [schedRow] = await db
+        .select({ inboxNotifyPolicy: scheduledTasks.inboxNotifyPolicy })
+        .from(scheduledTaskRuns)
+        .innerJoin(scheduledTasks, eq(scheduledTaskRuns.taskId, scheduledTasks.id))
+        .where(eq(scheduledTaskRuns.sessionId, params.sessionId))
+        .limit(1)
+
+      const policy = schedRow
+        ? normalizeInboxNotifyPolicy(schedRow.inboxNotifyPolicy)
+        : getPendingSessionInboxPolicy(params.sessionId)
+
+      if (policy && !shouldNotifyInboxForScheduledTask(policy, params.eventType)) {
+        return
+      }
+    }
 
     let previewText = params.previewText ?? ""
     if (!previewText && params.eventType === "completed") {
@@ -929,14 +1044,63 @@ export async function batchApplyInboxAction(params: {
   sessionIds?: string[]
   itemKeys?: string[]
   repoId?: string
+  sources?: InboxSource[]
 }): Promise<number> {
   const now = Date.now()
   let affected = 0
   let completedSessionIds: string[] = []
 
+  let sourceAllowedKeys: string[] | null = null
+  if (
+    (params.action === "mark_all_read" || params.action === "archive_read") &&
+    params.sources &&
+    params.sources.length > 0 &&
+    params.sources.length < ALL_INBOX_SOURCES.length
+  ) {
+    const allowedSet = new Set(params.sources)
+    const candidateConds = [eq(inboxStates.triageStatus, "inbox")]
+    if (params.repoId) candidateConds.push(eq(inboxStates.repoId, params.repoId))
+    const candidates = await db
+      .select({
+        itemKey: inboxStates.itemKey,
+        itemType: inboxStates.itemType,
+        sessionId: inboxStates.sessionId,
+        sessionTitle: sessions.title,
+      })
+      .from(inboxStates)
+      .leftJoin(sessions, eq(inboxStates.sessionId, sessions.id))
+      .where(and(...candidateConds))
+
+    const candidateSessionIds = candidates.map((c) => c.sessionId).filter((id): id is string => Boolean(id))
+    const schedSessionSet = new Set<string>()
+    if (candidateSessionIds.length > 0) {
+      const schedRows = await db
+        .select({ sessionId: scheduledTaskRuns.sessionId })
+        .from(scheduledTaskRuns)
+        .where(inArray(scheduledTaskRuns.sessionId, candidateSessionIds))
+      for (const r of schedRows) {
+        if (r.sessionId) schedSessionSet.add(r.sessionId)
+      }
+    }
+
+    sourceAllowedKeys = candidates
+      .filter((c) => {
+        const src = resolveInboxItemSource({
+          itemType: c.itemType as InboxItemType,
+          scheduledTaskId: c.sessionId && schedSessionSet.has(c.sessionId) ? "scheduled" : null,
+          sessionTitle: c.sessionTitle ?? "",
+        })
+        return allowedSet.has(src)
+      })
+      .map((c) => c.itemKey)
+
+    if (sourceAllowedKeys.length === 0) return 0
+  }
+
   if (params.action === "mark_all_read") {
     const conds = [eq(inboxStates.triageStatus, "inbox"), isNull(inboxStates.readAt)]
     if (params.repoId) conds.push(eq(inboxStates.repoId, params.repoId))
+    if (sourceAllowedKeys) conds.push(inArray(inboxStates.itemKey, sourceAllowedKeys))
     const rows = await db
       .update(inboxStates)
       .set({ readAt: now, updatedAt: now })
@@ -957,6 +1121,7 @@ export async function batchApplyInboxAction(params: {
       sql`${inboxStates.eventType} <> 'running'`,
     ]
     if (params.repoId) conds.push(eq(inboxStates.repoId, params.repoId))
+    if (sourceAllowedKeys) conds.push(inArray(inboxStates.itemKey, sourceAllowedKeys))
     if (runningIds.length > 0) {
       const notRunning = or(isNull(inboxStates.sessionId), notInArray(inboxStates.sessionId, runningIds))
       if (notRunning) conds.push(notRunning)
@@ -1107,6 +1272,7 @@ export async function listInboxItems(params?: {
   bucket?: InboxBucket
   repoId?: string
   agent?: string
+  sources?: InboxSource[]
 }): Promise<InboxListResponse> {
   const now = Date.now()
   await wakeExpiredSnoozes(now)
@@ -1168,9 +1334,10 @@ export async function listInboxItems(params?: {
   const linkedIssuesMap = new Map<string, InboxLinkedRef[]>()
   const linkedPrsMap = new Map<string, InboxLinkedRef[]>()
   const todoStatsMap = new Map<string, { done: number; total: number }>()
+  const scheduledRunMap = new Map<string, { taskId: string; taskName: string | null }>()
 
   if (sessionIds.length > 0) {
-    const [linkRows, todoRows] = await Promise.all([
+    const [linkRows, todoRows, scheduledRunRows] = await Promise.all([
       db
         .select({
           sessionId: sessionLinks.sessionId,
@@ -1186,7 +1353,22 @@ export async function listInboxItems(params?: {
         })
         .from(todos)
         .where(inArray(todos.sessionId, sessionIds)),
+      db
+        .select({
+          sessionId: scheduledTaskRuns.sessionId,
+          taskId: scheduledTaskRuns.taskId,
+          taskName: scheduledTasks.name,
+        })
+        .from(scheduledTaskRuns)
+        .leftJoin(scheduledTasks, eq(scheduledTaskRuns.taskId, scheduledTasks.id))
+        .where(inArray(scheduledTaskRuns.sessionId, sessionIds)),
     ])
+
+    for (const sr of scheduledRunRows) {
+      if (sr.sessionId && !scheduledRunMap.has(sr.sessionId)) {
+        scheduledRunMap.set(sr.sessionId, { taskId: sr.taskId, taskName: sr.taskName ?? null })
+      }
+    }
 
     for (const tr of todoRows) {
       const prev = todoStatsMap.get(tr.sessionId) ?? { done: 0, total: 0 }
@@ -1265,6 +1447,9 @@ export async function listInboxItems(params?: {
       allItems.push({
         itemKey: r.state.itemKey,
         itemType: "issue",
+        source: "issue",
+        scheduledTaskId: null,
+        scheduledTaskName: null,
         sessionId: "",
         repoId: r.state.repoId,
         repoName: r.repoName,
@@ -1298,6 +1483,9 @@ export async function listInboxItems(params?: {
       allItems.push({
         itemKey: r.state.itemKey,
         itemType: "pr",
+        source: "pr",
+        scheduledTaskId: null,
+        scheduledTaskName: null,
         sessionId: "",
         repoId: r.state.repoId,
         repoName: r.repoName,
@@ -1350,15 +1538,21 @@ export async function listInboxItems(params?: {
     const linkedIssues = linkedIssuesMap.get(sid) ?? []
     const linkedPrs = linkedPrsMap.get(sid) ?? []
     const todoStat = todoStatsMap.get(sid)
+    const schedMeta = scheduledRunMap.get(sid)
+    const resolvedTitle = derivedTitleMap.get(sid) || r.sessionTitle
+    const isScheduled = Boolean(schedMeta) || resolvedTitle.startsWith("[定时] ")
 
     allItems.push({
       itemKey: r.state.itemKey,
       itemType: "session",
+      source: isScheduled ? "scheduled" : "session",
+      scheduledTaskId: schedMeta?.taskId ?? null,
+      scheduledTaskName: schedMeta?.taskName ?? null,
       sessionId: sid,
       repoId: r.state.repoId,
       repoName: r.repoName,
       repoLocalPath: r.repoLocalPath,
-      sessionTitle: derivedTitleMap.get(sid) || r.sessionTitle,
+      sessionTitle: resolvedTitle,
       agent: r.agent,
       customAgentId: r.customAgentId,
       customAgentName: r.customAgentName,
@@ -1388,6 +1582,7 @@ export async function listInboxItems(params?: {
   return buildInboxListResponse(allItems, bucket, {
     repoId: params?.repoId,
     agent: params?.agent,
+    sources: params?.sources,
   })
 }
 
@@ -1398,9 +1593,20 @@ export function isInboxItemActivelyRunning(item: Pick<InboxItemDto, "liveStatus"
 export function buildInboxListResponse(
   allItems: InboxItemDto[],
   bucket: InboxBucket,
-  filters?: { repoId?: string; agent?: string },
+  filters?: { repoId?: string; agent?: string; sources?: InboxSource[] },
 ): InboxListResponse {
-  // Apply optional repo & agent filters before computing bucket items (counts stay global across repos)
+  // Apply persistent source filter BEFORE computing counts so hidden sources
+  // (e.g. scheduled tasks) do not inflate unread badges or bucket counters.
+  const hasSourceSubset =
+    Boolean(filters?.sources) &&
+    (filters?.sources?.length ?? 0) > 0 &&
+    (filters?.sources?.length ?? 0) < ALL_INBOX_SOURCES.length
+  const allowedSources = hasSourceSubset ? new Set(filters?.sources) : null
+  const scopedItems = allowedSources
+    ? allItems.filter((item) => allowedSources.has(resolveInboxItemSource(item)))
+    : allItems
+
+  // Apply optional repo & agent filters after computing bucket counts (counts stay global across repos)
   const counts: InboxCounts = {
     inbox: 0,
     unread: 0,
@@ -1408,7 +1614,7 @@ export function buildInboxListResponse(
     snoozed: 0,
     archived: 0,
   }
-  for (const item of allItems) {
+  for (const item of scopedItems) {
     const activelyRunning = isInboxItemActivelyRunning(item)
     if (activelyRunning) {
       counts.running += 1
@@ -1424,7 +1630,7 @@ export function buildInboxListResponse(
     }
   }
 
-  let filtered = allItems.filter((item) => {
+  let filtered = scopedItems.filter((item) => {
     const activelyRunning = isInboxItemActivelyRunning(item)
     if (bucket === "running") return activelyRunning
     if (activelyRunning) return false

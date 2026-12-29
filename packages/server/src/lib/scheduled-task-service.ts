@@ -3,10 +3,14 @@ import { db } from "../db/index"
 import { customAgents, inboxStates, repos, scheduledTaskRuns, scheduledTasks, sessions } from "../db/schema"
 import { logger } from "../middleware/logger"
 import { computeNextCronRun, describeCronExpr, getDefaultTimezone, normalizeCronExpr } from "./cron"
+import { getRecentSessionError } from "./inbox-service"
 import { runtimeManager } from "./process-manager"
 import {
   computeFailureTransition,
   computeInitialNextRun,
+  DEFAULT_INBOX_NOTIFY_POLICY,
+  type InboxNotifyPolicy,
+  normalizeInboxNotifyPolicy,
   type OverlapPolicy,
   ScheduledTaskError,
   type ScheduleType,
@@ -18,6 +22,9 @@ import { launchSession, SessionLaunchError } from "./session-launcher"
 export {
   computeFailureTransition,
   computeInitialNextRun,
+  DEFAULT_INBOX_NOTIFY_POLICY,
+  type InboxNotifyPolicy,
+  normalizeInboxNotifyPolicy,
   type OverlapPolicy,
   ScheduledTaskError,
   type ScheduleType,
@@ -44,6 +51,7 @@ export interface ScheduledTaskDto {
   timezone: string
   enabled: boolean
   overlapPolicy: OverlapPolicy
+  inboxNotifyPolicy: InboxNotifyPolicy
   maxConsecutiveFailures: number
   consecutiveFailures: number
   createdBy: TaskCreator
@@ -84,6 +92,7 @@ export interface CreateScheduledTaskInput {
   timezone?: string
   enabled?: boolean
   overlapPolicy?: OverlapPolicy
+  inboxNotifyPolicy?: InboxNotifyPolicy
   maxConsecutiveFailures?: number
   createdBy?: TaskCreator
   createdBySessionId?: string | null
@@ -103,6 +112,7 @@ export interface UpdateScheduledTaskInput {
   timezone?: string
   enabled?: boolean
   overlapPolicy?: OverlapPolicy
+  inboxNotifyPolicy?: InboxNotifyPolicy
   maxConsecutiveFailures?: number
 }
 
@@ -177,6 +187,7 @@ function mapTaskRow(row: {
     timezone: t.timezone,
     enabled: t.enabled === 1,
     overlapPolicy: (t.overlapPolicy === "allow" ? "allow" : "skip") as OverlapPolicy,
+    inboxNotifyPolicy: normalizeInboxNotifyPolicy(t.inboxNotifyPolicy),
     maxConsecutiveFailures: t.maxConsecutiveFailures,
     consecutiveFailures: t.consecutiveFailures,
     createdBy: (t.createdBy === "ai" ? "ai" : "user") as TaskCreator,
@@ -324,6 +335,7 @@ export async function createScheduledTask(input: CreateScheduledTaskInput): Prom
     timezone,
     enabled: enabled ? 1 : 0,
     overlapPolicy: input.overlapPolicy === "allow" ? "allow" : "skip",
+    inboxNotifyPolicy: normalizeInboxNotifyPolicy(input.inboxNotifyPolicy ?? DEFAULT_INBOX_NOTIFY_POLICY),
     maxConsecutiveFailures: maxFailures,
     consecutiveFailures: 0,
     createdBy: input.createdBy === "ai" ? "ai" : "user",
@@ -409,6 +421,10 @@ export async function updateScheduledTask(
       timezone: nextTimezone,
       enabled: nextEnabled ? 1 : 0,
       overlapPolicy: patch.overlapPolicy ?? existing.overlapPolicy,
+      inboxNotifyPolicy:
+        patch.inboxNotifyPolicy !== undefined
+          ? normalizeInboxNotifyPolicy(patch.inboxNotifyPolicy)
+          : normalizeInboxNotifyPolicy(existing.inboxNotifyPolicy),
       maxConsecutiveFailures: maxFailures,
       // Re-enabling a paused task clears its failure counter so it gets a fresh start.
       consecutiveFailures: reEnabled ? 0 : existing.consecutiveFailures,
@@ -492,6 +508,7 @@ async function executeScheduledTask(
   }
 
   const sessionTitle = `[定时] ${taskRow.name}`
+  const inboxNotifyPolicy = normalizeInboxNotifyPolicy(taskRow.inboxNotifyPolicy)
 
   try {
     const launched = await launchSession({
@@ -501,6 +518,7 @@ async function executeScheduledTask(
       runtimeType: taskRow.runtimeType ?? undefined,
       title: sessionTitle,
       message: taskRow.prompt,
+      inboxNotifyPolicy,
     })
 
     const sessionId = launched.session.id
@@ -663,7 +681,7 @@ async function reconcileRunningTaskRuns(): Promise<void> {
     let errorMsg: string | null = live === "error" ? "会话执行出错" : null
 
     if (finalStatus === "succeeded") {
-      // Cross-check inbox_states for recorded runtime errors (e.g. after runtime process exited).
+      // Cross-check inbox_states and recent runtime error cache (covers tasks with inboxNotifyPolicy = "never").
       const [inboxRow] = await db
         .select({ eventType: inboxStates.eventType, previewText: inboxStates.previewText })
         .from(inboxStates)
@@ -672,6 +690,12 @@ async function reconcileRunningTaskRuns(): Promise<void> {
       if (inboxRow?.eventType === "error") {
         finalStatus = "failed"
         errorMsg = inboxRow.previewText || "会话执行出错"
+      } else {
+        const recentErr = getRecentSessionError(run.sessionId)
+        if (recentErr !== null) {
+          finalStatus = "failed"
+          errorMsg = recentErr || "会话执行出错"
+        }
       }
     }
 

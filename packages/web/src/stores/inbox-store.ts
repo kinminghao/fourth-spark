@@ -1,23 +1,71 @@
 import { create } from "zustand"
-import type {
-  InboxAction,
-  InboxBucket,
-  InboxCounts,
-  InboxEventType,
-  InboxItem,
-  Message,
-  MessagePart,
-  PromptFile,
-  Session,
-  SessionLinks,
-  SessionStatus,
-  Todo,
-} from "../lib/api-client"
 import * as api from "../lib/api-client"
+import {
+  ALL_INBOX_SOURCES,
+  type InboxAction,
+  type InboxBucket,
+  type InboxCounts,
+  type InboxEventType,
+  type InboxItem,
+  type InboxSource,
+  type Message,
+  type MessagePart,
+  type PromptFile,
+  type Session,
+  type SessionLinks,
+  type SessionStatus,
+  type Todo,
+} from "../lib/api-client"
 import { eventTransport } from "../lib/event-transport"
 import { dispatchSseEvent, parseEventData } from "../lib/sse-events"
 import { notify } from "./notifications"
 import { mergeSnapshotMessages } from "./session-store"
+
+const INBOX_SOURCE_FILTER_STORAGE_KEY = "fourth-spark:inbox-source-filter"
+const INBOX_SOURCE_FILTER_SETTING_KEY = "inbox_source_filter"
+const VALID_SOURCES = new Set<string>(ALL_INBOX_SOURCES)
+
+export function normalizeSourceFilter(raw: unknown): InboxSource[] | null {
+  if (!Array.isArray(raw)) return null
+  const set = new Set<InboxSource>()
+  for (const item of raw) {
+    if (typeof item === "string" && VALID_SOURCES.has(item)) {
+      set.add(item as InboxSource)
+    }
+  }
+  if (set.size === 0 || set.size === ALL_INBOX_SOURCES.length) return null
+  return ALL_INBOX_SOURCES.filter((src) => set.has(src))
+}
+
+function sameSourceFilter(a: InboxSource[] | null, b: InboxSource[] | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  return a.every((v, idx) => v === b[idx])
+}
+
+function loadSourceFilterFromStorage(): InboxSource[] | null {
+  try {
+    if (typeof localStorage === "undefined") return null
+    const raw = localStorage.getItem(INBOX_SOURCE_FILTER_STORAGE_KEY)
+    if (!raw) return null
+    return normalizeSourceFilter(JSON.parse(raw))
+  } catch {
+    return null
+  }
+}
+
+function saveSourceFilterToStorage(sources: InboxSource[] | null): void {
+  try {
+    if (typeof localStorage === "undefined") return
+    if (sources === null) {
+      localStorage.removeItem(INBOX_SOURCE_FILTER_STORAGE_KEY)
+    } else {
+      localStorage.setItem(INBOX_SOURCE_FILTER_STORAGE_KEY, JSON.stringify(sources))
+    }
+  } catch {
+    // Ignore quota / private browsing errors
+  }
+}
 
 const OPTIMISTIC_BUSY_WINDOW_MS = 4_000
 const optimisticBusyUntil: Record<string, number> = {}
@@ -101,6 +149,8 @@ interface InboxStoreState {
   bucket: InboxBucket
   repoFilter: string | null
   agentFilter: string | null
+  sourceFilter: InboxSource[] | null
+  filterHydrated: boolean
   selectedSessionId: string | null
   loading: boolean
   loaded: boolean
@@ -109,6 +159,9 @@ interface InboxStoreState {
   setBucket: (bucket: InboxBucket) => void
   setRepoFilter: (repoId: string | null) => void
   setAgentFilter: (agent: string | null) => void
+  setSourceFilter: (sources: InboxSource[] | null) => void
+  toggleSourceFilter: (source: InboxSource) => void
+  hydrateFilterSettings: () => Promise<void>
   loadInbox: (opts?: { silent?: boolean }) => Promise<void>
   selectItem: (sessionId: string | null) => Promise<void>
   openSessionDirectly: (params: DirectSessionOpenParams) => Promise<void>
@@ -137,6 +190,8 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
   bucket: "inbox",
   repoFilter: null,
   agentFilter: null,
+  sourceFilter: loadSourceFilterFromStorage(),
+  filterHydrated: false,
   selectedSessionId: null,
   loading: false,
   loaded: false,
@@ -157,9 +212,49 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
     void get().loadInbox()
   },
 
+  setSourceFilter(sources) {
+    const normalized = normalizeSourceFilter(sources)
+    set({ sourceFilter: normalized, filterHydrated: true })
+    saveSourceFilterToStorage(normalized)
+    void api
+      .updateSetting(INBOX_SOURCE_FILTER_SETTING_KEY, JSON.stringify(normalized ?? ALL_INBOX_SOURCES))
+      .catch(() => {})
+    void get().loadInbox()
+  },
+
+  toggleSourceFilter(source) {
+    const current = get().sourceFilter ?? [...ALL_INBOX_SOURCES]
+    const exists = current.includes(source)
+    if (exists && current.length <= 1) return
+    const next = exists ? current.filter((s) => s !== source) : [...current, source]
+    get().setSourceFilter(next)
+  },
+
+  async hydrateFilterSettings() {
+    if (get().filterHydrated) return
+    try {
+      const settings = await api.getSettings()
+      if (get().filterHydrated) return
+      const raw = settings[INBOX_SOURCE_FILTER_SETTING_KEY]
+      if (typeof raw === "string" && raw.trim()) {
+        const parsed = normalizeSourceFilter(JSON.parse(raw))
+        const prev = get().sourceFilter
+        set({ sourceFilter: parsed, filterHydrated: true })
+        saveSourceFilterToStorage(parsed)
+        if (!sameSourceFilter(prev, parsed)) {
+          await get().loadInbox({ silent: true })
+        }
+        return
+      }
+      set({ filterHydrated: true })
+    } catch {
+      // Keep localStorage preference if settings fetch fails
+    }
+  },
+
   async loadInbox(opts) {
     const version = ++listRequestVersion
-    const { bucket, repoFilter, agentFilter } = get()
+    const { bucket, repoFilter, agentFilter, sourceFilter } = get()
     if (!opts?.silent) set({ loading: true })
 
     try {
@@ -167,6 +262,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         bucket,
         repoId: repoFilter ?? undefined,
         agent: agentFilter ?? undefined,
+        sources: sourceFilter ?? undefined,
       })
       if (version !== listRequestVersion) return
 
@@ -611,9 +707,13 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
   },
 
   async batchAction(action) {
-    const repoFilter = get().repoFilter
+    const { repoFilter, sourceFilter } = get()
     try {
-      const res = await api.batchUpdateInbox({ action, repoId: repoFilter ?? undefined })
+      const res = await api.batchUpdateInbox({
+        action,
+        repoId: repoFilter ?? undefined,
+        sources: sourceFilter ?? undefined,
+      })
       await get().loadInbox({ silent: true })
       if (action === "archive_read" && res.affected > 0) {
         notify(`已将 ${res.affected} 条已读任务标记完成`, "success")
