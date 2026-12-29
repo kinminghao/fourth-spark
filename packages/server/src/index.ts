@@ -8,7 +8,7 @@ import { runMigrations } from "./db/migrate"
 import { BIND_HOST, HTTPS_PORT, initWorkerConfig, isAccountPoolMaster, PORT } from "./lib/config"
 import { acquireInstanceLock } from "./lib/instance-lock"
 import { qualifyRemoteRepoPayload } from "./lib/peers/federation"
-import { isPeerForwardedRequest, peerManager } from "./lib/peers/peer-manager"
+import { isPeerForwardedRequest, peerManager, shouldBypassLanHttpsRedirect } from "./lib/peers/peer-manager"
 import { flushPendingAssetPush, initAssetSyncHooks } from "./lib/peers/sync-engine"
 import { parseQualifiedId } from "./lib/peers/types"
 import { runtimeManager } from "./lib/process-manager"
@@ -349,7 +349,13 @@ async function startup() {
       const url = new URL(req.url)
       const hostname = url.hostname
 
-      if (hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "::1" && localIPs.has(hostname)) {
+      if (
+        !shouldBypassLanHttpsRedirect(req, url) &&
+        hostname !== "localhost" &&
+        hostname !== "127.0.0.1" &&
+        hostname !== "::1" &&
+        localIPs.has(hostname)
+      ) {
         const clientAddr = server.requestIP(req)?.address
         if (isLocalClient(clientAddr, localIPs)) {
           return Response.redirect(`http://localhost:${PORT}${url.pathname}${url.search}`, 302)
