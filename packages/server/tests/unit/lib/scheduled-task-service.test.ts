@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test"
 import {
   computeFailureTransition,
   computeInitialNextRun,
+  DEFAULT_INBOX_NOTIFY_POLICY,
+  normalizeInboxNotifyPolicy,
   ScheduledTaskError,
+  shouldNotifyInboxForScheduledTask,
 } from "../../../src/lib/scheduled-task-logic"
 
 describe("scheduled-task-service pure helpers", () => {
@@ -92,5 +95,26 @@ describe("scheduled-task-service pure helpers", () => {
       enabled: true,
     })
     expect(third).toEqual({ consecutiveFailures: 3, enabled: false, autoPaused: true })
+  })
+
+  test("normalizeInboxNotifyPolicy defaults to errors_only and validates known policies", () => {
+    expect(DEFAULT_INBOX_NOTIFY_POLICY).toBe("errors_only")
+    expect(normalizeInboxNotifyPolicy(undefined)).toBe("errors_only")
+    expect(normalizeInboxNotifyPolicy(null)).toBe("errors_only")
+    expect(normalizeInboxNotifyPolicy("unknown")).toBe("errors_only")
+    expect(normalizeInboxNotifyPolicy("always")).toBe("always")
+    expect(normalizeInboxNotifyPolicy("errors_only")).toBe("errors_only")
+    expect(normalizeInboxNotifyPolicy("never")).toBe("never")
+  })
+
+  test("shouldNotifyInboxForScheduledTask gates events according to policy", () => {
+    for (const evt of ["running", "completed", "error", "needs_input"]) {
+      expect(shouldNotifyInboxForScheduledTask("always", evt)).toBe(true)
+      expect(shouldNotifyInboxForScheduledTask("never", evt)).toBe(false)
+    }
+    expect(shouldNotifyInboxForScheduledTask("errors_only", "running")).toBe(false)
+    expect(shouldNotifyInboxForScheduledTask("errors_only", "completed")).toBe(false)
+    expect(shouldNotifyInboxForScheduledTask("errors_only", "error")).toBe(true)
+    expect(shouldNotifyInboxForScheduledTask("errors_only", "needs_input")).toBe(true)
   })
 })

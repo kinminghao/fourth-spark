@@ -1490,6 +1490,7 @@ export function Layout() {
     if (reposCount === 0) return
     const store = useInboxStore.getState()
     void store.loadInbox({ silent: true })
+    void store.hydrateFilterSettings()
     return store.startGlobalStream()
   }, [reposCount])
 

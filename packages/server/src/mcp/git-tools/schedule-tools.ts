@@ -95,7 +95,7 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
     "create_scheduled_task",
     {
       description:
-        "Create a recurring (5-field cron) or one-shot scheduled task that automatically launches an Agent in a target repository on schedule. Each trigger creates a fresh independent session whose delivery appears in Inbox.",
+        "Create a recurring (5-field cron) or one-shot scheduled task that automatically launches an Agent in a target repository on schedule. Each trigger creates a fresh independent session recorded in the task's run history; by default, Inbox is notified only on errors or when input is needed (configurable via inbox_notify_policy).",
       inputSchema: z.object({
         name: z.string().min(1).max(200).describe("Short human-readable task name"),
         description: z.string().max(1000).optional().describe("Optional task description / context"),
@@ -141,6 +141,12 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
           .enum(["skip", "allow"])
           .optional()
           .describe("Overlap guard when previous session is still running: 'skip' (default) or 'allow'"),
+        inbox_notify_policy: z
+          .enum(["always", "errors_only", "never"])
+          .optional()
+          .describe(
+            "Inbox notification policy for triggered runs: 'errors_only' (default: notify only on error/needs_input), 'always', or 'never'",
+          ),
         max_consecutive_failures: z
           .number()
           .int()
@@ -177,6 +183,7 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
           timezone: args.timezone,
           enabled: true,
           overlapPolicy: args.overlap_policy ?? "skip",
+          inboxNotifyPolicy: args.inbox_notify_policy,
           maxConsecutiveFailures: args.max_consecutive_failures ?? 3,
           createdBy: "ai",
           createdBySessionId: sessionId ?? null,
@@ -234,6 +241,10 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
         timezone: z.string().optional(),
         enabled: z.boolean().optional().describe("Set false to pause or true to resume"),
         overlap_policy: z.enum(["skip", "allow"]).optional(),
+        inbox_notify_policy: z
+          .enum(["always", "errors_only", "never"])
+          .optional()
+          .describe("Inbox notification policy: 'errors_only', 'always', or 'never'"),
       }),
     },
     async (args) => {
@@ -265,6 +276,7 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
           timezone: args.timezone,
           enabled: args.enabled,
           overlapPolicy: args.overlap_policy,
+          inboxNotifyPolicy: args.inbox_notify_policy,
         })
         if (!updated) return errorResult(`Scheduled task not found: "${args.task_id}"`)
         return textResult(updated)

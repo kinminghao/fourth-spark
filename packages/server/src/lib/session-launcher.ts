@@ -13,8 +13,9 @@ import { logger } from "../middleware/logger"
 import { autoAssignIssue, buildIssueContext } from "../routes/sessions/issue-context"
 import { resolveAgent } from "./agent-validator"
 import { DEFAULT_VARIANT } from "./config"
-import { recordInboxEvent, truncatePreview } from "./inbox-service"
+import { recordInboxEvent, registerSessionInboxPolicy, truncatePreview } from "./inbox-service"
 import { runtimeManager } from "./process-manager"
+import { type InboxNotifyPolicy, shouldNotifyInboxForScheduledTask } from "./scheduled-task-logic"
 import { deriveSessionTitle } from "./session-title"
 import { workspaceManager } from "./workspace-manager"
 
@@ -30,6 +31,7 @@ export interface LaunchSessionParams {
   runtimeType?: string
   files?: PromptFile[]
   configOptions?: Array<{ configId: string; value: string }>
+  inboxNotifyPolicy?: InboxNotifyPolicy
 }
 
 export interface LaunchSessionResult {
@@ -230,6 +232,10 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     effectiveConfigOptions.push(...params.configOptions)
   }
 
+  if (params.inboxNotifyPolicy) {
+    registerSessionInboxPolicy(session.id, params.inboxNotifyPolicy)
+  }
+
   try {
     if (effectiveConfigOptions.length > 0 && client.setConfigOption) {
       for (const opt of effectiveConfigOptions) {
@@ -271,12 +277,14 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     )
   }
 
-  void recordInboxEvent({
-    sessionId: session.id,
-    repoId,
-    eventType: "running",
-    previewText: truncatePreview(message || requestedTitle || ""),
-  })
+  if (!params.inboxNotifyPolicy || shouldNotifyInboxForScheduledTask(params.inboxNotifyPolicy, "running")) {
+    void recordInboxEvent({
+      sessionId: session.id,
+      repoId,
+      eventType: "running",
+      previewText: truncatePreview(message || requestedTitle || ""),
+    })
+  }
 
   return {
     session,

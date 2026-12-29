@@ -35,12 +35,15 @@ function makeItem(overrides: Partial<InboxItem>): InboxItem {
 
 describe("useInboxStore", () => {
   beforeEach(() => {
+    localStorage.clear()
     useInboxStore.setState({
       items: [],
       counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 },
       bucket: "inbox",
       repoFilter: null,
       agentFilter: null,
+      sourceFilter: null,
+      filterHydrated: false,
       selectedSessionId: null,
       loading: false,
       loaded: false,
@@ -391,5 +394,76 @@ describe("useInboxStore", () => {
       eventTransport.dispose()
       ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs
     }
+  })
+
+  test("persists sourceFilter across localStorage and settings API, sends sources query, and guards last source", async () => {
+    const calls: Array<{ url: string; method: string; body?: string }> = []
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString()
+      const method = init?.method ?? "GET"
+      const body = typeof init?.body === "string" ? init.body : undefined
+      calls.push({ url, method, body })
+
+      if (url === "/api/settings" && method === "GET") {
+        return new Response(JSON.stringify({ inbox_source_filter: JSON.stringify(["scheduled"]) }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url.startsWith("/api/inbox") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            items: [],
+            counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      if (url === "/api/inbox/batch" && method === "POST") {
+        return new Response(JSON.stringify({ ok: true, affected: 1 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    }) as typeof fetch
+
+    // 1. Hydrate from server settings
+    await useInboxStore.getState().hydrateFilterSettings()
+    expect(useInboxStore.getState().sourceFilter).toEqual(["scheduled"])
+    expect(JSON.parse(localStorage.getItem("fourth-spark:inbox-source-filter") ?? "null")).toEqual(["scheduled"])
+    expect(calls.some((c) => c.url === "/api/inbox?bucket=inbox&sources=scheduled")).toBe(true)
+
+    // 2. Guard against unchecking the last remaining source
+    useInboxStore.getState().toggleSourceFilter("scheduled")
+    expect(useInboxStore.getState().sourceFilter).toEqual(["scheduled"])
+
+    // 3. Set filter to hide scheduled and verify persistence + query + batch payload
+    useInboxStore.getState().setSourceFilter(["session", "issue", "pr"])
+    await new Promise((r) => setTimeout(r, 10))
+    expect(useInboxStore.getState().sourceFilter).toEqual(["session", "issue", "pr"])
+    expect(
+      calls.some(
+        (c) =>
+          c.url === "/api/settings/inbox_source_filter" &&
+          c.method === "PUT" &&
+          c.body?.includes("session") &&
+          !c.body?.includes("scheduled"),
+      ),
+    ).toBe(true)
+    expect(calls.some((c) => c.url === "/api/inbox?bucket=inbox&sources=session%2Cissue%2Cpr")).toBe(true)
+
+    await useInboxStore.getState().batchAction("mark_all_read")
+    const batchCall = calls.find((c) => c.url === "/api/inbox/batch" && c.method === "POST")
+    expect(batchCall?.body).toBe(JSON.stringify({ action: "mark_all_read", sources: ["session", "issue", "pr"] }))
+
+    // 4. Resetting to all sources clears localStorage key and omits sources query param
+    useInboxStore.getState().setSourceFilter(null)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(useInboxStore.getState().sourceFilter).toBeNull()
+    expect(localStorage.getItem("fourth-spark:inbox-source-filter")).toBeNull()
   })
 })

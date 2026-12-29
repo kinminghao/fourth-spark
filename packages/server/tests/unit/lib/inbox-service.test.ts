@@ -10,7 +10,9 @@ import {
   type InboxStateRecord,
   isInboxItemActivelyRunning,
   isSnoozeExpired,
+  parseInboxSources,
   resolveInboxItemKey,
+  resolveInboxItemSource,
   sortInboxItems,
   subscribeInboxEvents,
   truncatePreview,
@@ -322,5 +324,100 @@ describe("inbox-service pure state machine", () => {
     expect(resurfaced.readAt).toBeNull()
     expect(resurfaced.archivedAt).toBeNull()
     expect(resurfaced.previewText).toBe("新增 1 条评论")
+  })
+
+  test("parseInboxSources and resolveInboxItemSource classify and filter inbox sources accurately", () => {
+    expect(parseInboxSources(undefined)).toBeUndefined()
+    expect(parseInboxSources("")).toBeUndefined()
+    expect(parseInboxSources("session,scheduled,issue,pr")).toBeUndefined()
+    expect(parseInboxSources("session,issue,pr")).toEqual(["session", "issue", "pr"])
+    expect(parseInboxSources("scheduled,invalid,scheduled")).toEqual(["scheduled"])
+    expect(parseInboxSources(["issue", "pr"])).toEqual(["issue", "pr"])
+
+    expect(resolveInboxItemSource({ itemType: "issue", sessionTitle: "#1 Bug" })).toBe("issue")
+    expect(resolveInboxItemSource({ itemType: "pr", sessionTitle: "#2 PR" })).toBe("pr")
+    expect(resolveInboxItemSource({ itemType: "session", scheduledTaskId: "t1", sessionTitle: "Daily check" })).toBe(
+      "scheduled",
+    )
+    expect(resolveInboxItemSource({ itemType: "session", sessionTitle: "[定时] 巡检" })).toBe("scheduled")
+    expect(resolveInboxItemSource({ itemType: "session", sessionTitle: "Manual task" })).toBe("session")
+  })
+
+  test("buildInboxListResponse excludes filtered-out sources from both items and unread/bucket counts", () => {
+    const base = (overrides: Partial<InboxItemDto>): InboxItemDto => ({
+      itemKey: `session:${overrides.sessionId ?? "x"}`,
+      itemType: "session",
+      sessionId: overrides.sessionId ?? "x",
+      repoId: "r1",
+      repoName: "repo-1",
+      repoLocalPath: "/repo-1",
+      sessionTitle: "Task",
+      agent: "Coder",
+      customAgentId: null,
+      customAgentName: null,
+      runtimeType: "opencode",
+      issueId: null,
+      triageStatus: "inbox",
+      eventType: "completed",
+      liveStatus: "idle",
+      previewText: "",
+      readAt: null,
+      archivedAt: null,
+      snoozedUntil: null,
+      lastEventAt: 1000,
+      linkCount: 0,
+      sessionCompletedAt: null,
+      ...overrides,
+    })
+
+    const all: InboxItemDto[] = [
+      base({ sessionId: "manual-1", source: "session", readAt: null }),
+      base({
+        sessionId: "sched-1",
+        source: "scheduled",
+        scheduledTaskId: "t1",
+        sessionTitle: "[定时] 巡检",
+        readAt: null,
+      }),
+      base({
+        sessionId: "sched-run",
+        source: "scheduled",
+        scheduledTaskId: "t2",
+        eventType: "running",
+        liveStatus: "busy",
+        readAt: 1000,
+      }),
+      base({
+        itemKey: "issue:i1",
+        itemType: "issue",
+        source: "issue",
+        sessionId: "",
+        issueId: "i1",
+        eventType: "issue_comment",
+        readAt: null,
+      }),
+    ]
+
+    // Hiding scheduled removes scheduled items from both list AND counts (unread drops from 3 to 2, running from 1 to 0)
+    const hideScheduled = buildInboxListResponse(all, "inbox", { sources: ["session", "issue", "pr"] })
+    expect(hideScheduled.items.map((i) => i.itemKey)).toEqual(["session:manual-1", "issue:i1"])
+    expect(hideScheduled.counts).toEqual({
+      inbox: 2,
+      unread: 2,
+      running: 0,
+      snoozed: 0,
+      archived: 0,
+    })
+
+    // Filtering only scheduled shows scheduled items and counts only scheduled
+    const onlyScheduled = buildInboxListResponse(all, "inbox", { sources: ["scheduled"] })
+    expect(onlyScheduled.items.map((i) => i.sessionId)).toEqual(["sched-1"])
+    expect(onlyScheduled.counts).toEqual({
+      inbox: 1,
+      unread: 1,
+      running: 1,
+      snoozed: 0,
+      archived: 0,
+    })
   })
 })

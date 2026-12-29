@@ -2,8 +2,22 @@ import { computeNextCronRun, isValidTimezone, validateCronExpr } from "./cron"
 
 export type ScheduleType = "cron" | "once"
 export type OverlapPolicy = "skip" | "allow"
+export type InboxNotifyPolicy = "always" | "errors_only" | "never"
 export type TaskRunStatus = "running" | "succeeded" | "failed" | "skipped"
 export type TaskCreator = "user" | "ai"
+
+export const DEFAULT_INBOX_NOTIFY_POLICY: InboxNotifyPolicy = "errors_only"
+
+export function normalizeInboxNotifyPolicy(raw: string | null | undefined): InboxNotifyPolicy {
+  if (raw === "always" || raw === "errors_only" || raw === "never") return raw
+  return DEFAULT_INBOX_NOTIFY_POLICY
+}
+
+export function shouldNotifyInboxForScheduledTask(policy: InboxNotifyPolicy, eventType: string): boolean {
+  if (policy === "always") return true
+  if (policy === "never") return false
+  return eventType === "error" || eventType === "needs_input"
+}
 
 export class ScheduledTaskError extends Error {
   readonly status: number

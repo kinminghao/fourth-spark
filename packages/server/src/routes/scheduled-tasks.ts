@@ -35,6 +35,7 @@ const CreateScheduledTaskBody = z.object({
   timezone: z.string().optional(),
   enabled: z.boolean().optional(),
   overlapPolicy: z.enum(["skip", "allow"]).optional(),
+  inboxNotifyPolicy: z.enum(["always", "errors_only", "never"]).optional(),
   maxConsecutiveFailures: z.number().int().min(1).max(20).optional(),
   createdBy: z.enum(["user", "ai"]).optional(),
   createdBySessionId: z.string().nullable().optional(),
@@ -54,6 +55,7 @@ const UpdateScheduledTaskBody = z.object({
   timezone: z.string().optional(),
   enabled: z.boolean().optional(),
   overlapPolicy: z.enum(["skip", "allow"]).optional(),
+  inboxNotifyPolicy: z.enum(["always", "errors_only", "never"]).optional(),
   maxConsecutiveFailures: z.number().int().min(1).max(20).optional(),
 })
 
