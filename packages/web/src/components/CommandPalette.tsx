@@ -481,7 +481,7 @@ export function CommandPalette({
         group: "快捷操作",
         category: "commands",
         label: "系统设置",
-        subtitle: "账号池、模型偏好与全局配置",
+        subtitle: "账号、模型偏好与全局配置",
         keywords: "settings 设置 偏好",
         icon: <Settings className="h-4 w-4 text-fg-4" />,
         onSelect: () => {

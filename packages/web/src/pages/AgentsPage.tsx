@@ -512,12 +512,12 @@ function CustomAgentForm({
             {usesSessionConfig ? (
               sessionConfigThoughtChoices.length > 0 ? (
                 <>
-                  {variant && !sessionConfigThoughtChoices.some((o) => o.value === variant) && (
+                  {variant && !sessionConfigThoughtChoices.some((opt) => opt.value === variant) && (
                     <option value={variant}>{variant}</option>
                   )}
-                  {sessionConfigThoughtChoices.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
+                  {sessionConfigThoughtChoices.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label || opt.value}
                     </option>
                   ))}
                 </>
@@ -527,7 +527,13 @@ function CustomAgentForm({
                   <option value="medium">medium</option>
                   <option value="high">high</option>
                   <option value="xhigh">xhigh</option>
-                  {(isAntigravity || isClaudeCode) && <option value="max">max</option>}
+                  <option value="max">max</option>
+                  {isCodex && (
+                    <>
+                      <option value="ultra">ultra</option>
+                      <option value="persistent">persistent</option>
+                    </>
+                  )}
                 </>
               )
             ) : (
