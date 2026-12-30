@@ -10,6 +10,8 @@ import { parseSyncScope } from "../../../src/lib/peers/identity"
 import {
   applyCommanderAssetsDelta,
   type CommanderAssetsSyncStore,
+  filterSyncTombstonesByScope,
+  isTombstoneAllowedByScope,
   type SyncCommanderConfigPayload,
   type SyncCommanderRepoProfilePayload,
   shouldApplyCommanderProfileSync,
@@ -373,8 +375,12 @@ describe("commander_repo_profiles & commander_config LWW + Tombstone sync", () =
     expect(profiles.get(repoKey)?.summaryOneLiner).toBe("Recreated")
   })
 
-  test("respects enabled=false (commanderAssets scope disabled) and missing optional fields from older peers", async () => {
-    const { store, profiles, configs } = makeInMemoryCommanderStore()
+  test("respects enabled=false (commanderAssets scope disabled), filters commander tombstones, and handles missing optional fields from older peers", async () => {
+    const existingRepoKey = "github.com/org/local-protected"
+    const { store, profiles, configs } = makeInMemoryCommanderStore({
+      profiles: [makeSyncProfile({ repoKey: existingRepoKey, updatedAt: 1_000 })],
+      configs: [makeSyncConfig({ id: "system-commander", updatedAt: 1_000 })],
+    })
     const tombstones = new Map<string, number>()
 
     const disabledRes = await applyCommanderAssetsDelta({
@@ -383,13 +389,53 @@ describe("commander_repo_profiles & commander_config LWW + Tombstone sync", () =
       sourcePeerId: "peer-remote",
       localPeerId: "peer-local",
       enabled: false,
-      incomingProfiles: [makeSyncProfile()],
-      incomingConfigs: [makeSyncConfig()],
+      incomingProfiles: [makeSyncProfile({ repoKey: "github.com/org/new-remote", updatedAt: 5_000 })],
+      incomingConfigs: [makeSyncConfig({ id: "other-cmd", updatedAt: 5_000 })],
+      incomingTombstones: [
+        {
+          entityType: "commander_repo_profile",
+          entityId: existingRepoKey,
+          deletedAt: 9_000,
+          deletedByPeerId: "peer-remote",
+        },
+        {
+          entityType: "commander_config",
+          entityId: "system-commander",
+          deletedAt: 9_000,
+          deletedByPeerId: "peer-remote",
+        },
+      ],
     })
     expect(disabledRes.profilesApplied).toBe(0)
     expect(disabledRes.configsApplied).toBe(0)
-    expect(profiles.size).toBe(0)
-    expect(configs.size).toBe(0)
+    expect(disabledRes.tombstonesApplied).toBe(0)
+    expect(profiles.has(existingRepoKey)).toBe(true)
+    expect(profiles.has("github.com/org/new-remote")).toBe(false)
+    expect(configs.has("system-commander")).toBe(true)
+    expect(configs.has("other-cmd")).toBe(false)
+    // Commander tombstones must NOT be recorded into local tombstone map when disabled
+    expect(tombstones.size).toBe(0)
+
+    // Export / apply tombstone scope filtering excludes commander tombstones when commanderAssets=false
+    const mixedTombstones = [
+      { entityType: "custom_agent", entityId: "ag-1", deletedAt: 1_000, deletedByPeerId: "peer-a" },
+      { entityType: "commander_repo_profile", entityId: existingRepoKey, deletedAt: 2_000, deletedByPeerId: "peer-a" },
+      { entityType: "commander_config", entityId: "system-commander", deletedAt: 3_000, deletedByPeerId: "peer-a" },
+      { entityType: "prompt_fragment", entityId: "frag-1", deletedAt: 4_000, deletedByPeerId: "peer-a" },
+    ]
+    expect(isTombstoneAllowedByScope("commander_repo_profile", { commanderAssets: false })).toBe(false)
+    expect(isTombstoneAllowedByScope("commander_config", { commanderAssets: false })).toBe(false)
+    expect(isTombstoneAllowedByScope("custom_agent", { commanderAssets: false })).toBe(true)
+    expect(filterSyncTombstonesByScope(mixedTombstones, { commanderAssets: false }).map((t) => t.entityType)).toEqual([
+      "custom_agent",
+      "prompt_fragment",
+    ])
+    expect(filterSyncTombstonesByScope(mixedTombstones, { commanderAssets: true }).map((t) => t.entityType)).toEqual([
+      "custom_agent",
+      "commander_repo_profile",
+      "commander_config",
+      "prompt_fragment",
+    ])
 
     // Undefined arrays from older peer payload do not throw
     const legacyPeerRes = await applyCommanderAssetsDelta({

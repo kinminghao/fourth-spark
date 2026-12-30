@@ -399,6 +399,24 @@ async function applyCommanderAssetTombstoneToStore(
   return null
 }
 
+export function isCommanderAssetEntityType(entityType: string): boolean {
+  return entityType === "commander_repo_profile" || entityType === "commander_config"
+}
+
+export function isTombstoneAllowedByScope(entityType: string, scope: Pick<PeerSyncScope, "commanderAssets">): boolean {
+  if (isCommanderAssetEntityType(entityType) && !scope.commanderAssets) {
+    return false
+  }
+  return true
+}
+
+export function filterSyncTombstonesByScope<T extends { entityType: string }>(
+  tombstones: readonly T[],
+  scope: Pick<PeerSyncScope, "commanderAssets">,
+): T[] {
+  return tombstones.filter((t) => isTombstoneAllowedByScope(t.entityType, scope))
+}
+
 /**
  * Injectable Commander assets sync processor (profiles + configs + tombstones).
  * Used directly by unit tests and via the Drizzle store adapter inside `applySyncDelta`.
@@ -455,15 +473,14 @@ export async function applyCommanderAssetsDelta(params: {
     if (cfgRes.applied > 0) changedSet.add("commander_config")
   }
 
-  if (Array.isArray(params.incomingTombstones)) {
+  if (enabled && Array.isArray(params.incomingTombstones)) {
     for (const tomb of params.incomingTombstones) {
-      if (tomb.entityType !== "commander_repo_profile" && tomb.entityType !== "commander_config") continue
+      if (!isCommanderAssetEntityType(tomb.entityType)) continue
       const key = `${tomb.entityType}:${tomb.entityId}`
       const localDeletedAt = params.tombstones.get(key)
       if (localDeletedAt !== undefined && localDeletedAt >= tomb.deletedAt) continue
       params.tombstones.set(key, tomb.deletedAt)
 
-      if (!enabled) continue
       const deletedEntity = await applyCommanderAssetTombstoneToStore(params.store, tomb)
       if (deletedEntity) {
         tombstonesApplied += 1
@@ -816,7 +833,7 @@ export async function exportSyncDelta(since = 0, scopeOverride?: PeerSyncScope):
     since > 0
       ? await db.select().from(syncTombstones).where(gt(syncTombstones.deletedAt, since))
       : await db.select().from(syncTombstones)
-  payload.tombstones = tombstoneRows.map((t) => ({
+  payload.tombstones = filterSyncTombstonesByScope(tombstoneRows, scope).map((t) => ({
     entityType: t.entityType,
     entityId: t.entityId,
     deletedAt: t.deletedAt,
@@ -1158,7 +1175,7 @@ export async function applySyncDelta(
 
   // 7. Tombstones (propagate deletes if deletion is newer than local updatedAt)
   if (Array.isArray(payload.tombstones)) {
-    for (const tomb of payload.tombstones) {
+    for (const tomb of filterSyncTombstonesByScope(payload.tombstones, scope)) {
       const key = `${tomb.entityType}:${tomb.entityId}`
       const localDeletedAt = tombMap.get(key)
       if (localDeletedAt !== undefined && localDeletedAt >= tomb.deletedAt) continue

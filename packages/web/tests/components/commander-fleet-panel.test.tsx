@@ -464,4 +464,108 @@ describe("CommanderFleetPanel & CommanderProfileDrawer", () => {
     expect(profileFetchCount).toBe(2)
     expect(useToastStore.getState().toasts.some((t) => t.message.includes("全部本地仓画像均保持最新"))).toBe(true)
   })
+
+  test("refreshes and renders latest profiles and summary when polled job transitions from running to completed", async () => {
+    let profiles = makeProfiles()
+    let pollCount = 0
+    const summaries: Array<{ total: number; ready: number; failed: number }> = []
+
+    const runningJob: CommanderRefreshJobSnapshot = {
+      id: "job-terminal-race",
+      mode: "missing",
+      status: "running",
+      total: 1,
+      completed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+      items: [
+        {
+          repoKey: "github.com/acme/ios-shell",
+          displayName: "ios-shell",
+          targetPeerId: "peer-mini",
+          targetPeerName: "Mac-Mini-CI",
+          targetRepoId: "repo-2",
+          status: "running",
+          delegationId: "del-race-1",
+          error: null,
+          startedAt: Date.now(),
+          finishedAt: null,
+        },
+      ],
+      startedAt: Date.now(),
+      finishedAt: null,
+    }
+
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? "GET"
+
+      if (url === "/api/commander/profiles" && method === "GET") {
+        // Slight delay simulates real network round-trip during terminal job transition
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return new Response(JSON.stringify({ items: profiles, total: profiles.length }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/commander/profiles/refresh-jobs" && method === "GET") {
+        return new Response(JSON.stringify({ items: [runningJob], total: 1 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === `/api/commander/profiles/refresh-jobs/${runningJob.id}` && method === "GET") {
+        pollCount += 1
+        // Update profiles on the server right as the refresh job enters terminal state
+        profiles = [
+          profiles[0],
+          {
+            ...profiles[1],
+            status: "ready",
+            summaryOneLiner: "iOS 移动客户端壳工程（最新探索画像）",
+            lastError: null,
+            analyzedCommitSha: "9988776655443322",
+          },
+        ]
+        return new Response(
+          JSON.stringify({
+            ...runningJob,
+            status: "completed",
+            completed: 1,
+            succeeded: 1,
+            failed: 0,
+            finishedAt: Date.now(),
+            items: [{ ...runningJob.items[0], status: "succeeded", finishedAt: Date.now() }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch
+
+    const view = render(
+      <CommanderFleetPanel
+        pollIntervalMs={25}
+        onSummaryChange={(s) => summaries.push({ total: s.total, ready: s.ready, failed: s.failed })}
+      />,
+    )
+    await flushPromises()
+
+    // Initial state: ios-shell is failed and active job banner is running
+    expect(view.container.textContent).toContain("L0 探索超时")
+    expect(view.container.textContent).toContain("执行中")
+
+    // Wait for poll tick + async terminal profile reload
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    })
+
+    expect(pollCount).toBeGreaterThanOrEqual(1)
+    expect(view.container.textContent).toContain("已完成")
+    expect(view.container.textContent).toContain("iOS 移动客户端壳工程（最新探索画像）")
+    expect(view.container.textContent).not.toContain("L0 探索超时")
+    expect(summaries[summaries.length - 1]).toEqual({ total: 2, ready: 2, failed: 0 })
+    expect(useToastStore.getState().toasts.some((t) => t.message.includes("探索缺失仓完成：成功 1 个仓库"))).toBe(true)
+  })
 })

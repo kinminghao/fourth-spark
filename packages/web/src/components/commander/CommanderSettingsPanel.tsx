@@ -370,14 +370,20 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
       }))
   }, [profiles])
 
+  const isSystemAgent = Boolean(boundAgent && boundAgent.isSystem >= 1)
+
   const isAgentDirty = useMemo(() => {
     if (!boundAgent || !agentDraft) return false
     const base = createAgentDraft(boundAgent)
+    const runtimeOrModelDirty =
+      agentDraft.runtimeType !== base.runtimeType || agentDraft.model.trim() !== base.model.trim()
+    if (boundAgent.isSystem >= 1) {
+      return runtimeOrModelDirty
+    }
     return (
+      runtimeOrModelDirty ||
       agentDraft.name.trim() !== base.name.trim() ||
       agentDraft.description.trim() !== base.description.trim() ||
-      agentDraft.runtimeType !== base.runtimeType ||
-      agentDraft.model.trim() !== base.model.trim() ||
       agentDraft.systemPrompt !== base.systemPrompt
     )
   }, [boundAgent, agentDraft])
@@ -422,20 +428,27 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
 
   const handleSaveAgent = async () => {
     if (!boundAgent || !agentDraft || savingAgent) return
+    const systemBuiltIn = boundAgent.isSystem >= 1
     const trimmedName = agentDraft.name.trim()
-    if (!trimmedName) {
+    if (!systemBuiltIn && !trimmedName) {
       addToast("指挥官名称不能为空", "error")
       return
     }
     setSavingAgent(true)
     try {
-      const updated = await api.updateCustomAgent(boundAgent.id, {
-        name: trimmedName,
-        description: agentDraft.description.trim(),
-        runtimeType: agentDraft.runtimeType || null,
-        model: agentDraft.model.trim() || null,
-        systemPrompt: agentDraft.systemPrompt,
-      })
+      const payload = systemBuiltIn
+        ? {
+            runtimeType: agentDraft.runtimeType || null,
+            model: agentDraft.model.trim() || null,
+          }
+        : {
+            name: trimmedName,
+            description: agentDraft.description.trim(),
+            runtimeType: agentDraft.runtimeType || null,
+            model: agentDraft.model.trim() || null,
+            systemPrompt: agentDraft.systemPrompt,
+          }
+      const updated = await api.updateCustomAgent(boundAgent.id, payload)
       if (!mountedRef.current) return
       setBoundAgent(updated)
       setAgentDraft(createAgentDraft(updated))
@@ -729,40 +742,58 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
             </div>
           ) : (
             <div className="space-y-4">
-              {boundAgent.isSystem >= 1 && (
+              {isSystemAgent && (
                 <div className="flex items-start gap-2 rounded-lg border border-blue-500/20 bg-blue-500/6 px-3 py-2 text-xs text-fg-3">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-400" />
                   <span>
-                    当前绑定为系统内置指挥官（<code className="font-mono text-fg">{boundAgent.id}</code>
-                    ）：执行引擎与默认模型改动会持久生效；名称、描述与系统 Prompt 在重启时由系统默认定义维护。
+                    系统内置指挥官（<code className="font-mono text-fg">{boundAgent.id}</code>
+                    ）的名称、描述与基础职责由系统维护，可自由调整运行时与模型。
                   </span>
                 </div>
               )}
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label htmlFor="commander-agent-name" className="block text-xs font-medium text-fg-2">
-                    指挥官名称
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="commander-agent-name" className="block text-xs font-medium text-fg-2">
+                      指挥官名称
+                    </label>
+                    {isSystemAgent && <span className="text-[11px] text-fg-5">系统维护 · 只读</span>}
+                  </div>
                   <TextInput
                     id="commander-agent-name"
                     aria-label="指挥官名称"
                     value={agentDraft.name}
-                    onChange={(e) => setAgentDraft((prev) => (prev ? { ...prev, name: e.target.value } : prev))}
+                    disabled={isSystemAgent}
+                    readOnly={isSystemAgent}
+                    onChange={(e) => {
+                      if (isSystemAgent) return
+                      setAgentDraft((prev) => (prev ? { ...prev, name: e.target.value } : prev))
+                    }}
                     placeholder="例如：总指挥官"
+                    className={clsx(isSystemAgent && "cursor-not-allowed bg-elevated/40 text-fg-4")}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="commander-agent-description" className="block text-xs font-medium text-fg-2">
-                    指挥官描述
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="commander-agent-description" className="block text-xs font-medium text-fg-2">
+                      指挥官描述
+                    </label>
+                    {isSystemAgent && <span className="text-[11px] text-fg-5">系统维护 · 只读</span>}
+                  </div>
                   <TextInput
                     id="commander-agent-description"
                     aria-label="指挥官描述"
                     value={agentDraft.description}
-                    onChange={(e) => setAgentDraft((prev) => (prev ? { ...prev, description: e.target.value } : prev))}
+                    disabled={isSystemAgent}
+                    readOnly={isSystemAgent}
+                    onChange={(e) => {
+                      if (isSystemAgent) return
+                      setAgentDraft((prev) => (prev ? { ...prev, description: e.target.value } : prev))
+                    }}
                     placeholder="一句话说明指挥官的职责定位"
+                    className={clsx(isSystemAgent && "cursor-not-allowed bg-elevated/40 text-fg-4")}
                   />
                 </div>
 
@@ -806,6 +837,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-fg-2">职责 Prompt（System Prompt）</span>
                     <CountBadge count={`${agentDraft.systemPrompt.length} 字符`} />
+                    {isSystemAgent && <StatusPill tone="neutral">只读</StatusPill>}
                   </div>
                   <Button variant="ghost" size="xs" onClick={() => setPromptExpanded((v) => !v)}>
                     {promptExpanded ? (
@@ -828,16 +860,25 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                       aria-label="职责 Prompt"
                       rows={10}
                       value={agentDraft.systemPrompt}
-                      onChange={(e) =>
+                      disabled={isSystemAgent}
+                      readOnly={isSystemAgent}
+                      onChange={(e) => {
+                        if (isSystemAgent) return
                         setAgentDraft((prev) => (prev ? { ...prev, systemPrompt: e.target.value } : prev))
-                      }
+                      }}
                       placeholder="输入指挥官的系统职责、派单规范与验收要求…"
-                      className="font-mono text-xs"
+                      className={clsx(
+                        "font-mono text-xs",
+                        isSystemAgent && "cursor-not-allowed bg-elevated/40 text-fg-4",
+                      )}
                     />
                   </div>
                 ) : (
                   <p className="mt-2 line-clamp-2 font-mono text-[11px] leading-relaxed text-fg-4">
-                    {agentDraft.systemPrompt.trim() || "暂未填写职责 Prompt，点击右侧「展开职责 Prompt」进行编辑。"}
+                    {agentDraft.systemPrompt.trim() ||
+                      (isSystemAgent
+                        ? "系统内置基础职责由系统维护，点击右侧「展开职责 Prompt」可查看。"
+                        : "暂未填写职责 Prompt，点击右侧「展开职责 Prompt」进行编辑。")}
                   </p>
                 )}
               </div>
@@ -860,7 +901,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                     variant="primary"
                     size="sm"
                     onClick={() => void handleSaveAgent()}
-                    disabled={!isAgentDirty || savingAgent || !agentDraft.name.trim()}
+                    disabled={!isAgentDirty || savingAgent || (!isSystemAgent && !agentDraft.name.trim())}
                   >
                     {savingAgent ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                     保存本体设定

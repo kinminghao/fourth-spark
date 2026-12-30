@@ -565,4 +565,99 @@ describe("CommanderSettingsPanel", () => {
     expect((view.container.querySelector('input[aria-label="单节点最大并发数"]') as HTMLInputElement).value).toBe("4")
     expect(view.container.textContent).not.toContain("策略配置有未保存更改")
   })
+
+  test("marks name, description, and systemPrompt read-only for isSystem === 1 commander and saves only whitelisted fields", async () => {
+    const initialConfig = makeConfig()
+    const systemAgent = makeCommanderAgent({ isSystem: 1, id: "system-commander" })
+    const agentUpdates: Array<{ url: string; body: Record<string, unknown> }> = []
+    const onSaved = mock(() => {})
+
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? "GET").toUpperCase()
+      if (url.startsWith("/api/commander/config")) {
+        return new Response(JSON.stringify(initialConfig), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/custom-agents" && method === "GET") {
+        return new Response(JSON.stringify([systemAgent]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/custom-agents/system-commander" && method === "PUT") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+        agentUpdates.push({ url, body })
+        return new Response(
+          JSON.stringify({
+            ...systemAgent,
+            runtimeType: (body.runtimeType as string | null | undefined) ?? systemAgent.runtimeType,
+            model: (body.model as string | null | undefined) ?? systemAgent.model,
+            updatedAt: Date.now(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      if (url.startsWith("/api/commander/profiles")) {
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url.startsWith("/api/runtimes")) {
+        return new Response(JSON.stringify({ runtimes: [], defaultRuntime: "opencode" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch
+
+    const view = render(<CommanderSettingsPanel onSaved={onSaved} />)
+    await flushPromises()
+
+    // Clear notice explaining read-only contract
+    expect(view.container.textContent).toContain("名称、描述与基础职责由系统维护，可自由调整运行时与模型")
+
+    const nameInput = view.container.querySelector('input[aria-label="指挥官名称"]') as HTMLInputElement
+    const descInput = view.container.querySelector('input[aria-label="指挥官描述"]') as HTMLInputElement
+    const runtimeSelect = view.container.querySelector(
+      'select[aria-label="指挥官自身默认 Runtime"]',
+    ) as HTMLSelectElement
+    const modelInput = view.container.querySelector('input[aria-label="指挥官默认模型"]') as HTMLInputElement
+
+    expect(nameInput.disabled).toBe(true)
+    expect(nameInput.readOnly).toBe(true)
+    expect(descInput.disabled).toBe(true)
+    expect(descInput.readOnly).toBe(true)
+    expect(runtimeSelect.disabled).toBe(false)
+    expect(modelInput.disabled).toBe(false)
+
+    // Expand systemPrompt and verify it is also read-only
+    clickButtonByText(view.container, "展开职责 Prompt")
+    const promptTextarea = view.container.querySelector('textarea[aria-label="职责 Prompt"]') as HTMLTextAreaElement
+    expect(promptTextarea).toBeTruthy()
+    expect(promptTextarea.disabled).toBe(true)
+    expect(promptTextarea.readOnly).toBe(true)
+
+    // Modify only allowed fields (runtimeType + model) and save
+    setSelectValue(runtimeSelect, "antigravity")
+    setInputValue(modelInput, "gemini-3-pro")
+
+    clickButtonByText(view.container, "保存本体设定")
+    await flushPromises()
+
+    expect(agentUpdates).toHaveLength(1)
+    expect(agentUpdates[0].url).toBe("/api/custom-agents/system-commander")
+    expect(agentUpdates[0].body).toEqual({
+      runtimeType: "antigravity",
+      model: "gemini-3-pro",
+    })
+    expect("name" in agentUpdates[0].body).toBe(false)
+    expect("description" in agentUpdates[0].body).toBe(false)
+    expect("systemPrompt" in agentUpdates[0].body).toBe(false)
+    expect(onSaved).toHaveBeenCalledTimes(1)
+  })
 })

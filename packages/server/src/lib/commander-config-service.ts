@@ -245,23 +245,27 @@ export function mergeCommanderConfigUpdate(
 }
 
 // ---------------------------------------------------------------------------
-// Database-backed service operations
+// Database-backed service operations (with injectable store for testing)
 // ---------------------------------------------------------------------------
 
-async function resolveDefaultAgentId(configId: string): Promise<string | null> {
+export interface CommanderConfigStore {
+  findConfig(id: string): Promise<CommanderConfigRecord | null>
+  upsertConfig(record: CommanderConfigRecord): Promise<void>
+  hasAgent(agentId: string): Promise<boolean>
+  resolveActorPeerId(explicit?: string | null): Promise<string | null>
+  notifyChanged?: () => void
+  now?: () => number
+}
+
+async function resolveDefaultAgentIdWithStore(store: CommanderConfigStore, configId: string): Promise<string | null> {
   const candidates = configId === COMMANDER_AGENT_ID ? [COMMANDER_AGENT_ID] : [configId, COMMANDER_AGENT_ID]
   for (const candidate of candidates) {
-    const [agent] = await db
-      .select({ id: customAgents.id })
-      .from(customAgents)
-      .where(eq(customAgents.id, candidate))
-      .limit(1)
-    if (agent) return agent.id
+    if (await store.hasAgent(candidate)) return candidate
   }
   return null
 }
 
-async function resolveActorPeerId(explicit?: string | null): Promise<string | null> {
+async function resolveLocalActorPeerId(explicit?: string | null): Promise<string | null> {
   if (explicit !== undefined) return cleanNullableString(explicit)
   try {
     const self = await getLocalPeerIdentity()
@@ -271,66 +275,120 @@ async function resolveActorPeerId(explicit?: string | null): Promise<string | nu
   }
 }
 
-export async function getCommanderConfig(id: string = DEFAULT_COMMANDER_CONFIG_ID): Promise<CommanderConfigRecord> {
-  const configId = id.trim() || DEFAULT_COMMANDER_CONFIG_ID
+export function createCommanderConfigService(store: CommanderConfigStore) {
+  /**
+   * Read Commander config without mutating the database on cache/row miss.
+   * Returning in-memory defaults prevents a fresh or newly upgraded peer from
+   * writing a default row with `updatedAt = Date.now()` that would overwrite an
+   * older peer's customized config during initial LWW federation sync.
+   */
+  async function getCommanderConfigFromStore(id: string = DEFAULT_COMMANDER_CONFIG_ID): Promise<CommanderConfigRecord> {
+    const configId = id.trim() || DEFAULT_COMMANDER_CONFIG_ID
 
-  const [existing] = await db.select().from(commanderConfig).where(eq(commanderConfig.id, configId)).limit(1)
-  if (existing) {
-    const normalized = toCommanderConfigRecord(existing)
-    // Seamless compatibility: if agentId was null (e.g., seeded before system-commander existed),
-    // link it lazily once the matching custom_agent is available.
-    if (!normalized.agentId) {
-      const resolvedAgentId = await resolveDefaultAgentId(configId)
-      if (resolvedAgentId) {
-        await db.update(commanderConfig).set({ agentId: resolvedAgentId }).where(eq(commanderConfig.id, configId))
-        return { ...normalized, agentId: resolvedAgentId }
+    const existing = await store.findConfig(configId)
+    if (existing) {
+      if (!existing.agentId) {
+        const resolvedAgentId = await resolveDefaultAgentIdWithStore(store, configId)
+        if (resolvedAgentId) {
+          return { ...existing, agentId: resolvedAgentId }
+        }
       }
+      return existing
     }
-    return normalized
+
+    const agentId = await resolveDefaultAgentIdWithStore(store, configId)
+    return createDefaultCommanderConfig(configId, { agentId, updatedByPeerId: null, now: 0 })
   }
 
-  const [agentId, updatedByPeerId] = await Promise.all([resolveDefaultAgentId(configId), resolveActorPeerId()])
-  const defaults = createDefaultCommanderConfig(configId, { agentId, updatedByPeerId })
+  /**
+   * Persist an explicit Commander config update (inserting the row on first write).
+   */
+  async function updateCommanderConfigInStore(
+    patch: CommanderConfigPatch,
+    id: string = DEFAULT_COMMANDER_CONFIG_ID,
+  ): Promise<CommanderConfigRecord> {
+    const configId = id.trim() || DEFAULT_COMMANDER_CONFIG_ID
 
-  await db.insert(commanderConfig).values(defaults).onConflictDoNothing()
-  const [created] = await db.select().from(commanderConfig).where(eq(commanderConfig.id, configId)).limit(1)
-  return created ? toCommanderConfigRecord(created) : defaults
+    if (typeof patch.agentId === "string" && patch.agentId.trim()) {
+      const targetAgentId = patch.agentId.trim()
+      if (!(await store.hasAgent(targetAgentId))) {
+        throw new CommanderError(`未找到指定的指挥官 Agent (${targetAgentId})`, 404)
+      }
+    }
+
+    const now = store.now ? store.now() : Date.now()
+    const [existing, updatedByPeerId] = await Promise.all([
+      store.findConfig(configId),
+      store.resolveActorPeerId(patch.updatedByPeerId),
+    ])
+
+    let base: CommanderConfigRecord
+    if (existing) {
+      if (!existing.agentId) {
+        const resolvedAgentId = await resolveDefaultAgentIdWithStore(store, configId)
+        base = resolvedAgentId ? { ...existing, agentId: resolvedAgentId } : existing
+      } else {
+        base = existing
+      }
+    } else {
+      const agentId = await resolveDefaultAgentIdWithStore(store, configId)
+      base = createDefaultCommanderConfig(configId, { agentId, updatedByPeerId, now })
+    }
+
+    const merged = mergeCommanderConfigUpdate(base, { ...patch, updatedByPeerId }, now)
+    await store.upsertConfig(merged)
+    store.notifyChanged?.()
+    return merged
+  }
+
+  return {
+    getCommanderConfig: getCommanderConfigFromStore,
+    updateCommanderConfig: updateCommanderConfigInStore,
+  }
+}
+
+const dbCommanderConfigStore: CommanderConfigStore = {
+  async findConfig(id) {
+    const [row] = await db.select().from(commanderConfig).where(eq(commanderConfig.id, id)).limit(1)
+    return row ? toCommanderConfigRecord(row) : null
+  },
+  async upsertConfig(record) {
+    await db
+      .insert(commanderConfig)
+      .values(record)
+      .onConflictDoUpdate({
+        target: commanderConfig.id,
+        set: {
+          agentId: record.agentId,
+          repoScope: record.repoScope,
+          routingPolicy: record.routingPolicy,
+          governancePolicy: record.governancePolicy,
+          updatedByPeerId: record.updatedByPeerId,
+          updatedAt: record.updatedAt,
+        },
+      })
+  },
+  async hasAgent(agentId) {
+    const [agent] = await db
+      .select({ id: customAgents.id })
+      .from(customAgents)
+      .where(eq(customAgents.id, agentId))
+      .limit(1)
+    return Boolean(agent)
+  },
+  resolveActorPeerId: resolveLocalActorPeerId,
+  notifyChanged: () => notifyAssetChanged("commander_config"),
+}
+
+const defaultCommanderConfigService = createCommanderConfigService(dbCommanderConfigStore)
+
+export async function getCommanderConfig(id: string = DEFAULT_COMMANDER_CONFIG_ID): Promise<CommanderConfigRecord> {
+  return defaultCommanderConfigService.getCommanderConfig(id)
 }
 
 export async function updateCommanderConfig(
   patch: CommanderConfigPatch,
   id: string = DEFAULT_COMMANDER_CONFIG_ID,
 ): Promise<CommanderConfigRecord> {
-  const configId = id.trim() || DEFAULT_COMMANDER_CONFIG_ID
-  const current = await getCommanderConfig(configId)
-
-  if (typeof patch.agentId === "string" && patch.agentId.trim()) {
-    const targetAgentId = patch.agentId.trim()
-    const [agent] = await db
-      .select({ id: customAgents.id })
-      .from(customAgents)
-      .where(eq(customAgents.id, targetAgentId))
-      .limit(1)
-    if (!agent) {
-      throw new CommanderError(`未找到指定的指挥官 Agent (${targetAgentId})`, 404)
-    }
-  }
-
-  const updatedByPeerId = await resolveActorPeerId(patch.updatedByPeerId)
-  const merged = mergeCommanderConfigUpdate(current, { ...patch, updatedByPeerId })
-
-  await db
-    .update(commanderConfig)
-    .set({
-      agentId: merged.agentId,
-      repoScope: merged.repoScope,
-      routingPolicy: merged.routingPolicy,
-      governancePolicy: merged.governancePolicy,
-      updatedByPeerId: merged.updatedByPeerId,
-      updatedAt: merged.updatedAt,
-    })
-    .where(eq(commanderConfig.id, configId))
-
-  notifyAssetChanged("commander_config")
-  return merged
+  return defaultCommanderConfigService.updateCommanderConfig(patch, id)
 }

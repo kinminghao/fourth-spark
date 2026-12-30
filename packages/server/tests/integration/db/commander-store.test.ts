@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { sql } from "drizzle-orm"
 import { db } from "../../../src/db/index"
-import { customAgents, repos } from "../../../src/db/schema"
+import { commanderConfig, customAgents, repos, syncTombstones } from "../../../src/db/schema"
 import { getCommanderConfig, updateCommanderConfig } from "../../../src/lib/commander-config-service"
 import {
   deleteRepoProfile,
@@ -15,6 +15,8 @@ import {
   updateHumanProfile,
   upsertMachineProfile,
 } from "../../../src/lib/commander-repo-profile-service"
+import { applySyncDelta, exportSyncDelta, recordSyncTombstone } from "../../../src/lib/peers/sync-engine"
+import { DEFAULT_SYNC_SCOPE } from "../../../src/lib/peers/types"
 import { COMMANDER_AGENT_ID } from "../../../src/lib/system-agents"
 import { truncateAll } from "../../helpers/db"
 
@@ -64,6 +66,10 @@ describe("commander_config DB persistence", () => {
     expect(initial.governancePolicy.defaultMaxRounds).toBe(3)
     expect(initial.governancePolicy.requirePlanApprovalForL3).toBe(true)
 
+    // Read-only default resolution must NOT insert a row into commander_config
+    const rowsBeforeUpdate = await db.select().from(commanderConfig)
+    expect(rowsBeforeUpdate).toHaveLength(0)
+
     const updated = await updateCommanderConfig({
       repoScope: { mode: "include", domains: ["platform"] },
       routingPolicy: { byRiskLevel: { L3: "claude-code" }, maxConcurrencyPerNode: 6 },
@@ -74,9 +80,81 @@ describe("commander_config DB persistence", () => {
     expect(updated.routingPolicy.maxConcurrencyPerNode).toBe(6)
     expect(updated.governancePolicy.globalRedlines).toEqual(["禁止直接推送 main"])
 
+    const rowsAfterUpdate = await db.select().from(commanderConfig)
+    expect(rowsAfterUpdate).toHaveLength(1)
+
     const reloaded = await getCommanderConfig()
     expect(reloaded.repoScope).toEqual({ mode: "include", domains: ["platform"] })
     expect(reloaded.routingPolicy.byRiskLevel.L3).toBe("claude-code")
+  })
+
+  test("exportSyncDelta and applySyncDelta filter commander tombstones when scope.commanderAssets is false", async () => {
+    await db.delete(syncTombstones)
+    const repoKey = "github.com/org/protected-repo"
+    await upsertMachineProfile({
+      repoKey,
+      displayName: "protected-repo",
+      domainGroup: "platform",
+      summaryOneLiner: "Must stay when commanderAssets sync is disabled",
+      status: "ready",
+    })
+    await updateCommanderConfig({
+      repoScope: { mode: "include", domains: ["platform"] },
+    })
+
+    await recordSyncTombstone("commander_repo_profile", "github.com/org/deleted-local", 2_000, "peer-local")
+    await recordSyncTombstone("commander_config", "custom-deleted-cfg", 2_000, "peer-local")
+    await recordSyncTombstone("custom_agent", "deleted-agent-1", 2_000, "peer-local")
+
+    const exportedDisabled = await exportSyncDelta(0, { ...DEFAULT_SYNC_SCOPE, commanderAssets: false })
+    expect(exportedDisabled.tombstones.map((t) => t.entityType)).toEqual(["custom_agent"])
+
+    const exportedEnabled = await exportSyncDelta(0, { ...DEFAULT_SYNC_SCOPE, commanderAssets: true })
+    expect(exportedEnabled.tombstones.map((t) => t.entityType).sort()).toEqual([
+      "commander_config",
+      "commander_repo_profile",
+      "custom_agent",
+    ])
+
+    const applyDisabled = await applySyncDelta(
+      {
+        sourcePeerId: "peer-remote",
+        sourcePeerName: "Remote",
+        exportedAt: Date.now(),
+        since: 0,
+        promptFragments: [],
+        customAgents: [],
+        agentMemories: [],
+        gitHosts: [],
+        settings: [],
+        agentsMd: [],
+        commanderRepoProfiles: [],
+        commanderConfigs: [],
+        tombstones: [
+          {
+            entityType: "commander_repo_profile",
+            entityId: repoKey,
+            deletedAt: Date.now() + 10_000,
+            deletedByPeerId: "peer-remote",
+          },
+          {
+            entityType: "commander_config",
+            entityId: COMMANDER_AGENT_ID,
+            deletedAt: Date.now() + 10_000,
+            deletedByPeerId: "peer-remote",
+          },
+        ],
+      },
+      { ...DEFAULT_SYNC_SCOPE, commanderAssets: false },
+    )
+    expect(applyDisabled.details.tombstones).toBe(0)
+    expect(await getRepoProfile(repoKey)).not.toBeNull()
+    expect(await db.select().from(commanderConfig)).toHaveLength(1)
+
+    // Remote commander tombstones must NOT be persisted to sync_tombstones when commanderAssets=false
+    const persistedTombstones = await db.select().from(syncTombstones)
+    expect(persistedTombstones.some((t) => t.entityId === repoKey)).toBe(false)
+    expect(persistedTombstones.some((t) => t.entityId === COMMANDER_AGENT_ID)).toBe(false)
   })
 })
 

@@ -869,4 +869,150 @@ describe("CommanderProfileExplorer", () => {
     expect(cancelThrowIdx).toBeGreaterThan(-1)
     expect(nextDispatchIdx).toBeGreaterThan(cancelThrowIdx)
   })
+
+  test("cancels child delegation on needs_input before releasing node concurrency slot and ignores cancel errors", async () => {
+    const nodeLocal = makeNode("peer-local", "MacBook-Pro", true, [
+      {
+        id: "r-needs-input",
+        remoteRepoId: "r-needs-input",
+        name: "repo-needs-input",
+        gitUrl: "https://github.com/org/repo-needs-input.git",
+        localPath: "/repos/needs-input",
+        status: "idle",
+        runtimeType: "claude-code",
+        worktreeEnabled: false,
+      },
+      {
+        id: "r-unexpected-running",
+        remoteRepoId: "r-unexpected-running",
+        name: "repo-unexpected-running",
+        gitUrl: "https://github.com/org/repo-unexpected-running.git",
+        localPath: "/repos/unexpected-running",
+        status: "idle",
+        runtimeType: "claude-code",
+        worktreeEnabled: false,
+      },
+      {
+        id: "r-after-needs-input",
+        remoteRepoId: "r-after-needs-input",
+        name: "repo-after-needs-input",
+        gitUrl: "https://github.com/org/repo-after-needs-input.git",
+        localPath: "/repos/after-needs-input",
+        status: "idle",
+        runtimeType: "claude-code",
+        worktreeEnabled: false,
+      },
+    ])
+
+    const profiles: CommanderRepoProfileView[] = [
+      makeProfileView({ repoKey: "github.com/org/repo-needs-input", displayName: "repo-needs-input", status: "empty" }),
+      makeProfileView({
+        repoKey: "github.com/org/repo-unexpected-running",
+        displayName: "repo-unexpected-running",
+        status: "empty",
+      }),
+      makeProfileView({
+        repoKey: "github.com/org/repo-after-needs-input",
+        displayName: "repo-after-needs-input",
+        status: "empty",
+      }),
+    ]
+
+    const events: string[] = []
+    const cancelledIds: string[] = []
+    const config = createDefaultCommanderConfig()
+    config.routingPolicy.maxConcurrencyPerNode = 1
+
+    const explorer = new CommanderProfileExplorer({
+      listRepoProfiles: mock(async () => profiles),
+      listClusterNodes: mock(async () => [nodeLocal]),
+      getCommanderConfig: mock(async () => config),
+      setProfileStatus: mock(async (repoKey, status) => ({
+        ...makeProfileView({ repoKey, status }),
+        createdAt: 1,
+        updatedAt: 1,
+      })),
+      upsertMachineProfile: mock(async (input) => mergeMachineProfileUpdate(null, input)),
+      dispatchDelegatedTask: mock(async (params) => {
+        const id = `del_${params.repo}`
+        events.push(`dispatch:${params.repo}`)
+        return makeDelegation(id, params)
+      }),
+      waitForDelegations: mock(async (ids) => {
+        const id = ids[0]
+        if (id === "del_r-needs-input") {
+          events.push("needs_input:r-needs-input")
+          return {
+            tasks: [
+              makeDelegation(
+                id,
+                { parentSessionId: "p", parentRepoId: "__commander__", prompt: "x" },
+                { status: "needs_input", resultSummary: null },
+              ),
+            ],
+            allDone: false,
+            waitingForHuman: true,
+            timedOut: false,
+          }
+        }
+        if (id === "del_r-unexpected-running") {
+          events.push("unexpected:r-unexpected-running")
+          return {
+            tasks: [
+              makeDelegation(
+                id,
+                { parentSessionId: "p", parentRepoId: "__commander__", prompt: "x" },
+                { status: "running", resultSummary: null },
+              ),
+            ],
+            allDone: false,
+            waitingForHuman: false,
+            timedOut: false,
+          }
+        }
+        return {
+          tasks: [makeDelegation(id, { parentSessionId: "p", parentRepoId: "__commander__", prompt: "x" })],
+          allDone: true,
+          waitingForHuman: false,
+          timedOut: false,
+        }
+      }),
+      cancelDelegatedTask: mock(async (id: string) => {
+        cancelledIds.push(id)
+        events.push(`cancel_start:${id}`)
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        events.push(`cancel_done:${id}`)
+        if (id === "del_r-needs-input") {
+          throw new Error("cancel failed transiently")
+        }
+        return makeDelegation(
+          id,
+          { parentSessionId: "p", parentRepoId: "__commander__", prompt: "x" },
+          { status: "cancelled" },
+        )
+      }),
+    })
+
+    const job = await explorer.startRefresh({ mode: "all" })
+    const done = await explorer.waitForJob(job.id)
+
+    expect(cancelledIds).toEqual(["del_r-needs-input", "del_r-unexpected-running"])
+    expect(done?.status).toBe("completed")
+    expect(done?.failed).toBe(2)
+    expect(done?.succeeded).toBe(1)
+    expect(done?.items.find((i) => i.repoKey === "github.com/org/repo-needs-input")?.error).toContain("人工输入")
+    expect(done?.items.find((i) => i.repoKey === "github.com/org/repo-unexpected-running")?.error).toContain(
+      "非预期状态: running",
+    )
+
+    // Verify cancel finished BEFORE releasing the node concurrency slot for the next queued repo
+    const cancelNeedsInputIdx = events.indexOf("cancel_done:del_r-needs-input")
+    const dispatchUnexpectedIdx = events.indexOf("dispatch:r-unexpected-running")
+    const cancelUnexpectedIdx = events.indexOf("cancel_done:del_r-unexpected-running")
+    const dispatchAfterIdx = events.indexOf("dispatch:r-after-needs-input")
+    expect(cancelNeedsInputIdx).toBeGreaterThan(-1)
+    expect(dispatchUnexpectedIdx).toBeGreaterThan(cancelNeedsInputIdx)
+    expect(cancelUnexpectedIdx).toBeGreaterThan(dispatchUnexpectedIdx)
+    expect(dispatchAfterIdx).toBeGreaterThan(cancelUnexpectedIdx)
+  })
 })

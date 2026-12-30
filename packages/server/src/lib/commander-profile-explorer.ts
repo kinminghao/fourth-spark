@@ -1301,21 +1301,31 @@ export class CommanderProfileExplorer {
 
       item.delegationId = delegation.id
 
-      const waitResult = await this.deps.waitForDelegations([delegation.id], {
-        timeoutMs: this.waitTimeoutMs,
-        pollMs: this.waitPollMs,
-        returnOnNeedsInput: true,
-      })
-
-      if (waitResult.timedOut) {
+      const cancelAbandonedDelegation = async (reason: string) => {
         try {
           await this.deps.cancelDelegatedTask(delegation.id)
         } catch (cancelErr) {
           logger.warn(
-            { err: cancelErr, delegationId: delegation.id, repoKey: profile.repoKey, jobId: snapshot.id },
-            "Failed to cancel timed-out repo profile exploration delegation",
+            { err: cancelErr, delegationId: delegation.id, repoKey: profile.repoKey, jobId: snapshot.id, reason },
+            "Failed to cancel abandoned repo profile exploration delegation",
           )
         }
+      }
+
+      let waitResult: Awaited<ReturnType<typeof waitForDelegations>>
+      try {
+        waitResult = await this.deps.waitForDelegations([delegation.id], {
+          timeoutMs: this.waitTimeoutMs,
+          pollMs: this.waitPollMs,
+          returnOnNeedsInput: true,
+        })
+      } catch (waitErr) {
+        await cancelAbandonedDelegation("wait_error")
+        throw waitErr
+      }
+
+      if (waitResult.timedOut) {
+        await cancelAbandonedDelegation("timed_out")
         await failItem("画像探索子任务超时")
         return
       }
@@ -1330,10 +1340,12 @@ export class CommanderProfileExplorer {
         return
       }
       if (finalTask.status === "needs_input") {
+        await cancelAbandonedDelegation("needs_input")
         await failItem("画像探索子任务请求人工输入（L0 只读探索不支持交互阻塞）")
         return
       }
       if (finalTask.status !== "completed") {
+        await cancelAbandonedDelegation(`unexpected_status:${finalTask.status}`)
         await failItem(finalTask.error || `画像探索子任务结束于非预期状态: ${finalTask.status}`)
         return
       }

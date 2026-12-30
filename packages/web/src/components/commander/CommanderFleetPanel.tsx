@@ -53,6 +53,7 @@ export interface CommanderFleetSummary {
 
 export interface CommanderFleetPanelProps {
   onSummaryChange?: (summary: CommanderFleetSummary) => void
+  pollIntervalMs?: number
 }
 
 function computeFleetSummary(profiles: readonly CommanderRepoProfile[]): CommanderFleetSummary {
@@ -74,7 +75,7 @@ function computeFleetSummary(profiles: readonly CommanderRepoProfile[]): Command
   return summary
 }
 
-export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProps) {
+export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL_MS }: CommanderFleetPanelProps) {
   const addToast = useToastStore((s) => s.addToast)
 
   const [profiles, setProfiles] = useState<CommanderRepoProfile[]>([])
@@ -98,6 +99,8 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
 
   const mountedRef = useRef(true)
   const prevJobStatusRef = useRef<string | null>(null)
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
 
   useEffect(() => {
     mountedRef.current = true
@@ -116,7 +119,7 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
         ])
         if (!mountedRef.current) return
         setProfiles(profileRes.items)
-        onSummaryChange?.(computeFleetSummary(profileRes.items))
+        onSummaryChangeRef.current?.(computeFleetSummary(profileRes.items))
         const runningJob = jobsRes.items.find((j) => j.status === "running") ?? null
         if (runningJob) {
           setActiveJob(runningJob)
@@ -133,7 +136,7 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
         }
       }
     },
-    [addToast, onSummaryChange],
+    [addToast],
   )
 
   useEffect(() => {
@@ -147,19 +150,28 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
   useEffect(() => {
     if (!activeJobId || activeJobStatus !== "running") return
     let cancelled = false
+    let inFlight = false
 
     const poll = async () => {
+      if (inFlight || cancelled) return
+      inFlight = true
       try {
         const snapshot = await api.getCommanderRefreshJob(activeJobId)
         if (cancelled || !mountedRef.current) return
-        setActiveJob(snapshot)
         if (snapshot.status !== "running") {
+          clearInterval(timer)
           const prevStatus = prevJobStatusRef.current
           prevJobStatusRef.current = snapshot.status
+          // Fetch latest profiles BEFORE transitioning activeJob out of "running",
+          // so React effect cleanup (setting cancelled = true) cannot drop the terminal refresh.
           const profileRes = await api.listCommanderProfiles().catch(() => null)
-          if (!cancelled && mountedRef.current && profileRes) {
+          if (!mountedRef.current) return
+          if (!cancelled) {
+            setActiveJob(snapshot)
+          }
+          if (profileRes) {
             setProfiles(profileRes.items)
-            onSummaryChange?.(computeFleetSummary(profileRes.items))
+            onSummaryChangeRef.current?.(computeFleetSummary(profileRes.items))
           }
           if (prevStatus === "running") {
             if (snapshot.failed > 0) {
@@ -171,18 +183,22 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
               addToast(`${REFRESH_MODE_LABELS[snapshot.mode]}完成：成功 ${snapshot.succeeded} 个仓库`, "success")
             }
           }
+        } else {
+          setActiveJob(snapshot)
         }
       } catch {
         // ignore transient poll failure
+      } finally {
+        inFlight = false
       }
     }
 
-    const timer = setInterval(() => void poll(), JOB_POLL_MS)
+    const timer = setInterval(() => void poll(), pollIntervalMs)
     return () => {
       cancelled = true
       clearInterval(timer)
     }
-  }, [activeJobId, activeJobStatus, addToast, onSummaryChange])
+  }, [activeJobId, activeJobStatus, addToast, pollIntervalMs])
 
   const summary = useMemo(() => computeFleetSummary(profiles), [profiles])
 
@@ -324,16 +340,13 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
     }
   }
 
-  const handleProfileUpdated = useCallback(
-    (updated: CommanderRepoProfile) => {
-      setProfiles((prev) => {
-        const next = prev.map((item) => (item.repoKey === updated.repoKey ? updated : item))
-        onSummaryChange?.(computeFleetSummary(next))
-        return next
-      })
-    },
-    [onSummaryChange],
-  )
+  const handleProfileUpdated = useCallback((updated: CommanderRepoProfile) => {
+    setProfiles((prev) => {
+      const next = prev.map((item) => (item.repoKey === updated.repoKey ? updated : item))
+      onSummaryChangeRef.current?.(computeFleetSummary(next))
+      return next
+    })
+  }, [])
 
   const toggleDomain = (domain: string) => {
     setCollapsedDomains((prev) => ({ ...prev, [domain]: !prev[domain] }))
