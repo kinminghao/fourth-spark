@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Compass,
   ExternalLink,
+  FolderGit2,
   GitFork,
   Info,
   Loader2,
@@ -13,19 +14,25 @@ import {
   PanelRight,
   Plus,
   RefreshCw,
+  Server,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Square,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { CommanderApprovalCard } from "../components/CommanderApprovalCard"
+import { CommanderFleetPanel, type CommanderFleetSummary } from "../components/commander/CommanderFleetPanel"
+import { type CommanderNodesHealthSummary, CommanderNodesPanel } from "../components/commander/CommanderNodesPanel"
+import { CommanderSettingsPlaceholder } from "../components/commander/CommanderSettingsPlaceholder"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
 import { EmptyState, RuntimeBadge, StatusPill } from "../components/ui"
 import type {
   Message as ApiMessage,
   CommanderApproval,
   CommanderBootstrapResponse,
+  CommanderRepoProfile,
   CommanderSessionSummary,
   CustomAgent,
   ModelInfo,
@@ -40,6 +47,63 @@ import { COMMANDER_WORKSPACE_ID } from "../lib/api-client"
 import { getConfigControls } from "../lib/session-config"
 import { useLayoutStore } from "../stores/layout-store"
 import { useToastStore } from "../stores/toast-store"
+
+type CommanderTab = "console" | "fleet" | "nodes" | "settings"
+
+function resolveCommanderTab(pathname: string): CommanderTab {
+  if (pathname === "/commander/fleet" || pathname.startsWith("/commander/fleet/")) return "fleet"
+  if (pathname === "/commander/nodes" || pathname.startsWith("/commander/nodes/")) return "nodes"
+  if (pathname === "/commander/settings" || pathname.startsWith("/commander/settings/")) return "settings"
+  return "console"
+}
+
+function summarizeProfiles(items: readonly CommanderRepoProfile[]): CommanderFleetSummary {
+  const summary: CommanderFleetSummary = {
+    total: items.length,
+    ready: 0,
+    stale: 0,
+    empty: 0,
+    failed: 0,
+    refreshing: 0,
+  }
+  for (const item of items) {
+    if (item.status === "ready") summary.ready += 1
+    else if (item.status === "stale") summary.stale += 1
+    else if (item.status === "empty") summary.empty += 1
+    else if (item.status === "failed") summary.failed += 1
+    else if (item.status === "refreshing") summary.refreshing += 1
+  }
+  return summary
+}
+
+function summarizeBootstrapNodes(boot: CommanderBootstrapResponse): CommanderNodesHealthSummary {
+  let healthyRuntimes = 0
+  let degradedRuntimes = 0
+  let unavailableRuntimes = 0
+  let runningCount = 0
+
+  for (const node of boot.clusterSummary.nodes) {
+    runningCount += node.runningCount
+    const healthMap = node.runtimeHealth
+    if (healthMap) {
+      for (const entry of Object.values(healthMap)) {
+        if (entry.health === "healthy") healthyRuntimes += 1
+        else if (entry.health === "degraded") degradedRuntimes += 1
+        else unavailableRuntimes += 1
+      }
+    }
+  }
+
+  return {
+    nodeCount: boot.clusterSummary.nodeCount,
+    repoCount: boot.clusterSummary.repoCount,
+    runningCount,
+    healthyRuntimes,
+    degradedRuntimes,
+    unavailableRuntimes,
+    unhealthyCount: degradedRuntimes + unavailableRuntimes,
+  }
+}
 
 const POLL_ACTIVE_MS = 2_500
 const POLL_IDLE_MS = 8_000
@@ -113,10 +177,13 @@ function runtimeCapabilityHint(runtime: string): string {
 
 export function CommanderPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const addToast = useToastStore((s) => s.addToast)
   const viewMode = useLayoutStore((s) => s.runViewMode)
   const setViewMode = useLayoutStore((s) => s.setRunViewMode)
+
+  const activeTab = resolveCommanderTab(location.pathname)
 
   const [bootstrap, setBootstrap] = useState<CommanderBootstrapResponse | null>(null)
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
@@ -126,6 +193,8 @@ export function CommanderPage() {
   const [sessions, setSessions] = useState<CommanderSessionSummary[]>([])
   const [approvals, setApprovals] = useState<CommanderApproval[]>([])
   const [delegations, setDelegations] = useState<TaskDelegation[]>([])
+  const [fleetSummary, setFleetSummary] = useState<CommanderFleetSummary | null>(null)
+  const [nodesSummary, setNodesSummary] = useState<CommanderNodesHealthSummary | null>(null)
 
   const selectedSessionId = searchParams.get("session")?.trim() || null
   const [selectedCommanderId, setSelectedCommanderId] = useState<string>("")
@@ -173,11 +242,12 @@ export function CommanderPage() {
     async (manual = false) => {
       if (manual) setRefreshing(true)
       try {
-        const [boot, allApprovals, allDelegations, runtimeRes] = await Promise.all([
+        const [boot, allApprovals, allDelegations, runtimeRes, profileRes] = await Promise.all([
           api.getCommanderBootstrap(),
           api.listCommanderApprovals(),
           api.listCommanderDelegations({ refresh: true }),
           api.listRuntimes().catch(() => ({ runtimes: [] as RuntimeInfo[], defaultRuntime: "opencode" })),
+          api.listCommanderProfiles().catch(() => null),
         ])
         if (!mountedRef.current) return
         setBootstrap(boot)
@@ -185,6 +255,8 @@ export function CommanderPage() {
         setApprovals(allApprovals.items)
         setDelegations(allDelegations.items)
         if (runtimeRes.runtimes.length > 0) setRuntimes(runtimeRes.runtimes)
+        if (profileRes) setFleetSummary(summarizeProfiles(profileRes.items))
+        setNodesSummary((prev) => prev ?? summarizeBootstrapNodes(boot))
         setSelectedCommanderId((prev) => prev || boot.defaultCommanderId)
       } catch (err) {
         if (manual) {
@@ -479,703 +551,822 @@ export function CommanderPage() {
     )
   }
 
+  const staleOrFailedProfiles = (fleetSummary?.stale ?? 0) + (fleetSummary?.failed ?? 0)
+  const hasUnavailableRuntime = (nodesSummary?.unavailableRuntimes ?? 0) > 0
+  const hasDegradedRuntime = (nodesSummary?.degradedRuntimes ?? 0) > 0
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-base">
-      {/* Top Command Bar */}
-      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400">
-            <Compass className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold text-fg">总指挥官</h1>
-              <StatusPill tone="accent" icon={<ShieldCheck className="h-3 w-3" />}>
-                全局编排控制室
-              </StatusPill>
+      {/* Top Command Bar + 4-Tab Workbench Navigation */}
+      <header className="shrink-0 border-b border-line bg-surface">
+        <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400">
+              <Compass className="h-4 w-4" />
             </div>
-            <p className="text-[11px] text-fg-4">只做拆解、派单、证据验收与审批汇总 · 不直接改业务仓库代码</p>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-semibold text-fg">总指挥官</h1>
+                <StatusPill tone="accent" icon={<ShieldCheck className="h-3 w-3" />}>
+                  全局编排工作台
+                </StatusPill>
+              </div>
+              <p className="text-[11px] text-fg-4">只做拆解、派单、证据验收与审批汇总 · 不直接改业务仓库代码</p>
+            </div>
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {activeTab === "console" && sessions.length > 0 && (
+              <select
+                aria-label="切换指挥线程"
+                value={selectedSessionId ?? ""}
+                onChange={(e) => selectSession(e.target.value || null)}
+                className="max-w-[160px] rounded-lg border border-line bg-base px-2 py-1 text-xs text-fg focus:border-blue-500 focus:outline-none md:hidden"
+              >
+                <option value="">新建指挥线程</option>
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title || "未命名指挥线程"}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {bootstrap && (
+              <div className="hidden items-center gap-2 rounded-lg border border-line bg-base px-2.5 py-1 text-[11px] text-fg-3 sm:flex">
+                <Monitor className="h-3.5 w-3.5 text-fg-4" />
+                <span>{bootstrap.clusterSummary.nodeCount} 节点</span>
+                <span className="text-fg-5">·</span>
+                <Box className="h-3.5 w-3.5 text-fg-4" />
+                <span>{bootstrap.clusterSummary.repoCount} 仓库</span>
+              </div>
+            )}
+
+            {pendingApprovals.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTab !== "console") navigate("/commander")
+                  setRightPanelOpen(true)
+                  setRightTab("approvals")
+                  setApprovalFilter("pending")
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/20"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {pendingApprovals.length} 待审批
+              </button>
+            )}
+
+            {activeTab === "console" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => selectSession(null)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  新指挥线程
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void loadGovernance(true)}
+                  disabled={refreshing}
+                  title="刷新状态"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-base px-2 py-1.5 text-xs text-fg-3 hover:bg-elevated hover:text-fg disabled:opacity-50"
+                >
+                  <RefreshCw className={clsx("h-3.5 w-3.5", refreshing && "animate-spin")} />
+                  <span className="hidden sm:inline">刷新</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRightPanelOpen((v) => !v)}
+                  title="切换审批与委派面板"
+                  className={clsx(
+                    "inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition-colors",
+                    rightPanelOpen
+                      ? "border-blue-500/40 bg-blue-500/10 text-blue-400"
+                      : "border-line bg-base text-fg-3 hover:bg-elevated",
+                  )}
+                >
+                  <PanelRight className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">审批/委派</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {sessions.length > 0 && (
-            <select
-              aria-label="切换指挥线程"
-              value={selectedSessionId ?? ""}
-              onChange={(e) => selectSession(e.target.value || null)}
-              className="max-w-[160px] rounded-lg border border-line bg-base px-2 py-1 text-xs text-fg focus:border-blue-500 focus:outline-none md:hidden"
-            >
-              <option value="">新建指挥线程</option>
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title || "未命名指挥线程"}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {bootstrap && (
-            <div className="hidden items-center gap-2 rounded-lg border border-line bg-base px-2.5 py-1 text-[11px] text-fg-3 sm:flex">
-              <Monitor className="h-3.5 w-3.5 text-fg-4" />
-              <span>{bootstrap.clusterSummary.nodeCount} 节点</span>
-              <span className="text-fg-5">·</span>
-              <Box className="h-3.5 w-3.5 text-fg-4" />
-              <span>{bootstrap.clusterSummary.repoCount} 仓库</span>
-            </div>
-          )}
-
-          {pendingApprovals.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setRightPanelOpen(true)
-                setRightTab("approvals")
-                setApprovalFilter("pending")
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/20"
-            >
-              <AlertTriangle className="h-3.5 w-3.5" />
-              {pendingApprovals.length} 待审批
-            </button>
-          )}
-
+        {/* Primary 4-Tab Workbench Navigation */}
+        <nav
+          aria-label="指挥官工作台导航"
+          className="flex items-center gap-1 overflow-x-auto border-t border-line/70 px-4 py-1.5"
+        >
           <button
             type="button"
-            onClick={() => selectSession(null)}
-            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            新指挥线程
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void loadGovernance(true)}
-            disabled={refreshing}
-            title="刷新状态"
-            className="rounded-lg border border-line bg-base p-1.5 text-fg-3 hover:bg-elevated hover:text-fg disabled:opacity-50"
-          >
-            <RefreshCw className={clsx("h-3.5 w-3.5", refreshing && "animate-spin")} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setRightPanelOpen((v) => !v)}
-            title="切换审批与委派面板"
+            aria-current={activeTab === "console" ? "page" : undefined}
+            onClick={() => navigate("/commander")}
             className={clsx(
-              "rounded-lg border p-1.5 transition-colors",
-              rightPanelOpen
-                ? "border-blue-500/40 bg-blue-500/10 text-blue-400"
-                : "border-line bg-base text-fg-3 hover:bg-elevated",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "console"
+                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
             )}
           >
-            <PanelRight className="h-3.5 w-3.5" />
+            <Compass className="h-3.5 w-3.5" />
+            <span>指挥台</span>
+            {pendingApprovals.length > 0 && (
+              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-amber-400">
+                {pendingApprovals.length}
+              </span>
+            )}
           </button>
-        </div>
+
+          <button
+            type="button"
+            aria-current={activeTab === "fleet" ? "page" : undefined}
+            onClick={() => navigate("/commander/fleet")}
+            className={clsx(
+              "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "fleet"
+                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
+            )}
+          >
+            <FolderGit2 className="h-3.5 w-3.5" />
+            <span>舰队画像</span>
+            {fleetSummary && (
+              <span
+                className={clsx(
+                  "rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
+                  staleOrFailedProfiles > 0 ? "bg-amber-500/20 text-amber-400" : "bg-elevated text-fg-3",
+                )}
+                title={
+                  staleOrFailedProfiles > 0
+                    ? `已就绪 ${fleetSummary.ready}/${fleetSummary.total}，过期/失败 ${staleOrFailedProfiles}`
+                    : `已就绪 ${fleetSummary.ready}/${fleetSummary.total}`
+                }
+              >
+                {fleetSummary.ready}/{fleetSummary.total}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-current={activeTab === "nodes" ? "page" : undefined}
+            onClick={() => navigate("/commander/nodes")}
+            className={clsx(
+              "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "nodes"
+                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
+            )}
+          >
+            <Server className="h-3.5 w-3.5" />
+            <span>集群与运行时</span>
+            {(hasUnavailableRuntime || hasDegradedRuntime) && (
+              <span
+                title={`不可用引擎 ${nodesSummary?.unavailableRuntimes ?? 0}，降级引擎 ${nodesSummary?.degradedRuntimes ?? 0}`}
+                className={clsx(
+                  "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
+                  hasUnavailableRuntime ? "bg-red-500/20 text-danger" : "bg-amber-500/20 text-amber-400",
+                )}
+              >
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {nodesSummary?.unhealthyCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-current={activeTab === "settings" ? "page" : undefined}
+            onClick={() => navigate("/commander/settings")}
+            className={clsx(
+              "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "settings"
+                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
+            )}
+          >
+            <Sliders className="h-3.5 w-3.5" />
+            <span>指挥官配置</span>
+          </button>
+        </nav>
       </header>
 
-      {/* Main 3-Pane Body */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Sidebar: Commander Threads */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-surface/60 md:flex">
-          <div className="flex items-center justify-between border-b border-line px-3 py-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-4">
-              指挥线程 ({sessions.length})
-            </span>
-          </div>
-          <div className="flex-1 space-y-1 overflow-y-auto p-2">
-            {sessions.length === 0 ? (
-              <div className="px-2 py-8 text-center text-xs text-fg-5">
-                还没有指挥线程，在右侧下达第一条目标即可启动。
-              </div>
-            ) : (
-              sessions.map((s) => {
-                const isSelected = s.id === selectedSessionId
-                const pendingCount = pendingApprovals.filter((a) => a.sessionId === s.id).length
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => selectSession(s.id)}
-                    className={clsx(
-                      "flex w-full flex-col rounded-lg border px-2.5 py-2 text-left transition-colors",
-                      isSelected
-                        ? "border-blue-500/40 bg-blue-500/10"
-                        : "border-transparent hover:border-line hover:bg-elevated/60",
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={clsx(
-                          "h-2 w-2 shrink-0 rounded-full",
-                          s.status === "busy" || s.status === "retry"
-                            ? "animate-pulse bg-amber-500"
-                            : s.status === "error"
-                              ? "bg-red-500"
-                              : "bg-emerald-500",
-                        )}
-                      />
-                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg">
-                        {s.title || "未命名指挥线程"}
-                      </span>
-                      {pendingCount > 0 && (
-                        <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-400">
-                          {pendingCount}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-fg-5">
-                      <span className="truncate">{s.customAgentName ?? "总指挥官"}</span>
-                      <span>·</span>
-                      <span className="font-mono">{s.runtimeType}</span>
-                      <span className="ml-auto shrink-0">{formatRelative(s.timeUpdated)}</span>
-                    </div>
-                  </button>
-                )
-              })
-            )}
-          </div>
-        </aside>
-
-        {/* Center Pane: Conversation or Launchpad */}
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {!selectedSessionId ? (
-            <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
-              <div className="w-full max-w-2xl space-y-5">
-                <div className="text-center">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-400">
-                    <Compass className="h-6 w-6" />
-                  </div>
-                  <h2 className="mt-3 text-lg font-semibold text-fg">向总指挥官下达目标</h2>
-                  <p className="mt-1 text-xs text-fg-4">
-                    指挥官会在隔离控制室中跨仓库只读调研、按契约并行派发执行者、验证证据，并只在 4
-                    个人工闸门停下来等你拍板。
-                  </p>
-                </div>
-
-                {/* Commander & Runtime + Per-Runtime Parameter Controls */}
-                <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <label className="block">
-                      <span className="text-[11px] font-medium text-fg-4">指挥官 Agent</span>
-                      <select
-                        value={selectedCommanderId}
-                        onChange={(e) => {
-                          setSelectedCommanderId(e.target.value)
-                          setSelectedRuntime("")
-                        }}
-                        className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
-                      >
-                        {commanders.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} {c.runtimeType ? `(默认 ${c.runtimeType})` : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <div>
-                      <span className="text-[11px] font-medium text-fg-4">执行引擎</span>
-                      {noRuntimeAvailable ? (
-                        <div className="mt-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-1.5 text-xs text-warn">
-                          <span>暂无可用引擎</span>
-                          <button
-                            type="button"
-                            onClick={() => navigate("/settings?tab=runtimes")}
-                            className="ml-auto font-medium text-accent underline"
-                          >
-                            前往设置 →
-                          </button>
-                        </div>
-                      ) : (
-                        <div
-                          role="group"
-                          aria-label="选择指挥官执行引擎"
-                          className="mt-1 flex flex-wrap gap-1 rounded-lg border border-line bg-base p-0.5"
-                        >
-                          {(availableRuntimes.length > 0
-                            ? availableRuntimes
-                            : [
-                                { id: "opencode", name: "OpenCode" },
-                                { id: "claude-code", name: "Claude Code" },
-                                { id: "codex", name: "Codex" },
-                                { id: "antigravity", name: "Antigravity" },
-                              ]
-                          ).map((rt) => {
-                            const active = effectiveRuntime === rt.id
-                            return (
-                              <button
-                                key={rt.id}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => setSelectedRuntime(rt.id)}
-                                className={clsx(
-                                  "flex-1 rounded-md px-2 py-1 font-mono text-[11px] font-medium transition-colors",
-                                  active
-                                    ? "bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30"
-                                    : "text-fg-4 hover:bg-elevated hover:text-fg-2",
-                                )}
-                              >
-                                {rt.name}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Per-runtime parameter controls */}
-                  <div className="flex flex-wrap items-center gap-3 border-t border-line/70 pt-3">
-                    {usesSessionConfig ? (
-                      defaultConfigControls.length > 0 ? (
-                        defaultConfigControls.map((control) => (
-                          <label key={control.id} className="flex items-center gap-1.5 text-[11px] text-fg-4">
-                            <span className="shrink-0">{control.label}</span>
-                            {control.options.length > 0 && control.configId ? (
-                              <select
-                                aria-label={control.label}
-                                value={configOverrides[control.configId] ?? control.value}
-                                onChange={(e) => {
-                                  const cid = control.configId
-                                  if (cid) {
-                                    setConfigOverrides((prev) => ({ ...prev, [cid]: e.target.value }))
-                                  }
-                                }}
-                                className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
-                              >
-                                {control.options.map((opt) => (
-                                  <option key={opt.value} value={opt.value}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[11px] text-fg-3">
-                                {control.value}
-                              </span>
-                            )}
-                          </label>
-                        ))
-                      ) : defaultConfigLoading ? (
-                        <span className="flex items-center gap-1.5 text-[11px] text-fg-4">
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          正在读取 {effectiveRuntime} 模型与权限模式…
-                        </span>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-fg-4">
-                          <label className="flex items-center gap-1.5">
-                            <span>权限模式</span>
-                            <select
-                              aria-label="权限模式"
-                              value={configOverrides.mode ?? "bypass"}
-                              onChange={(e) => setConfigOverrides((prev) => ({ ...prev, mode: e.target.value }))}
-                              className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
-                            >
-                              <option value="bypass">Bypass (免审)</option>
-                              {effectiveRuntime === "codex" ? (
-                                <>
-                                  <option value="on-request">Standard (按需审批)</option>
-                                  <option value="untrusted">Safe (严格审批)</option>
-                                  <option value="read-only">Read Only (只读)</option>
-                                </>
-                              ) : effectiveRuntime === "claude-code" ? (
-                                <>
-                                  <option value="auto">Auto (智能审批)</option>
-                                  <option value="acceptEdits">Accept Edits</option>
-                                  <option value="plan">Plan (规划只读)</option>
-                                  <option value="default">Standard (按需审批)</option>
-                                </>
-                              ) : (
-                                <>
-                                  <option value="auto">Auto</option>
-                                  <option value="accept-edits">Accept Edits</option>
-                                  <option value="plan">Plan</option>
-                                  <option value="default">Default</option>
-                                </>
-                              )}
-                            </select>
-                          </label>
-                        </div>
-                      )
-                    ) : (
-                      <>
-                        <label className="flex items-center gap-1.5 text-[11px] text-fg-4">
-                          <span>模型</span>
-                          <select
-                            aria-label="OpenCode 模型"
-                            value={openCodeModel}
-                            onChange={(e) => setOpenCodeModel(e.target.value)}
-                            className="max-w-[240px] rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
-                          >
-                            <option value="">默认模型</option>
-                            {openCodeModel && !openCodeModels.some((m) => m.id === openCodeModel) && (
-                              <option value={openCodeModel}>{openCodeModel}</option>
-                            )}
-                            {openCodeModels.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.name || m.id}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="flex items-center gap-1.5 text-[11px] text-fg-4">
-                          <span>思考档位</span>
-                          <select
-                            aria-label="OpenCode Variant"
-                            value={openCodeVariant}
-                            onChange={(e) => setOpenCodeVariant(e.target.value)}
-                            className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
-                          >
-                            <option value="">默认 (high)</option>
-                            <option value="high">high</option>
-                            <option value="max">max</option>
-                          </select>
-                        </label>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Runtime capability hint */}
-                  <div className="flex items-center gap-1.5 rounded-lg bg-base/80 px-2.5 py-1.5 text-[11px] text-fg-4">
-                    <Info className="h-3.5 w-3.5 shrink-0 text-blue-400" />
-                    <span>{runtimeCapabilityHint(effectiveRuntime)}</span>
-                  </div>
-                </div>
-
-                {/* Quick scenario templates */}
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {QUICK_SCENARIOS.map((sc) => (
-                    <button
-                      key={sc.title}
-                      type="button"
-                      onClick={() => setDraft(sc.prompt)}
-                      className="flex flex-col rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-blue-500/40 hover:bg-elevated/50"
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
-                        <Sparkles className="h-3.5 w-3.5 text-blue-400" />
-                        <span>{sc.title}</span>
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-4">{sc.prompt}</p>
-                    </button>
-                  ))}
-                </div>
-              </div>
+      {activeTab === "fleet" ? (
+        <CommanderFleetPanel onSummaryChange={setFleetSummary} />
+      ) : activeTab === "nodes" ? (
+        <CommanderNodesPanel onSummaryChange={setNodesSummary} />
+      ) : activeTab === "settings" ? (
+        <CommanderSettingsPlaceholder />
+      ) : (
+        /* Main 3-Pane Body */
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Left Sidebar: Commander Threads */}
+          <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-surface/60 md:flex">
+            <div className="flex items-center justify-between border-b border-line px-3 py-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-4">
+                指挥线程 ({sessions.length})
+              </span>
             </div>
-          ) : (
-            <>
-              {/* Active thread header with live SessionConfig controls */}
-              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface/60 px-4 py-2">
-                <span className="min-w-0 truncate text-xs font-semibold text-fg">
-                  {activeSessionSummary?.title || activeSession?.title || "指挥线程"}
-                </span>
-                <StatusBadge
-                  status={sessionStatus}
-                  outcome={sessionOutcome}
-                  stopping={stopping}
-                  reason={sessionReason}
-                />
-                {activeSessionSummary?.runtimeType && <RuntimeBadge runtimeType={activeSessionSummary.runtimeType} />}
-
-                {activeConfigControls.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {activeConfigControls.map((control) => {
-                      const canSwitchWhileBusy = control.configId === "mode"
-                      const disabled =
-                        updatingConfigId !== null || (isBusy && !canSwitchWhileBusy) || control.options.length === 0
-                      return control.configId && control.options.length > 0 ? (
-                        <select
-                          key={control.id}
-                          aria-label={control.label}
-                          title={`${control.label}${isBusy && canSwitchWhileBusy ? "（运行中可切 Bypass）" : ""}`}
-                          value={control.value}
-                          disabled={disabled}
-                          onChange={(e) => {
-                            if (control.configId) {
-                              void handleActiveConfigChange(control.configId, e.target.value)
-                            }
-                          }}
+            <div className="flex-1 space-y-1 overflow-y-auto p-2">
+              {sessions.length === 0 ? (
+                <div className="px-2 py-8 text-center text-xs text-fg-5">
+                  还没有指挥线程，在右侧下达第一条目标即可启动。
+                </div>
+              ) : (
+                sessions.map((s) => {
+                  const isSelected = s.id === selectedSessionId
+                  const pendingCount = pendingApprovals.filter((a) => a.sessionId === s.id).length
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => selectSession(s.id)}
+                      className={clsx(
+                        "flex w-full flex-col rounded-lg border px-2.5 py-2 text-left transition-colors",
+                        isSelected
+                          ? "border-blue-500/40 bg-blue-500/10"
+                          : "border-transparent hover:border-line hover:bg-elevated/60",
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
                           className={clsx(
-                            "rounded-md border px-2 py-0.5 font-mono text-[11px] focus:border-blue-500 focus:outline-none disabled:opacity-50",
-                            control.configId === "mode" && control.value === "bypass"
-                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
-                              : "border-line bg-base text-fg-2",
+                            "h-2 w-2 shrink-0 rounded-full",
+                            s.status === "busy" || s.status === "retry"
+                              ? "animate-pulse bg-amber-500"
+                              : s.status === "error"
+                                ? "bg-red-500"
+                                : "bg-emerald-500",
                           )}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg">
+                          {s.title || "未命名指挥线程"}
+                        </span>
+                        {pendingCount > 0 && (
+                          <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-400">
+                            {pendingCount}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-[10px] text-fg-5">
+                        <span className="truncate">{s.customAgentName ?? "总指挥官"}</span>
+                        <span>·</span>
+                        <span className="font-mono">{s.runtimeType}</span>
+                        <span className="ml-auto shrink-0">{formatRelative(s.timeUpdated)}</span>
+                      </div>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* Center Pane: Conversation or Launchpad */}
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {!selectedSessionId ? (
+              <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
+                <div className="w-full max-w-2xl space-y-5">
+                  <div className="text-center">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-400">
+                      <Compass className="h-6 w-6" />
+                    </div>
+                    <h2 className="mt-3 text-lg font-semibold text-fg">向总指挥官下达目标</h2>
+                    <p className="mt-1 text-xs text-fg-4">
+                      指挥官会在隔离控制室中跨仓库只读调研、按契约并行派发执行者、验证证据，并只在 4
+                      个人工闸门停下来等你拍板。
+                    </p>
+                  </div>
+
+                  {/* Commander & Runtime + Per-Runtime Parameter Controls */}
+                  <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="text-[11px] font-medium text-fg-4">指挥官 Agent</span>
+                        <select
+                          value={selectedCommanderId}
+                          onChange={(e) => {
+                            setSelectedCommanderId(e.target.value)
+                            setSelectedRuntime("")
+                          }}
+                          className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
                         >
-                          {control.options.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
+                          {commanders.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} {c.runtimeType ? `(默认 ${c.runtimeType})` : ""}
                             </option>
                           ))}
                         </select>
-                      ) : null
-                    })}
-                  </div>
-                )}
+                      </label>
 
-                <div className="ml-auto flex items-center gap-2">
-                  <ViewModeSwitcher mode={viewMode} onChange={setViewMode} />
-                  {isBusy && (
-                    <button
-                      type="button"
-                      onClick={() => void handleAbort()}
-                      disabled={stopping}
-                      className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-medium text-danger hover:bg-red-500/20 disabled:opacity-50"
-                    >
-                      <Square className="h-3 w-3 fill-current" />
-                      停止
-                    </button>
-                  )}
+                      <div>
+                        <span className="text-[11px] font-medium text-fg-4">执行引擎</span>
+                        {noRuntimeAvailable ? (
+                          <div className="mt-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-1.5 text-xs text-warn">
+                            <span>暂无可用引擎</span>
+                            <button
+                              type="button"
+                              onClick={() => navigate("/settings?tab=runtimes")}
+                              className="ml-auto font-medium text-accent underline"
+                            >
+                              前往设置 →
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            role="group"
+                            aria-label="选择指挥官执行引擎"
+                            className="mt-1 flex flex-wrap gap-1 rounded-lg border border-line bg-base p-0.5"
+                          >
+                            {(availableRuntimes.length > 0
+                              ? availableRuntimes
+                              : [
+                                  { id: "opencode", name: "OpenCode" },
+                                  { id: "claude-code", name: "Claude Code" },
+                                  { id: "codex", name: "Codex" },
+                                  { id: "antigravity", name: "Antigravity" },
+                                ]
+                            ).map((rt) => {
+                              const active = effectiveRuntime === rt.id
+                              return (
+                                <button
+                                  key={rt.id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => setSelectedRuntime(rt.id)}
+                                  className={clsx(
+                                    "flex-1 rounded-md px-2 py-1 font-mono text-[11px] font-medium transition-colors",
+                                    active
+                                      ? "bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30"
+                                      : "text-fg-4 hover:bg-elevated hover:text-fg-2",
+                                  )}
+                                >
+                                  {rt.name}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Per-runtime parameter controls */}
+                    <div className="flex flex-wrap items-center gap-3 border-t border-line/70 pt-3">
+                      {usesSessionConfig ? (
+                        defaultConfigControls.length > 0 ? (
+                          defaultConfigControls.map((control) => (
+                            <label key={control.id} className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                              <span className="shrink-0">{control.label}</span>
+                              {control.options.length > 0 && control.configId ? (
+                                <select
+                                  aria-label={control.label}
+                                  value={configOverrides[control.configId] ?? control.value}
+                                  onChange={(e) => {
+                                    const cid = control.configId
+                                    if (cid) {
+                                      setConfigOverrides((prev) => ({ ...prev, [cid]: e.target.value }))
+                                    }
+                                  }}
+                                  className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                                >
+                                  {control.options.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[11px] text-fg-3">
+                                  {control.value}
+                                </span>
+                              )}
+                            </label>
+                          ))
+                        ) : defaultConfigLoading ? (
+                          <span className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            正在读取 {effectiveRuntime} 模型与权限模式…
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-fg-4">
+                            <label className="flex items-center gap-1.5">
+                              <span>权限模式</span>
+                              <select
+                                aria-label="权限模式"
+                                value={configOverrides.mode ?? "bypass"}
+                                onChange={(e) => setConfigOverrides((prev) => ({ ...prev, mode: e.target.value }))}
+                                className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                              >
+                                <option value="bypass">Bypass (免审)</option>
+                                {effectiveRuntime === "codex" ? (
+                                  <>
+                                    <option value="on-request">Standard (按需审批)</option>
+                                    <option value="untrusted">Safe (严格审批)</option>
+                                    <option value="read-only">Read Only (只读)</option>
+                                  </>
+                                ) : effectiveRuntime === "claude-code" ? (
+                                  <>
+                                    <option value="auto">Auto (智能审批)</option>
+                                    <option value="acceptEdits">Accept Edits</option>
+                                    <option value="plan">Plan (规划只读)</option>
+                                    <option value="default">Standard (按需审批)</option>
+                                  </>
+                                ) : (
+                                  <>
+                                    <option value="auto">Auto</option>
+                                    <option value="accept-edits">Accept Edits</option>
+                                    <option value="plan">Plan</option>
+                                    <option value="default">Default</option>
+                                  </>
+                                )}
+                              </select>
+                            </label>
+                          </div>
+                        )
+                      ) : (
+                        <>
+                          <label className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                            <span>模型</span>
+                            <select
+                              aria-label="OpenCode 模型"
+                              value={openCodeModel}
+                              onChange={(e) => setOpenCodeModel(e.target.value)}
+                              className="max-w-[240px] rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                            >
+                              <option value="">默认模型</option>
+                              {openCodeModel && !openCodeModels.some((m) => m.id === openCodeModel) && (
+                                <option value={openCodeModel}>{openCodeModel}</option>
+                              )}
+                              {openCodeModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name || m.id}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                            <span>思考档位</span>
+                            <select
+                              aria-label="OpenCode Variant"
+                              value={openCodeVariant}
+                              onChange={(e) => setOpenCodeVariant(e.target.value)}
+                              className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                            >
+                              <option value="">默认 (high)</option>
+                              <option value="high">high</option>
+                              <option value="max">max</option>
+                            </select>
+                          </label>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Runtime capability hint */}
+                    <div className="flex items-center gap-1.5 rounded-lg bg-base/80 px-2.5 py-1.5 text-[11px] text-fg-4">
+                      <Info className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                      <span>{runtimeCapabilityHint(effectiveRuntime)}</span>
+                    </div>
+                  </div>
+
+                  {/* Quick scenario templates */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {QUICK_SCENARIOS.map((sc) => (
+                      <button
+                        key={sc.title}
+                        type="button"
+                        onClick={() => setDraft(sc.prompt)}
+                        className="flex flex-col rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-blue-500/40 hover:bg-elevated/50"
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
+                          <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+                          <span>{sc.title}</span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-4">{sc.prompt}</p>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-
-              {/* Conversation stream (reuses SessionConversationBody + embedded DelegationPanel) */}
-              <SessionConversationBody
-                repoId={activeRepoId}
-                sessionId={selectedSessionId}
-                session={activeSession}
-                messages={messages}
-                todos={todos}
-                status={sessionStatus}
-                outcome={sessionOutcome}
-                errorReason={sessionReason}
-                mode={viewMode}
-                onModeChange={setViewMode}
-                initialLoading={loadingMessages}
-                useDirectQuestionApi
-                delegationRefreshKey={delegationRefreshKey}
-                onQuestionResolved={() => {
-                  void loadConversation(selectedSessionId, activeRepoId, true)
-                }}
-              />
-
-              {/* Inline pending approval callout for this session */}
-              {sessionPendingApprovals.length > 0 && (
-                <div className="max-h-72 shrink-0 space-y-2 overflow-y-auto border-t border-amber-500/30 bg-amber-500/5 px-4 py-3">
-                  {sessionPendingApprovals.map((apr) => (
-                    <CommanderApprovalCard
-                      key={apr.id}
-                      approval={apr}
-                      compact
-                      onDecided={() => {
-                        setDelegationRefreshKey((k) => k + 1)
-                        void loadGovernance(false)
-                        void loadConversation(selectedSessionId, activeRepoId, true)
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Bottom Composer */}
-          <div className="shrink-0 border-t border-line bg-surface p-3">
-            <div className="mx-auto flex max-w-4xl items-end gap-2">
-              <textarea
-                ref={composerRef}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault()
-                    void handleSend()
-                  }
-                }}
-                rows={2}
-                placeholder={
-                  selectedSessionId
-                    ? "继续向指挥官下达指令或补充约束…（Enter 发送，Shift+Enter 换行）"
-                    : "描述你的目标、涉及仓库或约束条件，启动新的指挥官线程…"
-                }
-                className="min-h-[44px] flex-1 resize-none rounded-xl border border-line bg-base px-3 py-2 text-sm text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none"
-              />
-              <button
-                type="button"
-                disabled={sending || noRuntimeAvailable || !draft.trim()}
-                onClick={() => void handleSend()}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
-                title="发送指令"
-              >
-                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-        </main>
-
-        {/* Right Governance Drawer: Human Gates & Delegations */}
-        {rightPanelOpen && (
-          <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-surface/60 lg:w-96">
-            <div className="flex items-center gap-1 border-b border-line px-2 py-2">
-              <button
-                type="button"
-                onClick={() => setRightTab("approvals")}
-                className={clsx(
-                  "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
-                  rightTab === "approvals" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
-                )}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                人工闸门
-                {pendingApprovals.length > 0 && (
-                  <span className="rounded-full bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-400">
-                    {pendingApprovals.length}
+            ) : (
+              <>
+                {/* Active thread header with live SessionConfig controls */}
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface/60 px-4 py-2">
+                  <span className="min-w-0 truncate text-xs font-semibold text-fg">
+                    {activeSessionSummary?.title || activeSession?.title || "指挥线程"}
                   </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("delegations")}
-                className={clsx(
-                  "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
-                  rightTab === "delegations" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
-                )}
-              >
-                <GitFork className="h-3.5 w-3.5" />
-                委派任务 ({visibleDelegations.length})
-              </button>
-            </div>
+                  <StatusBadge
+                    status={sessionStatus}
+                    outcome={sessionOutcome}
+                    stopping={stopping}
+                    reason={sessionReason}
+                  />
+                  {activeSessionSummary?.runtimeType && <RuntimeBadge runtimeType={activeSessionSummary.runtimeType} />}
 
-            {rightTab === "approvals" ? (
-              <div className="flex min-h-0 flex-1 flex-col">
-                <div className="flex items-center gap-1 border-b border-line/70 px-3 py-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setApprovalFilter("pending")}
-                    className={clsx(
-                      "rounded-md px-2 py-0.5 font-medium",
-                      approvalFilter === "pending" ? "bg-amber-500/15 text-amber-400" : "text-fg-4 hover:text-fg-2",
+                  {activeConfigControls.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeConfigControls.map((control) => {
+                        const canSwitchWhileBusy = control.configId === "mode"
+                        const disabled =
+                          updatingConfigId !== null || (isBusy && !canSwitchWhileBusy) || control.options.length === 0
+                        return control.configId && control.options.length > 0 ? (
+                          <select
+                            key={control.id}
+                            aria-label={control.label}
+                            title={`${control.label}${isBusy && canSwitchWhileBusy ? "（运行中可切 Bypass）" : ""}`}
+                            value={control.value}
+                            disabled={disabled}
+                            onChange={(e) => {
+                              if (control.configId) {
+                                void handleActiveConfigChange(control.configId, e.target.value)
+                              }
+                            }}
+                            className={clsx(
+                              "rounded-md border px-2 py-0.5 font-mono text-[11px] focus:border-blue-500 focus:outline-none disabled:opacity-50",
+                              control.configId === "mode" && control.value === "bypass"
+                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
+                                : "border-line bg-base text-fg-2",
+                            )}
+                          >
+                            {control.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null
+                      })}
+                    </div>
+                  )}
+
+                  <div className="ml-auto flex items-center gap-2">
+                    <ViewModeSwitcher mode={viewMode} onChange={setViewMode} />
+                    {isBusy && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAbort()}
+                        disabled={stopping}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-medium text-danger hover:bg-red-500/20 disabled:opacity-50"
+                      >
+                        <Square className="h-3 w-3 fill-current" />
+                        停止
+                      </button>
                     )}
-                  >
-                    待审批 ({pendingApprovals.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setApprovalFilter("all")}
-                    className={clsx(
-                      "rounded-md px-2 py-0.5 font-medium",
-                      approvalFilter === "all" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
-                    )}
-                  >
-                    全部 ({approvals.length})
-                  </button>
+                  </div>
                 </div>
 
-                <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-                  {visibleApprovals.length === 0 ? (
-                    <EmptyState
-                      icon={<CheckCircle2 className="h-6 w-6 text-emerald-400" />}
-                      title={approvalFilter === "pending" ? "暂无待审批闸门" : "还没有审批记录"}
-                      description="指挥官在方案签字、熔断升级、合入验收或外部发布时，会把结构化决策卡推送到这里。"
-                    />
-                  ) : (
-                    visibleApprovals.map((apr) => (
+                {/* Conversation stream (reuses SessionConversationBody + embedded DelegationPanel) */}
+                <SessionConversationBody
+                  repoId={activeRepoId}
+                  sessionId={selectedSessionId}
+                  session={activeSession}
+                  messages={messages}
+                  todos={todos}
+                  status={sessionStatus}
+                  outcome={sessionOutcome}
+                  errorReason={sessionReason}
+                  mode={viewMode}
+                  onModeChange={setViewMode}
+                  initialLoading={loadingMessages}
+                  useDirectQuestionApi
+                  delegationRefreshKey={delegationRefreshKey}
+                  onQuestionResolved={() => {
+                    void loadConversation(selectedSessionId, activeRepoId, true)
+                  }}
+                />
+
+                {/* Inline pending approval callout for this session */}
+                {sessionPendingApprovals.length > 0 && (
+                  <div className="max-h-72 shrink-0 space-y-2 overflow-y-auto border-t border-amber-500/30 bg-amber-500/5 px-4 py-3">
+                    {sessionPendingApprovals.map((apr) => (
                       <CommanderApprovalCard
                         key={apr.id}
                         approval={apr}
                         compact
-                        onOpenSession={(sid) => selectSession(sid)}
                         onDecided={() => {
                           setDelegationRefreshKey((k) => k + 1)
                           void loadGovernance(false)
-                          if (selectedSessionId) {
-                            void loadConversation(selectedSessionId, activeRepoId, true)
-                          }
+                          void loadConversation(selectedSessionId, activeRepoId, true)
                         }}
                       />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Bottom Composer */}
+            <div className="shrink-0 border-t border-line bg-surface p-3">
+              <div className="mx-auto flex max-w-4xl items-end gap-2">
+                <textarea
+                  ref={composerRef}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      void handleSend()
+                    }
+                  }}
+                  rows={2}
+                  placeholder={
+                    selectedSessionId
+                      ? "继续向指挥官下达指令或补充约束…（Enter 发送，Shift+Enter 换行）"
+                      : "描述你的目标、涉及仓库或约束条件，启动新的指挥官线程…"
+                  }
+                  className="min-h-[44px] flex-1 resize-none rounded-xl border border-line bg-base px-3 py-2 text-sm text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={sending || noRuntimeAvailable || !draft.trim()}
+                  onClick={() => void handleSend()}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+                  title="发送指令"
+                >
+                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </main>
+
+          {/* Right Governance Drawer: Human Gates & Delegations */}
+          {rightPanelOpen && (
+            <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-surface/60 lg:w-96">
+              <div className="flex items-center gap-1 border-b border-line px-2 py-2">
+                <button
+                  type="button"
+                  onClick={() => setRightTab("approvals")}
+                  className={clsx(
+                    "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+                    rightTab === "approvals" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
+                  )}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  人工闸门
+                  {pendingApprovals.length > 0 && (
+                    <span className="rounded-full bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-400">
+                      {pendingApprovals.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightTab("delegations")}
+                  className={clsx(
+                    "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+                    rightTab === "delegations" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
+                  )}
+                >
+                  <GitFork className="h-3.5 w-3.5" />
+                  委派任务 ({visibleDelegations.length})
+                </button>
+              </div>
+
+              {rightTab === "approvals" ? (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="flex items-center gap-1 border-b border-line/70 px-3 py-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setApprovalFilter("pending")}
+                      className={clsx(
+                        "rounded-md px-2 py-0.5 font-medium",
+                        approvalFilter === "pending" ? "bg-amber-500/15 text-amber-400" : "text-fg-4 hover:text-fg-2",
+                      )}
+                    >
+                      待审批 ({pendingApprovals.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setApprovalFilter("all")}
+                      className={clsx(
+                        "rounded-md px-2 py-0.5 font-medium",
+                        approvalFilter === "all" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
+                      )}
+                    >
+                      全部 ({approvals.length})
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+                    {visibleApprovals.length === 0 ? (
+                      <EmptyState
+                        icon={<CheckCircle2 className="h-6 w-6 text-emerald-400" />}
+                        title={approvalFilter === "pending" ? "暂无待审批闸门" : "还没有审批记录"}
+                        description="指挥官在方案签字、熔断升级、合入验收或外部发布时，会把结构化决策卡推送到这里。"
+                      />
+                    ) : (
+                      visibleApprovals.map((apr) => (
+                        <CommanderApprovalCard
+                          key={apr.id}
+                          approval={apr}
+                          compact
+                          onOpenSession={(sid) => selectSession(sid)}
+                          onDecided={() => {
+                            setDelegationRefreshKey((k) => k + 1)
+                            void loadGovernance(false)
+                            if (selectedSessionId) {
+                              void loadConversation(selectedSessionId, activeRepoId, true)
+                            }
+                          }}
+                        />
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 space-y-2 overflow-y-auto p-3">
+                  {visibleDelegations.length === 0 ? (
+                    <EmptyState
+                      icon={<GitFork className="h-6 w-6 text-fg-4" />}
+                      title="暂无委派子任务"
+                      description="指挥官拆解需求并通过 dispatch_task 派发给各仓库后，会在这里实时显示风险等级、验收契约和熔断轮次。"
+                    />
+                  ) : (
+                    visibleDelegations.map((d) => (
+                      <div key={d.id} className="rounded-xl border border-line bg-surface p-3">
+                        <div className="flex items-start gap-2">
+                          <span
+                            className={clsx(
+                              "mt-1 h-2 w-2 shrink-0 rounded-full",
+                              d.status === "running"
+                                ? "animate-pulse bg-blue-500"
+                                : d.status === "needs_input"
+                                  ? "bg-amber-500"
+                                  : d.status === "completed"
+                                    ? "bg-emerald-500"
+                                    : d.status === "failed"
+                                      ? "bg-red-500"
+                                      : "bg-fg-5",
+                            )}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-semibold text-fg">{d.title}</div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-4">
+                              <span className="rounded bg-elevated px-1.5 py-0.5 font-mono">{d.targetRepoName}</span>
+                              {d.riskLevel && (
+                                <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-blue-400">
+                                  {d.riskLevel}
+                                </span>
+                              )}
+                              <span
+                                className={clsx(
+                                  "rounded px-1.5 py-0.5 font-mono",
+                                  (d.followupCount ?? 0) >= (d.maxRounds ?? 3)
+                                    ? "bg-red-500/12 text-danger"
+                                    : "bg-elevated text-fg-4",
+                                )}
+                                title="追问轮次 / 熔断上限"
+                              >
+                                轮次 {d.followupCount ?? 0}/{d.maxRounds ?? 3}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {d.acceptanceCriteria && d.acceptanceCriteria.length > 0 && (
+                          <ul className="mt-2 space-y-0.5 border-t border-line/60 pt-1.5 text-[11px] text-fg-4">
+                            {d.acceptanceCriteria.slice(0, 3).map((c, idx) => (
+                              <li key={idx} className="truncate">
+                                · {c}
+                              </li>
+                            ))}
+                            {d.acceptanceCriteria.length > 3 && (
+                              <li className="text-[10px] text-fg-5">+{d.acceptanceCriteria.length - 3} 项验收标准</li>
+                            )}
+                          </ul>
+                        )}
+
+                        <div className="mt-2 flex items-center justify-between text-[10px] text-fg-5">
+                          <span>{formatRelative(d.updatedAt)}</span>
+                          {d.childSessionId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(
+                                  `/run?repo=${encodeURIComponent(d.qualifiedRepoId)}&session=${encodeURIComponent(d.childSessionId)}`,
+                                )
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:underline"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              查看子会话
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     ))
                   )}
                 </div>
-              </div>
-            ) : (
-              <div className="flex-1 space-y-2 overflow-y-auto p-3">
-                {visibleDelegations.length === 0 ? (
-                  <EmptyState
-                    icon={<GitFork className="h-6 w-6 text-fg-4" />}
-                    title="暂无委派子任务"
-                    description="指挥官拆解需求并通过 dispatch_task 派发给各仓库后，会在这里实时显示风险等级、验收契约和熔断轮次。"
-                  />
-                ) : (
-                  visibleDelegations.map((d) => (
-                    <div key={d.id} className="rounded-xl border border-line bg-surface p-3">
-                      <div className="flex items-start gap-2">
-                        <span
-                          className={clsx(
-                            "mt-1 h-2 w-2 shrink-0 rounded-full",
-                            d.status === "running"
-                              ? "animate-pulse bg-blue-500"
-                              : d.status === "needs_input"
-                                ? "bg-amber-500"
-                                : d.status === "completed"
-                                  ? "bg-emerald-500"
-                                  : d.status === "failed"
-                                    ? "bg-red-500"
-                                    : "bg-fg-5",
-                          )}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-semibold text-fg">{d.title}</div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-4">
-                            <span className="rounded bg-elevated px-1.5 py-0.5 font-mono">{d.targetRepoName}</span>
-                            {d.riskLevel && (
-                              <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-blue-400">
-                                {d.riskLevel}
-                              </span>
-                            )}
-                            <span
-                              className={clsx(
-                                "rounded px-1.5 py-0.5 font-mono",
-                                (d.followupCount ?? 0) >= (d.maxRounds ?? 3)
-                                  ? "bg-red-500/12 text-danger"
-                                  : "bg-elevated text-fg-4",
-                              )}
-                              title="追问轮次 / 熔断上限"
-                            >
-                              轮次 {d.followupCount ?? 0}/{d.maxRounds ?? 3}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {d.acceptanceCriteria && d.acceptanceCriteria.length > 0 && (
-                        <ul className="mt-2 space-y-0.5 border-t border-line/60 pt-1.5 text-[11px] text-fg-4">
-                          {d.acceptanceCriteria.slice(0, 3).map((c, idx) => (
-                            <li key={idx} className="truncate">
-                              · {c}
-                            </li>
-                          ))}
-                          {d.acceptanceCriteria.length > 3 && (
-                            <li className="text-[10px] text-fg-5">+{d.acceptanceCriteria.length - 3} 项验收标准</li>
-                          )}
-                        </ul>
-                      )}
-
-                      <div className="mt-2 flex items-center justify-between text-[10px] text-fg-5">
-                        <span>{formatRelative(d.updatedAt)}</span>
-                        {d.childSessionId && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              navigate(
-                                `/run?repo=${encodeURIComponent(d.qualifiedRepoId)}&session=${encodeURIComponent(d.childSessionId)}`,
-                              )
-                            }
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:underline"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            查看子会话
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </aside>
-        )}
-      </div>
+              )}
+            </aside>
+          )}
+        </div>
+      )}
     </div>
   )
 }

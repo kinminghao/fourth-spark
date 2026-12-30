@@ -1,0 +1,326 @@
+import { afterEach, describe, expect, mock, test } from "bun:test"
+import { act, type ReactElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { MemoryRouter } from "react-router-dom"
+import { CommanderFleetPanel } from "../../src/components/commander/CommanderFleetPanel"
+import type { CommanderRefreshJobSnapshot, CommanderRepoProfile } from "../../src/lib/api-client"
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+type Mounted = { container: HTMLDivElement; root: Root }
+const mounted: Mounted[] = []
+const originalFetch = globalThis.fetch
+
+function render(ui: ReactElement): Mounted {
+  const container = document.createElement("div")
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  act(() => {
+    root.render(<MemoryRouter>{ui}</MemoryRouter>)
+  })
+  const view = { container, root }
+  mounted.push(view)
+  return view
+}
+
+async function flushPromises(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+}
+
+function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event("input", { bubbles: true }))
+  el.dispatchEvent(new Event("change", { bubbles: true }))
+}
+
+afterEach(() => {
+  while (mounted.length > 0) {
+    const view = mounted.pop()
+    if (!view) continue
+    act(() => view.root.unmount())
+    view.container.remove()
+  }
+  globalThis.fetch = originalFetch
+})
+
+function makeProfiles(): CommanderRepoProfile[] {
+  const now = Date.now()
+  return [
+    {
+      repoKey: "github.com/acme/spark-core",
+      displayName: "spark-core",
+      gitUrl: "https://github.com/acme/spark-core.git",
+      domainGroup: "platform",
+      summaryOneLiner: "核心编排与集群控制面",
+      structuredData: {
+        positioning: { summary: "核心编排与集群控制面", ownership: "Platform Team", stage: "production" },
+        capabilities: ["多节点任务派发", "人工审批闸门"],
+        nonGoals: ["不负责移动端 UI 打包"],
+        techStack: ["TypeScript", "Bun", "Hono"],
+        envConstraints: ["PostgreSQL 16", "macOS / Linux"],
+        relations: { upstream: ["gitea"], downstream: ["spark-web"], protocols: ["HTTP", "MCP"] },
+        verifyCommands: {
+          build: "bun run build",
+          test: "bun run test",
+          lint: "bun run lint",
+          sources: ["package.json"],
+        },
+        redlines: {
+          highRiskPaths: ["packages/server/drizzle/"],
+          collaborationRules: ["禁止直接推送到 main"],
+        },
+      },
+      profileMarkdown: "## 1. 一句话定位与归属\n- 核心编排与集群控制面\n\n## 2. 核心能力与职责边界\n- 多节点派发",
+      humanNotes: "周五 18:00 后禁止发版",
+      pinnedFields: ["domainGroup"],
+      status: "ready",
+      analyzedCommitSha: "abcdef1234567890",
+      analyzedBranch: "main",
+      analyzedPeerId: "local-peer",
+      analyzedAt: now - 300_000,
+      lastDelegationId: "del-123",
+      lastError: null,
+      updatedByPeerId: "local-peer",
+      createdAt: now - 600_000,
+      updatedAt: now - 300_000,
+      persisted: true,
+      instances: [
+        {
+          peerId: "local-peer",
+          peerName: "MacBook-Pro",
+          isLocal: true,
+          repoId: "repo-1",
+          qualifiedRepoId: "repo-1",
+          name: "spark-core",
+          gitUrl: "https://github.com/acme/spark-core.git",
+          localPath: "/work/spark-core",
+          status: "active",
+          runtimeType: "opencode",
+          platform: "darwin",
+          tags: ["macos"],
+        },
+      ],
+    },
+    {
+      repoKey: "github.com/acme/ios-shell",
+      displayName: "ios-shell",
+      gitUrl: "https://github.com/acme/ios-shell.git",
+      domainGroup: "mobile",
+      summaryOneLiner: null,
+      structuredData: null,
+      profileMarkdown: null,
+      humanNotes: "",
+      pinnedFields: [],
+      status: "failed",
+      analyzedCommitSha: null,
+      analyzedBranch: null,
+      analyzedPeerId: null,
+      analyzedAt: null,
+      lastDelegationId: null,
+      lastError: "L0 探索超时",
+      updatedByPeerId: null,
+      createdAt: now - 100_000,
+      updatedAt: now - 100_000,
+      persisted: true,
+      instances: [
+        {
+          peerId: "peer-mini",
+          peerName: "Mac-Mini-CI",
+          isLocal: false,
+          repoId: "repo-2",
+          qualifiedRepoId: "peer~peer-mini~repo-2",
+          name: "ios-shell",
+          gitUrl: "https://github.com/acme/ios-shell.git",
+          localPath: "/srv/ios-shell",
+          status: "active",
+          runtimeType: "claude-code",
+          platform: "darwin",
+          tags: ["xcode"],
+        },
+      ],
+    },
+  ]
+}
+
+describe("CommanderFleetPanel & CommanderProfileDrawer", () => {
+  test("renders grouped profiles, filters, triggers batch/single refresh, and saves human governance in drawer", async () => {
+    let profiles = makeProfiles()
+    const requests: Array<{ url: string; method: string; body?: string }> = []
+
+    const runningJob: CommanderRefreshJobSnapshot = {
+      id: "job-1",
+      mode: "missing",
+      status: "running",
+      total: 2,
+      completed: 1,
+      succeeded: 1,
+      failed: 0,
+      skipped: 0,
+      items: [
+        {
+          repoKey: "github.com/acme/ios-shell",
+          displayName: "ios-shell",
+          targetPeerId: "peer-mini",
+          targetPeerName: "Mac-Mini-CI",
+          targetRepoId: "repo-2",
+          status: "running",
+          delegationId: "del-99",
+          error: null,
+          startedAt: Date.now(),
+          finishedAt: null,
+        },
+      ],
+      startedAt: Date.now(),
+      finishedAt: null,
+    }
+
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? "GET"
+      const body = typeof init?.body === "string" ? init.body : undefined
+      requests.push({ url, method, body })
+
+      if (url === "/api/commander/profiles" && method === "GET") {
+        return new Response(JSON.stringify({ items: profiles, total: profiles.length }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/commander/profiles/refresh-jobs" && method === "GET") {
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/commander/profiles/refresh" && method === "POST") {
+        return new Response(JSON.stringify(runningJob), {
+          status: 202,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === `/api/commander/profiles/refresh-jobs/${runningJob.id}` && method === "GET") {
+        return new Response(JSON.stringify({ ...runningJob, status: "completed", completed: 2, succeeded: 2 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url.startsWith("/api/commander/profiles/") && method === "PATCH") {
+        const patch = JSON.parse(body ?? "{}") as {
+          domainGroup?: string
+          summaryOneLiner?: string | null
+          humanNotes?: string
+          pinnedFields?: string[]
+        }
+        const updated = {
+          ...profiles[0],
+          domainGroup: patch.domainGroup ?? profiles[0].domainGroup,
+          summaryOneLiner: patch.summaryOneLiner !== undefined ? patch.summaryOneLiner : profiles[0].summaryOneLiner,
+          humanNotes: patch.humanNotes ?? profiles[0].humanNotes,
+          pinnedFields: patch.pinnedFields ?? profiles[0].pinnedFields,
+        }
+        profiles = [updated, profiles[1]]
+        return new Response(JSON.stringify(updated), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch
+
+    const view = render(<CommanderFleetPanel />)
+    await flushPromises()
+
+    // Overview counts and grouped cards
+    expect(view.container.textContent).toContain("spark-core")
+    expect(view.container.textContent).toContain("ios-shell")
+    expect(view.container.textContent).toContain("核心编排与集群控制面")
+    expect(view.container.textContent).toContain("L0 探索超时")
+    expect(view.container.textContent).toContain("abcdef1")
+
+    // Filter by keyword
+    const searchInput = view.container.querySelector('input[aria-label="搜索舰队仓库"]') as HTMLInputElement
+    act(() => {
+      setInputValue(searchInput, "ios-shell")
+    })
+    expect(view.container.querySelector('[data-repo-profile="github.com/acme/ios-shell"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-repo-profile="github.com/acme/spark-core"]')).toBeNull()
+
+    // Clear search
+    act(() => {
+      setInputValue(searchInput, "")
+    })
+    expect(view.container.querySelector('[data-repo-profile="github.com/acme/spark-core"]')).toBeTruthy()
+
+    // Trigger batch refresh ("探索缺失仓")
+    const missingBtn = Array.from(view.container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("探索缺失仓"),
+    )
+    expect(missingBtn).toBeTruthy()
+    await act(async () => {
+      missingBtn?.click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    const refreshCall = requests.find((r) => r.method === "POST" && r.url === "/api/commander/profiles/refresh")
+    expect(refreshCall).toBeTruthy()
+    expect(JSON.parse(refreshCall?.body ?? "{}")).toEqual({ mode: "missing", force: false })
+    expect(view.container.querySelector('[data-testid="fleet-refresh-job-banner"]')).toBeTruthy()
+    expect(view.container.textContent).toContain("进度 1/2")
+
+    // Open detail drawer for spark-core
+    const detailBtn = Array.from(
+      view.container.querySelector('[data-repo-profile="github.com/acme/spark-core"]')?.querySelectorAll("button") ??
+        [],
+    ).find((b) => b.textContent?.includes("详情与治理"))
+    expect(detailBtn).toBeTruthy()
+    act(() => {
+      detailBtn?.click()
+    })
+
+    const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    expect(dialog.textContent).toContain("查看来源调研会话")
+    expect(dialog.textContent).toContain("bun run build")
+    expect(dialog.textContent).toContain("packages/server/drizzle/")
+
+    // Toggle to full 6-section Markdown view
+    const mdTab = Array.from(dialog.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("完整 6 节 Markdown"),
+    )
+    act(() => {
+      mdTab?.click()
+    })
+    expect(dialog.textContent).toContain("一句话定位与归属")
+
+    // Edit humanNotes + lock summaryOneLiner + save
+    const notesTextarea = dialog.querySelector("#profile-human-notes") as HTMLTextAreaElement
+    act(() => {
+      setInputValue(notesTextarea, "高优核心仓：合入前必须双人复核")
+    })
+    const lockButtons = Array.from(dialog.querySelectorAll("button")).filter(
+      (b) => b.textContent?.includes("锁定字段") || b.textContent?.includes("已锁定"),
+    )
+    // Click second field lock button (summaryOneLiner)
+    act(() => {
+      lockButtons[1]?.click()
+    })
+
+    const saveBtn = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent?.includes("保存人工治理"))
+    expect(saveBtn).toBeTruthy()
+    await act(async () => {
+      saveBtn?.click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    const patchCall = requests.find((r) => r.method === "PATCH")
+    expect(patchCall?.url).toBe(`/api/commander/profiles/${encodeURIComponent("github.com/acme/spark-core")}`)
+    const patchBody = JSON.parse(patchCall?.body ?? "{}") as { humanNotes: string; pinnedFields: string[] }
+    expect(patchBody.humanNotes).toBe("高优核心仓：合入前必须双人复核")
+    expect(patchBody.pinnedFields).toContain("domainGroup")
+    expect(patchBody.pinnedFields).toContain("summaryOneLiner")
+  })
+})

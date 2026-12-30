@@ -56,7 +56,7 @@ const MAIN_NAV_ITEMS: NavItem[] = [
     segment: "commander",
     icon: Compass,
     label: "指挥官",
-    description: "全局编排 · 人工审批闸门",
+    description: "指挥台 · 舰队画像 · 集群健康",
     global: true,
     matchPrefix: "commander",
   },

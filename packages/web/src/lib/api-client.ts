@@ -96,6 +96,7 @@ export interface PeerSyncScope {
 
 export interface PeerCapabilities {
   runtimes: string[]
+  runtimeHealth?: Record<string, RuntimeHealthEntry>
   version?: string
   hostname?: string
   platform?: string
@@ -2969,8 +2970,273 @@ export interface CommanderBootstrapResponse {
       tags: string[]
       runningCount: number
       repoCount: number
+      runtimes?: string[]
+      runtimeHealth?: Record<string, RuntimeHealthEntry>
     }>
   }
+}
+
+export type RuntimeHealthLevel = "healthy" | "degraded" | "unavailable"
+
+export interface RuntimeHealthEntry {
+  installed: boolean
+  enabled: boolean
+  version?: string
+  health: RuntimeHealthLevel
+  reason?: string
+  checkedAt: number
+  cooldownUntil?: number
+}
+
+export interface CommanderNodeSummary {
+  peerId: string
+  peerName: string
+  isLocal: boolean
+  platform: string
+  tags: string[]
+  description: string
+  runningCount: number
+  repoCount: number
+  latencyMs: number | null
+  runtimes: string[]
+  runtimeHealth: Record<string, RuntimeHealthEntry>
+}
+
+export type CommanderRepoProfileStatus = "empty" | "refreshing" | "ready" | "stale" | "failed"
+
+export interface CommanderRepoProfileStructured {
+  positioning: {
+    summary?: string
+    ownership?: string
+    stage?: string
+  }
+  capabilities: string[]
+  nonGoals: string[]
+  techStack: string[]
+  envConstraints: string[]
+  relations: {
+    upstream: string[]
+    downstream: string[]
+    protocols: string[]
+  }
+  verifyCommands: {
+    build?: string
+    test?: string
+    lint?: string
+    sources?: string[]
+  }
+  redlines: {
+    highRiskPaths: string[]
+    collaborationRules: string[]
+  }
+}
+
+export type PartialCommanderRepoProfileStructured = {
+  positioning?: {
+    summary?: string
+    ownership?: string
+    stage?: string
+  }
+  capabilities?: string[]
+  nonGoals?: string[]
+  techStack?: string[]
+  envConstraints?: string[]
+  relations?: {
+    upstream?: string[]
+    downstream?: string[]
+    protocols?: string[]
+  }
+  verifyCommands?: {
+    build?: string
+    test?: string
+    lint?: string
+    sources?: string[]
+  }
+  redlines?: {
+    highRiskPaths?: string[]
+    collaborationRules?: string[]
+  }
+}
+
+export interface CommanderRepoInstance {
+  peerId: string
+  peerName: string
+  isLocal: boolean
+  repoId: string
+  qualifiedRepoId: string
+  name: string
+  gitUrl: string
+  localPath: string
+  status: string
+  runtimeType: string
+  platform: string
+  tags: string[]
+}
+
+export interface CommanderRepoProfile {
+  repoKey: string
+  displayName: string
+  gitUrl: string | null
+  domainGroup: string
+  summaryOneLiner: string | null
+  structuredData: CommanderRepoProfileStructured | null
+  profileMarkdown: string | null
+  humanNotes: string
+  pinnedFields: string[]
+  status: CommanderRepoProfileStatus
+  analyzedCommitSha: string | null
+  analyzedBranch: string | null
+  analyzedPeerId: string | null
+  analyzedAt: number | null
+  lastDelegationId: string | null
+  lastError: string | null
+  updatedByPeerId: string | null
+  createdAt: number | null
+  updatedAt: number | null
+  persisted?: boolean
+  instances?: CommanderRepoInstance[]
+}
+
+export type CommanderProfileRefreshMode = "single" | "missing" | "stale" | "all"
+export type CommanderRefreshJobStatus = "running" | "completed" | "failed"
+export type CommanderRefreshJobItemStatus = "queued" | "running" | "succeeded" | "failed" | "skipped"
+
+export interface CommanderRefreshJobItem {
+  repoKey: string
+  displayName: string
+  targetPeerId: string | null
+  targetPeerName: string | null
+  targetRepoId: string | null
+  status: CommanderRefreshJobItemStatus
+  delegationId: string | null
+  error: string | null
+  startedAt: number | null
+  finishedAt: number | null
+}
+
+export interface CommanderRefreshJobSnapshot {
+  id: string
+  mode: CommanderProfileRefreshMode
+  status: CommanderRefreshJobStatus
+  total: number
+  completed: number
+  succeeded: number
+  failed: number
+  skipped: number
+  items: CommanderRefreshJobItem[]
+  startedAt: number
+  finishedAt: number | null
+}
+
+export interface CommanderRepoScope {
+  mode: "all" | "include" | "exclude"
+  repoKeys?: string[]
+  domains?: string[]
+}
+
+export interface CommanderRoutingPolicy {
+  byRiskLevel: {
+    L0?: string | null
+    L1?: string | null
+    L2?: string | null
+    L3?: string | null
+  }
+  fallbackOrder: string[]
+  maxConcurrencyPerNode: number
+}
+
+export interface CommanderGovernancePolicy {
+  defaultMaxRounds: number
+  requirePlanApprovalForL3: boolean
+  globalRedlines: string[]
+}
+
+export interface CommanderConfig {
+  id: string
+  agentId: string | null
+  repoScope: CommanderRepoScope
+  routingPolicy: CommanderRoutingPolicy
+  governancePolicy: CommanderGovernancePolicy
+  updatedByPeerId: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CommanderConfigPatch {
+  agentId?: string | null
+  repoScope?: Partial<CommanderRepoScope>
+  routingPolicy?: {
+    byRiskLevel?: Partial<CommanderRoutingPolicy["byRiskLevel"]>
+    fallbackOrder?: string[]
+    maxConcurrencyPerNode?: number
+  }
+  governancePolicy?: Partial<CommanderGovernancePolicy>
+  updatedByPeerId?: string | null
+}
+
+export interface CommanderRepoProfilePatch {
+  displayName?: string
+  domainGroup?: string
+  summaryOneLiner?: string | null
+  humanNotes?: string
+  pinnedFields?: string[]
+  profileMarkdown?: string | null
+  structuredData?: PartialCommanderRepoProfileStructured | null
+  updatedByPeerId?: string | null
+}
+
+export interface CommanderImportRepoProfileItem {
+  repoKey?: string
+  repoId?: string
+  peerId?: string | null
+  displayName?: string
+  gitUrl?: string | null
+  domainGroup?: string
+  summaryOneLiner?: string | null
+  structuredData?: PartialCommanderRepoProfileStructured | null
+  profileMarkdown?: string | null
+  humanNotes?: string
+  pinnedFields?: string[]
+  status?: CommanderRepoProfileStatus
+  analyzedCommitSha?: string | null
+  analyzedBranch?: string | null
+  analyzedPeerId?: string | null
+  analyzedAt?: number | null
+}
+
+export interface CommanderImportRepoProfilesResult {
+  imported: number
+  created: number
+  updated: number
+  items: CommanderRepoProfile[]
+}
+
+export interface CommanderRefreshProfilesInput {
+  mode?: CommanderProfileRefreshMode
+  repo?: string
+  force?: boolean
+}
+
+export interface CommanderNodeProbeResult {
+  ok: boolean
+  online: boolean
+  node: CommanderNodeSummary
+}
+
+export interface CommanderNodeUpdatePatch {
+  tags?: string[]
+  description?: string
+}
+
+export async function getDelegation(
+  id: string,
+  opts?: { parentRepoId?: string | null; refresh?: boolean },
+): Promise<TaskDelegation> {
+  const qs = new URLSearchParams()
+  if (opts?.parentRepoId) qs.set("parentRepoId", opts.parentRepoId)
+  if (opts?.refresh === false) qs.set("refresh", "false")
+  const suffix = qs.toString()
+  return apiFetch<TaskDelegation>(`/api/delegations/${encodeURIComponent(id)}${suffix ? `?${suffix}` : ""}`)
 }
 
 export async function getCommanderBootstrap(): Promise<CommanderBootstrapResponse> {
@@ -3033,4 +3299,110 @@ export async function listCommanderDelegations(params?: {
   if (params?.refresh === false) qs.set("refresh", "false")
   const suffix = qs.toString()
   return apiFetch<{ items: TaskDelegation[] }>(`/api/commander/delegations${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function getCommanderConfig(id?: string): Promise<CommanderConfig> {
+  const qs = id?.trim() ? `?id=${encodeURIComponent(id.trim())}` : ""
+  return apiFetch<CommanderConfig>(`/api/commander/config${qs}`)
+}
+
+export async function updateCommanderConfig(patch: CommanderConfigPatch, id?: string): Promise<CommanderConfig> {
+  const qs = id?.trim() ? `?id=${encodeURIComponent(id.trim())}` : ""
+  return apiFetch<CommanderConfig>(`/api/commander/config${qs}`, {
+    method: "PUT",
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function listCommanderProfiles(params?: {
+  query?: string
+  domain?: string
+  envTag?: string
+  peer?: string
+  status?: string
+}): Promise<{ items: CommanderRepoProfile[]; total: number }> {
+  const qs = new URLSearchParams()
+  if (params?.query) qs.set("query", params.query)
+  if (params?.domain) qs.set("domain", params.domain)
+  if (params?.envTag) qs.set("envTag", params.envTag)
+  if (params?.peer) qs.set("peer", params.peer)
+  if (params?.status) qs.set("status", params.status)
+  const suffix = qs.toString()
+  return apiFetch<{ items: CommanderRepoProfile[]; total: number }>(
+    `/api/commander/profiles${suffix ? `?${suffix}` : ""}`,
+  )
+}
+
+export async function getCommanderProfile(repoKey: string): Promise<CommanderRepoProfile> {
+  return apiFetch<CommanderRepoProfile>(`/api/commander/profiles/${encodeURIComponent(repoKey)}`)
+}
+
+export async function updateCommanderProfile(
+  repoKey: string,
+  patch: CommanderRepoProfilePatch,
+): Promise<CommanderRepoProfile> {
+  return apiFetch<CommanderRepoProfile>(`/api/commander/profiles/${encodeURIComponent(repoKey)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function importCommanderProfiles(
+  items: CommanderImportRepoProfileItem[],
+  updatedByPeerId?: string | null,
+): Promise<CommanderImportRepoProfilesResult> {
+  const payload = updatedByPeerId !== undefined ? { items, updatedByPeerId } : { items }
+  return apiFetch<CommanderImportRepoProfilesResult>("/api/commander/profiles/import", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function deleteCommanderProfile(
+  repoKey: string,
+): Promise<{ ok: boolean; deleted: boolean; repoKey: string }> {
+  return apiFetch<{ ok: boolean; deleted: boolean; repoKey: string }>(
+    `/api/commander/profiles/${encodeURIComponent(repoKey)}`,
+    {
+      method: "DELETE",
+    },
+  )
+}
+
+export async function refreshCommanderProfiles(
+  input: CommanderRefreshProfilesInput = {},
+): Promise<CommanderRefreshJobSnapshot> {
+  return apiFetch<CommanderRefreshJobSnapshot>("/api/commander/profiles/refresh", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+export async function listCommanderRefreshJobs(): Promise<{ items: CommanderRefreshJobSnapshot[]; total: number }> {
+  return apiFetch<{ items: CommanderRefreshJobSnapshot[]; total: number }>("/api/commander/profiles/refresh-jobs")
+}
+
+export async function getCommanderRefreshJob(jobId: string): Promise<CommanderRefreshJobSnapshot> {
+  return apiFetch<CommanderRefreshJobSnapshot>(`/api/commander/profiles/refresh-jobs/${encodeURIComponent(jobId)}`)
+}
+
+export async function listCommanderNodes(): Promise<{ nodes: CommanderNodeSummary[] }> {
+  return apiFetch<{ nodes: CommanderNodeSummary[] }>("/api/commander/nodes")
+}
+
+export async function probeCommanderNode(peerId: string, runtimeType?: string): Promise<CommanderNodeProbeResult> {
+  return apiFetch<CommanderNodeProbeResult>(`/api/commander/nodes/${encodeURIComponent(peerId)}/probe`, {
+    method: "POST",
+    ...(runtimeType ? { body: JSON.stringify({ runtimeType }) } : {}),
+  })
+}
+
+export async function updateCommanderNode(
+  peerId: string,
+  patch: CommanderNodeUpdatePatch,
+): Promise<CommanderNodeSummary> {
+  return apiFetch<CommanderNodeSummary>(`/api/commander/nodes/${encodeURIComponent(peerId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  })
 }
