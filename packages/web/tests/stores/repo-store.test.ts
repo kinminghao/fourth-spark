@@ -27,6 +27,7 @@ describe("repo-store", () => {
       repos: [],
       activeRepoId: null,
       loading: false,
+      initialized: false,
       loadError: null,
     })
   })
@@ -72,6 +73,31 @@ describe("repo-store", () => {
     resolveRepos?.([])
     await promise
     expect(useRepoStore.getState().loading).toBe(false)
+    expect(useRepoStore.getState().initialized).toBe(true)
+  })
+
+  test("loadRepos({ silent: true }) refreshes without toggling loading state", async () => {
+    useRepoStore.setState({
+      repos: [{ id: "r1", name: "repo-1" } as Repo],
+      activeRepoId: "r1",
+      loading: false,
+      initialized: true,
+    })
+    let resolveRepos: (v: Repo[]) => void
+    mockListRepos.mockImplementation(
+      () =>
+        new Promise((r) => {
+          resolveRepos = r
+        }),
+    )
+
+    const promise = useRepoStore.getState().loadRepos({ silent: true })
+    expect(useRepoStore.getState().loading).toBe(false)
+
+    resolveRepos?.([{ id: "r1", name: "repo-1" } as Repo, { id: "r2", name: "repo-2" } as Repo])
+    await promise
+    expect(useRepoStore.getState().loading).toBe(false)
+    expect(useRepoStore.getState().repos).toHaveLength(2)
   })
 
   test("loadRepos stores fetched repos", async () => {

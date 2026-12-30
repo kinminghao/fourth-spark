@@ -8,9 +8,10 @@ interface RepoState {
   repos: Repo[]
   activeRepoId: string | null
   loading: boolean
+  initialized: boolean
   loadError: string | null
 
-  loadRepos: () => Promise<void>
+  loadRepos: (opts?: { silent?: boolean }) => Promise<void>
   setActiveRepo: (id: string | null) => void
   addRepo: (name: string, gitUrl: string, localPath: string, runtimeType?: string) => Promise<Repo | null>
   removeRepo: (id: string) => Promise<void>
@@ -21,10 +22,16 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   repos: [],
   activeRepoId: localStorage.getItem(STORAGE_KEY),
   loading: true,
+  initialized: false,
   loadError: null,
 
-  loadRepos: async () => {
-    set({ loading: true, loadError: null })
+  loadRepos: async (opts) => {
+    const silent = opts?.silent === true
+    if (!silent) {
+      set({ loading: true, loadError: null })
+    } else {
+      set({ loadError: null })
+    }
     try {
       const repos = await api.listRepos()
       const activeRepoId = get().activeRepoId
@@ -33,6 +40,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       set({
         repos,
         loading: false,
+        initialized: true,
         activeRepoId: valid ? activeRepoId : repos.length > 0 ? repos[0].id : null,
       })
       // Persist.
@@ -42,6 +50,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     } catch (error) {
       set({
         loading: false,
+        initialized: true,
         loadError: error instanceof Error ? error.message : "Failed to load repos",
       })
     }

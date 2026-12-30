@@ -82,6 +82,8 @@ function AppInner() {
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const repos = useRepoStore((s) => s.repos)
   const repoLoading = useRepoStore((s) => s.loading)
+  const repoInitialized = useRepoStore((s) => s.initialized)
+  const repoLoadError = useRepoStore((s) => s.loadError)
   const setActiveRepo = useRepoStore((s) => s.setActiveRepo)
 
   useEffect(() => {
@@ -127,7 +129,9 @@ function AppInner() {
     return () => orchestrator.stop()
   }, [activeRepoId])
 
-  if (repoLoading) {
+  // Only show the full-screen boot spinner before the initial repo fetch completes.
+  // Background refreshes (e.g. peer status changes, pull, scope switch) must never unmount <Layout> / <Routes>.
+  if (!repoInitialized && repoLoading) {
     return (
       <div className="flex h-screen items-center justify-center bg-base">
         <span className="h-6 w-6 animate-spin rounded-full border-2 border-fg-5 border-t-transparent" />
@@ -135,7 +139,7 @@ function AppInner() {
     )
   }
 
-  if (repos.length === 0 && location.pathname !== "/repos") {
+  if (repoInitialized && repos.length === 0 && !repoLoadError && location.pathname !== "/repos") {
     return (
       <>
         <Navigate to="/repos" replace />
