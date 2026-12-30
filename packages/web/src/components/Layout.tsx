@@ -39,6 +39,7 @@ import { CommandPalette } from "./CommandPalette"
 import { GuideTour } from "./GuideTour"
 import { sectionFromPath } from "./guide-steps"
 import { PeerStatusMenu } from "./PeerStatusMenu"
+import { QuotaUsagePopover } from "./QuotaUsagePopover"
 import { SpeechPlayer } from "./SpeechPlayer"
 
 interface NavItem {
@@ -1033,6 +1034,7 @@ function DesktopIconRail({
   const [railFocused, setRailFocused] = useState(false)
   const [brandOpen, setBrandOpen] = useState(false)
   const [repoOpen, setRepoOpen] = useState(false)
+  const [quotaOpen, setQuotaOpen] = useState(false)
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const navRef = useRef<HTMLElement>(null)
@@ -1050,7 +1052,7 @@ function DesktopIconRail({
   // When a popover closes (e.g. after selecting a repo), browsers may not fire
   // mouseleave on <nav> if the pointer was over the unmounted popover. Collapse
   // immediately unless the pointer is still hovering the rail itself.
-  const anyPopoverOpen = brandOpen || repoOpen
+  const anyPopoverOpen = brandOpen || repoOpen || quotaOpen
   useEffect(() => {
     if (prevPopoverOpenRef.current && !anyPopoverOpen) {
       const stillHovering = navRef.current?.matches(":hover") ?? false
@@ -1084,10 +1086,11 @@ function DesktopIconRail({
   const dockIdxMainStart = 3
   const dockIdxRepos = dockIdxMainStart + MAIN_NAV_ITEMS.length
   const dockIdxAnalytics = dockIdxRepos + 1
-  const dockIdxTheme = dockIdxRepos + 2
-  const dockIdxGuide = dockIdxRepos + 3
-  const dockIdxGitHub = dockIdxRepos + 4
-  const dockIdxSettings = dockIdxRepos + 5
+  const dockIdxQuota = dockIdxRepos + 2
+  const dockIdxTheme = dockIdxRepos + 3
+  const dockIdxGuide = dockIdxRepos + 4
+  const dockIdxGitHub = dockIdxRepos + 5
+  const dockIdxSettings = dockIdxRepos + 6
 
   return (
     <div className="relative z-40 w-12 shrink-0">
@@ -1350,6 +1353,15 @@ function DesktopIconRail({
               )
             }}
           </NavLink>
+
+          <QuotaUsagePopover
+            expanded={expanded}
+            dockIndex={dockIdxQuota}
+            hoveredIndex={hoveredIndex}
+            dockIconScale={dockIconScale}
+            onHover={setHoveredIndex}
+            onOpenChange={setQuotaOpen}
+          />
 
           <button
             type="button"
