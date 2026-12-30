@@ -266,6 +266,7 @@ describe("inbox-service pure state machine", () => {
       inbox: 2,
       unread: 2,
       running: 1,
+      bookmarked: 0,
       snoozed: 0,
       archived: 1,
     })
@@ -407,6 +408,7 @@ describe("inbox-service pure state machine", () => {
       inbox: 2,
       unread: 2,
       running: 0,
+      bookmarked: 0,
       snoozed: 0,
       archived: 0,
     })
@@ -418,6 +420,7 @@ describe("inbox-service pure state machine", () => {
       inbox: 1,
       unread: 1,
       running: 1,
+      bookmarked: 0,
       snoozed: 0,
       archived: 0,
     })
@@ -465,5 +468,124 @@ describe("inbox-service pure state machine", () => {
     expect(shouldSuppressSessionInboxEvent({ policy: "always", eventType: "completed", hasExistingRow: false })).toBe(
       false,
     )
+  })
+
+  test("bookmarked items stay in bookmarked status on new events, leave inbox unread counts, and sort by bookmarkedAt", () => {
+    const bookmarkedRow: InboxStateRecord = {
+      itemKey: "session:s-star",
+      itemType: "session",
+      repoId: "r1",
+      sessionId: "s-star",
+      triageStatus: "bookmarked",
+      eventType: "completed",
+      previewText: "saved summary",
+      snoozedUntil: null,
+      readAt: 2000,
+      archivedAt: null,
+      bookmarkedAt: 2000,
+      lastEventAt: 1500,
+      createdAt: 1000,
+      updatedAt: 2000,
+    }
+
+    // New completion keeps the item inside bookmarked while updating preview & unread dot
+    const afterReply = computeNextInboxRow(
+      bookmarkedRow,
+      { sessionId: "s-star", repoId: "r1", eventType: "completed", previewText: "fresh update", eventAt: 10_000 },
+      10_000,
+    )
+    expect(afterReply.triageStatus).toBe("bookmarked")
+    expect(afterReply.bookmarkedAt).toBe(2000)
+    expect(afterReply.readAt).toBeNull()
+    expect(afterReply.previewText).toBe("fresh update")
+
+    // Same for entity (issue/pr) rows
+    const bookmarkedIssue: InboxStateRecord = {
+      itemKey: "issue:i1",
+      itemType: "issue",
+      repoId: "r1",
+      sessionId: null,
+      issueId: "i1",
+      prId: null,
+      triageStatus: "bookmarked",
+      eventType: "issue_updated",
+      previewText: "old comment",
+      snoozedUntil: null,
+      readAt: 2000,
+      archivedAt: null,
+      bookmarkedAt: 2000,
+      lastEventAt: 1500,
+      createdAt: 1000,
+      updatedAt: 2000,
+    }
+    const afterComment = computeNextEntityInboxRow(
+      bookmarkedIssue,
+      {
+        itemType: "issue",
+        entityId: "i1",
+        repoId: "r1",
+        eventType: "issue_comment",
+        previewText: "new comment",
+        eventAt: 12_000,
+      },
+      12_000,
+    )
+    expect(afterComment.triageStatus).toBe("bookmarked")
+    expect(afterComment.bookmarkedAt).toBe(2000)
+    expect(afterComment.readAt).toBeNull()
+
+    const base = (overrides: Partial<InboxItemDto>): InboxItemDto => ({
+      itemKey: `session:${overrides.sessionId ?? "x"}`,
+      sessionId: overrides.sessionId ?? "x",
+      repoId: "r1",
+      repoName: "repo-1",
+      repoLocalPath: "/repo-1",
+      sessionTitle: "Task",
+      agent: "Coder",
+      customAgentId: null,
+      customAgentName: null,
+      runtimeType: "opencode",
+      issueId: null,
+      triageStatus: "inbox",
+      eventType: "completed",
+      liveStatus: "idle",
+      previewText: "",
+      readAt: null,
+      archivedAt: null,
+      bookmarkedAt: null,
+      snoozedUntil: null,
+      lastEventAt: 1000,
+      linkCount: 0,
+      sessionCompletedAt: null,
+      ...overrides,
+    })
+
+    const all: InboxItemDto[] = [
+      base({ sessionId: "s-inbox", triageStatus: "inbox", readAt: null }),
+      base({ sessionId: "s-star-old", triageStatus: "bookmarked", bookmarkedAt: 3000, readAt: 3000 }),
+      base({
+        sessionId: "s-star-busy",
+        triageStatus: "bookmarked",
+        bookmarkedAt: 5000,
+        eventType: "running",
+        liveStatus: "busy",
+        readAt: 5000,
+      }),
+    ]
+
+    const inboxRes = buildInboxListResponse(all, "inbox")
+    expect(inboxRes.items.map((i) => i.sessionId)).toEqual(["s-inbox"])
+    expect(inboxRes.counts).toEqual({
+      inbox: 1,
+      unread: 1,
+      running: 1,
+      bookmarked: 2,
+      snoozed: 0,
+      archived: 0,
+    })
+
+    // Bookmarked bucket keeps actively running bookmarked items visible and sorts newest bookmarked first
+    const starRes = buildInboxListResponse(all, "bookmarked")
+    expect(starRes.items.map((i) => i.sessionId)).toEqual(["s-star-busy", "s-star-old"])
   })
 })

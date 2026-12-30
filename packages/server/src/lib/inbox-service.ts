@@ -27,7 +27,7 @@ export type InboxItemType = "session" | "issue" | "pr"
 export const ALL_INBOX_SOURCES = ["session", "scheduled", "issue", "pr"] as const
 export type InboxSource = (typeof ALL_INBOX_SOURCES)[number]
 const VALID_INBOX_SOURCES = new Set<string>(ALL_INBOX_SOURCES)
-export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
+export type InboxTriageStatus = "inbox" | "bookmarked" | "snoozed" | "archived"
 export type InboxEventType =
   | "needs_input"
   | "error"
@@ -38,8 +38,8 @@ export type InboxEventType =
   | "pr_opened"
   | "pr_conflict"
   | "pr_comment"
-export type InboxBucket = "inbox" | "running" | "snoozed" | "archived"
-export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze"
+export type InboxBucket = "inbox" | "running" | "bookmarked" | "snoozed" | "archived"
+export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze" | "bookmark" | "unbookmark"
 
 export interface InboxLinkedRef {
   id: string
@@ -61,6 +61,7 @@ export interface InboxStateRecord {
   snoozedUntil: number | null
   readAt: number | null
   archivedAt: number | null
+  bookmarkedAt?: number | null
   lastEventAt: number
   createdAt: number
   updatedAt: number
@@ -109,6 +110,7 @@ export interface InboxItemDto {
   previewText: string
   readAt: number | null
   archivedAt: number | null
+  bookmarkedAt?: number | null
   snoozedUntil: number | null
   lastEventAt: number
   linkCount: number
@@ -123,6 +125,7 @@ export interface InboxCounts {
   inbox: number
   unread: number
   running: number
+  bookmarked: number
   snoozed: number
   archived: number
 }
@@ -419,6 +422,7 @@ export function computeNextInboxRow(
       // A freshly started running task is not unread until it finishes, errors, or asks for input.
       readAt: params.eventType === "running" ? now : null,
       archivedAt: null,
+      bookmarkedAt: null,
       lastEventAt: eventAt,
       createdAt: now,
       updatedAt: now,
@@ -452,15 +456,18 @@ export function computeNextInboxRow(
     }
   }
 
-  // Meaningful new event (needs_input / error / completed) floats the item back to Inbox as unread.
+  // Keep bookmarked items inside the Bookmarks section while refreshing their preview
+  // and unread dot; archived / snoozed items float back to Inbox as unread.
+  const keepBookmarked = existing.triageStatus === "bookmarked"
   return {
     ...existing,
     repoId: params.repoId,
-    triageStatus: "inbox",
+    triageStatus: keepBookmarked ? "bookmarked" : "inbox",
     eventType: params.eventType,
     previewText: nextPreview,
     snoozedUntil: null,
     archivedAt: null,
+    bookmarkedAt: keepBookmarked ? (existing.bookmarkedAt ?? now) : null,
     readAt: null,
     lastEventAt: Math.max(eventAt, existing.lastEventAt),
     updatedAt: now,
@@ -497,6 +504,7 @@ export function computeNextEntityInboxRow(
       snoozedUntil: null,
       readAt: null,
       archivedAt: null,
+      bookmarkedAt: null,
       lastEventAt: eventAt,
       createdAt: now,
       updatedAt: now,
@@ -517,14 +525,16 @@ export function computeNextEntityInboxRow(
     }
   }
 
+  const keepBookmarked = existing.triageStatus === "bookmarked"
   return {
     ...existing,
     repoId: params.repoId,
-    triageStatus: "inbox",
+    triageStatus: keepBookmarked ? "bookmarked" : "inbox",
     eventType: params.eventType,
     previewText: nextPreview,
     snoozedUntil: null,
     archivedAt: null,
+    bookmarkedAt: keepBookmarked ? (existing.bookmarkedAt ?? now) : null,
     readAt: null,
     lastEventAt: Math.max(eventAt, existing.lastEventAt),
     updatedAt: now,
@@ -547,6 +557,9 @@ export function computeInboxPriority(item: Pick<InboxItemDto, "eventType" | "rea
 
 export function sortInboxItems(items: InboxItemDto[], bucket: InboxBucket): InboxItemDto[] {
   const copy = [...items]
+  if (bucket === "bookmarked") {
+    return copy.sort((a, b) => (b.bookmarkedAt ?? b.lastEventAt) - (a.bookmarkedAt ?? a.lastEventAt))
+  }
   if (bucket === "snoozed") {
     return copy.sort((a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0))
   }
@@ -611,6 +624,7 @@ function toRecordFromDb(row: typeof inboxStates.$inferSelect): InboxStateRecord 
     snoozedUntil: row.snoozedUntil,
     readAt: row.readAt,
     archivedAt: row.archivedAt,
+    bookmarkedAt: row.bookmarkedAt,
     lastEventAt: row.lastEventAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -658,6 +672,7 @@ export async function recordIssueInboxEvent(params: {
           snoozedUntil: next.snoozedUntil,
           readAt: next.readAt,
           archivedAt: next.archivedAt,
+          bookmarkedAt: next.bookmarkedAt ?? null,
           lastEventAt: next.lastEventAt,
           updatedAt: next.updatedAt,
         },
@@ -718,6 +733,7 @@ export async function recordPrInboxEvent(params: {
           snoozedUntil: next.snoozedUntil,
           readAt: next.readAt,
           archivedAt: next.archivedAt,
+          bookmarkedAt: next.bookmarkedAt ?? null,
           lastEventAt: next.lastEventAt,
           updatedAt: next.updatedAt,
         },
@@ -855,6 +871,7 @@ export async function recordInboxEvent(params: {
           snoozedUntil: next.snoozedUntil,
           readAt: next.readAt,
           archivedAt: next.archivedAt,
+          bookmarkedAt: next.bookmarkedAt ?? null,
           lastEventAt: next.lastEventAt,
           updatedAt: next.updatedAt,
         },
@@ -924,6 +941,7 @@ export async function applyInboxAction(
         snoozedUntil: null,
         readAt: null,
         archivedAt: null,
+        bookmarkedAt: null,
         lastEventAt: sessionRow.timeUpdated || now,
         createdAt: now,
         updatedAt: now,
@@ -949,6 +967,7 @@ export async function applyInboxAction(
         snoozedUntil: null,
         readAt: null,
         archivedAt: null,
+        bookmarkedAt: null,
         lastEventAt: issueRow.updatedAt || now,
         createdAt: now,
         updatedAt: now,
@@ -979,6 +998,7 @@ export async function applyInboxAction(
         snoozedUntil: null,
         readAt: null,
         archivedAt: null,
+        bookmarkedAt: null,
         lastEventAt: prRow.updatedAt || now,
         createdAt: now,
         updatedAt: now,
@@ -1001,6 +1021,7 @@ export async function applyInboxAction(
         ...base,
         triageStatus: "archived",
         archivedAt: now,
+        bookmarkedAt: null,
         snoozedUntil: null,
         readAt: base.readAt ?? now,
         updatedAt: now,
@@ -1011,7 +1032,30 @@ export async function applyInboxAction(
         ...base,
         triageStatus: "inbox",
         archivedAt: null,
+        bookmarkedAt: null,
         snoozedUntil: null,
+        updatedAt: now,
+      }
+      break
+    case "bookmark":
+      updated = {
+        ...base,
+        triageStatus: "bookmarked",
+        bookmarkedAt: base.bookmarkedAt ?? now,
+        archivedAt: null,
+        snoozedUntil: null,
+        readAt: base.readAt ?? now,
+        updatedAt: now,
+      }
+      break
+    case "unbookmark":
+      updated = {
+        ...base,
+        triageStatus: "inbox",
+        bookmarkedAt: null,
+        archivedAt: null,
+        snoozedUntil: null,
+        readAt: base.readAt ?? now,
         updatedAt: now,
       }
       break
@@ -1022,6 +1066,7 @@ export async function applyInboxAction(
         triageStatus: "snoozed",
         snoozedUntil: until,
         archivedAt: null,
+        bookmarkedAt: null,
         readAt: base.readAt ?? now,
         updatedAt: now,
       }
@@ -1035,6 +1080,7 @@ export async function applyInboxAction(
       ...updated,
       issueId: updated.issueId ?? null,
       prId: updated.prId ?? null,
+      bookmarkedAt: updated.bookmarkedAt ?? null,
     })
     .onConflictDoUpdate({
       target: inboxStates.itemKey,
@@ -1043,6 +1089,7 @@ export async function applyInboxAction(
         snoozedUntil: updated.snoozedUntil,
         readAt: updated.readAt,
         archivedAt: updated.archivedAt,
+        bookmarkedAt: updated.bookmarkedAt ?? null,
         updatedAt: updated.updatedAt,
       },
     })
@@ -1288,6 +1335,7 @@ async function backfillInitialInboxIfEmpty(): Promise<void> {
       snoozedUntil: null,
       readAt: now,
       archivedAt: null,
+      bookmarkedAt: null,
       lastEventAt: s.timeUpdated || s.timeCreated || now,
       createdAt: now,
       updatedAt: now,
@@ -1526,6 +1574,7 @@ export async function listInboxItems(params?: {
         previewText: r.state.previewText,
         readAt: r.state.readAt,
         archivedAt: r.state.archivedAt,
+        bookmarkedAt: r.state.bookmarkedAt,
         snoozedUntil: r.state.snoozedUntil,
         lastEventAt: r.state.lastEventAt,
         linkCount: 0,
@@ -1562,6 +1611,7 @@ export async function listInboxItems(params?: {
         previewText: r.state.previewText,
         readAt: r.state.readAt,
         archivedAt: r.state.archivedAt,
+        bookmarkedAt: r.state.bookmarkedAt,
         snoozedUntil: r.state.snoozedUntil,
         lastEventAt: r.state.lastEventAt,
         linkCount: 0,
@@ -1625,6 +1675,7 @@ export async function listInboxItems(params?: {
       previewText: r.state.previewText,
       readAt: r.state.readAt,
       archivedAt: r.state.archivedAt,
+      bookmarkedAt: r.state.bookmarkedAt,
       snoozedUntil: r.state.snoozedUntil,
       lastEventAt: r.state.lastEventAt,
       linkCount: linkedIssues.length + linkedPrs.length,
@@ -1668,11 +1719,17 @@ export function buildInboxListResponse(
     inbox: 0,
     unread: 0,
     running: 0,
+    bookmarked: 0,
     snoozed: 0,
     archived: 0,
   }
   for (const item of scopedItems) {
     const activelyRunning = isInboxItemActivelyRunning(item)
+    if (item.triageStatus === "bookmarked") {
+      counts.bookmarked += 1
+      if (activelyRunning) counts.running += 1
+      continue
+    }
     if (activelyRunning) {
       counts.running += 1
       continue
@@ -1690,6 +1747,7 @@ export function buildInboxListResponse(
   let filtered = scopedItems.filter((item) => {
     const activelyRunning = isInboxItemActivelyRunning(item)
     if (bucket === "running") return activelyRunning
+    if (bucket === "bookmarked") return item.triageStatus === "bookmarked"
     if (activelyRunning) return false
     return item.triageStatus === bucket
   })

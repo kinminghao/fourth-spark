@@ -1941,7 +1941,7 @@ export async function fetchAnalyticsSummary(
 export type InboxItemType = "session" | "issue" | "pr"
 export const ALL_INBOX_SOURCES = ["session", "scheduled", "issue", "pr"] as const
 export type InboxSource = (typeof ALL_INBOX_SOURCES)[number]
-export type InboxTriageStatus = "inbox" | "snoozed" | "archived"
+export type InboxTriageStatus = "inbox" | "bookmarked" | "snoozed" | "archived"
 export type InboxEventType =
   | "needs_input"
   | "error"
@@ -1952,8 +1952,8 @@ export type InboxEventType =
   | "pr_opened"
   | "pr_conflict"
   | "pr_comment"
-export type InboxBucket = "inbox" | "running" | "snoozed" | "archived"
-export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze"
+export type InboxBucket = "inbox" | "running" | "bookmarked" | "snoozed" | "archived"
+export type InboxAction = "read" | "unread" | "archive" | "unarchive" | "snooze" | "bookmark" | "unbookmark"
 
 export interface InboxLinkedRef {
   id: string
@@ -1991,6 +1991,7 @@ export interface InboxItem {
   previewText: string
   readAt: number | null
   archivedAt: number | null
+  bookmarkedAt?: number | null
   snoozedUntil: number | null
   lastEventAt: number
   linkCount: number
@@ -2005,6 +2006,7 @@ export interface InboxCounts {
   inbox: number
   unread: number
   running: number
+  bookmarked: number
   snoozed: number
   archived: number
 }
