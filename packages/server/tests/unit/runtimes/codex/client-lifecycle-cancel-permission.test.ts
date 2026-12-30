@@ -488,4 +488,110 @@ describe("CodexClient calibrated parity with Antigravity", () => {
     expect(merged.messages[1].parts?.[1]?.state?.status).toBe("completed")
     expect(merged.messages[1].parts?.[1]?.output).toBe("ok")
   })
+
+  test("discoverDefaultConfig invalidates stale CLI version cache, paginates model/list, and reads config/read defaults", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-version-refresh-"))
+    tempDirs.push(dir)
+    const cachePath = join(dir, "codex-config-cache.json")
+
+    // Seed stale cache written by an older Codex CLI version (0.142.4)
+    const stale = buildCodexSessionConfig(
+      [{ id: "gpt-5.5", model: "gpt-5.5", displayName: "GPT-5.5", isDefault: true }],
+      {},
+    )
+    await writeCodexConfigCache(stale, cachePath, { cliVersion: "0.142.4" })
+
+    const scriptPath = join(dir, "fake-codex-0180.ts")
+    const binPath = join(dir, "fake-codex-0180.sh")
+    writeFileSync(
+      scriptPath,
+      `
+if (process.argv.includes("--version")) {
+  process.stdout.write("codex-cli 0.180.0\\n")
+  process.exit(0)
+}
+const write = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n")
+const decoder = new TextDecoder()
+let buffer = ""
+for await (const chunk of Bun.stdin.stream()) {
+  buffer += decoder.decode(chunk, { stream: true })
+  const lines = buffer.split("\\n")
+  buffer = lines.pop() ?? ""
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const msg = JSON.parse(line)
+    if (msg.method === "initialize") {
+      write({ id: msg.id, result: { userAgent: "fourth-spark/0.180.0 (Mac OS)" } })
+    } else if (msg.method === "model/list") {
+      if (!msg.params?.cursor) {
+        write({
+          id: msg.id,
+          result: {
+            nextCursor: "page-2",
+            data: [
+              {
+                id: "gpt-6.3-astra",
+                model: "gpt-6.3-astra",
+                displayName: "GPT-6.3-Astra",
+                isDefault: true,
+                defaultReasoningEffort: "medium",
+                supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }, { reasoningEffort: "ultra" }],
+              },
+            ],
+          },
+        })
+      } else {
+        write({
+          id: msg.id,
+          result: {
+            nextCursor: null,
+            data: [
+              {
+                id: "gpt-6.2-astra",
+                model: "gpt-6.2-astra",
+                displayName: "GPT-6.2-Astra",
+                defaultReasoningEffort: "medium",
+                supportedReasoningEfforts: [
+                  { reasoningEffort: "low" },
+                  { reasoningEffort: "high" },
+                  { reasoningEffort: "max" },
+                  { reasoningEffort: "ultra" },
+                ],
+              },
+            ],
+          },
+        })
+      }
+    } else if (msg.method === "config/read") {
+      write({
+        id: msg.id,
+        result: { config: { model: "gpt-6.2-astra", model_reasoning_effort: "high" } },
+      })
+    }
+  }
+}
+`,
+    )
+    writeFileSync(binPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`)
+    chmodSync(binPath, 0o755)
+
+    const client = new CodexClient(dir, {
+      binary: binPath,
+      configCachePath: cachePath,
+    })
+    try {
+      const cfg = await client.discoverDefaultConfig()
+      const byId = new Map(
+        (
+          (cfg?.configOptions ?? []) as Array<{ id: string; currentValue: string; options: Array<{ value: string }> }>
+        ).map((o) => [o.id, o]),
+      )
+      expect(byId.get("model")?.options.map((o) => o.value)).toEqual(["gpt-6.3-astra", "gpt-6.2-astra"])
+      expect(byId.get("model")?.currentValue).toBe("gpt-6.2-astra")
+      expect(byId.get("thought_level")?.currentValue).toBe("high")
+      expect(byId.get("thought_level")?.options.map((o) => o.value)).toEqual(["low", "high", "max", "ultra"])
+    } finally {
+      client.killAllSync()
+    }
+  })
 })

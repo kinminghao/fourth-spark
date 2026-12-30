@@ -15,6 +15,7 @@
 //                         MCP tools keep compiling
 // ---------------------------------------------------------------------------
 
+import { runtimeDiscovery } from "../core/runtime-discovery"
 import { createDefaultRuntimeManager } from "../core/runtime-manager"
 import { createAntigravityProvider } from "../runtimes/antigravity/provider"
 import { createClaudeCodeProvider } from "../runtimes/claude-code/provider"
@@ -22,7 +23,15 @@ import { createCodexProvider } from "../runtimes/codex/provider"
 import { createOpenCodeProvider } from "../runtimes/opencode/provider"
 import { PORT } from "./config"
 
-const manager = createDefaultRuntimeManager()
+const manager = createDefaultRuntimeManager({
+  onStartup: async () => {
+    await runtimeDiscovery.getCatalog({ refresh: true })
+  },
+  isRuntimeAvailable: async (runtimeId) => {
+    const available = await runtimeDiscovery.getAvailableRuntimeIds()
+    return available.includes(runtimeId)
+  },
+})
 manager.registerProvider(createOpenCodeProvider(PORT))
 manager.registerProvider(createClaudeCodeProvider(PORT))
 manager.registerProvider(createAntigravityProvider(PORT))

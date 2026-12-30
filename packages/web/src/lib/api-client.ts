@@ -43,7 +43,24 @@ export interface RuntimeCapabilities {
 export interface RuntimeInfo {
   id: string
   name: string
+  shortLabel?: string
+  description?: string
+  installUrl?: string
+  minVersion?: string
   capabilities: RuntimeCapabilities
+  installed?: boolean
+  version?: string
+  versionSupported?: boolean
+  versionWarning?: string
+  enabled?: boolean
+  userDisabled?: boolean
+  available?: boolean
+}
+
+export interface RuntimeCatalogResponse {
+  runtimes: RuntimeInfo[]
+  defaultRuntime: string | null
+  preferredDefaultRuntime?: string | null
 }
 
 export interface ConfigRestoreWarning {
@@ -468,8 +485,23 @@ export async function listRepos(): Promise<Repo[]> {
   return unwrapList<Repo>(await apiFetch<unknown>(`/api/repos${suffix ? `?${suffix}` : ""}`), "repos")
 }
 
-export async function listRuntimes(): Promise<{ runtimes: RuntimeInfo[]; defaultRuntime: string }> {
-  return apiFetch<{ runtimes: RuntimeInfo[]; defaultRuntime: string }>("/api/runtimes")
+export async function listRuntimes(options?: { refresh?: boolean }): Promise<RuntimeCatalogResponse> {
+  const qs = options?.refresh ? "?refresh=1" : ""
+  return apiFetch<RuntimeCatalogResponse>(`/api/runtimes${qs}`)
+}
+
+export async function setRuntimeEnabled(runtimeId: string, enabled: boolean): Promise<RuntimeCatalogResponse> {
+  return apiFetch<RuntimeCatalogResponse>(`/api/runtimes/${encodeURIComponent(runtimeId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ enabled }),
+  })
+}
+
+export async function setDefaultRuntime(runtimeId: string | null): Promise<RuntimeCatalogResponse> {
+  return apiFetch<RuntimeCatalogResponse>("/api/runtimes/default", {
+    method: "PUT",
+    body: JSON.stringify({ runtimeId }),
+  })
 }
 
 export async function createRepo(name: string, gitUrl: string, localPath: string, runtimeType?: string): Promise<Repo> {

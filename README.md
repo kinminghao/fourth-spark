@@ -1,31 +1,15 @@
 # Fourth Spark
 
-自托管的 AI Agent 平台 — 在浏览器中管理多个 Git 仓库，与 AI Agent 实时对话，让它们直接操作你的代码。
+自托管的多运行时 AI Agent 工程工作台 — 在一个浏览器界面中，跨仓库、跨运行时、跨设备调度你的 AI 编码团队。
 
 ## 它解决什么问题
 
-你有多个代码仓库，想让 AI Agent 并行处理不同项目的任务。Fourth Spark 把每个仓库隔离成独立的 Agent 运行时，每个任务还可以创建 Git Worktree 做到分支级隔离。通过统一的 Web UI 管理所有对话、Issue、PR，并自动处理账号限额切换、会话中断恢复、截断续写等运维琐事。支持本地多账号轮换，也可连接远程账号池实现多机共享。
+当你同时维护多个代码仓库、混用多款 AI Coding CLI（OpenCode、Claude Code、Antigravity、Codex），甚至在多台开发机上并行推进任务时，传统终端很容易变成“满屏标签页 + 上下文割裂 + 反复盯盘”的体力活。
 
-## 架构
-
-```
-Browser (React + Vite)  ·  iOS App (Capacitor)
-    │
-    ▼
-Server (Bun + Hono :3000 / HTTPS :3443)
-    │
-    ├── RuntimeManager ──── 可插拔多运行时：OpenCode (:8081–8199) + Claude Code (stdio)
-    ├── SessionMonitor ──── 状态轮询 / 截断续写 / 空响应重试 / 停滞检测
-    ├── WorkspaceManager ── Git Worktree 任务隔离
-    ├── SyncScheduler ───── 每小时自动同步 Issue/PR/Milestone/Comment/Tag
-    ├── AccountPool ─────── 本地多账号轮换 或 Cloud 账号池 (lease)
-    ├── MCP Server ──────── Git 平台操作代理 (GitHub · Gitea · GitLab)
-    ├── SenseVoice ──────── 本地语音转文字 (离线 STT)
-    ├── TLS Manager ─────── 自签证书，LAN HTTPS 访问
-    └── PostgreSQL ──────── 20 张表全量持久化
-```
-
-每个仓库对应一个独立的 Agent 运行时进程（OpenCode 或 Claude Code），端口/进程自动管理，互不干扰。
+Fourth Spark 把所有仓库、会话、Issue、PR 与多台设备收拢到同一个工作台：
+- **先分诊，再决策**：统一收件箱汇集所有需要你拍板或出错的任务，决策视图直接展示结论与变更，像做 Code Review 一样对段落和表格批注反馈。
+- **跨仓库、跨设备协作**：按仓库或自定义 Agent 混用 4 大运行时，每个任务可用 Git Worktree 做到分支级隔离；支持定时调度、跨仓库/跨机器任务委派与多设备双向资产同步。
+- **少操心运维琐事**：自动处理高危命令拦截、截断续写、空响应重试与会话中断恢复，集中查看多供应商账号与额度，全量数据持久化在 PostgreSQL 中。
 
 ## 快速开始
 
@@ -35,55 +19,75 @@ npm install -g fourth-spark    # 自动下载对应平台二进制
 fourth-spark start              # 拉起 PostgreSQL + 后台启动
 ```
 
-访问 **http://localhost:3000**，注册你的第一个仓库即可开始。
+访问 **http://localhost:3000**，注册你的第一个仓库即可开始（首次进入会启动交互式新手引导）。
 
-> 前置依赖：[Docker](https://docs.docker.com/get-docker/)（用于 PostgreSQL）、[OpenCode](https://opencode.ai/) CLI 和/或 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI
+> 前置依赖：[Docker](https://docs.docker.com/get-docker/)（用于 PostgreSQL），以及至少一个已安装的 Agent CLI：[OpenCode](https://opencode.ai/)、[Claude Code](https://docs.anthropic.com/en/docs/claude-code)、Antigravity (`agy`) 或 [Codex](https://github.com/openai/codex) (`codex`)。
 
 ## 核心能力
 
-**[Agent 对话](docs/features/agent-conversation.md)** — SSE 流式渲染，工具调用可视化，Thinking 折叠展开，交互式 Question 应答，Todo 进度追踪，Token/Cost 实时统计，消息草稿自动保存，附件上传
+### 1. 跨仓库统一工作台
 
-**[Workspace 隔离](docs/features/workspace-isolation.md)** — 为每个任务创建独立的 Git Worktree，自动 symlink AGENTS.md，支持状态追踪（active / idle / merged / stale）、磁盘用量监控、批量清理已合并分支
+- **工作台与收件箱（`/inbox`）** — 跨仓库汇总所有需要关注的会话、Issue 与 PR；支持收件箱分诊（收件箱 / 稍后处理 / 归档）、来源筛选与未读状态；侧边栏内置智能视图（运行中 / 待关注 / Issues / PRs / 最近）及可拖拽排序的项目列表。
+- **跨仓库运行面板（`/run`）** — 顶部提供可排序的横向仓库标签栏，无需来回切页面即可在多个仓库的实时对话间切换；[Session 管理](docs/features/session-management.md)支持会话与 Issue / PR 双向关联、置顶、子会话与关联历史回溯。
+- **跨仓库研发中心（`/dev`）** — 统一管理 GitHub / Gitea / GitLab 的 Issue、PR、Milestone 与标签；支持 Issue Epic 子任务树、PR-Issue 关联、评论管理以及内置“评论助手”AI 润色（详见 [Git 平台集成](docs/features/git-integration.md)）。
+- **事件驱动看板（`/board`）** — 跨仓库自动流转的研发看板（`Backlog / In Progress / In Review / Done`），实时聚合关联会话的运行状态、待输入/异常提醒与 PR 进度。
+- **全局命令面板（`Cmd/Ctrl + K`）** — 基于 PostgreSQL `pg_trgm` 的跨仓库全文检索，一键搜索会话、消息正文、Issue、PR、定时任务、Agent 记忆、Prompt 片段与仓库文件，并支持常用快捷操作。
 
-**[多运行时支持](docs/features/repo-management.md)** — 每个仓库可选 OpenCode 或 Claude Code CLI 作为 Agent 运行时，通过可插拔 RuntimeProvider 架构统一管理，运行时可按仓库独立配置
+### 2. 多运行时与任务隔离
 
-**[多仓库管理](docs/features/repo-management.md)** — 注册多个 Git 仓库，独立运行 Agent 进程，支持启停、代码拉取、分支切换，Worktree 开关按仓库配置
+- **四大运行时共存与按需启动** — 统一接入 **OpenCode**、**Claude Code**、**Antigravity (ACP)** 与 **Codex (`codex app-server`)**；同一仓库可多运行时共存，支持按自定义 Agent 自动路由运行时、按需懒启动，以及单会话 FIFO 队列排队发送。
+- **[Workspace 隔离](docs/features/workspace-isolation.md)** — 按仓库开启 Git Worktree，为每个任务自动创建独立分支与工作目录，自动软链指令文件；支持状态追踪（`active / idle / merged / stale`）、磁盘用量监控与已合并分支批量清理。
+- **[多仓库与指令管理](docs/features/repo-management.md)** — 统一管理多个本地 Git 仓库的启停、拉取、分支切换与在线文件浏览；内置全局及仓库级指令文件编辑器（`AGENTS.md` / `CLAUDE.md`）。
 
-**[Git 平台集成](docs/features/git-integration.md)** — 通过 MCP 统一管理 GitHub / Gitea / GitLab 的 Issue、PR、Milestone、标签；支持 Issue 子任务 / Epic 树、PR-Issue 关联、评论管理；创建 Issue/PR 时自动关联当前 Session
+### 3. 对话、审阅与表达体验
 
-**[自定义 Agent](docs/features/custom-agents.md)** — 基于内置 Agent 创建自定义 Agent，指定模型和 System Prompt，组合可复用的 Prompt 片段并拖拽排序拼接，支持 JSON 导入导出在不同实例间共享；内置"评论助手"系统 Agent 用于 Issue 评论润色
+- **[Agent 实时对话](docs/features/agent-conversation.md)** — 基于 WebSocket 多路复用的低延迟流式渲染，支持工具调用可视化、Thinking 折叠展开、交互式 Question 面板应答、Todo 进度追踪、Token/Cost 实时统计、图片粘贴/附件上传与草稿自动保存。
+- **决策视图与精细审阅批注** — 按 `V` 一键在 **决策视图（Decision View）** 与 **完整记录（Full Transcript）** 间切换；决策视图提炼核心结果与可折叠执行轨迹，支持直接对 **段落** 或 **表格单元格** 添加审阅批注，汇总后一键发回 Agent 修改。
+- **富媒体与独立预览** — 原生支持 Markdown 与 Mermaid 图表渲染，报告中的本地文件与图片链接可直接点击查看，并支持在独立标签页（`/preview`）全屏阅读 Markdown 文档。
+- **语音输入与朗读** — 集成 SenseVoice 本地离线语音转文字（~240 MB 模型首次自动下载）；Assistant 回复支持浏览器原生 TTS 朗读，支持音色、1.0–3.0x 倍速与跨会话全局朗读浮窗。
+- **顺手的桌面交互** — 支持 `Option/Alt + ↑/↓` 回溯输入历史、自定义快捷输入模板、Mac Dock 风格侧边栏、浅色 / 深色 / 跟随系统主题切换，并提供 Capacitor 封装的 iOS 移动端体验。
 
-**[Session 管理](docs/features/session-management.md)** — 会话可与 Issue / PR 双向关联，侧边栏查看关联历史；支持按 Custom Agent 和模型新建会话，模型可从钉选列表快速选择；支持会话置顶和子会话
+### 4. AI 协作者与自动化调度
 
-**[智能运维](docs/features/smart-ops.md)** — Claude 多账号自动轮换（cooldown 持久化跨重启恢复）、会话中断自动恢复、截断自动续写（带停滞检测）、空响应自动重试、macOS 桌面通知
+- **[全局协作者与跨会话记忆](docs/features/custom-agents.md)** — 创建全局可复用的自定义 Agent，独立指定运行时、模型、模式与 System Prompt，支持拖拽拼接 Prompt 片段与 JSON 导入导出；内置 **Agent 记忆系统**，自动从会话中提取、更新、强化并归并（Consolidation）跨会话记忆。
+- **定时任务引擎（`/schedules`）** — 支持 Cron 周期任务与一次性定时任务，既可在页面配置，也可让 AI 在对话中直接创建与触发；支持防重叠策略（`skip / allow`）、连续失败自动熔断、Inbox 通知策略（总是 / 仅失败 / 静默）及完整执行历史。
+- **内置 MCP 工具中枢** — 自动向 Agent 注入 **32 个内置 MCP 工具**（动态附带当前仓库目录与集群拓扑），涵盖跨仓库只读代码检索、Issue/PR 全流程管理、定时任务编排与集群子任务委派。
 
-**[Cloud 账号池](docs/features/cloud-account-pool.md)** — 可选连接 [claude-accounts-pool](https://github.com/nicepkg/claude-accounts-pool) Master 服务器，多台机器共享账号池，自动 lease 续约和 rate limit 上报，在设置页面一键切换本地 / 云端模式
+### 5. 多设备联邦与集群委派
 
-**[OpenCode Go 账号](docs/features/opencode-go-accounts.md)** — 支持 OpenCode Go 订阅账号：粘贴 API Key 接入开源编码模型，账号卡片展示 5 小时 / 每周 / 每月用量窗口，支持多 key 切换与删除
+- **多设备 Peer 联邦** — 将家里、公司或云主机上的多个 Fourth Spark 实例通过握手鉴权互联；支持心跳与延迟监控、跨机实时事件桥接、**远程仓库透明代理与远程执行**，以及基于 Tombstone 的 **双向资产同步**（同步自定义 Agent、Prompt 片段、Agent 记忆、指令文件、通用设置与 Git 源站，自动隔离本机账号凭证）。
+- **跨仓库与跨设备集群委派（`/delegations`）** — 支持由用户或主 Agent 向其他仓库或远程 Peer 节点派发子任务，完整覆盖派发、阻塞等待、多轮追问、取消、嵌套深度保护与子任务完成后自动唤醒父会话；在运行面板顶部弹窗、对话内联卡片与专属委派页均可实时追踪。
 
-**[OpenAI (ChatGPT) 账号](docs/features/openai-accounts.md)** — 使用 ChatGPT 账号浏览器 OAuth 或设备码（无头）登录，凭证（含 accountId）写入 opencode，支持多账号切换/删除并即时对运行实例生效；设备码可用于远程/容器环境，ChatGPT 无公开用量端点
+### 6. 账号额度、安全边界与自托管运维
 
-**语音输入** — 集成 SenseVoice 本地语音识别（~240 MB 模型，首次启动自动下载），支持离线语音转文字输入 Agent 对话
+- **多供应商账号与额度管理** — 在设置页面集中管理各运行时的账号接入与用量配额：
+  - **[OpenCode Go 账号](docs/features/opencode-go-accounts.md)**（API Key 接入与 5 小时 / 周 / 月用量窗口）
+  - **[OpenAI (ChatGPT) 账号](docs/features/openai-accounts.md)**（浏览器 OAuth 或无头设备码登录）
+  - **Antigravity 与 Codex 额度面板**（实时查看各模型配额与状态）
+- **安全边界控制** — 支持 Antigravity Bypass 自动审批模式，并为 Antigravity / Codex 提供可配置的 **高危命令黑名单**（支持字符串与正则规则，防止误执行危险命令）。
+- **[智能运维](docs/features/smart-ops.md)** — 会话中断自动恢复、输出截断自动续写（带停滞检测）、空响应自动重试、每小时自动同步 Git 平台数据，以及桌面通知提醒。
+- **费用分析与基础设施** — Analytics 仪表盘按时间、仓库、Agent 维度统计 Token 与费用趋势；TLS Manager 自动签发自签证书提供局域网 HTTPS（`:3443`）访问；内置 `/api/doc` Scalar 交互式 OpenAPI 文档；全量业务数据存入 PostgreSQL（**26 张表**，详见 [数据持久化](docs/features/data-persistence.md)）。
 
-**语音朗读** — Assistant 回复支持手动朗读（浏览器原生 TTS），只读正文文本；可暂停 / 继续 / 停止 / 重播，支持音色与 1.0–3.0 倍语速，切换 Session 不打断，并显示全局朗读浮窗
+## 系统架构
 
-**Agent 记忆** — 自定义 Agent 的会话记忆自动提取与管理，支持新增、更新、合并、强化等操作，按分类和重要度排序，跨会话持久化；支持记忆合并（consolidation）自动归并冗余记忆
-
-**费用分析** — Analytics 仪表盘按时间范围、仓库、Agent 维度展示 Token 消耗和费用趋势图表，支持日粒度成本追踪
-
-**新手引导** — 首次使用时自动启动交互式 Guide Tour，按步骤引导注册仓库、创建会话、发送消息等核心操作
-
-**后台数据同步** — SyncScheduler 每小时自动从 Git 平台全量同步 Issue、PR、Milestone、Comment、Tag，无需手动触发
-
-**LAN HTTPS 访问** — TLS Manager 自动生成自签证书，局域网内其他设备可通过 HTTPS :3443 安全访问
-
-**[数据持久化](docs/features/data-persistence.md)** — 会话、消息、工具调用、Todo、Issue、PR、Milestone、标签、Custom Agent、Prompt 片段、Workspace、Session 关联、Agent 记忆等全量存入 PostgreSQL（20 张表），进程重启不丢数据
-
-**API 文档** — 内置 OpenAPI 规范自动生成，访问 `/api/doc` 打开 Scalar 交互式 API 文档，方便调试和集成
-
-**文件浏览** — Web UI 内置目录浏览器，可在线查看仓库文件结构和内容
-
-**主题切换** — 支持亮色 / 暗色主题切换
+```
+Browser (React + Vite)  ·  iOS App (Capacitor)
+    │  HTTP / WebSocket 多路复用 (/api/ws)
+    ▼
+Server (Bun + Hono :3000 / LAN HTTPS :3443)
+    │
+    ├── RuntimeManager ────── 4 大可插拔运行时：OpenCode · Claude Code · Antigravity (ACP) · Codex
+    ├── PeerFederation ────── 多设备互联、远程透明代理、WS 事件桥接、双向资产同步
+    ├── DelegationEngine ──── 跨仓库 / 跨节点子任务委派、追问、监控与自动唤醒
+    ├── ScheduledTasks ────── Cron / 一次性定时调度、防重叠、失败熔断与执行历史
+    ├── SessionMonitor ────── 状态监控 / 截断续写 / 空响应重试 / 停滞检测
+    ├── WorkspaceManager ──── Git Worktree 分支级隔离与生命周期管理
+    ├── MCP Server ────────── 32 个内置工具（跨仓库检索 · Issue · PR · 定时任务 · 集群委派）
+    ├── AccountUsage ──────── 多供应商账号接入与额度聚合（OpenCode Go · OpenAI · Antigravity · Codex）
+    ├── SyncScheduler ─────── 每小时自动同步 GitHub / Gitea / GitLab 数据
+    ├── SenseVoice & TLS ──── 本地离线语音识别 · 自签 LAN HTTPS 证书
+    └── PostgreSQL ────────── 26 张表全量持久化 + pg_trgm 跨仓库全文索引
+```
 
 ## CLI
 
@@ -102,8 +106,8 @@ fourth-spark upgrade [--canary] [--force]  检查并更新到最新版本
 
 | 层 | 技术 |
 |----|------|
-| Server | Bun, Hono, Drizzle ORM, PostgreSQL, Zod, Pino, MCP SDK |
-| Web | React 19, Vite, Tailwind CSS 4, Zustand, React Router |
+| Server | Bun, Hono, Drizzle ORM, PostgreSQL (`pg_trgm`), Zod, Pino, MCP SDK, Scalar OpenAPI |
+| Web | React 19, Vite, Tailwind CSS 4, Zustand, React Router, Recharts, Mermaid, dnd-kit |
 | Mobile | Capacitor (iOS) |
 | Infra | Docker Compose, GitHub Actions, npm 跨平台二进制分发 |
 
@@ -124,14 +128,14 @@ make dev      # 启动 Server (:3000) + Web (:5173)
 | [架构详解](docs/architecture.md) | 系统架构、项目结构、数据流、核心模块职责 |
 | [开发指南](docs/development.md) | 环境搭建、Makefile 命令、Schema 变更、调试 |
 | [数据库设计](docs/database.md) | 完整 Schema、表关系、设计说明 |
-| [部署运维](docs/deployment.md) | 环境准备（Node.js、Docker/OrbStack、OpenCode/Claude Code）、npm 安装、CLI、环境变量、CI/CD |
+| [部署运维](docs/deployment.md) | 环境准备、npm 安装、CLI、环境变量、CI/CD |
 | [OpenCode V1 → V2 差异评估](docs/opencode-v2-gap.md) | 版本现状、硬阻塞、端点/事件/凭证差异、代码影响面与迁移路径 |
 
 ### 功能详解
 
 | 文档 | 内容 |
 |------|------|
-| [Agent 对话](docs/features/agent-conversation.md) | SSE 流式、工具可视化、Thinking/Question、Todo 追踪、Token 统计 |
+| [Agent 对话](docs/features/agent-conversation.md) | 流式渲染、工具可视化、Thinking/Question、Todo 追踪、Token 统计 |
 | [Workspace 隔离](docs/features/workspace-isolation.md) | Git Worktree 创建/状态/清理、PR 分支重命名、按仓库开关 |
 | [多仓库管理](docs/features/repo-management.md) | 注册/启停、进程管理、孤儿回收、分支切换、代码拉取 |
 | [Git 平台集成](docs/features/git-integration.md) | MCP 工具、Issue/PR/Milestone 同步、子任务 Epic、评论润色 |
@@ -142,4 +146,4 @@ make dev      # 启动 Server (:3000) + Web (:5173)
 | [Cloud 账号池](docs/features/cloud-account-pool.md) | Lease 协议、LeaseKeeper、Rate Limit 上报、模式切换 |
 | [OpenCode Go 账号](docs/features/opencode-go-accounts.md) | API Key 接入、切号/删除、用量窗口、运行时感知 |
 | [OpenAI (ChatGPT) 账号](docs/features/openai-accounts.md) | 浏览器 OAuth / 设备码无头、accountId 凭证、切号/删除、运行时感知 |
-| [数据持久化](docs/features/data-persistence.md) | 20 张表 Schema、同步机制、迁移流程、索引策略 |
+| [数据持久化](docs/features/data-persistence.md) | PostgreSQL Schema、同步机制、迁移流程、索引策略 |

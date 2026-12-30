@@ -927,16 +927,35 @@ function ConfigSection({
   const [showPreview, setShowPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
+  const [runtimes, setRuntimes] = useState<api.RuntimeInfo[]>([])
   const [sessionConfigModelChoices, setSessionConfigModelChoices] = useState<Array<{ value: string; label: string }>>(
     [],
   )
+  const [sessionConfigThoughtChoices, setSessionConfigThoughtChoices] = useState<
+    Array<{ value: string; label: string }>
+  >([])
   const isAntigravity = runtimeType === "antigravity"
   const isCodex = runtimeType === "codex"
-  const usesSessionConfig = isAntigravity || isCodex
+  const isClaudeCode = runtimeType === "claude-code"
+  const usesSessionConfig = isAntigravity || isCodex || isClaudeCode
+
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .listRuntimes()
+      .then((res) => {
+        if (!cancelled) setRuntimes(res.runtimes)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (!activeRepoId || !usesSessionConfig) {
       setSessionConfigModelChoices([])
+      setSessionConfigThoughtChoices([])
       return
     }
     let cancelled = false
@@ -946,10 +965,15 @@ function ConfigSection({
         if (cancelled) return
         const controls = getConfigControls(cfg)
         const modelCtrl = controls.find((c) => c.configId === "model")
+        const thoughtCtrl = controls.find((c) => c.configId === "thought_level")
         setSessionConfigModelChoices(modelCtrl?.options ?? [])
+        setSessionConfigThoughtChoices(thoughtCtrl?.options ?? [])
       })
       .catch(() => {
-        if (!cancelled) setSessionConfigModelChoices([])
+        if (!cancelled) {
+          setSessionConfigModelChoices([])
+          setSessionConfigThoughtChoices([])
+        }
       })
     return () => {
       cancelled = true
@@ -1086,7 +1110,11 @@ function ConfigSection({
           </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-fg-5">
-              {agent.runtimeType === "antigravity" ? "AGY Agent" : "Base Agent"}
+              {agent.runtimeType === "antigravity"
+                ? "AGY Agent"
+                : agent.runtimeType === "claude-code"
+                  ? "Claude Agent"
+                  : "Base Agent"}
             </span>
             <span className="font-mono text-fg">{agent.baseAgent || "默认"}</span>
           </div>
@@ -1096,11 +1124,17 @@ function ConfigSection({
           </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-fg-5">
-              {agent.runtimeType === "antigravity" || agent.runtimeType === "codex" ? "Thinking" : "Variant"}
+              {agent.runtimeType === "antigravity" ||
+              agent.runtimeType === "codex" ||
+              agent.runtimeType === "claude-code"
+                ? "Thinking"
+                : "Variant"}
             </span>
             <span className="font-mono text-fg">{agent.variant || "默认"}</span>
           </div>
-          {(agent.runtimeType === "antigravity" || agent.runtimeType === "codex") && (
+          {(agent.runtimeType === "antigravity" ||
+            agent.runtimeType === "codex" ||
+            agent.runtimeType === "claude-code") && (
             <div className="flex items-center gap-2 text-xs">
               <span className="w-20 shrink-0 text-fg-5">默认模式</span>
               <span className="font-mono text-fg">{agent.mode || "默认"}</span>
@@ -1172,7 +1206,7 @@ function ConfigSection({
                   setModel("")
                   setVariant("")
                   setMode("")
-                  if (next === "antigravity" || next === "codex") {
+                  if (next === "antigravity" || next === "codex" || next === "claude-code") {
                     setBaseAgent("")
                   } else if (!baseAgent && baseAgents.length > 0) {
                     setBaseAgent(baseAgents[0].name)
@@ -1181,15 +1215,38 @@ function ConfigSection({
                 className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
               >
                 <option value="">跟随仓库默认</option>
-                <option value="opencode">OpenCode</option>
-                <option value="antigravity">Antigravity</option>
-                <option value="codex">Codex</option>
-                <option value="claude-code">Claude Code</option>
+                {(runtimes.length > 0
+                  ? runtimes
+                  : [
+                      { id: "opencode", name: "OpenCode" },
+                      { id: "antigravity", name: "Antigravity" },
+                      { id: "codex", name: "Codex" },
+                      { id: "claude-code", name: "Claude Code" },
+                    ]
+                ).map((rt) => {
+                  const info = "available" in rt ? rt : undefined
+                  const suffix =
+                    info?.installed === false
+                      ? "（未安装）"
+                      : info?.versionSupported === false
+                        ? "（版本过低）"
+                        : info?.userDisabled
+                          ? "（已停用）"
+                          : ""
+                  return (
+                    <option key={rt.id} value={rt.id}>
+                      {rt.name}
+                      {suffix}
+                    </option>
+                  )
+                })}
               </select>
             </label>
-            {isAntigravity ? (
+            {isAntigravity || isClaudeCode ? (
               <label className="w-36">
-                <span className="text-xs font-medium text-fg-3">AGY Agent（可选）</span>
+                <span className="text-xs font-medium text-fg-3">
+                  {isAntigravity ? "AGY Agent（可选）" : "Claude Agent（可选）"}
+                </span>
                 <input
                   type="text"
                   value={baseAgent}
@@ -1232,14 +1289,40 @@ function ConfigSection({
           <span className="text-xs font-medium text-fg-3">执行引擎</span>
           <select
             value={runtimeType}
-            onChange={(e) => setRuntimeType(e.target.value)}
+            onChange={(e) => {
+              setRuntimeType(e.target.value)
+              setModel("")
+              setVariant("")
+              setMode("")
+            }}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">跟随仓库默认</option>
-            <option value="opencode">OpenCode</option>
-            <option value="antigravity">Antigravity</option>
-            <option value="codex">Codex</option>
-            <option value="claude-code">Claude Code</option>
+            {(runtimes.length > 0
+              ? runtimes
+              : [
+                  { id: "opencode", name: "OpenCode" },
+                  { id: "antigravity", name: "Antigravity" },
+                  { id: "codex", name: "Codex" },
+                  { id: "claude-code", name: "Claude Code" },
+                ]
+            ).map((rt) => {
+              const info = "available" in rt ? rt : undefined
+              const suffix =
+                info?.installed === false
+                  ? "（未安装）"
+                  : info?.versionSupported === false
+                    ? "（版本过低）"
+                    : info?.userDisabled
+                      ? "（已停用）"
+                      : ""
+              return (
+                <option key={rt.id} value={rt.id}>
+                  {rt.name}
+                  {suffix}
+                </option>
+              )
+            })}
           </select>
         </label>
       )}
@@ -1286,13 +1369,32 @@ function ConfigSection({
           >
             <option value="">默认</option>
             {usesSessionConfig ? (
-              <>
-                <option value="low">low</option>
-                <option value="medium">medium</option>
-                <option value="high">high</option>
-                <option value="xhigh">xhigh</option>
-                {isAntigravity && <option value="max">max</option>}
-              </>
+              sessionConfigThoughtChoices.length > 0 ? (
+                <>
+                  {variant && !sessionConfigThoughtChoices.some((opt) => opt.value === variant) && (
+                    <option value={variant}>{variant}</option>
+                  )}
+                  {sessionConfigThoughtChoices.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label || opt.value}
+                    </option>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="xhigh">xhigh</option>
+                  <option value="max">max</option>
+                  {isCodex && (
+                    <>
+                      <option value="ultra">ultra</option>
+                      <option value="persistent">persistent</option>
+                    </>
+                  )}
+                </>
+              )
             ) : (
               <>
                 <option value="max">max</option>
@@ -1315,6 +1417,14 @@ function ConfigSection({
                   <option value="on-request">on-request（按需审批）</option>
                   <option value="untrusted">untrusted（严格审批）</option>
                   <option value="read-only">read-only（只读）</option>
+                  <option value="bypass">bypass（免审）</option>
+                </>
+              ) : isClaudeCode ? (
+                <>
+                  <option value="default">default（按需审批）</option>
+                  <option value="acceptEdits">acceptEdits（自动改文件）</option>
+                  <option value="plan">plan（规划只读）</option>
+                  <option value="auto">auto（智能审批）</option>
                   <option value="bypass">bypass（免审）</option>
                 </>
               ) : (

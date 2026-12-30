@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, isNull } from "drizzle-orm"
 import { capabilitiesFor, isSessionConfigRuntime } from "../core/runtime-capabilities"
+import { runtimeDiscovery } from "../core/runtime-discovery"
 import type { PromptFile, Session } from "../core/runtime-types"
 import { db } from "../db/index"
 import {
@@ -86,9 +87,21 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     ? (await db.select().from(customAgents).where(eq(customAgents.id, params.customAgentId)))[0]
     : undefined
 
-  // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default
-  const runtimeType = params.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? "opencode"
+  // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default > active default
+  const catalog = await runtimeDiscovery.getCatalog()
+  const runtimeType =
+    params.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? catalog.defaultRuntime ?? "opencode"
+  const runtimeStatus = catalog.runtimes.find((r) => r.id === runtimeType)
+  if (runtimeStatus && !runtimeStatus.available) {
+    throw new SessionLaunchError(
+      runtimeStatus.installed
+        ? `${runtimeStatus.name} 当前已停用或版本不满足要求，请在「系统设置 → 执行引擎」中启用，或切换到其他可用引擎`
+        : `${runtimeStatus.name} 尚未安装，请在「系统设置 → 执行引擎」中查看安装指引，或切换到其他可用引擎`,
+      400,
+    )
+  }
   const isAntigravity = runtimeType === "antigravity"
+  const isClaudeCode = runtimeType === "claude-code"
   const usesSessionConfig = isSessionConfigRuntime(runtimeType)
   const runtimeCaps = capabilitiesFor(runtimeType)
 
@@ -115,8 +128,12 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     customAgentId = customAgentRow.id
     memoryEnabled = customAgentRow.memoryEnabled === 1
     if (usesSessionConfig) {
-      // Only forward baseAgent as native `agy --agent <name>` when this Custom Agent is explicitly Antigravity-scoped.
-      if (isAntigravity && customAgentRow.runtimeType === "antigravity" && customAgentRow.baseAgent?.trim()) {
+      // Forward baseAgent as native `--agent <name>` when this Custom Agent is explicitly scoped to Antigravity or Claude Code.
+      if (
+        (isAntigravity || isClaudeCode) &&
+        customAgentRow.runtimeType === runtimeType &&
+        customAgentRow.baseAgent?.trim()
+      ) {
         agent = customAgentRow.baseAgent.trim()
       }
     } else {
@@ -219,7 +236,7 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
       set: { repoId, workspaceId, issueId: params.issueId ?? null, customAgentId, timeUpdated: now },
     })
 
-  // Merge session-config Custom Agent defaults (Antigravity / Codex) with explicit request overrides
+  // Merge session-config Custom Agent defaults (Antigravity / Codex / Claude Code) with explicit request overrides
   const effectiveConfigOptions: Array<{ configId: string; value: string }> = []
   if (usesSessionConfig) {
     const merged = new Map<string, string>()

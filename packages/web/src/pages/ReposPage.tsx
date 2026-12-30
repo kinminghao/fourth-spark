@@ -563,36 +563,57 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                           <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-fg-4">
                             运行时
                           </p>
-                          {runtimes.map((runtime) => (
-                            <button
-                              key={runtime.id}
-                              type="button"
-                              disabled={switchingRuntimeId === repo.id || runtime.id === repo.runtimeType}
-                              className={clsx(
-                                "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-elevated/80 disabled:opacity-50",
-                                runtime.id === repo.runtimeType ? "font-medium text-accent" : "text-fg-2",
-                              )}
-                              onClick={async () => {
-                                setRuntimeError(null)
-                                setSwitchingRuntimeId(repo.id)
-                                try {
-                                  await api.switchRuntime(repo.id, runtime.id)
-                                  await loadRepos()
-                                  setMenuOpenId(null)
-                                } catch (error) {
-                                  setRuntimeError(error instanceof api.ApiError ? error.message : "运行时切换失败")
-                                } finally {
-                                  setSwitchingRuntimeId(null)
+                          {runtimes.map((runtime) => {
+                            const unavailable = runtime.available === false
+                            const statusSuffix =
+                              runtime.installed === false
+                                ? "未安装"
+                                : runtime.versionSupported === false
+                                  ? "版本过低"
+                                  : runtime.userDisabled
+                                    ? "已停用"
+                                    : null
+                            return (
+                              <button
+                                key={runtime.id}
+                                type="button"
+                                disabled={
+                                  switchingRuntimeId === repo.id || runtime.id === repo.runtimeType || unavailable
                                 }
-                              }}
-                            >
-                              <span className="truncate">{runtime.name}</span>
-                              {runtime.id === repo.runtimeType && <Check className="h-3 w-3 shrink-0" />}
-                              {switchingRuntimeId === repo.id && runtime.id !== repo.runtimeType && (
-                                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                              )}
-                            </button>
-                          ))}
+                                title={
+                                  unavailable
+                                    ? `${runtime.name} 当前${statusSuffix ?? "不可用"}，请前往「设置 → 执行引擎」处理`
+                                    : undefined
+                                }
+                                className={clsx(
+                                  "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-elevated/80 disabled:opacity-50",
+                                  runtime.id === repo.runtimeType ? "font-medium text-accent" : "text-fg-2",
+                                )}
+                                onClick={async () => {
+                                  setRuntimeError(null)
+                                  setSwitchingRuntimeId(repo.id)
+                                  try {
+                                    await api.switchRuntime(repo.id, runtime.id)
+                                    await loadRepos()
+                                    setMenuOpenId(null)
+                                  } catch (error) {
+                                    setRuntimeError(error instanceof api.ApiError ? error.message : "运行时切换失败")
+                                  } finally {
+                                    setSwitchingRuntimeId(null)
+                                  }
+                                }}
+                              >
+                                <span className="truncate">
+                                  {runtime.name}
+                                  {statusSuffix && <span className="ml-1 text-[10px] text-fg-5">({statusSuffix})</span>}
+                                </span>
+                                {runtime.id === repo.runtimeType && <Check className="h-3 w-3 shrink-0" />}
+                                {switchingRuntimeId === repo.id && runtime.id !== repo.runtimeType && (
+                                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                                )}
+                              </button>
+                            )
+                          })}
                           {runtimeError && <p className="mt-1 px-1 text-[10px] text-danger">{runtimeError}</p>}
                         </div>
                         <div className="p-1">
