@@ -74,6 +74,7 @@ class StubClient implements RuntimeClient {
 }
 
 let sharedClient = new StubClient()
+const startedRepos = new Set<string>()
 
 const provider: RuntimeProvider = {
   id: "test-session-runtime",
@@ -85,20 +86,26 @@ const provider: RuntimeProvider = {
   },
   credentialChannel: "external",
   automationAllowed: false,
-  async initialize() {},
-  async teardown() {},
-  isReady() {
-    return true
+  async initialize(repoId) {
+    startedRepos.add(repoId)
   },
-  getClient() {
-    return sharedClient
+  async teardown(repoId) {
+    startedRepos.delete(repoId)
+  },
+  isReady(repoId) {
+    return startedRepos.has(repoId)
+  },
+  getClient(repoId) {
+    return startedRepos.has(repoId) ? sharedClient : null
   },
   async healthCheck() {
     return { reachable: true }
   },
   injectMcp() {},
   removeMcp() {},
-  killAllSync() {},
+  killAllSync() {
+    startedRepos.clear()
+  },
 }
 
 runtimeManager.registerProvider(provider)
@@ -114,6 +121,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   await truncateAll(testDb)
+  startedRepos.clear()
   sharedClient = new StubClient()
   await testDb.insert(repos).values({
     id: "repo-test",
