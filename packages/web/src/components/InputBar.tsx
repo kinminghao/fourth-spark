@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { useInputHistory } from "../hooks/use-input-history"
 import { useVoiceInput } from "../hooks/use-voice-input"
 import type { Message, ModelInfo, PromptFile, RuntimeCapabilities, Session, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
@@ -316,13 +317,29 @@ export function InputBar({
     })()
   }, [turnBusy, configSaving, queuedConfig, activeRepoId, activeSessionId, loadConfig])
 
+  const handleHistoryChange = useCallback(
+    (nextValue: string) => {
+      setValue(nextValue)
+      if (activeSessionId) setDraft(activeSessionId, nextValue)
+    },
+    [activeSessionId, setDraft],
+  )
+
+  const inputHistory = useInputHistory({
+    value,
+    onChange: handleHistoryChange,
+    textareaRef,
+    resetKey: activeSessionId,
+  })
+
   const handleVoiceSubmit = useCallback(
     async (text: string) => {
       if (!activeRepoId) return false
       const ok = await dispatchMessage(text, selectedModel || undefined, selectedVariant || undefined)
       if (!ok) return false
+      inputHistory.record(text)
     },
-    [activeRepoId, dispatchMessage, selectedModel, selectedVariant],
+    [activeRepoId, dispatchMessage, inputHistory, selectedModel, selectedVariant],
   )
 
   const voice = useVoiceInput(handleVoiceSubmit)
@@ -433,6 +450,7 @@ export function InputBar({
     const end = textarea.selectionEnd ?? value.length
     const newValue = value.slice(0, start) + fold.placeholder + value.slice(end)
     setValue(newValue)
+    inputHistory.resetNavigation()
     if (activeSessionId) setDraft(activeSessionId, newValue)
 
     requestAnimationFrame(() => {
@@ -446,6 +464,7 @@ export function InputBar({
     if (fold) {
       const newValue = value.replace(fold.placeholder, "")
       setValue(newValue)
+      inputHistory.resetNavigation()
       if (activeSessionId) setDraft(activeSessionId, newValue)
     }
     removeFoldedText(id)
@@ -471,6 +490,11 @@ export function InputBar({
       attachmentsSupported && promptFiles.length > 0 ? promptFiles : undefined,
     )
     if (ok) {
+      if (expandedInput) {
+        inputHistory.record(expandedInput)
+      } else {
+        inputHistory.resetNavigation()
+      }
       if (hasPendingReviewComments && activeSessionId && annotationMessageId) {
         markMessageDraftsSent(activeSessionId, annotationMessageId)
       }
@@ -483,6 +507,7 @@ export function InputBar({
   const handleInsertReviewComments = (formattedPrompt: string) => {
     const nextValue = value.trim() ? `${formattedPrompt}\n\n---\n**补充说明**：\n${value.trim()}` : formattedPrompt
     setValue(nextValue)
+    inputHistory.resetNavigation()
     if (activeSessionId) setDraft(activeSessionId, nextValue)
     useToastStore.getState().addToast("已将批注汇总填入输入框", "info")
     requestAnimationFrame(() => textareaRef.current?.focus())
@@ -490,6 +515,7 @@ export function InputBar({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (inputHistory.handleKeyDown(event)) return
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
       submit()
@@ -563,6 +589,7 @@ export function InputBar({
                     void dispatchMessage(qi.text, selectedModel || undefined, selectedVariant || undefined)
                 } else {
                   setValue(qi.text)
+                  inputHistory.resetNavigation()
                   if (activeSessionId) setDraft(activeSessionId, qi.text)
                   textareaRef.current?.focus()
                 }
@@ -591,6 +618,7 @@ export function InputBar({
           onChange={(event) => {
             const v = event.target.value
             setValue(v)
+            inputHistory.resetNavigation()
             if (activeSessionId) setDraft(activeSessionId, v)
           }}
           onKeyDown={handleKeyDown}
@@ -680,7 +708,7 @@ export function InputBar({
       {voice.stt.phase === "idle" ? (
         <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-1">
           {voice.stt.error && <span className="font-mono text-[10px] text-danger">{voice.stt.error}</span>}
-          <span className="font-mono text-[10px] text-fg-5">⏎ 发送 · shift+⏎ 换行</span>
+          <span className="font-mono text-[10px] text-fg-5">⏎ 发送 · shift+⏎ 换行 · {inputHistory.shortcutHint}</span>
           <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
             {!usesSessionConfig && (
               <select
