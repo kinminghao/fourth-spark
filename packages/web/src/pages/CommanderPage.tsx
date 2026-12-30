@@ -25,7 +25,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { CommanderApprovalCard } from "../components/CommanderApprovalCard"
 import { CommanderFleetPanel, type CommanderFleetSummary } from "../components/commander/CommanderFleetPanel"
 import { type CommanderNodesHealthSummary, CommanderNodesPanel } from "../components/commander/CommanderNodesPanel"
-import { CommanderSettingsPlaceholder } from "../components/commander/CommanderSettingsPlaceholder"
+import { CommanderSettingsPanel } from "../components/commander/CommanderSettingsPanel"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
 import { EmptyState, RuntimeBadge, StatusPill } from "../components/ui"
 import type {
@@ -763,7 +763,7 @@ export function CommanderPage() {
       ) : activeTab === "nodes" ? (
         <CommanderNodesPanel onSummaryChange={setNodesSummary} />
       ) : activeTab === "settings" ? (
-        <CommanderSettingsPlaceholder />
+        <CommanderSettingsPanel commanders={commanders} onSaved={() => loadGovernance(false)} />
       ) : (
         /* Main 3-Pane Body */
         <div className="flex min-h-0 flex-1 overflow-hidden">
