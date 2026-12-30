@@ -1,6 +1,10 @@
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
+import * as api from "../../src/lib/api-client"
+import { EventTransport } from "../../src/lib/event-transport"
+import { GlobalEventDispatcher } from "../../src/lib/global-event-dispatcher"
+import { setNotificationHandler } from "../../src/stores/notifications"
+import { mergeSnapshotMessages, useSessionStore } from "../../src/stores/session-store"
 
-// Mock api-client
 const mockListSessions = mock(() => Promise.resolve({ items: [], total: 0 }))
 const mockListRunSessions = mock(() => Promise.resolve({ items: [], total: 0, statuses: {}, allLinks: {} }))
 const mockCreateSession = mock(() => Promise.resolve({ id: "ses-1", title: "New" }))
@@ -19,41 +23,86 @@ const mockUpdateSessionCompleted = mock(() => Promise.resolve())
 const mockAddSessionLink = mock(() => Promise.resolve())
 const mockRemoveSessionLink = mock(() => Promise.resolve())
 const mockRevertSession = mock(() => Promise.resolve())
-
-const actualApi = await import("../../src/lib/api-client")
-
-mock.module("../../src/lib/api-client", () => ({
-  ...actualApi,
-  listSessions: mockListSessions,
-  listRunSessions: mockListRunSessions,
-  createSession: mockCreateSession,
-  getSessionSnapshot: mockGetSessionSnapshot,
-  getMessages: mockGetMessages,
-  getSessionLinks: mockGetSessionLinks,
-  getAllSessionLinks: mockGetAllSessionLinks,
-  sendMessage: mockSendMessage,
-  replyQuestion: mockReplyQuestion,
-  rejectQuestion: mockRejectQuestion,
-  abortSession: mockAbortSession,
-  getSessionStatus: mockGetSessionStatus,
-  renameSession: mockRenameSession,
-  updateSessionPinned: mockUpdateSessionPinned,
-  updateSessionCompleted: mockUpdateSessionCompleted,
-  addSessionLink: mockAddSessionLink,
-  removeSessionLink: mockRemoveSessionLink,
-  revertSession: mockRevertSession,
-}))
-
-// Mock notifications
 const mockNotify = mock()
-mock.module("../../src/stores/notifications", () => ({
-  notify: mockNotify,
-  removeNotification: mock(),
-}))
+const mockRemoveNotification = mock()
 
-const { mergeSnapshotMessages, useSessionStore } = await import("../../src/stores/session-store")
-const { EventTransport } = await import("../../src/lib/event-transport")
-const { GlobalEventDispatcher } = await import("../../src/lib/global-event-dispatcher")
+let apiSpies: Array<{ mockRestore: () => void }> = []
+
+function installMocks() {
+  mockListSessions.mockReset().mockImplementation(() => Promise.resolve({ items: [], total: 0 }))
+  mockListRunSessions
+    .mockReset()
+    .mockImplementation(() => Promise.resolve({ items: [], total: 0, statuses: {}, allLinks: {} }))
+  mockCreateSession.mockReset().mockImplementation(() => Promise.resolve({ id: "ses-1", title: "New" }))
+  mockGetSessionSnapshot.mockReset().mockImplementation(() => Promise.resolve({}))
+  mockGetMessages.mockReset().mockImplementation(() => Promise.resolve({ messages: [], total: 0, hasMore: false }))
+  mockGetSessionLinks.mockReset().mockImplementation(() => Promise.resolve({}))
+  mockGetAllSessionLinks.mockReset().mockImplementation(() => Promise.resolve({}))
+  mockSendMessage.mockReset().mockImplementation(() => Promise.resolve())
+  mockReplyQuestion.mockReset().mockImplementation(() => Promise.resolve())
+  mockRejectQuestion.mockReset().mockImplementation(() => Promise.resolve())
+  mockAbortSession.mockReset().mockImplementation(() => Promise.resolve())
+  mockGetSessionStatus.mockReset().mockImplementation(() => Promise.resolve({ type: "busy" }))
+  mockRenameSession.mockReset().mockImplementation(() => Promise.resolve())
+  mockUpdateSessionPinned.mockReset().mockImplementation(() => Promise.resolve())
+  mockUpdateSessionCompleted.mockReset().mockImplementation(() => Promise.resolve())
+  mockAddSessionLink.mockReset().mockImplementation(() => Promise.resolve())
+  mockRemoveSessionLink.mockReset().mockImplementation(() => Promise.resolve())
+  mockRevertSession.mockReset().mockImplementation(() => Promise.resolve())
+  mockNotify.mockReset()
+  mockRemoveNotification.mockReset()
+
+  apiSpies = [
+    spyOn(api, "listSessions").mockImplementation(mockListSessions as unknown as typeof api.listSessions),
+    spyOn(api, "listRunSessions").mockImplementation(mockListRunSessions as unknown as typeof api.listRunSessions),
+    spyOn(api, "createSession").mockImplementation(mockCreateSession as unknown as typeof api.createSession),
+    spyOn(api, "getSessionSnapshot").mockImplementation(
+      mockGetSessionSnapshot as unknown as typeof api.getSessionSnapshot,
+    ),
+    spyOn(api, "getMessages").mockImplementation(mockGetMessages as unknown as typeof api.getMessages),
+    spyOn(api, "getSessionLinks").mockImplementation(mockGetSessionLinks as unknown as typeof api.getSessionLinks),
+    spyOn(api, "getAllSessionLinks").mockImplementation(
+      mockGetAllSessionLinks as unknown as typeof api.getAllSessionLinks,
+    ),
+    spyOn(api, "sendMessage").mockImplementation(mockSendMessage as unknown as typeof api.sendMessage),
+    spyOn(api, "replyQuestion").mockImplementation(mockReplyQuestion as unknown as typeof api.replyQuestion),
+    spyOn(api, "rejectQuestion").mockImplementation(mockRejectQuestion as unknown as typeof api.rejectQuestion),
+    spyOn(api, "abortSession").mockImplementation(mockAbortSession as unknown as typeof api.abortSession),
+    spyOn(api, "getSessionStatus").mockImplementation(mockGetSessionStatus as unknown as typeof api.getSessionStatus),
+    spyOn(api, "renameSession").mockImplementation(mockRenameSession as unknown as typeof api.renameSession),
+    spyOn(api, "updateSessionPinned").mockImplementation(
+      mockUpdateSessionPinned as unknown as typeof api.updateSessionPinned,
+    ),
+    spyOn(api, "updateSessionCompleted").mockImplementation(
+      mockUpdateSessionCompleted as unknown as typeof api.updateSessionCompleted,
+    ),
+    spyOn(api, "addSessionLink").mockImplementation(mockAddSessionLink as unknown as typeof api.addSessionLink),
+    spyOn(api, "removeSessionLink").mockImplementation(
+      mockRemoveSessionLink as unknown as typeof api.removeSessionLink,
+    ),
+    spyOn(api, "revertSession").mockImplementation(mockRevertSession as unknown as typeof api.revertSession),
+  ]
+  setNotificationHandler((message, variant, sessionId, opts) => {
+    if (opts !== undefined) {
+      mockNotify(message, variant, sessionId, opts)
+    } else {
+      mockNotify(message, variant, sessionId)
+    }
+  }, mockRemoveNotification)
+}
+
+function restoreMocks() {
+  for (const spy of apiSpies.splice(0)) {
+    spy.mockRestore()
+  }
+  setNotificationHandler(
+    () => {},
+    () => {},
+  )
+}
+
+beforeEach(installMocks)
+afterEach(restoreMocks)
 
 function resetStore() {
   useSessionStore.setState({
@@ -551,8 +600,4 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
     expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(["ses-a1", "ses-b1"])
     expect(useSessionStore.getState().sessionStatuses["ses-b1"]).toBe("busy")
   })
-})
-
-afterAll(() => {
-  mock.restore()
 })

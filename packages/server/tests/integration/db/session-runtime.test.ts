@@ -164,10 +164,19 @@ describe("session runtime lazy load", () => {
     expect((error as RuntimeError).status).toBe(409)
   })
 
-  test("does not start a runtime for an inactive repo", async () => {
+  test("starts a runtime on demand for an inactive repo and marks it active", async () => {
     await testDb.update(repos).set({ status: "inactive" }).where(eq(repos.id, "repo-test"))
-    expect(await getSessionClient("repo-test", "sess-test")).toBeNull()
+
+    // Read-only lookup still never starts an inactive repo
+    expect(await getSessionClient("repo-test", "sess-test", { load: false })).toBeNull()
     expect(sharedClient.loadCalls).toEqual([])
+
+    const client = await getSessionClient("repo-test", "sess-test")
+    expect(client).toBe(sharedClient)
+    expect(sharedClient.loadCalls).toHaveLength(1)
+
+    const [updatedRepo] = await testDb.select({ status: repos.status }).from(repos).where(eq(repos.id, "repo-test"))
+    expect(updatedRepo?.status).toBe("active")
   })
 
   test("loads an unloaded session when its runtime is already running even if DB repo status is stale", async () => {

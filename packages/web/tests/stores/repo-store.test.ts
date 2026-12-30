@@ -1,21 +1,13 @@
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import type { Repo } from "../../src/lib/api-client"
+import * as api from "../../src/lib/api-client"
+import { useRepoStore } from "../../src/stores/repo-store"
 
-// Mock api-client before importing the store
 const mockListRepos = mock(() => Promise.resolve([]))
 const mockCreateRepo = mock(() => Promise.resolve({ id: "new-1", name: "new-repo" }))
 const mockDeleteRepo = mock(() => Promise.resolve())
 
-const actualApi = await import("../../src/lib/api-client")
-
-mock.module("../../src/lib/api-client", () => ({
-  ...actualApi,
-  listRepos: mockListRepos,
-  createRepo: mockCreateRepo,
-  deleteRepo: mockDeleteRepo,
-}))
-
-const { useRepoStore } = await import("../../src/stores/repo-store")
+let apiSpies: Array<{ mockRestore: () => void }> = []
 
 describe("repo-store", () => {
   beforeEach(() => {
@@ -26,12 +18,23 @@ describe("repo-store", () => {
     mockListRepos.mockImplementation(() => Promise.resolve([]))
     mockCreateRepo.mockImplementation(() => Promise.resolve({ id: "new-1", name: "new-repo" }))
     mockDeleteRepo.mockImplementation(() => Promise.resolve())
+    apiSpies = [
+      spyOn(api, "listRepos").mockImplementation(mockListRepos as unknown as typeof api.listRepos),
+      spyOn(api, "createRepo").mockImplementation(mockCreateRepo as unknown as typeof api.createRepo),
+      spyOn(api, "deleteRepo").mockImplementation(mockDeleteRepo as unknown as typeof api.deleteRepo),
+    ]
     useRepoStore.setState({
       repos: [],
       activeRepoId: null,
       loading: false,
       loadError: null,
     })
+  })
+
+  afterEach(() => {
+    for (const spy of apiSpies.splice(0)) {
+      spy.mockRestore()
+    }
   })
 
   test("initial state", () => {
@@ -158,8 +161,4 @@ describe("repo-store", () => {
     useRepoStore.getState().updateRepoBranch("r1", "feature/test")
     expect(useRepoStore.getState().repos[0].branch).toBe("feature/test")
   })
-})
-
-afterAll(() => {
-  mock.restore()
 })

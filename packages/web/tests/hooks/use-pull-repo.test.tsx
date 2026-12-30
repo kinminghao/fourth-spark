@@ -1,28 +1,17 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { act, type ReactElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
+import { usePullRepo } from "../../src/hooks/use-pull-repo"
+import * as api from "../../src/lib/api-client"
+import { useRepoStore } from "../../src/stores/repo-store"
+import { useToastStore } from "../../src/stores/toast-store"
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-class MockApiError extends Error {}
 
 const mockPullRepo = mock(() => Promise.resolve({}))
 const mockListRepos = mock(() => Promise.resolve([]))
 
-const actualApi = await import("../../src/lib/api-client")
-
-mock.module("../../src/lib/api-client", () => ({
-  ...actualApi,
-  ApiError: MockApiError,
-  pullRepo: mockPullRepo,
-  listRepos: mockListRepos,
-  createRepo: mock(() => Promise.resolve(null)),
-  deleteRepo: mock(() => Promise.resolve()),
-}))
-
-const { usePullRepo } = await import("../../src/hooks/use-pull-repo")
-const { useRepoStore } = await import("../../src/stores/repo-store")
-const { useToastStore } = await import("../../src/stores/toast-store")
+let apiSpies: Array<{ mockRestore: () => void }> = []
 
 function PullButton({ repoId }: { repoId: string }) {
   const { pull, pullingId } = usePullRepo()
@@ -59,6 +48,10 @@ beforeEach(() => {
   mockPullRepo.mockReset()
   mockListRepos.mockReset()
   mockListRepos.mockImplementation(() => Promise.resolve([]))
+  apiSpies = [
+    spyOn(api, "pullRepo").mockImplementation(mockPullRepo as unknown as typeof api.pullRepo),
+    spyOn(api, "listRepos").mockImplementation(mockListRepos as unknown as typeof api.listRepos),
+  ]
   useRepoStore.setState({ repos: [], activeRepoId: null, loading: false, loadError: null })
   useToastStore.setState({ toasts: [] })
 })
@@ -69,6 +62,9 @@ afterEach(() => {
       root.unmount()
     })
     container.remove()
+  }
+  for (const spy of apiSpies.splice(0)) {
+    spy.mockRestore()
   }
 })
 
@@ -89,7 +85,7 @@ describe("usePullRepo", () => {
 
   test("shows the API error message when the pull fails", async () => {
     mockPullRepo.mockImplementation(() =>
-      Promise.reject(new MockApiError(JSON.stringify({ error: "拉取冲突，请手动解决" }))),
+      Promise.reject(new api.ApiError(JSON.stringify({ error: "拉取冲突，请手动解决" }), 409)),
     )
 
     const container = render(<PullButton repoId="repo-2" />)
@@ -129,8 +125,4 @@ describe("usePullRepo", () => {
     expect(button.disabled).toBe(false)
     expect(button.textContent).toBe("拉取")
   })
-})
-
-afterAll(() => {
-  mock.restore()
 })
