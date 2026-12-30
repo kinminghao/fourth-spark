@@ -4,12 +4,42 @@ import { db } from "../../db/index"
 import { repos, sessionLinks, sessions as sessionsTable, workspaces } from "../../db/schema"
 import { parseGitUrl } from "../../lib/git-url"
 import { getRepoGitClient } from "../../lib/git-utils"
+import { parseQualifiedId } from "../../lib/peers/types"
 import { runtimeManager } from "../../lib/process-manager"
 import type { RepoRecord } from "../../lib/repo-discovery"
 import { logger } from "../../middleware/logger"
 
 // Re-export shared helpers so tool files import from one place
 export { commentToDb, issueToDb, prToDb } from "../../lib/git-utils"
+
+export interface RemotePeerRepoRecord {
+  id: string
+  qualifiedRepoId: string
+  remoteRepoId: string
+  peerId: string
+  peerName: string
+  name: string
+  gitUrl: string
+  localPath: string
+  branch?: string | null
+  status: string
+  runtimeType: string | null
+}
+
+export type ResolvedInspectionTarget =
+  | {
+      kind: "local"
+      repo: RepoRecord
+    }
+  | {
+      kind: "remote"
+      peerId: string
+      peerName: string | null
+      innerRepoId: string
+      qualifiedRepoId: string
+      repoName: string | null
+      repo?: RemotePeerRepoRecord
+    }
 
 // ---------------------------------------------------------------------------
 // Repository lookup & cross-repo resolution
@@ -30,25 +60,28 @@ export async function listAllRepoRecords(): Promise<RepoRecord[]> {
     .orderBy(asc(repos.name))
 }
 
-/**
- * Pure matching helper for resolving a user/agent-supplied repository identifier
- * (repo ID, exact name, `owner/repo`, short name after `/`, or directory basename).
- */
-export function matchRepoRecord(all: readonly RepoRecord[], rawInput: string): RepoRecord {
+interface MatchableRepo {
+  id: string
+  name: string
+  gitUrl: string
+  localPath: string
+}
+
+function findMatchingRepos<T extends MatchableRepo>(all: readonly T[], rawInput: string): T[] {
   const input = rawInput.trim()
   const lower = input.toLowerCase()
 
-  const byId = all.find((r) => r.id === input)
-  if (byId) return byId
+  const byId = all.filter((r) => r.id === input)
+  if (byId.length > 0) return byId
 
-  const byExactName = all.find((r) => r.name.toLowerCase() === lower)
-  if (byExactName) return byExactName
+  const byExactName = all.filter((r) => r.name.toLowerCase() === lower)
+  if (byExactName.length > 0) return byExactName
 
   const byOwnerRepo = all.filter((r) => {
     const remote = parseGitUrl(r.gitUrl)
     return remote ? `${remote.owner}/${remote.repo}`.toLowerCase() === lower : false
   })
-  if (byOwnerRepo.length === 1) return byOwnerRepo[0]
+  if (byOwnerRepo.length > 0) return byOwnerRepo
 
   const byShortName = all.filter((r) => {
     const idx = r.name.lastIndexOf("/")
@@ -59,16 +92,107 @@ export function matchRepoRecord(all: readonly RepoRecord[], rawInput: string): R
     const dirBase = basename(r.localPath.replace(/\/+$/, "")).toLowerCase()
     return dirBase === lower
   })
+  return byShortName
+}
 
-  if (byShortName.length === 1) return byShortName[0]
-  if (byShortName.length > 1) {
-    const candidates = byShortName.map((r) => `"${r.name}" (${r.id})`).join(", ")
+/**
+ * Pure matching helper for resolving a user/agent-supplied repository identifier
+ * (repo ID, exact name, `owner/repo`, short name after `/`, or directory basename).
+ */
+export function matchRepoRecord(all: readonly RepoRecord[], rawInput: string): RepoRecord {
+  const input = rawInput.trim()
+  const matches = findMatchingRepos(all, input)
+  if (matches.length === 1) return matches[0]
+  if (matches.length > 1) {
+    const candidates = matches.map((r) => `"${r.name}" (${r.id})`).join(", ")
     throw new Error(
       `Ambiguous repository "${input}" — matches multiple repositories: ${candidates}. Specify the full name or ID.`,
     )
   }
-
   throw new Error(`Repository not found: "${input}". Call list_repos to see available repositories.`)
+}
+
+/**
+ * Resolve a repository target across local repositories and online remote peer repositories.
+ * Supports explicit `peer~<peerId>~<innerRepoId>` qualified IDs (even when the peer is offline,
+ * so callers can return a helpful offline fallback pointing to `get_repo_profile`), local repos,
+ * and uniquely matched remote peer repo names.
+ */
+export function resolveInspectionTarget(
+  repoIdOrName: string | undefined,
+  defaultRepoId: string,
+  localRecords: readonly RepoRecord[],
+  remoteRepos: readonly RemotePeerRepoRecord[] = [],
+): ResolvedInspectionTarget {
+  const raw = repoIdOrName?.trim() || defaultRepoId.trim()
+  if (!raw) {
+    throw new Error("Repository identifier is required. Call list_repos or list_repo_profiles to see available repos.")
+  }
+
+  // 1. Explicit peer-qualified ID (`peer~<peerId>~<innerRepoId>`)
+  const parsed = parseQualifiedId(raw)
+  if (parsed) {
+    const known = remoteRepos.find(
+      (r) => r.qualifiedRepoId === raw || (r.peerId === parsed.peerId && r.remoteRepoId === parsed.innerId),
+    )
+    return {
+      kind: "remote",
+      peerId: parsed.peerId,
+      peerName: known?.peerName ?? null,
+      innerRepoId: parsed.innerId,
+      qualifiedRepoId: raw,
+      repoName: known?.name ?? null,
+      repo: known,
+    }
+  }
+
+  // 2. Implicit defaultRepoId (no explicit `repo` argument)
+  if (!repoIdOrName?.trim()) {
+    const current = localRecords.find((r) => r.id === defaultRepoId)
+    if (!current) {
+      throw new Error(
+        `Current repository not found: "${defaultRepoId}". Specify the "repo" parameter (call list_repos or list_repo_profiles to see available repositories).`,
+      )
+    }
+    return { kind: "local", repo: current }
+  }
+
+  // 3. Explicit non-qualified input: prefer local match first
+  const localMatches = findMatchingRepos(localRecords, raw)
+  if (localMatches.length === 1) {
+    return { kind: "local", repo: localMatches[0] }
+  }
+  if (localMatches.length > 1) {
+    const candidates = localMatches.map((r) => `"${r.name}" (${r.id})`).join(", ")
+    throw new Error(
+      `Ambiguous repository "${raw}" — matches multiple local repositories: ${candidates}. Specify the full name or ID.`,
+    )
+  }
+
+  // 4. Fall back to uniquely matching an online remote peer repository
+  const remoteMatches = findMatchingRepos(remoteRepos, raw)
+  if (remoteMatches.length === 1) {
+    const chosen = remoteMatches[0]
+    return {
+      kind: "remote",
+      peerId: chosen.peerId,
+      peerName: chosen.peerName,
+      innerRepoId: chosen.remoteRepoId,
+      qualifiedRepoId: chosen.qualifiedRepoId,
+      repoName: chosen.name,
+      repo: chosen,
+    }
+  }
+  if (remoteMatches.length > 1) {
+    const candidates = remoteMatches.map((r) => `"${r.name}" on ${r.peerName} (${r.qualifiedRepoId})`).join(", ")
+    throw new Error(
+      `Ambiguous remote repository "${raw}" — matches multiple peer repositories: ${candidates}. Specify the qualified ID (peer~<peerId>~<repoId>).`,
+    )
+  }
+
+  throw new Error(
+    `Repository not found: "${raw}". Call list_repos to see available local and online peer repositories, or call get_repo_profile to inspect persisted profiles (including offline peers).`,
+  )
 }
 
 export async function resolveRepoRecord(

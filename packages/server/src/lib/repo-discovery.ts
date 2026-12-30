@@ -528,11 +528,127 @@ export interface ClusterNodeInstructionSummary {
   description: string
   runtimes: readonly string[]
   runningCount: number
+  runtimeHealth?: Readonly<
+    Record<
+      string,
+      {
+        health?: string
+        installed?: boolean
+        enabled?: boolean
+      }
+    >
+  >
   repos: ReadonlyArray<{ name: string }>
+}
+
+export interface DomainGroupCount {
+  domain: string
+  count: number
+}
+
+export interface CommanderFleetSummary {
+  totalLogicalRepos: number
+  domainCounts: readonly DomainGroupCount[]
 }
 
 export interface BuildMcpInstructionsOptions {
   isCommander?: boolean
+  fleetSummary?: CommanderFleetSummary
+}
+
+export function buildCommanderFleetSummary(
+  profiles: ReadonlyArray<{ domainGroup?: string | null }>,
+): CommanderFleetSummary {
+  const counts = new Map<string, number>()
+  for (const p of profiles) {
+    const raw = p.domainGroup?.trim()
+    const key = raw && raw.length > 0 ? raw : "uncategorized"
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+
+  const domainCounts: DomainGroupCount[] = [...counts.entries()]
+    .map(([domain, count]) => ({ domain, count }))
+    .sort((a, b) => {
+      const aUncat = a.domain === "uncategorized" || a.domain === "未分类"
+      const bUncat = b.domain === "uncategorized" || b.domain === "未分类"
+      if (aUncat !== bUncat) return aUncat ? 1 : -1
+      if (b.count !== a.count) return b.count - a.count
+      return a.domain.localeCompare(b.domain)
+    })
+
+  return {
+    totalLogicalRepos: profiles.length,
+    domainCounts,
+  }
+}
+
+function countHealthyRuntimes(node: ClusterNodeInstructionSummary): number {
+  if (node.runtimeHealth && Object.keys(node.runtimeHealth).length > 0) {
+    let healthy = 0
+    for (const entry of Object.values(node.runtimeHealth)) {
+      if (entry.installed === false || entry.enabled === false) continue
+      if (entry.health === "healthy") healthy += 1
+    }
+    return healthy
+  }
+  return node.runtimes.length
+}
+
+function formatDomainLabel(domain: string): string {
+  return domain === "uncategorized" ? "未分类" : domain
+}
+
+function buildCommanderLayer0Instructions(
+  catalog: readonly RepoCatalogEntry[],
+  clusterNodes?: readonly ClusterNodeInstructionSummary[],
+  fleetSummary?: CommanderFleetSummary,
+): string {
+  const fallbackLogicalTotal = (() => {
+    if (clusterNodes && clusterNodes.length > 0) {
+      const uniqueNames = new Set<string>()
+      for (const r of catalog) uniqueNames.add(r.name.toLowerCase())
+      for (const n of clusterNodes) {
+        for (const r of n.repos) uniqueNames.add(r.name.toLowerCase())
+      }
+      if (uniqueNames.size > 0) return uniqueNames.size
+    }
+    return catalog.length
+  })()
+
+  const totalLogicalRepos = fleetSummary?.totalLogicalRepos ?? fallbackLogicalTotal
+  const domainPart =
+    fleetSummary && fleetSummary.domainCounts.length > 0
+      ? ` | Domains: ${fleetSummary.domainCounts.map((d) => `${formatDomainLabel(d.domain)}(${d.count})`).join(" · ")}`
+      : ""
+
+  const nodeLine =
+    clusterNodes && clusterNodes.length > 0
+      ? `- Online nodes (${clusterNodes.length}): ${clusterNodes
+          .slice(0, MAX_NODES_IN_INSTRUCTIONS)
+          .map((n) => `${n.peerName}${n.isLocal ? "[local]" : ""}(${n.platform}, ${countHealthyRuntimes(n)} healthy)`)
+          .join(" · ")}`
+      : "- Online nodes: call `list_cluster_nodes` to inspect live nodes and runtimes."
+
+  return [
+    "You are connected to Fourth Spark's workspace MCP server (`fourth-spark-git`).",
+    "",
+    "Current workspace: **Commander Control Room** (`__commander__` — isolated global orchestration workspace, NOT bound to any single business repository).",
+    "Do NOT edit business repository files directly from this workspace. Inspect repos read-only, delegate execution via `dispatch_task` (specifying target `repo`, `risk_level`, `acceptance_criteria`, and `max_rounds`), and surface human checkpoints via `request_human_approval`.",
+    "",
+    "Fleet Summary (Layer 0):",
+    `- Logical repos: ${totalLogicalRepos}${domainPart}`,
+    nodeLine,
+    "",
+    "Progressive Repository Discovery (on-demand — do NOT bulk-fetch unrelated repos):",
+    "- Layer 1 (`list_repo_profiles`): compact fleet directory filterable by `query`, `domain`, `env_tag`, `peer`, `status`. Call only when locating target repos or decomposing cross-repo tasks.",
+    "- Layer 2 (`get_repo_profile`): full 6-section repo profile (positioning, capabilities, stack/env, relations, verify commands, redlines, human notes, instances). Call before dispatching work or writing `acceptance_criteria`.",
+    "- Maintenance: `refresh_repo_profile` (trigger async L0 exploration), `update_repo_profile_notes` (save redlines/domain/notes in protected human fields).",
+    "",
+    "Tools:",
+    "- Read-only cross-repo & cross-peer inspection (`peer~<peerId>~<repoId>` supported): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`, `search_workspace`.",
+    "- Delegation & cluster: `list_cluster_nodes`, `list_agents`, `dispatch_task`, `wait_for_tasks`, `list_delegated_tasks`, `get_delegated_task`, `followup_delegated_task`, `cancel_delegated_task`.",
+    "- Human Gates: `request_human_approval`, `list_pending_approvals`.",
+  ].join("\n")
 }
 
 export function buildMcpInstructions(
@@ -544,24 +660,20 @@ export function buildMcpInstructions(
   const isCommanderWorkspace = currentRepoId === "__commander__"
   const isCommander = opts?.isCommander || isCommanderWorkspace
 
+  if (isCommanderWorkspace) {
+    return buildCommanderLayer0Instructions(catalog, clusterNodes, opts?.fleetSummary)
+  }
+
   const lines: string[] = [
     "You are connected to Fourth Spark's workspace MCP server (`fourth-spark-git`), which gives you awareness and read/collaboration access across ALL repositories registered in this Fourth Spark instance.",
     "",
   ]
 
-  if (isCommanderWorkspace) {
-    lines.push(
-      "Current workspace: **Commander Control Room** (`__commander__` — isolated global orchestration workspace, NOT bound to any single business repository).",
-      "Do NOT edit business repository files directly from this workspace. Inspect repos read-only, delegate execution via `dispatch_task` (specifying target `repo`, `risk_level`, `acceptance_criteria`, and `max_rounds`), and surface human checkpoints via `request_human_approval`.",
-      "",
-    )
-  }
-
   if (catalog.length === 0) {
     lines.push("No repositories are currently registered. Call `list_repos` to refresh.")
   } else {
     const current = catalog.find((r) => r.id === currentRepoId)
-    if (current && !isCommanderWorkspace) {
+    if (current) {
       lines.push(`Current repository: **${current.name}** (\`${current.localPath}\`)`)
       lines.push("")
     }
