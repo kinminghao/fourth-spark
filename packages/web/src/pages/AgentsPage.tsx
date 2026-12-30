@@ -13,6 +13,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Compass,
   Edit3,
   GripVertical,
   Loader2,
@@ -33,6 +34,7 @@ import { Button, EmptyState, PageHeader, RuntimeBadge, StatusPill } from "../com
 import { useAsyncData } from "../hooks/use-async-data"
 import type {
   AgentOverviewItem,
+  AgentRole,
   BaseAgentOption,
   CustomAgent,
   CustomAgentExport,
@@ -76,6 +78,7 @@ function SortableAgentCard({
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id })
   const isSystem = agent.isSystem === 1
+  const isCommander = agent.role === "commander"
   const avatar = agentAvatar(agent.name)
   const { stats } = agent
   const isBusy = stats.runningCount > 0
@@ -123,6 +126,11 @@ function SortableAgentCard({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-fg">{agent.name}</span>
+              {isCommander && (
+                <StatusPill tone="accent" icon={<Compass className="h-2.5 w-2.5" />}>
+                  指挥官
+                </StatusPill>
+              )}
               {isSystem && <StatusPill tone="warn">系统</StatusPill>}
               <RuntimeBadge runtimeType={agent.runtimeType} />
             </div>
@@ -187,11 +195,20 @@ function SortableAgentCard({
                 e.stopPropagation()
                 onAssign()
               }}
-              title={`派发任务给 ${agent.name}`}
+              title={isCommander ? `进入指挥官控制室` : `派发任务给 ${agent.name}`}
               className="hover:border-blue-500/40 hover:text-accent"
             >
-              <Send className="h-2.5 w-2.5" />
-              派活
+              {isCommander ? (
+                <>
+                  <Compass className="h-2.5 w-2.5" />
+                  指挥室
+                </>
+              ) : (
+                <>
+                  <Send className="h-2.5 w-2.5" />
+                  派活
+                </>
+              )}
             </Button>
           )}
           {!isSystem && (
@@ -224,6 +241,7 @@ function CustomAgentForm({
   onSave: (data: {
     name: string
     description?: string
+    role?: AgentRole
     runtimeType?: string | null
     baseAgent?: string
     model?: string
@@ -238,6 +256,7 @@ function CustomAgentForm({
   const activeRepoId = useRepoStore((s) => s.activeRepoId)
   const [name, setName] = useState(initial?.name ?? "")
   const [description, setDescription] = useState(initial?.description ?? "")
+  const [role, setRole] = useState<AgentRole>(initial?.role ?? "worker")
   const [runtimeType, setRuntimeType] = useState(initial?.runtimeType ?? "")
   const [baseAgent, setBaseAgent] = useState(initial?.baseAgent ?? "")
   const [model, setModel] = useState(initial?.model ?? "")
@@ -375,6 +394,7 @@ function CustomAgentForm({
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
+        role,
         runtimeType: runtimeType || null,
         baseAgent: usesSessionConfig ? baseAgent.trim() : baseAgent,
         model: model.trim() || undefined,
@@ -410,6 +430,17 @@ function CustomAgentForm({
             placeholder="代码审查员"
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
           />
+        </label>
+        <label className="w-36">
+          <span className="text-xs font-medium text-fg-3">角色定位</span>
+          <select
+            value={role}
+            onChange={(e) => setRole(e.target.value as AgentRole)}
+            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+          >
+            <option value="worker">执行者（Worker）</option>
+            <option value="commander">指挥官（Commander）</option>
+          </select>
         </label>
         <label className="w-36">
           <span className="text-xs font-medium text-fg-3">执行引擎</span>
@@ -1179,6 +1210,7 @@ export function AgentsPage() {
   const handleCreateAgent = async (data: {
     name: string
     description?: string
+    role?: AgentRole
     runtimeType?: string | null
     baseAgent?: string
     model?: string
@@ -1379,6 +1411,10 @@ export function AgentsPage() {
                     agent={a}
                     onClick={() => navigate(`/agents/${encodeURIComponent(a.id)}`)}
                     onAssign={() => {
+                      if (a.role === "commander") {
+                        navigate("/commander")
+                        return
+                      }
                       setAssignTargetAgentId(a.id)
                       setAssignModalOpen(true)
                     }}

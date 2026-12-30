@@ -140,6 +140,7 @@ make dev      # 启动 Server (:3000) + Web (:5173)
 | [多仓库管理](docs/features/repo-management.md) | 注册/启停、进程管理、孤儿回收、分支切换、代码拉取 |
 | [Git 平台集成](docs/features/git-integration.md) | MCP 工具、Issue/PR/Milestone 同步、子任务 Epic、评论润色 |
 | [自定义 Agent](docs/features/custom-agents.md) | Prompt 片段、Agent 组合与排序、导入导出、系统 Agent |
+| [指挥官编排](docs/features/commander.md) | 角色边界、人工审批闸门（L0–L3）、全局控制室、委派契约与熔断 |
 | [Session 管理](docs/features/session-management.md) | 生命周期、Issue/PR 关联、Workspace 绑定、数据同步 |
 | [智能运维](docs/features/smart-ops.md) | 截断续写、空响应重试、账号轮换、通知系统、参数配置 |
 | [Cloud 账号池](docs/features/cloud-account-pool.md) | Lease 协议、LeaseKeeper、Rate Limit 上报、模式切换 |

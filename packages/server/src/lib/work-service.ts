@@ -221,6 +221,7 @@ export async function getWorkOverview(): Promise<WorkOverviewResponse> {
   const allRepos = await db
     .select({ id: repos.id, name: repos.name, localPath: repos.localPath })
     .from(repos)
+    .where(eq(repos.kind, "repo"))
     .orderBy(repos.name)
 
   const repoIds = allRepos.map((r) => r.id)
@@ -515,7 +516,7 @@ export async function listWorkViewItems(
   const limit = Math.max(1, Math.min(params?.limit ?? 80, 200))
   const offset = Math.max(0, params?.offset ?? 0)
 
-  const allRepos = await db.select({ id: repos.id, name: repos.name }).from(repos)
+  const allRepos = await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.kind, "repo"))
   const targetRepoIds = params?.repoId ? [params.repoId] : allRepos.map((r) => r.id)
   if (targetRepoIds.length === 0) return { viewId, items: [], total: 0 }
 

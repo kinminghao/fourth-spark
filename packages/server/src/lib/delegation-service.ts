@@ -7,6 +7,7 @@ import { db } from "../db/index"
 import { getMessagesPaginated, getTodosFromDB } from "../db/query"
 import {
   customAgents,
+  type DelegationArtifacts,
   messages as messagesTable,
   parts as partsTable,
   repos as reposTable,
@@ -15,6 +16,7 @@ import {
   workspaces as workspacesTable,
 } from "../db/schema"
 import { logger } from "../middleware/logger"
+import { isCommanderSession, isCommanderWorkspaceId, normalizeRiskLevel, type RiskLevel } from "./commander-service"
 import { DEFAULT_VARIANT } from "./config"
 import { recordInboxEvent, truncatePreview } from "./inbox-service"
 import { getLocalPeerIdentity } from "./peers/identity"
@@ -82,6 +84,11 @@ export interface DelegationApiItem {
   prompt: string
   depth: number
   status: DelegationStatus
+  riskLevel: RiskLevel
+  acceptanceCriteria: string[]
+  maxRounds: number
+  followupCount: number
+  artifacts: DelegationArtifacts | null
   resultSummary: string | null
   error: string | null
   todoDone: number
@@ -124,6 +131,9 @@ export interface DispatchDelegationParams {
   agent?: string
   runtimeType?: string
   autoWakeParent?: boolean
+  riskLevel?: RiskLevel
+  acceptanceCriteria?: string[]
+  maxRounds?: number
 }
 
 export class DelegationError extends Error {
@@ -523,7 +533,10 @@ interface RemoteRepoApiRow {
 }
 
 export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
-  const [self, localRepos] = await Promise.all([getLocalPeerIdentity(), db.select().from(reposTable)])
+  const [self, localRepos] = await Promise.all([
+    getLocalPeerIdentity(),
+    db.select().from(reposTable).where(eq(reposTable.kind, "repo")),
+  ])
 
   let localRunning = 0
   const localClusterRepos: ClusterRepoInfo[] = localRepos.map((r) => {
@@ -625,6 +638,11 @@ function toApiItem(row: DelegationRow): DelegationApiItem {
     prompt: row.prompt,
     depth: row.depth,
     status: row.status as DelegationStatus,
+    riskLevel: normalizeRiskLevel(row.riskLevel, "L1"),
+    acceptanceCriteria: Array.isArray(row.acceptanceCriteria) ? row.acceptanceCriteria : [],
+    maxRounds: row.maxRounds ?? 3,
+    followupCount: row.followupCount ?? 0,
+    artifacts: row.artifacts ?? null,
     resultSummary: row.resultSummary ?? null,
     error: row.error ?? null,
     todoDone: row.todoDone,
@@ -656,18 +674,30 @@ function buildDelegatedChildPrompt(params: {
   targetPeerName: string
   targetRepoName: string
   depth: number
+  riskLevel: RiskLevel
+  acceptanceCriteria: string[]
+  maxRounds: number
 }): string {
   const lines = [
     "[DELEGATED TASK]",
     `Task: ${params.title}`,
     `Target: ${params.targetRepoName} @ ${params.targetPeerName} (delegation depth ${params.depth}/${MAX_DELEGATION_DEPTH})`,
+    `Risk Level: ${params.riskLevel} | Max Follow-up Rounds: ${params.maxRounds}`,
     "You are executing a delegated sub-task dispatched by a coordinator agent.",
     "Complete the task autonomously in your workspace. Avoid asking clarifying questions unless truly blocked on missing credentials or an ambiguous destructive action.",
-    "End your final response with a concise, structured summary of: (1) what you did, (2) files/branches/PRs/commands verified, and (3) any open risks or blockers.",
+  ]
+  if (params.acceptanceCriteria.length > 0) {
+    lines.push("Acceptance Criteria (MUST verify and report objective evidence for each):")
+    for (const criterion of params.acceptanceCriteria) {
+      lines.push(`- ${criterion}`)
+    }
+  }
+  lines.push(
+    "End your final response with a concise, structured summary of: (1) what you did, (2) files/branches/PRs/commands verified (with real exit status/results), and (3) any open risks or blockers.",
     "[/DELEGATED TASK]",
     "",
     params.prompt.trim(),
-  ]
+  )
   return lines.join("\n")
 }
 
@@ -749,16 +779,25 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     )
   }
 
-  const [nodes, customAgent, parentRepoRow] = await Promise.all([
+  const parentIsCommanderWorkspace = isCommanderWorkspaceId(params.parentRepoId)
+  if (parentIsCommanderWorkspace && !params.repo?.trim()) {
+    throw new DelegationError(
+      "指挥官控制室派发子任务时必须明确指定目标仓库 `repo`（可先调用 list_repos 或 list_cluster_nodes 查询）。",
+      400,
+    )
+  }
+
+  const [nodes, customAgent, parentRepoRow, parentIsCommander] = await Promise.all([
     listClusterNodes(),
     resolveCustomAgent(params.agent),
-    params.parentRepoId
+    params.parentRepoId && !parentIsCommanderWorkspace
       ? db
           .select({ id: reposTable.id, name: reposTable.name, gitUrl: reposTable.gitUrl })
           .from(reposTable)
           .where(eq(reposTable.id, params.parentRepoId))
           .then((r) => r[0] ?? null)
       : Promise.resolve(null),
+    isCommanderSession(params.parentSessionId, params.parentRepoId),
   ])
 
   const target = resolveDelegationTarget(nodes, {
@@ -771,6 +810,17 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       : undefined,
   })
 
+  const riskLevel = normalizeRiskLevel(params.riskLevel, "L1")
+  const acceptanceCriteria = (params.acceptanceCriteria ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 20)
+  const maxRounds = Math.min(Math.max(Math.trunc(params.maxRounds ?? 3), 1), 10)
+  const autoWakeParent = params.autoWakeParent === false ? 0 : 1
+  // When dispatched by a Commander with auto-wake enabled, suppress child Inbox spam so
+  // the Commander absorbs and verifies outcomes first, only escalating via Human Gates.
+  const childInboxPolicy = parentIsCommander && autoWakeParent === 1 ? "never" : "errors_only"
+
   const title = params.title?.trim() || truncatePreview(prompt, 80) || "委派子任务"
   const childPrompt = buildDelegatedChildPrompt({
     title,
@@ -779,6 +829,9 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     targetPeerName: target.node.peerName,
     targetRepoName: target.repo.name,
     depth,
+    riskLevel,
+    acceptanceCriteria,
+    maxRounds,
   })
 
   let childSessionId: string
@@ -791,7 +844,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       title,
       customAgentId: customAgent?.id,
       runtimeType: params.runtimeType,
-      inboxNotifyPolicy: "errors_only",
+      inboxNotifyPolicy: childInboxPolicy,
     })
     childSessionId = launched.session.id
     resolvedRuntimeType = launched.runtimeType
@@ -806,7 +859,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     const payload: Record<string, unknown> = {
       message: childPrompt,
       title,
-      inboxNotifyPolicy: "errors_only",
+      inboxNotifyPolicy: childInboxPolicy,
     }
     if (customAgent?.id) payload.customAgentId = customAgent.id
     if (params.runtimeType) payload.runtimeType = params.runtimeType
@@ -848,11 +901,16 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     prompt,
     depth,
     status: "running",
+    riskLevel,
+    acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : null,
+    maxRounds,
+    followupCount: 0,
+    artifacts: null,
     resultSummary: null,
     error: null,
     todoDone: 0,
     todoTotal: 0,
-    autoWakeParent: params.autoWakeParent === false ? 0 : 1,
+    autoWakeParent,
     parentWokenAt: null,
     createdAt: now,
     updatedAt: now,
@@ -1208,7 +1266,11 @@ export async function waitForDelegations(
   }
 }
 
-export async function followupDelegatedTask(id: string, message: string): Promise<DelegationApiItem> {
+export async function followupDelegatedTask(
+  id: string,
+  message: string,
+  opts?: { force?: boolean },
+): Promise<DelegationApiItem> {
   const cleaned = message.trim()
   if (!cleaned) {
     throw new DelegationError("追加指令 message 不能为空", 400)
@@ -1220,6 +1282,15 @@ export async function followupDelegatedTask(id: string, message: string): Promis
   }
   if (!row.childSessionId) {
     throw new DelegationError(`委派任务 (${id}) 尚未关联子会话`, 400)
+  }
+
+  const currentRounds = row.followupCount ?? 0
+  const maxRounds = row.maxRounds ?? 3
+  if (!opts?.force && currentRounds >= maxRounds) {
+    throw new DelegationError(
+      `熔断触发：任务 "${row.title}" (${id}) 已达最大追加轮次上限 (${currentRounds}/${maxRounds})。请停止继续重试，改用 request_human_approval(gate_type="escalation") 升级给人类决策。`,
+      429,
+    )
   }
 
   if (!row.targetPeerId) {
@@ -1251,10 +1322,12 @@ export async function followupDelegatedTask(id: string, message: string): Promis
   }
 
   const now = Date.now()
+  const nextFollowupCount = currentRounds + 1
   await db
     .update(taskDelegations)
     .set({
       status: "running",
+      followupCount: nextFollowupCount,
       resultSummary: null,
       error: null,
       finishedAt: null,
@@ -1266,6 +1339,7 @@ export async function followupDelegatedTask(id: string, message: string): Promis
   return toApiItem({
     ...row,
     status: "running",
+    followupCount: nextFollowupCount,
     resultSummary: null,
     error: null,
     finishedAt: null,
@@ -1331,8 +1405,13 @@ let monitorTicking = false
 async function wakeParentSession(parentRepoId: string, parentSessionId: string, batch: DelegationRow[]): Promise<void> {
   const summaryLines = batch.map((d) => {
     const location = `${d.targetRepoName} @ ${d.targetPeerName}`
+    const meta = `risk=${d.riskLevel ?? "L1"}, rounds=${d.followupCount ?? 0}/${d.maxRounds ?? 3}`
+    const criteria =
+      Array.isArray(d.acceptanceCriteria) && d.acceptanceCriteria.length > 0
+        ? `\nAcceptance Criteria:\n${d.acceptanceCriteria.map((c) => `- ${c}`).join("\n")}\n`
+        : ""
     const detail = d.status === "failed" ? `Error: ${d.error ?? "unknown"}` : (d.resultSummary ?? "(no text summary)")
-    return `### [${d.status.toUpperCase()}] ${d.title} (${location}, id=${d.id})\n${detail}`
+    return `### [${d.status.toUpperCase()}] ${d.title} (${location}, ${meta}, id=${d.id})${criteria}\n${detail}`
   })
 
   const completedCount = batch.filter((d) => d.status === "completed").length

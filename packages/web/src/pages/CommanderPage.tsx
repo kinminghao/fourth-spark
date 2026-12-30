@@ -1,0 +1,808 @@
+import clsx from "clsx"
+import {
+  AlertTriangle,
+  ArrowUp,
+  Box,
+  CheckCircle2,
+  Compass,
+  ExternalLink,
+  GitFork,
+  Loader2,
+  Monitor,
+  PanelRight,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Square,
+} from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useNavigate, useSearchParams } from "react-router-dom"
+import { CommanderApprovalCard } from "../components/CommanderApprovalCard"
+import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
+import { EmptyState, RuntimeBadge, StatusPill } from "../components/ui"
+import type {
+  Message as ApiMessage,
+  CommanderApproval,
+  CommanderBootstrapResponse,
+  CommanderSessionSummary,
+  Session,
+  TaskDelegation,
+  Todo,
+} from "../lib/api-client"
+import * as api from "../lib/api-client"
+import { COMMANDER_WORKSPACE_ID } from "../lib/api-client"
+import { useLayoutStore } from "../stores/layout-store"
+import { useToastStore } from "../stores/toast-store"
+
+const POLL_ACTIVE_MS = 2_500
+const POLL_IDLE_MS = 8_000
+
+const QUICK_SCENARIOS = [
+  {
+    title: "跨仓库调研并出方案",
+    prompt:
+      "先只读调研当前注册的所有仓库与在线节点情况，告诉我哪些仓库近期最活跃、待处理 Issue/PR 最多，并给出本周优先事项建议（无需改代码）。",
+  },
+  {
+    title: "拆解需求 · 契约派单 · 证据验收",
+    prompt:
+      "我有一个跨模块需求，请你先只读调研相关仓库，给出方案并通过 request_human_approval(gate_type='plan') 让我签字确认；批准后再按验收契约并行派发给执行者 Agent。",
+  },
+  {
+    title: "巡检开放 PR 风险",
+    prompt:
+      "检查所有已注册仓库里当前处于 open 状态的 PR，按风险等级（L0-L3）整理一份 1 分钟决策简报，标注哪些可以优先合入、哪些有阻塞或风险。",
+  },
+]
+
+const RUNTIME_OPTIONS = [
+  { id: "", label: "跟随指挥官配置" },
+  { id: "opencode", label: "OpenCode" },
+  { id: "claude-code", label: "Claude Code" },
+  { id: "antigravity", label: "Antigravity" },
+  { id: "codex", label: "Codex" },
+]
+
+function formatRelative(ts: number | null | undefined): string {
+  if (!ts) return ""
+  const diff = Math.max(0, Date.now() - ts)
+  const mins = Math.floor(diff / 60_000)
+  if (mins < 1) return "刚刚"
+  if (mins < 60) return `${mins} 分钟前`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours} 小时前`
+  return new Date(ts).toLocaleDateString()
+}
+
+export function CommanderPage() {
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const addToast = useToastStore((s) => s.addToast)
+  const viewMode = useLayoutStore((s) => s.runViewMode)
+  const setViewMode = useLayoutStore((s) => s.setRunViewMode)
+
+  const [bootstrap, setBootstrap] = useState<CommanderBootstrapResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+
+  const [sessions, setSessions] = useState<CommanderSessionSummary[]>([])
+  const [approvals, setApprovals] = useState<CommanderApproval[]>([])
+  const [delegations, setDelegations] = useState<TaskDelegation[]>([])
+
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => searchParams.get("session"))
+  const [selectedCommanderId, setSelectedCommanderId] = useState<string>("")
+  const [selectedRuntime, setSelectedRuntime] = useState<string>("")
+
+  // Active conversation state
+  const [activeSession, setActiveSession] = useState<Session | null>(null)
+  const [messages, setMessages] = useState<ApiMessage[]>([])
+  const [todos, setTodos] = useState<Todo[]>([])
+  const [sessionStatus, setSessionStatus] = useState<string>("idle")
+  const [sessionOutcome, setSessionOutcome] = useState<string | undefined>(undefined)
+  const [sessionReason, setSessionReason] = useState<string | undefined>(undefined)
+  const [loadingMessages, setLoadingMessages] = useState(false)
+
+  // Composer & UI state
+  const [draft, setDraft] = useState("")
+  const [sending, setSending] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [rightPanelOpen, setRightPanelOpen] = useState(true)
+  const [rightTab, setRightTab] = useState<"approvals" | "delegations">("approvals")
+  const [approvalFilter, setApprovalFilter] = useState<"pending" | "all">("pending")
+  const [delegationRefreshKey, setDelegationRefreshKey] = useState(0)
+
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // Sync URL query param -> state
+  useEffect(() => {
+    const q = searchParams.get("session")
+    if (q && q !== selectedSessionId) {
+      setSelectedSessionId(q)
+    }
+  }, [searchParams, selectedSessionId])
+
+  const loadGovernance = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true)
+      try {
+        const [boot, allApprovals, allDelegations] = await Promise.all([
+          api.getCommanderBootstrap(),
+          api.listCommanderApprovals(),
+          api.listCommanderDelegations({ refresh: true }),
+        ])
+        if (!mountedRef.current) return
+        setBootstrap(boot)
+        setSessions(boot.sessions)
+        setApprovals(allApprovals.items)
+        setDelegations(allDelegations.items)
+        setSelectedCommanderId((prev) => prev || boot.defaultCommanderId)
+      } catch (err) {
+        if (manual) {
+          addToast(err instanceof Error ? err.message : "加载指挥官状态失败", "error")
+        }
+      } finally {
+        if (mountedRef.current) {
+          setLoading(false)
+          setRefreshing(false)
+        }
+      }
+    },
+    [addToast],
+  )
+
+  useEffect(() => {
+    void loadGovernance(false)
+  }, [loadGovernance])
+
+  const activeSessionSummary = useMemo(
+    () => sessions.find((s) => s.id === selectedSessionId) ?? null,
+    [sessions, selectedSessionId],
+  )
+
+  const activeRepoId = activeSessionSummary?.repoId || COMMANDER_WORKSPACE_ID
+
+  const loadConversation = useCallback(async (sessionId: string, repoId: string, silent = false) => {
+    if (!silent) setLoadingMessages(true)
+    try {
+      const [snap, msgPage] = await Promise.all([
+        api.getSessionSnapshot(repoId, sessionId).catch(() => null),
+        api.getMessages(repoId, sessionId, { limit: 120 }),
+      ])
+      if (!mountedRef.current) return
+      setMessages(msgPage.messages)
+      if (snap) {
+        setActiveSession(snap.session)
+        setTodos(snap.todos)
+        const st = snap.status
+        setSessionStatus(st?.type ?? "idle")
+        setSessionOutcome(st && "outcome" in st && typeof st.outcome === "string" ? st.outcome : undefined)
+        const reason =
+          st && "reason" in st && typeof st.reason === "string"
+            ? st.reason
+            : st && "message" in st && typeof st.message === "string"
+              ? st.message
+              : undefined
+        setSessionReason(reason)
+      }
+    } catch {
+      // ignore transient poll errors
+    } finally {
+      if (mountedRef.current && !silent) {
+        setLoadingMessages(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedSessionId) {
+      setActiveSession(null)
+      setMessages([])
+      setTodos([])
+      setSessionStatus("idle")
+      return
+    }
+    void loadConversation(selectedSessionId, activeRepoId, false)
+  }, [selectedSessionId, activeRepoId, loadConversation])
+
+  const isBusy = sessionStatus === "busy" || sessionStatus === "retry"
+  const hasActiveDelegation = delegations.some((d) => d.status === "running" || d.status === "needs_input")
+
+  useEffect(() => {
+    const interval = isBusy || hasActiveDelegation ? POLL_ACTIVE_MS : POLL_IDLE_MS
+    const timer = setInterval(() => {
+      void loadGovernance(false)
+      if (selectedSessionId) {
+        void loadConversation(selectedSessionId, activeRepoId, true)
+      }
+    }, interval)
+    return () => clearInterval(timer)
+  }, [isBusy, hasActiveDelegation, selectedSessionId, activeRepoId, loadGovernance, loadConversation])
+
+  const selectSession = (sessionId: string | null) => {
+    setSelectedSessionId(sessionId)
+    if (sessionId) {
+      setSearchParams({ session: sessionId }, { replace: true })
+    } else {
+      setSearchParams({}, { replace: true })
+    }
+  }
+
+  const handleSend = async () => {
+    const text = draft.trim()
+    if (!text || sending) return
+    setSending(true)
+    try {
+      if (!selectedSessionId) {
+        const created = await api.createCommanderSession({
+          message: text,
+          customAgentId: selectedCommanderId || undefined,
+          runtimeType: selectedRuntime || undefined,
+        })
+        setDraft("")
+        selectSession(created.id)
+        setSessionStatus("busy")
+        await loadGovernance(false)
+        await loadConversation(created.id, COMMANDER_WORKSPACE_ID, false)
+      } else {
+        await api.sendMessage(activeRepoId, selectedSessionId, text)
+        setDraft("")
+        setSessionStatus("busy")
+        await loadConversation(selectedSessionId, activeRepoId, true)
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "发送指令失败", "error")
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const handleAbort = async () => {
+    if (!selectedSessionId || stopping) return
+    setStopping(true)
+    try {
+      await api.abortSession(activeRepoId, selectedSessionId)
+      setSessionStatus("idle")
+      await loadConversation(selectedSessionId, activeRepoId, true)
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "停止失败", "error")
+    } finally {
+      setStopping(false)
+    }
+  }
+
+  const pendingApprovals = useMemo(() => approvals.filter((a) => a.status === "pending"), [approvals])
+  const sessionPendingApprovals = useMemo(
+    () => (selectedSessionId ? pendingApprovals.filter((a) => a.sessionId === selectedSessionId) : []),
+    [pendingApprovals, selectedSessionId],
+  )
+  const visibleApprovals = useMemo(
+    () => (approvalFilter === "pending" ? pendingApprovals : approvals),
+    [approvalFilter, pendingApprovals, approvals],
+  )
+  const visibleDelegations = useMemo(() => {
+    if (!selectedSessionId) return delegations
+    const mine = delegations.filter((d) => d.parentSessionId === selectedSessionId)
+    return mine.length > 0 ? mine : delegations
+  }, [delegations, selectedSessionId])
+
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Loader2 className="h-5 w-5 animate-spin text-fg-4" />
+      </div>
+    )
+  }
+
+  const commanders = bootstrap?.commanders ?? []
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-base">
+      {/* Top Command Bar */}
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400">
+            <Compass className="h-4 w-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-semibold text-fg">总指挥官</h1>
+              <StatusPill tone="accent" icon={<ShieldCheck className="h-3 w-3" />}>
+                全局编排控制室
+              </StatusPill>
+            </div>
+            <p className="text-[11px] text-fg-4">只做拆解、派单、证据验收与审批汇总 · 不直接改业务仓库代码</p>
+          </div>
+        </div>
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {sessions.length > 0 && (
+            <select
+              aria-label="切换指挥线程"
+              value={selectedSessionId ?? ""}
+              onChange={(e) => selectSession(e.target.value || null)}
+              className="max-w-[160px] rounded-lg border border-line bg-base px-2 py-1 text-xs text-fg focus:border-blue-500 focus:outline-none md:hidden"
+            >
+              <option value="">新建指挥线程</option>
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title || "未命名指挥线程"}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {bootstrap && (
+            <div className="hidden items-center gap-2 rounded-lg border border-line bg-base px-2.5 py-1 text-[11px] text-fg-3 sm:flex">
+              <Monitor className="h-3.5 w-3.5 text-fg-4" />
+              <span>{bootstrap.clusterSummary.nodeCount} 节点</span>
+              <span className="text-fg-5">·</span>
+              <Box className="h-3.5 w-3.5 text-fg-4" />
+              <span>{bootstrap.clusterSummary.repoCount} 仓库</span>
+            </div>
+          )}
+
+          {pendingApprovals.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setRightPanelOpen(true)
+                setRightTab("approvals")
+                setApprovalFilter("pending")
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/20"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {pendingApprovals.length} 待审批
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => selectSession(null)}
+            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            新指挥线程
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void loadGovernance(true)}
+            disabled={refreshing}
+            title="刷新状态"
+            className="rounded-lg border border-line bg-base p-1.5 text-fg-3 hover:bg-elevated hover:text-fg disabled:opacity-50"
+          >
+            <RefreshCw className={clsx("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRightPanelOpen((v) => !v)}
+            title="切换审批与委派面板"
+            className={clsx(
+              "rounded-lg border p-1.5 transition-colors",
+              rightPanelOpen
+                ? "border-blue-500/40 bg-blue-500/10 text-blue-400"
+                : "border-line bg-base text-fg-3 hover:bg-elevated",
+            )}
+          >
+            <PanelRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main 3-Pane Body */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Sidebar: Commander Threads */}
+        <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-surface/60 md:flex">
+          <div className="flex items-center justify-between border-b border-line px-3 py-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-4">
+              指挥线程 ({sessions.length})
+            </span>
+          </div>
+          <div className="flex-1 overflow-y-auto p-2 space-y-1">
+            {sessions.length === 0 ? (
+              <div className="px-2 py-8 text-center text-xs text-fg-5">
+                还没有指挥线程，在右侧下达第一条目标即可启动。
+              </div>
+            ) : (
+              sessions.map((s) => {
+                const isSelected = s.id === selectedSessionId
+                const pendingCount = pendingApprovals.filter((a) => a.sessionId === s.id).length
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => selectSession(s.id)}
+                    className={clsx(
+                      "flex w-full flex-col rounded-lg border px-2.5 py-2 text-left transition-colors",
+                      isSelected
+                        ? "border-blue-500/40 bg-blue-500/10"
+                        : "border-transparent hover:border-line hover:bg-elevated/60",
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={clsx(
+                          "h-2 w-2 shrink-0 rounded-full",
+                          s.status === "busy" || s.status === "retry"
+                            ? "animate-pulse bg-amber-500"
+                            : s.status === "error"
+                              ? "bg-red-500"
+                              : "bg-emerald-500",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg">
+                        {s.title || "未命名指挥线程"}
+                      </span>
+                      {pendingCount > 0 && (
+                        <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-400">
+                          {pendingCount}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-fg-5">
+                      <span className="truncate">{s.customAgentName ?? "总指挥官"}</span>
+                      <span>·</span>
+                      <span className="font-mono">{s.runtimeType}</span>
+                      <span className="ml-auto shrink-0">{formatRelative(s.timeUpdated)}</span>
+                    </div>
+                  </button>
+                )
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* Center Pane: Conversation or Launchpad */}
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {!selectedSessionId ? (
+            <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
+              <div className="w-full max-w-2xl space-y-6">
+                <div className="text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-400">
+                    <Compass className="h-6 w-6" />
+                  </div>
+                  <h2 className="mt-3 text-lg font-semibold text-fg">向总指挥官下达目标</h2>
+                  <p className="mt-1 text-xs text-fg-4">
+                    指挥官会在隔离控制室中跨仓库只读调研、按契约并行派发执行者、验证证据，并只在 4
+                    个人工闸门停下来等你拍板。
+                  </p>
+                </div>
+
+                {/* Commander & Runtime selector */}
+                <div className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3.5 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-fg-4">指挥官 Agent</span>
+                    <select
+                      value={selectedCommanderId}
+                      onChange={(e) => setSelectedCommanderId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
+                    >
+                      {commanders.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.runtimeType ? `(${c.runtimeType})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-fg-4">执行引擎覆盖</span>
+                    <select
+                      value={selectedRuntime}
+                      onChange={(e) => setSelectedRuntime(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
+                    >
+                      {RUNTIME_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {/* Quick scenario templates */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {QUICK_SCENARIOS.map((sc) => (
+                    <button
+                      key={sc.title}
+                      type="button"
+                      onClick={() => setDraft(sc.prompt)}
+                      className="flex flex-col rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-blue-500/40 hover:bg-elevated/50"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
+                        <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+                        <span>{sc.title}</span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-4">{sc.prompt}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Active thread header */}
+              <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface/60 px-4 py-2">
+                <span className="min-w-0 truncate text-xs font-semibold text-fg">
+                  {activeSessionSummary?.title || activeSession?.title || "指挥线程"}
+                </span>
+                <StatusBadge
+                  status={sessionStatus}
+                  outcome={sessionOutcome}
+                  stopping={stopping}
+                  reason={sessionReason}
+                />
+                {activeSessionSummary?.runtimeType && <RuntimeBadge runtimeType={activeSessionSummary.runtimeType} />}
+                <div className="ml-auto flex items-center gap-2">
+                  <ViewModeSwitcher mode={viewMode} onChange={setViewMode} />
+                  {isBusy && (
+                    <button
+                      type="button"
+                      onClick={() => void handleAbort()}
+                      disabled={stopping}
+                      className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-medium text-danger hover:bg-red-500/20 disabled:opacity-50"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      停止
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Conversation stream (reuses SessionConversationBody + embedded DelegationPanel) */}
+              <SessionConversationBody
+                repoId={activeRepoId}
+                sessionId={selectedSessionId}
+                session={activeSession}
+                messages={messages}
+                todos={todos}
+                status={sessionStatus}
+                outcome={sessionOutcome}
+                errorReason={sessionReason}
+                mode={viewMode}
+                onModeChange={setViewMode}
+                initialLoading={loadingMessages}
+                useDirectQuestionApi
+                delegationRefreshKey={delegationRefreshKey}
+                onQuestionResolved={() => {
+                  void loadConversation(selectedSessionId, activeRepoId, true)
+                }}
+              />
+
+              {/* Inline pending approval callout for this session */}
+              {sessionPendingApprovals.length > 0 && (
+                <div className="shrink-0 space-y-2 border-t border-amber-500/30 bg-amber-500/5 px-4 py-3 max-h-72 overflow-y-auto">
+                  {sessionPendingApprovals.map((apr) => (
+                    <CommanderApprovalCard
+                      key={apr.id}
+                      approval={apr}
+                      compact
+                      onDecided={() => {
+                        setDelegationRefreshKey((k) => k + 1)
+                        void loadGovernance(false)
+                        void loadConversation(selectedSessionId, activeRepoId, true)
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Bottom Composer */}
+          <div className="shrink-0 border-t border-line bg-surface p-3">
+            <div className="mx-auto flex max-w-4xl items-end gap-2">
+              <textarea
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    void handleSend()
+                  }
+                }}
+                rows={2}
+                placeholder={
+                  selectedSessionId
+                    ? "继续向指挥官下达指令或补充约束…（Enter 发送，Shift+Enter 换行）"
+                    : "描述你的目标、涉及仓库或约束条件，启动新的指挥官线程…"
+                }
+                className="min-h-[44px] flex-1 resize-none rounded-xl border border-line bg-base px-3 py-2 text-sm text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={sending || !draft.trim()}
+                onClick={() => void handleSend()}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+                title="发送指令"
+              >
+                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+        </main>
+
+        {/* Right Governance Drawer: Human Gates & Delegations */}
+        {rightPanelOpen && (
+          <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-surface/60 lg:w-96">
+            <div className="flex items-center gap-1 border-b border-line px-2 py-2">
+              <button
+                type="button"
+                onClick={() => setRightTab("approvals")}
+                className={clsx(
+                  "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+                  rightTab === "approvals" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
+                )}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                人工闸门
+                {pendingApprovals.length > 0 && (
+                  <span className="rounded-full bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-400">
+                    {pendingApprovals.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("delegations")}
+                className={clsx(
+                  "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+                  rightTab === "delegations" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
+                )}
+              >
+                <GitFork className="h-3.5 w-3.5" />
+                委派任务 ({visibleDelegations.length})
+              </button>
+            </div>
+
+            {rightTab === "approvals" ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex items-center gap-1 border-b border-line/70 px-3 py-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setApprovalFilter("pending")}
+                    className={clsx(
+                      "rounded-md px-2 py-0.5 font-medium",
+                      approvalFilter === "pending" ? "bg-amber-500/15 text-amber-400" : "text-fg-4 hover:text-fg-2",
+                    )}
+                  >
+                    待审批 ({pendingApprovals.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setApprovalFilter("all")}
+                    className={clsx(
+                      "rounded-md px-2 py-0.5 font-medium",
+                      approvalFilter === "all" ? "bg-elevated text-fg" : "text-fg-4 hover:text-fg-2",
+                    )}
+                  >
+                    全部 ({approvals.length})
+                  </button>
+                </div>
+
+                <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+                  {visibleApprovals.length === 0 ? (
+                    <EmptyState
+                      icon={<CheckCircle2 className="h-6 w-6 text-emerald-400" />}
+                      title={approvalFilter === "pending" ? "暂无待审批闸门" : "还没有审批记录"}
+                      description="指挥官在方案签字、熔断升级、合入验收或外部发布时，会把结构化决策卡推送到这里。"
+                    />
+                  ) : (
+                    visibleApprovals.map((apr) => (
+                      <CommanderApprovalCard
+                        key={apr.id}
+                        approval={apr}
+                        compact
+                        onOpenSession={(sid) => selectSession(sid)}
+                        onDecided={() => {
+                          setDelegationRefreshKey((k) => k + 1)
+                          void loadGovernance(false)
+                          if (selectedSessionId) {
+                            void loadConversation(selectedSessionId, activeRepoId, true)
+                          }
+                        }}
+                      />
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 space-y-2 overflow-y-auto p-3">
+                {visibleDelegations.length === 0 ? (
+                  <EmptyState
+                    icon={<GitFork className="h-6 w-6 text-fg-4" />}
+                    title="暂无委派子任务"
+                    description="指挥官拆解需求并通过 dispatch_task 派发给各仓库后，会在这里实时显示风险等级、验收契约和熔断轮次。"
+                  />
+                ) : (
+                  visibleDelegations.map((d) => (
+                    <div key={d.id} className="rounded-xl border border-line bg-surface p-3">
+                      <div className="flex items-start gap-2">
+                        <span
+                          className={clsx(
+                            "mt-1 h-2 w-2 shrink-0 rounded-full",
+                            d.status === "running"
+                              ? "animate-pulse bg-blue-500"
+                              : d.status === "needs_input"
+                                ? "bg-amber-500"
+                                : d.status === "completed"
+                                  ? "bg-emerald-500"
+                                  : d.status === "failed"
+                                    ? "bg-red-500"
+                                    : "bg-fg-5",
+                          )}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold text-fg">{d.title}</div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-4">
+                            <span className="rounded bg-elevated px-1.5 py-0.5 font-mono">{d.targetRepoName}</span>
+                            {d.riskLevel && (
+                              <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-blue-400">
+                                {d.riskLevel}
+                              </span>
+                            )}
+                            <span
+                              className={clsx(
+                                "rounded px-1.5 py-0.5 font-mono",
+                                (d.followupCount ?? 0) >= (d.maxRounds ?? 3)
+                                  ? "bg-red-500/12 text-danger"
+                                  : "bg-elevated text-fg-4",
+                              )}
+                              title="追问轮次 / 熔断上限"
+                            >
+                              轮次 {d.followupCount ?? 0}/{d.maxRounds ?? 3}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {d.acceptanceCriteria && d.acceptanceCriteria.length > 0 && (
+                        <ul className="mt-2 space-y-0.5 border-t border-line/60 pt-1.5 text-[11px] text-fg-4">
+                          {d.acceptanceCriteria.slice(0, 3).map((c, idx) => (
+                            <li key={idx} className="truncate">
+                              · {c}
+                            </li>
+                          ))}
+                          {d.acceptanceCriteria.length > 3 && (
+                            <li className="text-[10px] text-fg-5">+{d.acceptanceCriteria.length - 3} 项验收标准</li>
+                          )}
+                        </ul>
+                      )}
+
+                      <div className="mt-2 flex items-center justify-between text-[10px] text-fg-5">
+                        <span>{formatRelative(d.updatedAt)}</span>
+                        {d.childSessionId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(
+                                `/run?repo=${encodeURIComponent(d.qualifiedRepoId)}&session=${encodeURIComponent(d.childSessionId)}`,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:underline"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            查看子会话
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
+    </div>
+  )
+}

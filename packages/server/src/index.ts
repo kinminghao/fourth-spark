@@ -5,6 +5,7 @@ import { apiReference } from "@scalar/hono-api-reference"
 import { Hono } from "hono"
 import { initRegistry } from "./core/registry"
 import { runMigrations } from "./db/migrate"
+import { ensureCommanderWorkspace } from "./lib/commander-service"
 import { BIND_HOST, HTTPS_PORT, initWorkerConfig, isAccountPoolMaster, PORT } from "./lib/config"
 import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
 import { acquireInstanceLock } from "./lib/instance-lock"
@@ -29,6 +30,7 @@ import { analyticsRoutes } from "./routes/analytics"
 import { baseAgents } from "./routes/base-agents"
 import { boardRoutes } from "./routes/board"
 import { cloudRoutes } from "./routes/cloud"
+import { commanderRoutes } from "./routes/commander"
 import { globalCustomAgents, repoCustomAgents } from "./routes/custom-agents"
 import { delegationRoutes } from "./routes/delegations"
 import { devRoutes } from "./routes/dev"
@@ -135,6 +137,7 @@ app.get(
 // ---------------------------------------------------------------------------
 app.route("/api/repos", repoRoutes)
 app.route("/api/peers", peerRoutes)
+app.route("/api/commander", commanderRoutes)
 app.route("/api/delegations", delegationRoutes)
 app.route("/api/runtimes", runtimeRoutes)
 app.route("/api/fs", fsRoutes)
@@ -284,6 +287,13 @@ async function startup() {
     logger.info("system agents seeded")
   } catch (err) {
     logger.error({ err }, "failed to seed system agents after retries — continuing")
+  }
+
+  try {
+    await ensureCommanderWorkspace()
+    logger.info("commander control room workspace ready")
+  } catch (err) {
+    logger.warn({ err }, "failed to initialize commander workspace — will retry on demand")
   }
 
   try {

@@ -22,6 +22,7 @@ export const repos = pgTable(
     port: integer("port"),
     status: text("status").notNull().default("inactive"),
     worktreeEnabled: integer("worktree_enabled").notNull().default(0),
+    kind: text("kind").notNull().default("repo"), // "repo" | "commander"
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
@@ -127,6 +128,7 @@ export const customAgents = pgTable(
     mode: text("mode"),
     systemPrompt: text("system_prompt").notNull().default(""),
     systemPromptPosition: integer("system_prompt_position").notNull().default(-1),
+    role: text("role").notNull().default("worker"), // "worker" | "commander"
     isSystem: integer("is_system").notNull().default(0),
     memoryEnabled: integer("memory_enabled").notNull().default(1),
     memoryModel: text("memory_model"),
@@ -555,6 +557,13 @@ export const syncTombstones = pgTable(
   (t) => [primaryKey({ columns: [t.entityType, t.entityId] }), index("sync_tombstones_deleted_at_idx").on(t.deletedAt)],
 )
 
+export type DelegationArtifacts = {
+  prUrl?: string | null
+  branch?: string | null
+  verificationPassed?: boolean | null
+  notes?: string | null
+}
+
 export const taskDelegations = pgTable(
   "task_delegations",
   {
@@ -573,6 +582,11 @@ export const taskDelegations = pgTable(
     prompt: text("prompt").notNull(),
     depth: integer("depth").notNull().default(1),
     status: text("status").notNull().default("running"), // "running" | "needs_input" | "completed" | "failed" | "cancelled"
+    riskLevel: text("risk_level").notNull().default("L1"), // "L0" | "L1" | "L2" | "L3"
+    acceptanceCriteria: jsonb("acceptance_criteria").$type<string[]>(),
+    maxRounds: integer("max_rounds").notNull().default(3),
+    followupCount: integer("followup_count").notNull().default(0),
+    artifacts: jsonb("artifacts").$type<DelegationArtifacts>(),
     resultSummary: text("result_summary"),
     error: text("error"),
     todoDone: integer("todo_done").notNull().default(0),
@@ -587,5 +601,35 @@ export const taskDelegations = pgTable(
     index("task_delegations_parent_idx").on(t.parentSessionId, t.createdAt),
     index("task_delegations_child_idx").on(t.childSessionId),
     index("task_delegations_status_idx").on(t.status),
+  ],
+)
+
+export const commanderApprovals = pgTable(
+  "commander_approvals",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    repoId: text("repo_id").notNull().default("__commander__"),
+    gateType: text("gate_type").notNull().default("plan"), // "plan" | "escalation" | "merge" | "external"
+    riskLevel: text("risk_level").notNull().default("L2"), // "L0" | "L1" | "L2" | "L3"
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    evidence: jsonb("evidence").$type<string[]>().notNull().default([]),
+    risks: jsonb("risks").$type<string[]>().notNull().default([]),
+    options: jsonb("options").$type<string[]>().notNull().default([]),
+    relatedDelegationIds: jsonb("related_delegation_ids").$type<string[]>().notNull().default([]),
+    relatedPrUrl: text("related_pr_url"),
+    status: text("status").notNull().default("pending"), // "pending" | "approved" | "rejected" | "cancelled"
+    decisionNote: text("decision_note"),
+    decidedOption: text("decided_option"),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    decidedAt: bigint("decided_at", { mode: "number" }),
+  },
+  (t) => [
+    index("commander_approvals_status_idx").on(t.status, t.createdAt),
+    index("commander_approvals_session_idx").on(t.sessionId, t.createdAt),
   ],
 )

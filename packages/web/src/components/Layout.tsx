@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   Code2,
+  Compass,
   GitBranch,
   GitFork,
   HelpCircle,
@@ -27,7 +28,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react"
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { usePullRepo } from "../hooks/use-pull-repo"
-import { type BranchList, checkoutBranch, listBranches } from "../lib/api-client"
+import { type BranchList, checkoutBranch, listBranches, listCommanderApprovals } from "../lib/api-client"
 import { VERSION_CHECK_INTERVAL_MS } from "../lib/constants"
 import { useInboxStore } from "../stores/inbox-store"
 import { useLayoutStore } from "../stores/layout-store"
@@ -51,6 +52,14 @@ interface NavItem {
 
 const MAIN_NAV_ITEMS: NavItem[] = [
   { segment: "inbox", icon: Inbox, label: "工作台", description: "收件箱 · 视图 · 项目", global: true },
+  {
+    segment: "commander",
+    icon: Compass,
+    label: "指挥官",
+    description: "全局编排 · 人工审批闸门",
+    global: true,
+    matchPrefix: "commander",
+  },
   {
     segment: "run",
     icon: Play,
@@ -978,11 +987,39 @@ function MobileHeader({
   )
 }
 
+function usePendingCommanderApprovals(): number {
+  const [count, setCount] = useState(0)
+  const inboxUnread = useInboxStore((s) => s.counts.unread)
+
+  useEffect(() => {
+    let cancelled = false
+    const fetchCount = () => {
+      void listCommanderApprovals({ status: "pending" })
+        .then((res) => {
+          if (!cancelled) setCount(res.items.length)
+        })
+        .catch(() => {})
+    }
+    fetchCount()
+    const timer = setInterval(() => {
+      if (!document.hidden) fetchCount()
+    }, 15_000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [inboxUnread])
+
+  return count
+}
+
 function DesktopIconRail({
   latestVersion,
+  pendingApprovals,
   onOpenCommandPalette,
 }: {
   latestVersion: string | null
+  pendingApprovals: number
   onOpenCommandPalette: () => void
 }) {
   const repoName = useRepoStore(selectActiveRepoName)
@@ -1190,16 +1227,31 @@ function DesktopIconRail({
                             {inboxUnread > 99 ? "99+" : inboxUnread}
                           </span>
                         )}
+                        {item.segment === "commander" && pendingApprovals > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-semibold leading-none text-white ring-2 ring-surface"
+                          >
+                            {pendingApprovals > 99 ? "99+" : pendingApprovals}
+                          </span>
+                        )}
                       </span>
                       <RailLabel
                         expanded={expanded}
                         focused={focused}
                         label={item.label}
                         description={
-                          item.segment === "inbox" && inboxUnread > 0 ? `${inboxUnread} 条未读动态` : item.description
+                          item.segment === "inbox" && inboxUnread > 0
+                            ? `${inboxUnread} 条未读动态`
+                            : item.segment === "commander" && pendingApprovals > 0
+                              ? `${pendingApprovals} 条待审批闸门`
+                              : item.description
                         }
                         highlight={active}
-                        alwaysShowDescription={item.segment === "inbox" && inboxUnread > 0}
+                        alwaysShowDescription={
+                          (item.segment === "inbox" && inboxUnread > 0) ||
+                          (item.segment === "commander" && pendingApprovals > 0)
+                        }
                       />
                     </>
                   )
@@ -1445,7 +1497,7 @@ function DesktopIconRail({
   )
 }
 
-function BottomBar() {
+function BottomBar({ pendingApprovals }: { pendingApprovals: number }) {
   const repoName = useRepoStore(selectActiveRepoName)
   const location = useLocation()
   const inboxUnread = useInboxStore((s) => s.counts.unread)
@@ -1477,6 +1529,14 @@ function BottomBar() {
                   {inboxUnread > 99 ? "99+" : inboxUnread}
                 </span>
               )}
+              {item.segment === "commander" && pendingApprovals > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-semibold leading-none text-white"
+                >
+                  {pendingApprovals > 99 ? "99+" : pendingApprovals}
+                </span>
+              )}
             </NavLink>
           )
         })}
@@ -1488,6 +1548,7 @@ function BottomBar() {
 export function Layout() {
   const isMd = useIsMd()
   const latestVersion = useLatestVersion()
+  const pendingApprovals = usePendingCommanderApprovals()
   const reposCount = useRepoStore((s) => s.repos.length)
   const [commandOpen, setCommandOpen] = useState(false)
   const [assignModalOpen, setAssignModalOpen] = useState(false)
@@ -1521,12 +1582,18 @@ export function Layout() {
     <div className="flex h-full flex-col overflow-hidden bg-base text-fg">
       {!isMd && <MobileHeader latestVersion={latestVersion} onOpenCommandPalette={() => setCommandOpen(true)} />}
       <div className="flex min-h-0 flex-1">
-        {isMd && <DesktopIconRail latestVersion={latestVersion} onOpenCommandPalette={() => setCommandOpen(true)} />}
+        {isMd && (
+          <DesktopIconRail
+            latestVersion={latestVersion}
+            pendingApprovals={pendingApprovals}
+            onOpenCommandPalette={() => setCommandOpen(true)}
+          />
+        )}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(3.5rem_+_var(--safe-bottom))] md:pb-0">
           <Outlet />
         </main>
       </div>
-      {!isMd && <BottomBar />}
+      {!isMd && <BottomBar pendingApprovals={pendingApprovals} />}
       <CommandPalette
         open={commandOpen}
         onClose={() => setCommandOpen(false)}

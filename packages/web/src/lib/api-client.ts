@@ -352,10 +352,18 @@ export interface PromptFragment {
   updatedAt: number
 }
 
+export type AgentRole = "worker" | "commander"
+export type RiskLevel = "L0" | "L1" | "L2" | "L3"
+export type ApprovalGateType = "plan" | "escalation" | "merge" | "external"
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "cancelled"
+
+export const COMMANDER_WORKSPACE_ID = "__commander__"
+
 export interface CustomAgent {
   id: string
   name: string
   description: string
+  role?: AgentRole
   runtimeType?: string | null
   baseAgent: string
   model: string | null
@@ -933,6 +941,7 @@ export async function listCustomAgentsOverview(): Promise<AgentOverviewItem[]> {
 export async function createGlobalCustomAgent(data: {
   name: string
   description?: string
+  role?: AgentRole
   runtimeType?: string | null
   baseAgent?: string
   model?: string
@@ -950,6 +959,7 @@ export async function updateCustomAgent(
   data: {
     name?: string
     description?: string
+    role?: AgentRole
     runtimeType?: string | null
     baseAgent?: string
     model?: string | null
@@ -977,6 +987,7 @@ export interface CustomAgentExport {
   exportedAt: number
   agent: {
     name: string
+    role?: AgentRole
     runtimeType?: string | null
     baseAgent: string
     model: string | null
@@ -2802,6 +2813,10 @@ export interface TaskDelegation {
   prompt: string
   depth: number
   status: DelegationStatus
+  riskLevel?: RiskLevel
+  acceptanceCriteria?: string[]
+  maxRounds?: number
+  followupCount?: number
   resultSummary: string | null
   error: string | null
   todoDone: number
@@ -2846,6 +2861,9 @@ export async function dispatchDelegation(payload: {
   agent?: string
   runtimeType?: string
   autoWakeParent?: boolean
+  riskLevel?: RiskLevel
+  acceptanceCriteria?: string[]
+  maxRounds?: number
 }): Promise<TaskDelegation> {
   return apiFetch<TaskDelegation>("/api/delegations", {
     method: "POST",
@@ -2870,4 +2888,135 @@ export async function cancelDelegation(id: string, parentRepoId?: string | null)
   return apiFetch<TaskDelegation>(`/api/delegations/${encodeURIComponent(id)}/cancel${qs}`, {
     method: "POST",
   })
+}
+
+// ---------------------------------------------------------------------------
+// Commander (Global Multi-Agent Orchestrator & Human Approval Gates)
+// ---------------------------------------------------------------------------
+
+export interface CommanderApproval {
+  id: string
+  sessionId: string
+  repoId: string
+  gateType: ApprovalGateType
+  riskLevel: RiskLevel
+  title: string
+  summary: string
+  evidence: string[]
+  risks: string[]
+  options: string[]
+  relatedDelegationIds: string[]
+  relatedPrUrl: string | null
+  status: ApprovalStatus
+  decisionNote: string | null
+  decidedOption: string | null
+  createdAt: number
+  updatedAt: number
+  decidedAt: number | null
+}
+
+export interface CommanderSessionSummary {
+  id: string
+  repoId: string
+  customAgentId: string | null
+  customAgentName: string | null
+  title: string
+  agent: string | null
+  runtimeType: string
+  cost: number
+  status: string
+  completedAt: number | null
+  pinnedAt: number | null
+  timeCreated: number
+  timeUpdated: number
+}
+
+export interface CommanderBootstrapResponse {
+  workspace: {
+    id: string
+    name: string
+    localPath: string
+    runtimeType: string
+    running: boolean
+    runningRuntimes: string[]
+  }
+  commanders: CustomAgent[]
+  defaultCommanderId: string
+  sessions: CommanderSessionSummary[]
+  pendingApprovals: CommanderApproval[]
+  pendingApprovalsCount: number
+  clusterSummary: {
+    nodeCount: number
+    repoCount: number
+    nodes: Array<{
+      peerId: string
+      peerName: string
+      isLocal: boolean
+      platform: string
+      tags: string[]
+      runningCount: number
+      repoCount: number
+    }>
+  }
+}
+
+export async function getCommanderBootstrap(): Promise<CommanderBootstrapResponse> {
+  return apiFetch<CommanderBootstrapResponse>("/api/commander/bootstrap")
+}
+
+export async function listCommanderSessions(): Promise<{ sessions: CommanderSessionSummary[] }> {
+  return apiFetch<{ sessions: CommanderSessionSummary[] }>("/api/commander/sessions")
+}
+
+export async function createCommanderSession(payload: {
+  message: string
+  title?: string
+  customAgentId?: string
+  runtimeType?: string
+  model?: string
+  variant?: string
+}): Promise<Session & { repoId: string; runtimeType: string }> {
+  return apiFetch<Session & { repoId: string; runtimeType: string }>("/api/commander/sessions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function listCommanderApprovals(params?: {
+  status?: ApprovalStatus
+  sessionId?: string
+}): Promise<{ items: CommanderApproval[] }> {
+  const qs = new URLSearchParams()
+  if (params?.status) qs.set("status", params.status)
+  if (params?.sessionId) qs.set("sessionId", params.sessionId)
+  const suffix = qs.toString()
+  return apiFetch<{ items: CommanderApproval[] }>(`/api/commander/approvals${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function decideCommanderApproval(
+  id: string,
+  payload: {
+    decision: "approved" | "rejected" | "cancelled"
+    note?: string
+    selectedOption?: string
+  },
+): Promise<{ approval: CommanderApproval; woken: boolean }> {
+  return apiFetch<{ approval: CommanderApproval; woken: boolean }>(
+    `/api/commander/approvals/${encodeURIComponent(id)}/decide`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export async function listCommanderDelegations(params?: {
+  sessionId?: string
+  refresh?: boolean
+}): Promise<{ items: TaskDelegation[] }> {
+  const qs = new URLSearchParams()
+  if (params?.sessionId) qs.set("sessionId", params.sessionId)
+  if (params?.refresh === false) qs.set("refresh", "false")
+  const suffix = qs.toString()
+  return apiFetch<{ items: TaskDelegation[] }>(`/api/commander/delegations${suffix ? `?${suffix}` : ""}`)
 }
