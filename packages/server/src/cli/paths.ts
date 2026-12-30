@@ -109,6 +109,17 @@ function detectInstalledRuntimes(): { installed: string[]; warnings: string[] } 
   return { installed, warnings }
 }
 
+function checkClaudeCode(errors: string[]): void {
+  try {
+    execFileSync(process.env.FOURTH_SPARK_CLAUDE_BIN ?? "claude", ["--version"], { stdio: "pipe" })
+  } catch {
+    errors.push(
+      "Claude Code CLI (claude) is not installed (required by a Claude Code repo)\n" +
+        "  Install: https://docs.anthropic.com/en/docs/claude-code/overview",
+    )
+  }
+}
+
 export async function ensureDependencies(options: DependencyCheckOptions = {}): Promise<void> {
   const errors: string[] = []
 

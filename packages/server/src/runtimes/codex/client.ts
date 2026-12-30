@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import type { CreateSessionOpts, LoadSessionOpts, RuntimeClient, SessionConfigTarget } from "../../core/runtime-client"
 import {
   type Agent,
@@ -21,13 +22,15 @@ import { CodexAppServerProcess, CodexRpcError, type JsonRpcId } from "./app-serv
 import {
   buildCodexSessionConfig,
   CODEX_AUTO_APPROVE_MODE_ID,
+  CODEX_CONFIG_CACHE_TTL_MS,
   CODEX_DEFAULT_MODE_ID,
   type CodexModelEntry,
   type CodexSandboxMode,
+  isCodexConfigCacheFresh,
   isKnownCodexMode,
   mergePersistedCodexConfig,
   parseModelListResponse,
-  readCodexConfigCache,
+  readCodexConfigCacheEntry,
   resolveCodexModePreset,
   writeCodexConfigCache,
 } from "./config-cache"
@@ -104,6 +107,8 @@ export type CodexClientOptions = {
   allowLruEviction?: boolean
   /** Override disk path for caching discovered default config options. */
   configCachePath?: string
+  /** TTL in ms before refreshing cached default config/models from live Codex CLI (default: 5 minutes). */
+  configCacheTtlMs?: number
   /** Provide global high-risk command blacklist rules for bypass mode. */
   loadCommandBlacklist?: () => Promise<readonly string[]> | readonly string[]
   /** Optional HTTP MCP server descriptor injected via `-c mcp_servers.<name>.url=...`. */
@@ -197,6 +202,8 @@ export class CodexClient implements RuntimeClient {
   private idleReapTimer?: ReturnType<typeof setInterval>
   private modelCatalog: CodexModelEntry[] = []
   private cachedConfig: SessionConfig | null = null
+  private cachedConfigAt = 0
+  private cachedCliVersion?: string
   private discoveringConfig: Promise<SessionConfig | null> | null = null
 
   constructor(directory: string, options: CodexClientOptions = {}) {
@@ -874,12 +881,29 @@ export class CodexClient implements RuntimeClient {
   }
 
   async discoverDefaultConfig(): Promise<SessionConfig | null> {
-    if (this.cachedConfig && this.cachedConfig.configOptions.length > 0) return this.cachedConfig
-    const diskCached = await readCodexConfigCache(this.options.configCachePath)
-    if (diskCached && diskCached.configOptions.length > 0) {
-      this.cachedConfig = diskCached
-      return diskCached
+    const ttlMs = this.options.configCacheTtlMs ?? CODEX_CONFIG_CACHE_TTL_MS
+    const currentCliVersion = this.detectCliVersionBestEffort()
+    const now = Date.now()
+
+    if (
+      this.cachedConfig &&
+      this.cachedConfig.configOptions.length > 0 &&
+      isCodexConfigCacheFresh(
+        { config: this.cachedConfig, updatedAt: this.cachedConfigAt, cliVersion: this.cachedCliVersion },
+        { now, ttlMs, currentCliVersion },
+      )
+    ) {
+      return this.cachedConfig
     }
+
+    const diskEntry = await readCodexConfigCacheEntry(this.options.configCachePath)
+    if (diskEntry && isCodexConfigCacheFresh(diskEntry, { now, ttlMs, currentCliVersion })) {
+      this.cachedConfig = diskEntry.config
+      this.cachedConfigAt = diskEntry.updatedAt
+      this.cachedCliVersion = diskEntry.cliVersion ?? currentCliVersion
+      return diskEntry.config
+    }
+
     if (this.discoveringConfig) return this.discoveringConfig
 
     this.discoveringConfig = (async () => {
@@ -888,14 +912,15 @@ export class CodexClient implements RuntimeClient {
         if (state.process?.alive) {
           await this.refreshModelsBestEffort(state.process)
           if (this.modelCatalog.length > 0) {
-            const cfg = buildCodexSessionConfig(this.modelCatalog, {})
-            this.rememberConfig(cfg)
+            const userDefaults = await this.readUserConfigDefaultsBestEffort(state.process)
+            const cfg = buildCodexSessionConfig(this.modelCatalog, userDefaults)
+            this.rememberConfig(cfg, currentCliVersion)
             return cfg
           }
         }
       }
 
-      // Probe an ephemeral codex app-server for model/list
+      // Probe an ephemeral codex app-server for model/list + config/read
       const proc = new CodexAppServerProcess({
         cwd: this.directory,
         ...(this.options.binary ? { binary: this.options.binary } : {}),
@@ -903,11 +928,12 @@ export class CodexClient implements RuntimeClient {
       })
       try {
         await proc.start()
-        await this.initializeProcess(proc)
+        const detectedVersion = (await this.initializeProcess(proc)) ?? currentCliVersion
         await this.refreshModelsBestEffort(proc)
         if (this.modelCatalog.length > 0) {
-          const cfg = buildCodexSessionConfig(this.modelCatalog, {})
-          this.rememberConfig(cfg)
+          const userDefaults = await this.readUserConfigDefaultsBestEffort(proc)
+          const cfg = buildCodexSessionConfig(this.modelCatalog, userDefaults)
+          this.rememberConfig(cfg, detectedVersion)
           return cfg
         }
       } catch (err) {
@@ -916,6 +942,13 @@ export class CodexClient implements RuntimeClient {
         proc.close()
       }
 
+      // Fall back to stale disk cache if live discovery failed
+      if (diskEntry) {
+        this.cachedConfig = diskEntry.config
+        this.cachedConfigAt = diskEntry.updatedAt
+        this.cachedCliVersion = diskEntry.cliVersion
+        return diskEntry.config
+      }
       return buildCodexSessionConfig([], {})
     })()
 
@@ -1044,11 +1077,11 @@ export class CodexClient implements RuntimeClient {
     return proc
   }
 
-  private async initializeProcess(proc: CodexAppServerProcess): Promise<void> {
+  private async initializeProcess(proc: CodexAppServerProcess): Promise<string | undefined> {
     if (!proc.alive) {
       await proc.start()
     }
-    await proc.request(
+    const res = await proc.request<Record<string, unknown>>(
       "initialize",
       {
         clientInfo: {
@@ -1063,17 +1096,64 @@ export class CodexClient implements RuntimeClient {
       INITIALIZE_TIMEOUT_MS,
     )
     proc.notify("initialized", {})
+    const userAgent = isRecord(res) ? asString(res.userAgent) : undefined
+    const parsedVersion = extractCodexCliVersion(userAgent)
+    if (parsedVersion) this.cachedCliVersion = parsedVersion
+    return parsedVersion
   }
 
   private async refreshModelsBestEffort(proc: CodexAppServerProcess): Promise<void> {
     try {
-      const res = await proc.request("model/list", {}, MODEL_LIST_TIMEOUT_MS)
-      const parsed = parseModelListResponse(res)
-      if (parsed.length > 0) {
-        this.modelCatalog = parsed
+      const collected: CodexModelEntry[] = []
+      const seen = new Set<string>()
+      let cursor: string | undefined
+
+      for (let page = 0; page < 10; page++) {
+        const params = cursor ? { cursor } : {}
+        const res = await proc.request("model/list", params, MODEL_LIST_TIMEOUT_MS)
+        for (const entry of parseModelListResponse(res)) {
+          if (seen.has(entry.id)) continue
+          seen.add(entry.id)
+          collected.push(entry)
+        }
+        const nextCursor = isRecord(res) ? asString(res.nextCursor) : undefined
+        if (!nextCursor || nextCursor === cursor) break
+        cursor = nextCursor
+      }
+
+      if (collected.length > 0) {
+        this.modelCatalog = collected
       }
     } catch (err) {
       logger.debug({ err }, "Codex model/list failed (non-fatal)")
+    }
+  }
+
+  private async readUserConfigDefaultsBestEffort(
+    proc: CodexAppServerProcess,
+  ): Promise<{ model?: string; effort?: string }> {
+    try {
+      const res = await proc.request("config/read", {}, 10_000)
+      const config = isRecord(res) && isRecord(res.config) ? res.config : undefined
+      if (!config) return {}
+      const model = asString(config.model)
+      const effort = asString(config.model_reasoning_effort)
+      return {
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+      }
+    } catch {
+      return {}
+    }
+  }
+
+  private detectCliVersionBestEffort(): string | undefined {
+    const binary = this.options.binary ?? process.env.FOURTH_SPARK_CODEX_BIN ?? "codex"
+    try {
+      const raw = execFileSync(binary, ["--version"], { stdio: "pipe", timeout: 2_000 }).toString().trim()
+      return extractCodexCliVersion(raw) ?? (raw || undefined)
+    } catch {
+      return undefined
     }
   }
 
@@ -1746,10 +1826,15 @@ export class CodexClient implements RuntimeClient {
     return entry?.defaultReasoningEffort ?? "medium"
   }
 
-  private rememberConfig(config: SessionConfig): void {
+  private rememberConfig(config: SessionConfig, cliVersion?: string): void {
     if (!config.configOptions.length) return
+    const effectiveVersion = cliVersion ?? this.cachedCliVersion
     this.cachedConfig = config
-    void writeCodexConfigCache(config, this.options.configCachePath)
+    this.cachedConfigAt = Date.now()
+    if (effectiveVersion) this.cachedCliVersion = effectiveVersion
+    void writeCodexConfigCache(config, this.options.configCachePath, {
+      ...(effectiveVersion ? { cliVersion: effectiveVersion } : {}),
+    })
   }
 
   private async getCommandBlacklist(): Promise<readonly string[]> {
@@ -2084,6 +2169,16 @@ function parseSseBlock(block: string): { eventType: string; raw: string } | null
   const dataMatch = /^data:\s*(.+)$/m.exec(block)
   if (!eventMatch || !dataMatch) return null
   return { eventType: eventMatch[1].trim(), raw: dataMatch[1].trim() }
+}
+
+function extractCodexCliVersion(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  // Matches "codex-cli 0.180.0" or "fourth-spark/0.180.0 (...)"
+  const cliMatch = /\bcodex-cli\s+([^\s)]+)/i.exec(raw)
+  if (cliMatch?.[1]) return cliMatch[1]
+  const uaMatch = /fourth-spark\/([^\s(]+)/i.exec(raw)
+  if (uaMatch?.[1]) return uaMatch[1]
+  return undefined
 }
 
 function stripProviderPrefix(model: string): string {

@@ -101,6 +101,7 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     )
   }
   const isAntigravity = runtimeType === "antigravity"
+  const isClaudeCode = runtimeType === "claude-code"
   const usesSessionConfig = isSessionConfigRuntime(runtimeType)
   const runtimeCaps = capabilitiesFor(runtimeType)
 
@@ -127,8 +128,12 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     customAgentId = customAgentRow.id
     memoryEnabled = customAgentRow.memoryEnabled === 1
     if (usesSessionConfig) {
-      // Only forward baseAgent as native `agy --agent <name>` when this Custom Agent is explicitly Antigravity-scoped.
-      if (isAntigravity && customAgentRow.runtimeType === "antigravity" && customAgentRow.baseAgent?.trim()) {
+      // Forward baseAgent as native `--agent <name>` when this Custom Agent is explicitly scoped to Antigravity or Claude Code.
+      if (
+        (isAntigravity || isClaudeCode) &&
+        customAgentRow.runtimeType === runtimeType &&
+        customAgentRow.baseAgent?.trim()
+      ) {
         agent = customAgentRow.baseAgent.trim()
       }
     } else {
@@ -231,7 +236,7 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
       set: { repoId, workspaceId, issueId: params.issueId ?? null, customAgentId, timeUpdated: now },
     })
 
-  // Merge session-config Custom Agent defaults (Antigravity / Codex) with explicit request overrides
+  // Merge session-config Custom Agent defaults (Antigravity / Codex / Claude Code) with explicit request overrides
   const effectiveConfigOptions: Array<{ configId: string; value: string }> = []
   if (usesSessionConfig) {
     const merged = new Map<string, string>()
