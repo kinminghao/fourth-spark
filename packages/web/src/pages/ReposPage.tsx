@@ -25,7 +25,7 @@ import { useNavigate } from "react-router-dom"
 import { AddRepoModal } from "../components/AddRepoModal"
 import { AgentsMdModal } from "../components/AgentsMdModal"
 import { PeerBadge } from "../components/PeerBadge"
-import { Button, EmptyState, PageHeader, StatusPill } from "../components/ui"
+import { Button, EmptyState, PageHeader, SectionCard, StatusPill } from "../components/ui"
 import { useAsyncData } from "../hooks/use-async-data"
 import { usePullRepo } from "../hooks/use-pull-repo"
 import * as api from "../lib/api-client"
@@ -319,34 +319,8 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
     return repos.filter((r) => r.peerId === selectedDevice)
   }, [repos, selectedDevice])
 
-  return (
+  const body = (
     <>
-      {embedded ? (
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-fg">代码仓库</h2>
-            <p className="mt-0.5 text-xs text-fg-4">每个仓库对应一个独立的 Agent 运行环境与工作空间</p>
-          </div>
-          <Button variant="primary" size="md" onClick={() => setShowAdd(true)}>
-            <Plus className="h-4 w-4" />
-            <span>添加仓库</span>
-          </Button>
-        </div>
-      ) : (
-        <PageHeader
-          className="mb-6"
-          icon={<Box className="h-4 w-4" />}
-          title="仓库管理"
-          description="管理代码仓库，每个仓库对应一个独立的 Agent 运行环境"
-          actions={
-            <Button variant="primary" size="md" onClick={() => setShowAdd(true)}>
-              <Plus className="h-4 w-4" />
-              <span className="hidden md:inline">添加仓库</span>
-            </Button>
-          }
-        />
-      )}
-
       {deviceTabs.length > 1 && (
         <div className="mb-4 flex flex-wrap items-center gap-1.5">
           <button
@@ -696,6 +670,43 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
       )}
 
       <p className="mt-4 font-mono text-xs tabular-nums text-fg-4">{repos.length} 个仓库</p>
+    </>
+  )
+
+  return (
+    <>
+      {embedded ? (
+        <SectionCard
+          title="代码仓库"
+          description="每个仓库对应一个独立的 Agent 运行环境与工作空间"
+          icon={<Box className="h-4 w-4" />}
+          iconTone="accent"
+          actions={
+            <Button variant="primary" size="sm" onClick={() => setShowAdd(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>添加仓库</span>
+            </Button>
+          }
+        >
+          {body}
+        </SectionCard>
+      ) : (
+        <>
+          <PageHeader
+            className="mb-6"
+            icon={<Box className="h-4 w-4" />}
+            title="仓库管理"
+            description="管理代码仓库，每个仓库对应一个独立的 Agent 运行环境"
+            actions={
+              <Button variant="primary" size="md" onClick={() => setShowAdd(true)}>
+                <Plus className="h-4 w-4" />
+                <span className="hidden md:inline">添加仓库</span>
+              </Button>
+            }
+          />
+          {body}
+        </>
+      )}
 
       {showAdd && <AddRepoModal onClose={() => setShowAdd(false)} />}
       {agentsMdRepo && (
