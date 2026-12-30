@@ -27,9 +27,9 @@ beforeAll(async () => {
     stdio: "pipe",
   })
 
-  // Also verify raw migration 0021 SQL executes idempotently against PostgreSQL
+  // Also verify raw migration 0022 SQL executes idempotently against PostgreSQL
   const migrationPath = join(
-    new URL("../../../drizzle/0021_commander_profiles_and_config.sql", import.meta.url).pathname,
+    new URL("../../../drizzle/0022_commander_profiles_and_config.sql", import.meta.url).pathname,
   )
   const statements = readFileSync(migrationPath, "utf-8")
     .split("--> statement-breakpoint")

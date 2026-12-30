@@ -115,6 +115,7 @@ const EMPTY_COUNTS: InboxCounts = {
   inbox: 0,
   unread: 0,
   running: 0,
+  bookmarked: 0,
   snoozed: 0,
   archived: 0,
 }
@@ -154,6 +155,7 @@ export interface DirectSessionOpenParams {
 
 interface InboxStoreState {
   items: InboxItem[]
+  bookmarkedItems: InboxItem[]
   counts: InboxCounts
   bucket: InboxBucket
   repoFilter: string | null
@@ -195,6 +197,7 @@ let pendingRefreshSelected = false
 
 export const useInboxStore = create<InboxStoreState>((set, get) => ({
   items: [],
+  bookmarkedItems: [],
   counts: EMPTY_COUNTS,
   bucket: "inbox",
   repoFilter: null,
@@ -275,8 +278,25 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       })
       if (version !== listRequestVersion) return
 
+      let nextBookmarkedItems: InboxItem[] = []
+      if (bucket === "bookmarked") {
+        nextBookmarkedItems = res.items
+      } else if ((res.counts.bookmarked ?? 0) > 0) {
+        const bookmarkedRes = await api
+          .listInbox({
+            bucket: "bookmarked",
+            repoId: repoFilter ?? undefined,
+            agent: agentFilter ?? undefined,
+          })
+          .catch(() => null)
+        if (version !== listRequestVersion) return
+        nextBookmarkedItems = bookmarkedRes?.items ?? get().bookmarkedItems
+      }
       const currentSelected = get().selectedSessionId
-      const matchedSelected = currentSelected ? res.items.find((i) => i.sessionId === currentSelected) : undefined
+      const matchedSelected = currentSelected
+        ? (res.items.find((i) => i.sessionId === currentSelected) ??
+          nextBookmarkedItems.find((i) => i.sessionId === currentSelected))
+        : undefined
       const stillPresent = Boolean(matchedSelected)
       let shouldRefreshDetail = false
 
@@ -322,7 +342,11 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
 
         return {
           items: res.items,
-          counts: res.counts,
+          bookmarkedItems: nextBookmarkedItems,
+          counts: {
+            ...res.counts,
+            bookmarked: res.counts.bookmarked ?? nextBookmarkedItems.length,
+          },
           loading: false,
           loaded: true,
           ...(clearSelection ? { selectedSessionId: null } : {}),
@@ -346,7 +370,8 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       return
     }
 
-    const item = get().items.find((i) => i.sessionId === sessionId)
+    const item =
+      get().items.find((i) => i.sessionId === sessionId) ?? get().bookmarkedItems.find((i) => i.sessionId === sessionId)
     if (!item) {
       set({ selectedSessionId: null, detail: null })
       return
@@ -381,6 +406,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       const now = Date.now()
       set((state) => ({
         items: state.items.map((it) => (it.sessionId === sessionId ? { ...it, readAt: now } : it)),
+        bookmarkedItems: state.bookmarkedItems.map((it) => (it.sessionId === sessionId ? { ...it, readAt: now } : it)),
         counts:
           item.triageStatus === "inbox"
             ? { ...state.counts, unread: Math.max(0, state.counts.unread - 1) }
@@ -398,7 +424,9 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
 
       set((state) => {
         const cur = state.detail?.sessionId === sessionId ? state.detail : null
-        const latestItem = state.items.find((i) => i.sessionId === sessionId)
+        const latestItem =
+          state.items.find((i) => i.sessionId === sessionId) ??
+          state.bookmarkedItems.find((i) => i.sessionId === sessionId)
         const inOptimisticWindow = Date.now() < (optimisticBusyUntil[sessionId] ?? 0)
         let resolvedStatus: SessionStatus = snapshot.status
         if (resolvedStatus.type === "idle") {
@@ -442,9 +470,9 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
   },
 
   async openSessionDirectly(params) {
-    const existing = get().items.find(
-      (i) => i.sessionId === params.sessionId && (i.itemType ?? "session") === "session",
-    )
+    const existing =
+      get().items.find((i) => i.sessionId === params.sessionId && (i.itemType ?? "session") === "session") ??
+      get().bookmarkedItems.find((i) => i.sessionId === params.sessionId && (i.itemType ?? "session") === "session")
     if (existing) {
       await get().selectItem(params.sessionId)
       return
@@ -569,11 +597,17 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
             ? mergeSnapshotMessages(cur.messages, msgPage.messages, { isBusy })
             : msgPage.messages
         const synced = patchItemsStatus(state.items, state.counts, sessionId, resolvedStatus.type)
+        const syncedBookmarks = patchItemsStatus(state.bookmarkedItems, synced.counts, sessionId, resolvedStatus.type)
 
-        const latestItem = synced.items.find((i) => i.sessionId === sessionId) ?? cur?.item ?? detail.item
+        const latestItem =
+          synced.items.find((i) => i.sessionId === sessionId) ??
+          syncedBookmarks.items.find((i) => i.sessionId === sessionId) ??
+          cur?.item ??
+          detail.item
 
         return {
           items: synced.items,
+          bookmarkedItems: syncedBookmarks.items,
           counts: synced.counts,
           detail: {
             repoId,
@@ -646,7 +680,10 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
       }
     }
 
-    const targetItem = idx >= 0 ? state.items[idx] : state.detail?.item
+    const targetItem =
+      (idx >= 0 ? state.items[idx] : undefined) ??
+      state.bookmarkedItems.find((i) => i.sessionId === sessionId) ??
+      state.detail?.item
     const targetKey = resolveInboxTargetKey(targetItem, sessionId)
 
     try {
@@ -664,6 +701,20 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         })
       } else if (action === "unarchive") {
         notify("已重新打开，移回待处理", "info")
+      } else if (action === "bookmark") {
+        notify("已加入收藏", "success", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performAction(sessionId, "unbookmark"),
+          },
+        })
+      } else if (action === "unbookmark") {
+        notify("已取消收藏，移回待处理", "info", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performAction(sessionId, "bookmark"),
+          },
+        })
       } else if (action === "snooze") {
         notify("已延后提醒", "info", undefined, {
           action: {
@@ -680,11 +731,13 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
   async performEntityAction(itemKey, action, opts) {
     try {
       if (action === "read") {
-        const target = get().items.find((i) => i.itemKey === itemKey)
+        const target =
+          get().items.find((i) => i.itemKey === itemKey) ?? get().bookmarkedItems.find((i) => i.itemKey === itemKey)
         if (target && target.readAt === null) {
           const now = Date.now()
           set((state) => ({
             items: state.items.map((it) => (it.itemKey === itemKey ? { ...it, readAt: now } : it)),
+            bookmarkedItems: state.bookmarkedItems.map((it) => (it.itemKey === itemKey ? { ...it, readAt: now } : it)),
             counts:
               target.triageStatus === "inbox"
                 ? { ...state.counts, unread: Math.max(0, state.counts.unread - 1) }
@@ -705,6 +758,20 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         })
       } else if (action === "unarchive") {
         notify("已移回待处理", "info")
+      } else if (action === "bookmark") {
+        notify("已加入收藏", "success", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performEntityAction(itemKey, "unbookmark"),
+          },
+        })
+      } else if (action === "unbookmark") {
+        notify("已取消收藏", "info", undefined, {
+          action: {
+            label: "撤销",
+            onClick: () => void get().performEntityAction(itemKey, "bookmark"),
+          },
+        })
       } else if (action === "snooze") {
         notify("已延后提醒", "info", undefined, {
           action: {
@@ -970,6 +1037,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
         const prevType = get().detail?.status?.type
         set((state) => {
           const synced = patchItemsStatus(state.items, state.counts, sessionId, status)
+          const syncedBookmarks = patchItemsStatus(state.bookmarkedItems, synced.counts, sessionId, status)
           const nextDetail =
             state.detail && state.detail.sessionId === sessionId
               ? {
@@ -984,6 +1052,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
               : state.detail
           return {
             items: synced.items,
+            bookmarkedItems: syncedBookmarks.items,
             counts: synced.counts,
             detail: nextDetail,
           }

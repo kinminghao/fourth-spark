@@ -40,7 +40,7 @@ import { InlineConfirm } from "../components/InlineConfirm"
 import { PeersSettingsSection } from "../components/PeersSettingsSection"
 import { RuntimesSettingsSection } from "../components/RuntimesSettingsSection"
 import { SpeechSettingsSection } from "../components/SpeechSettingsSection"
-import { Button, PageHeader, SectionCard } from "../components/ui"
+import { ActiveIndicator, Button, IconButton, PageHeader, SectionCard, type TileTone } from "../components/ui"
 import type { AccountUsage, GitHost, ModelInfo, UsageResult, UsageWindow } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { getServerUrl, isNativePlatform, setServerUrl } from "../lib/config"
@@ -50,22 +50,38 @@ import { RepoListContent } from "./ReposPage"
 
 type Tab = "repos" | "runtimes" | "peers" | "usage" | "git" | "models" | "agents" | "general" | "server" | "diagnostics"
 
-const BASE_TABS: { id: Tab; label: string; icon: typeof Zap }[] = [
-  { id: "repos", label: "仓库", icon: Box },
-  { id: "runtimes", label: "执行引擎", icon: Terminal },
-  { id: "peers", label: "设备互联", icon: Network },
-  { id: "usage", label: "账号", icon: Zap },
-  { id: "git", label: "Git 源站", icon: GitBranch },
-  { id: "models", label: "模型", icon: Cpu },
-  { id: "agents", label: "AGENTS.md", icon: FileText },
-  { id: "general", label: "通用", icon: Keyboard },
-  { id: "diagnostics", label: "诊断", icon: Activity },
+type TabGroupId = "workspace" | "accounts" | "system"
+
+interface SettingsTabDef {
+  id: Tab
+  label: string
+  icon: typeof Zap
+  group: TabGroupId
+}
+
+const TAB_GROUPS: Array<{ id: TabGroupId; label: string }> = [
+  { id: "workspace", label: "工作环境" },
+  { id: "accounts", label: "账号与模型" },
+  { id: "system", label: "偏好与系统" },
 ]
 
-const SERVER_TAB: { id: Tab; label: string; icon: typeof Zap } = {
+const BASE_TABS: SettingsTabDef[] = [
+  { id: "repos", label: "仓库", icon: Box, group: "workspace" },
+  { id: "runtimes", label: "执行引擎", icon: Terminal, group: "workspace" },
+  { id: "peers", label: "设备互联", icon: Network, group: "workspace" },
+  { id: "usage", label: "账号与额度", icon: Zap, group: "accounts" },
+  { id: "models", label: "常用模型", icon: Cpu, group: "accounts" },
+  { id: "git", label: "Git 源站", icon: GitBranch, group: "accounts" },
+  { id: "agents", label: "AGENTS.md", icon: FileText, group: "accounts" },
+  { id: "general", label: "通用偏好", icon: Keyboard, group: "system" },
+  { id: "diagnostics", label: "性能诊断", icon: Activity, group: "system" },
+]
+
+const SERVER_TAB: SettingsTabDef = {
   id: "server",
   label: "服务器",
   icon: Wifi,
+  group: "system",
 }
 
 function formatReset(resetsAt: string | undefined): string | null {
@@ -352,6 +368,7 @@ function ProviderAccountSection({
   title,
   description,
   icon: Icon,
+  iconTone = "accent",
   addLabel,
   emptyText,
   usageUnavailable = false,
@@ -361,6 +378,7 @@ function ProviderAccountSection({
   title: string
   description: ReactNode
   icon: typeof Sparkles
+  iconTone?: TileTone
   addLabel: string
   emptyText: string
   usageUnavailable?: boolean
@@ -408,45 +426,36 @@ function ProviderAccountSection({
   }
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
-            <Icon className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-fg">{title}</h2>
-            <div className="mt-0.5 text-xs text-fg-4">{description}</div>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="rounded-md p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg-2 disabled:opacity-40"
-        >
-          <RefreshCw className={clsx("h-4 w-4", loading && "fs-spin")} />
-        </button>
-      </div>
-      <div className="mt-4 space-y-2.5">
+    <SectionCard
+      title={title}
+      description={description}
+      icon={<Icon className="h-4 w-4" />}
+      iconTone={iconTone}
+      actions={
+        <IconButton size="sm" onClick={load} disabled={loading} aria-label={`刷新 ${title}`} title={`刷新 ${title}`}>
+          <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} />
+        </IconButton>
+      }
+    >
+      <div className="space-y-2.5">
         {loading && !data ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-5">
-            <Loader2 className="h-5 w-5 fs-spin" />
+          <div className="flex flex-col items-center gap-2.5 py-8 text-fg-4">
+            <Loader2 className="h-5 w-5 animate-spin" />
             <p className="text-xs">加载中…</p>
           </div>
         ) : error && !data ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-red-400">
+          <div className="flex flex-col items-center gap-2.5 py-8 text-red-400">
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/10">
               <AlertTriangle className="h-5 w-5" />
             </div>
             <p className="max-w-xs text-center text-xs leading-relaxed">{error}</p>
           </div>
         ) : data && data.accounts.length === 0 ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-elevated text-fg-4">
-              <Users className="h-5 w-5" />
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line py-8 text-fg-5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-elevated text-fg-4">
+              <Users className="h-4 w-4" />
             </div>
-            <p className="max-w-xs text-center text-xs leading-relaxed">{emptyText}</p>
+            <p className="max-w-xs text-center text-xs leading-relaxed text-fg-4">{emptyText}</p>
           </div>
         ) : data ? (
           data.accounts.map((account) => (
@@ -465,13 +474,13 @@ function ProviderAccountSection({
         <button
           type="button"
           onClick={() => setShowLogin(true)}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-line py-2.5 text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-3"
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line py-2.5 text-xs font-medium text-fg-4 transition-colors hover:border-line-hard hover:bg-elevated/40 hover:text-fg-2"
         >
           <Plus className="h-3.5 w-3.5" /> {addLabel}
         </button>
       </div>
       {error && data && (
-        <div className="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2 text-xs text-danger">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
@@ -484,7 +493,7 @@ function ProviderAccountSection({
             load()
           },
         )}
-    </section>
+    </SectionCard>
   )
 }
 
@@ -775,6 +784,7 @@ function OpenAiSection() {
         </>
       }
       icon={Sparkles}
+      iconTone="purple"
       addLabel="添加 ChatGPT 账号"
       emptyText="尚未添加 ChatGPT 账号，点击下方按钮登录。"
       usageUnavailable
@@ -873,7 +883,7 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-line py-2.5 text-xs text-fg-4 transition-colors hover:border-fg-5 hover:text-fg-3"
+        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line py-2.5 text-xs font-medium text-fg-4 transition-colors hover:border-line-hard hover:bg-elevated/40 hover:text-fg-2"
       >
         <Plus className="h-3.5 w-3.5" /> 添加 Git 源站
       </button>
@@ -881,7 +891,7 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-line bg-base p-4">
+    <div className="space-y-3 rounded-xl border border-line bg-base p-4">
       <div className="flex gap-3">
         <label className="flex-1">
           <span className="text-xs font-medium text-fg-3">名称</span>
@@ -890,7 +900,7 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="公司 Gitea"
-            className="mt-1 w-full rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+            className="fs-input mt-1 h-9 w-full px-3 text-xs placeholder:text-fg-5"
           />
         </label>
         <label className="w-28">
@@ -898,7 +908,7 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
           <select
             value={platform}
             onChange={(e) => setPlatform(e.target.value)}
-            className="mt-1 w-full rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+            className="fs-input mt-1 h-9 w-full px-2.5 text-xs"
           >
             <option value="gitea">Gitea</option>
             <option value="github">GitHub</option>
@@ -913,7 +923,7 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
           value={host}
           onChange={(e) => setHost(e.target.value)}
           placeholder="git.btsai.work"
-          className="mt-1 w-full rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+          className="fs-input mt-1 h-9 w-full px-3 font-mono text-xs placeholder:text-fg-5"
         />
       </label>
       <label className="block">
@@ -924,7 +934,7 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
             value={token}
             onChange={(e) => setToken(e.target.value)}
             placeholder="Personal Access Token"
-            className="w-full rounded-md border border-line bg-surface px-3 py-1.5 pr-9 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+            className="fs-input h-9 w-full px-3 pr-9 font-mono text-xs placeholder:text-fg-5"
           />
           <button
             type="button"
@@ -937,17 +947,18 @@ function AddHostForm({ onAdded }: { onAdded: () => void }) {
       </label>
       <TokenGuidance platform={platform} host={host.trim()} />
       <div className="flex justify-end gap-2 pt-1">
-        <button type="button" onClick={reset} className="rounded-md px-3 py-1.5 text-xs text-fg-4 hover:bg-elevated">
+        <Button variant="ghost" size="sm" onClick={reset}>
           取消
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
           onClick={() => void submit()}
           disabled={saving || !host.trim() || !name.trim() || !token.trim()}
-          className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
         >
+          <Save className="h-3.5 w-3.5" />
           {saving ? "保存中…" : "保存"}
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -1034,32 +1045,27 @@ function AgentsMdSection() {
   const dirty = content !== saved
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-fg">全局 {activeRuntime.fileName}</h2>
-          <p className="mt-1 text-xs text-fg-4">{activeRuntime.description}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleSave()}
-          disabled={saving || loading || !dirty}
-          className="flex shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
-        >
+    <SectionCard
+      title={`全局 ${activeRuntime.fileName}`}
+      description={activeRuntime.description}
+      icon={<FileText className="h-4 w-4" />}
+      iconTone="purple"
+      actions={
+        <Button variant="primary" size="sm" onClick={() => void handleSave()} disabled={saving || loading || !dirty}>
           <Save className="h-3.5 w-3.5" />
           {saving ? "保存中…" : "保存"}
-        </button>
-      </div>
-
-      <div className="mt-4 inline-flex rounded-lg border border-line bg-base p-0.5">
+        </Button>
+      }
+    >
+      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-line/80 bg-elevated/65 p-1">
         {GLOBAL_INSTRUCTION_RUNTIMES.map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => setRuntimeType(item.id)}
             className={clsx(
-              "rounded-md px-3 py-1 text-xs font-medium transition-colors",
-              runtimeType === item.id ? "bg-elevated text-fg shadow-xs" : "text-fg-4 hover:text-fg-2",
+              "rounded-lg px-3 py-1 text-xs font-medium transition-all duration-150",
+              runtimeType === item.id ? "bg-base text-fg shadow-xs ring-1 ring-line/60" : "text-fg-4 hover:text-fg-2",
             )}
           >
             {item.label}
@@ -1068,7 +1074,7 @@ function AgentsMdSection() {
       </div>
 
       {error && (
-        <div className="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2 text-xs text-danger">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
@@ -1076,8 +1082,8 @@ function AgentsMdSection() {
 
       <div className="mt-4">
         {loading ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-5">
-            <Loader2 className="h-5 w-5 fs-spin" />
+          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-4">
+            <Loader2 className="h-5 w-5 animate-spin" />
             <p className="text-xs">加载中…</p>
           </div>
         ) : (
@@ -1085,14 +1091,14 @@ function AgentsMdSection() {
             value={content}
             onChange={(e) => setContent(e.target.value)}
             spellCheck={false}
-            className="h-96 w-full resize-y rounded-lg border border-line bg-base px-4 py-3 font-mono text-sm leading-relaxed text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="fs-input h-96 w-full resize-y px-4 py-3 font-mono text-sm leading-relaxed placeholder:text-fg-5"
             placeholder={`# ${activeRuntime.fileName}\n\n在此编写全局 Agent 指令…`}
           />
         )}
       </div>
 
-      <p className="mt-3 text-[11px] text-fg-5">文件路径：{activeRuntime.path}</p>
-    </section>
+      <p className="mt-3 font-mono text-[11px] text-fg-5">文件路径：{activeRuntime.path}</p>
+    </SectionCard>
   )
 }
 
@@ -1118,15 +1124,25 @@ function GitHostSection() {
   }
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <h2 className="text-sm font-semibold text-fg">Git 源站管理</h2>
-      <p className="mt-1 text-xs text-fg-4">
-        为不同的 Git 托管平台配置访问凭证，用于同步 Issues。系统会根据仓库的 git URL 自动匹配对应的源站。
-      </p>
-
-      <div className="mt-4 space-y-2">
+    <SectionCard
+      title="Git 源站管理"
+      description="为不同的 Git 托管平台配置访问凭证，用于同步 Issues 与 PR。系统会根据仓库的 git URL 自动匹配对应的源站。"
+      icon={<GitBranch className="h-4 w-4" />}
+      iconTone="accent"
+      actions={
+        !loading && hosts.length > 0 ? (
+          <span className="rounded-full border border-line bg-base px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-4">
+            {hosts.length} 个源站
+          </span>
+        ) : undefined
+      }
+    >
+      <div className="space-y-2.5">
         {loading ? (
-          <p className="py-4 text-center font-mono text-xs text-fg-5">加载中…</p>
+          <div className="flex items-center justify-center gap-2 py-8 text-xs text-fg-4">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>加载中…</span>
+          </div>
         ) : (
           <>
             {hosts.map((h) => (
@@ -1138,9 +1154,10 @@ function GitHostSection() {
       </div>
 
       <p className="mt-4 text-[11px] text-fg-5">
-        Token 存储在数据库中。也可通过环境变量 GITEA_TOKEN 设置全局 fallback。
+        Token 存储在数据库中。也可通过环境变量 <span className="font-mono text-fg-4">GITEA_TOKEN</span> 设置全局
+        fallback。
       </p>
-    </section>
+    </SectionCard>
   )
 }
 
@@ -1241,46 +1258,43 @@ function ModelManagementSection() {
     : []
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
-            <Cpu className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-fg">常用模型</h2>
-            <p className="mt-0.5 text-xs text-fg-4">
-              勾选常用模型，在新建对话时快速选择。
-              {pinnedCount > 0 && <span className="ml-1 text-blue-400">已选 {pinnedCount} 个</span>}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-4">
+    <SectionCard
+      title="常用模型"
+      description="勾选常用模型，在新建对话时快速选择。"
+      icon={<Cpu className="h-4 w-4" />}
+      iconTone="accent"
+      actions={
+        pinnedCount > 0 ? (
+          <span className="rounded-full border border-blue-500/25 bg-blue-500/10 px-2.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-accent">
+            已选 {pinnedCount} 个
+          </span>
+        ) : undefined
+      }
+    >
+      <div>
         {!activeRepoId ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-5">
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line py-10 text-fg-5">
             <Cpu className="h-5 w-5" />
-            <p className="text-xs">请先在左侧选择一个仓库以加载可用模型。</p>
+            <p className="text-xs text-fg-4">请先在左侧选择一个仓库以加载可用模型。</p>
           </div>
         ) : loading ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-5">
-            <Loader2 className="h-5 w-5 fs-spin" />
+          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-4">
+            <Loader2 className="h-5 w-5 animate-spin" />
             <p className="text-xs">加载模型列表…</p>
           </div>
         ) : error ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-red-400">
+          <div className="flex flex-col items-center gap-2.5 py-10 text-danger">
             <AlertTriangle className="h-5 w-5" />
             <p className="max-w-xs text-center text-xs leading-relaxed">{error}</p>
           </div>
         ) : models.length === 0 ? (
-          <div className="flex flex-col items-center gap-2.5 py-10 text-fg-5">
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line py-10 text-fg-5">
             <Cpu className="h-5 w-5" />
-            <p className="text-xs">当前仓库没有可用模型。</p>
+            <p className="text-xs text-fg-4">当前仓库没有可用模型。</p>
           </div>
         ) : (
           <>
-            <div className="flex gap-1 overflow-x-auto rounded-lg border border-line bg-base p-1">
+            <div className="flex gap-1 overflow-x-auto rounded-xl border border-line/80 bg-elevated/65 p-1">
               {grouped.map((g) => {
                 const isActive = g.provider === (activeProvider ?? grouped[0]?.provider)
                 const count = g.models.filter((m) => pinnedIds.has(m.id)).length
@@ -1293,8 +1307,8 @@ function ModelManagementSection() {
                       setQuery("")
                     }}
                     className={clsx(
-                      "flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                      isActive ? "bg-surface text-fg shadow-sm" : "text-fg-4 hover:text-fg-3",
+                      "flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                      isActive ? "bg-base text-fg shadow-xs ring-1 ring-line/60" : "text-fg-4 hover:text-fg-2",
                     )}
                   >
                     {g.provider}
@@ -1308,14 +1322,14 @@ function ModelManagementSection() {
               })}
             </div>
 
-            <div className="mt-3 flex items-center gap-2 rounded-md border border-line bg-base px-3 py-1.5">
+            <div className="fs-input mt-3 flex items-center gap-2 px-3 py-1.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-fg-5" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索模型…"
-                className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-6 focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-5 focus:outline-none"
               />
               {query && (
                 <button type="button" onClick={() => setQuery("")} className="text-fg-5 hover:text-fg-3">
@@ -1324,7 +1338,7 @@ function ModelManagementSection() {
               )}
             </div>
 
-            <div className="mt-3 rounded-lg border border-line bg-base">
+            <div className="mt-3 overflow-hidden rounded-xl border border-line bg-base">
               {visibleModels.length === 0 ? (
                 <div className="px-3 py-6 text-center text-xs text-fg-5">无匹配模型</div>
               ) : (
@@ -1361,7 +1375,7 @@ function ModelManagementSection() {
           </>
         )}
       </div>
-    </section>
+    </SectionCard>
   )
 }
 
@@ -1395,18 +1409,13 @@ function ServerSection() {
   }
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
-          <Wifi className="h-4 w-4" />
-        </div>
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-fg">服务器连接</h2>
-          <p className="mt-0.5 text-xs text-fg-4">配置远程 Fourth Spark Server 地址。</p>
-        </div>
-      </div>
-
-      <div className="mt-4 space-y-3">
+    <SectionCard
+      title="服务器连接"
+      description="配置远程 Fourth Spark Server 地址。"
+      icon={<Wifi className="h-4 w-4" />}
+      iconTone="accent"
+    >
+      <div className="space-y-3">
         <label className="block">
           <span className="text-xs font-medium text-fg-3">服务器地址</span>
           <input
@@ -1417,36 +1426,26 @@ function ServerSection() {
               setResult(null)
             }}
             placeholder="http://192.168.1.100:3000"
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-2 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+            className="fs-input mt-1 h-9 w-full px-3 font-mono text-xs placeholder:text-fg-5"
           />
         </label>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void testConnection()}
-            disabled={testing || !url.trim()}
-            className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated disabled:opacity-40"
-          >
-            {testing ? <Loader2 className="h-3.5 w-3.5 fs-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          <Button variant="secondary" size="sm" onClick={() => void testConnection()} disabled={testing || !url.trim()}>
+            {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             测试连接
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={!dirty}
-            className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
-          >
+          </Button>
+          <Button variant="primary" size="sm" onClick={handleSave} disabled={!dirty}>
             <Save className="h-3.5 w-3.5" />
             保存
-          </button>
+          </Button>
           {result === "ok" && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-green-500">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
               <Check className="h-3.5 w-3.5" /> 连接成功
             </span>
           )}
           {result === "fail" && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-red-400">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-danger">
               <AlertTriangle className="h-3.5 w-3.5" /> 连接失败
             </span>
           )}
@@ -1454,7 +1453,7 @@ function ServerSection() {
       </div>
 
       <p className="mt-4 text-[11px] text-fg-5">保存后需重新打开 App 生效。确保手机与开发机在同一局域网。</p>
-    </section>
+    </SectionCard>
   )
 }
 
@@ -1538,94 +1537,95 @@ function QuickInputSection() {
   if (!loaded) return null
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-500">
-          <Keyboard className="h-4 w-4" />
-        </div>
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-fg">快捷输入</h2>
-          <p className="mt-0.5 text-xs text-fg-4">配置常用的快捷输入按钮，显示在对话输入框上方。</p>
-        </div>
-      </div>
-
-      <div className="mt-4 space-y-2">
-        {items.map((item, i) => (
-          <div key={i} className="flex items-center gap-2 rounded-lg border border-line bg-base px-3 py-2">
-            <div className="flex shrink-0 flex-col gap-0.5">
-              <button
-                type="button"
-                onClick={() => moveItem(i, -1)}
-                disabled={i === 0}
-                className="text-fg-5 hover:text-fg-3 disabled:opacity-20"
-              >
-                <ChevronUp className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => moveItem(i, 1)}
-                disabled={i === items.length - 1}
-                className="text-fg-5 hover:text-fg-3 disabled:opacity-20"
-              >
-                <ChevronDown className="h-3 w-3" />
-              </button>
-            </div>
-            <input
-              type="text"
-              value={item.label}
-              onChange={(e) => updateItem(i, { label: e.target.value })}
-              placeholder="按钮文字"
-              className="w-20 min-w-0 rounded border border-line bg-surface px-2 py-1 text-xs text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
-            />
-            <input
-              type="text"
-              value={item.text}
-              onChange={(e) => updateItem(i, { text: e.target.value })}
-              placeholder="发送内容"
-              className="min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 text-xs text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
-            />
-            <label className="flex shrink-0 items-center gap-1 text-[11px] text-fg-4">
+    <SectionCard
+      title="快捷输入"
+      description="配置常用的快捷输入按钮，显示在对话输入框上方。"
+      icon={<Keyboard className="h-4 w-4" />}
+      iconTone="success"
+      actions={
+        items.length > 0 ? (
+          <span className="rounded-full border border-line bg-base px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-4">
+            {items.length} 项
+          </span>
+        ) : undefined
+      }
+    >
+      <div className="space-y-2">
+        {items.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-xs text-fg-4">
+            尚未配置快捷输入，点击下方「添加」创建常用指令按钮。
+          </p>
+        ) : (
+          items.map((item, i) => (
+            <div key={i} className="flex items-center gap-2 rounded-xl border border-line bg-base px-3 py-2">
+              <div className="flex shrink-0 flex-col gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => moveItem(i, -1)}
+                  disabled={i === 0}
+                  className="text-fg-5 hover:text-fg-3 disabled:opacity-20"
+                >
+                  <ChevronUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => moveItem(i, 1)}
+                  disabled={i === items.length - 1}
+                  className="text-fg-5 hover:text-fg-3 disabled:opacity-20"
+                >
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+              </div>
               <input
-                type="checkbox"
-                checked={item.autoSend ?? false}
-                onChange={(e) => updateItem(i, { autoSend: e.target.checked })}
-                className="h-3.5 w-3.5 rounded border-line"
+                type="text"
+                value={item.label}
+                onChange={(e) => updateItem(i, { label: e.target.value })}
+                placeholder="按钮文字"
+                className="fs-input h-7 w-24 min-w-0 px-2 text-xs placeholder:text-fg-5"
               />
-              直接发送
-            </label>
-            <button
-              type="button"
-              onClick={() => removeItem(i)}
-              className="shrink-0 text-fg-5 transition-colors hover:text-red-400"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ))}
+              <input
+                type="text"
+                value={item.text}
+                onChange={(e) => updateItem(i, { text: e.target.value })}
+                placeholder="发送内容"
+                className="fs-input h-7 min-w-0 flex-1 px-2 text-xs placeholder:text-fg-5"
+              />
+              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-fg-4">
+                <input
+                  type="checkbox"
+                  checked={item.autoSend ?? false}
+                  onChange={(e) => updateItem(i, { autoSend: e.target.checked })}
+                  className="h-3.5 w-3.5 rounded border-line accent-blue-500"
+                />
+                直接发送
+              </label>
+              <IconButton
+                variant="dangerGhost"
+                size="xs"
+                onClick={() => removeItem(i)}
+                aria-label="删除快捷输入"
+                title="删除"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </IconButton>
+            </div>
+          ))
+        )}
       </div>
 
-      <div className="mt-3 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={addItem}
-          className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
-        >
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-line/70 pt-3">
+        <Button variant="secondary" size="sm" onClick={addItem}>
           <Plus className="h-3.5 w-3.5" />
           添加
-        </button>
-        <button
-          type="button"
-          onClick={() => void handleSave()}
-          disabled={saving}
-          className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
-        >
+        </Button>
+        <Button variant="primary" size="sm" onClick={() => void handleSave()} disabled={saving}>
           <Save className="h-3.5 w-3.5" />
           {saving ? "保存中…" : "保存"}
-        </button>
+        </Button>
       </div>
 
       <p className="mt-3 text-[11px] text-fg-5">「直接发送」开启后，点击按钮将直接发送消息；关闭则填入输入框供编辑。</p>
-    </section>
+    </SectionCard>
   )
 }
 
@@ -1689,14 +1689,15 @@ export function SettingsPage() {
 
   return (
     <div className="flex-1 overflow-y-auto p-4 md:p-6">
-      <div className="mx-auto max-w-4xl space-y-5">
+      <div className="mx-auto max-w-5xl space-y-5">
         <PageHeader
           icon={<Settings className="h-4 w-4" />}
           title="系统设置"
-          description="管理账号、模型偏好、Git 源站与全局运行参数"
+          description="管理执行引擎、多机互联、账号额度与全局偏好"
         />
 
-        <div className="flex gap-1 overflow-x-auto rounded-xl border border-line/80 bg-elevated/65 p-1 scrollbar-none">
+        {/* Mobile horizontal pill strip */}
+        <div className="flex gap-1 overflow-x-auto rounded-xl border border-line/80 bg-elevated/65 p-1 scrollbar-none md:hidden">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -1715,23 +1716,66 @@ export function SettingsPage() {
           ))}
         </div>
 
-        <div>
-          {tab === "repos" && <RepoListContent embedded />}
-          {tab === "runtimes" && <RuntimesSettingsSection />}
-          {tab === "peers" && <PeersSettingsSection />}
-          {tab === "usage" && <AccountSection />}
-          {tab === "git" && <GitHostSection />}
-          {tab === "models" && <ModelManagementSection />}
-          {tab === "agents" && <AgentsMdSection />}
-          {tab === "general" && (
-            <div className="space-y-4">
-              <AntigravityBlacklistSection />
-              <QuickInputSection />
-              <SpeechSettingsSection />
+        {/* Desktop 2-column settings layout */}
+        <div className="flex flex-col gap-5 md:flex-row md:items-start">
+          <nav aria-label="系统设置分类" className="hidden w-52 shrink-0 md:sticky md:top-0 md:block">
+            <div className="fs-card space-y-4 rounded-xl p-2.5">
+              {TAB_GROUPS.map((group) => {
+                const groupTabs = tabs.filter((t) => t.group === group.id)
+                if (groupTabs.length === 0) return null
+                return (
+                  <div key={group.id}>
+                    <div className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-fg-5">
+                      {group.label}
+                    </div>
+                    <ul className="space-y-0.5">
+                      {groupTabs.map((t) => {
+                        const active = tab === t.id
+                        return (
+                          <li key={t.id}>
+                            <button
+                              type="button"
+                              aria-current={active ? "page" : undefined}
+                              onClick={() => setTab(t.id)}
+                              className={clsx(
+                                "relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-all duration-150",
+                                active
+                                  ? "bg-blue-500/10 font-semibold text-fg"
+                                  : "font-medium text-fg-3 hover:bg-elevated/70 hover:text-fg",
+                              )}
+                            >
+                              <ActiveIndicator active={active} />
+                              <t.icon className={clsx("h-3.5 w-3.5 shrink-0", active ? "text-accent" : "text-fg-4")} />
+                              <span className="truncate">{t.label}</span>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )
+              })}
             </div>
-          )}
-          {tab === "server" && <ServerSection />}
-          {tab === "diagnostics" && <DiagnosticsSection />}
+          </nav>
+
+          <div className="min-w-0 flex-1">
+            {tab === "repos" && <RepoListContent embedded />}
+            {tab === "runtimes" && <RuntimesSettingsSection />}
+            {tab === "peers" && <PeersSettingsSection />}
+            {tab === "usage" && <AccountSection />}
+            {tab === "git" && <GitHostSection />}
+            {tab === "models" && <ModelManagementSection />}
+            {tab === "agents" && <AgentsMdSection />}
+            {tab === "general" && (
+              <div className="space-y-4">
+                <AntigravityBlacklistSection />
+                <QuickInputSection />
+                <SpeechSettingsSection />
+              </div>
+            )}
+            {tab === "server" && <ServerSection />}
+            {tab === "diagnostics" && <DiagnosticsSection />}
+          </div>
         </div>
       </div>
     </div>

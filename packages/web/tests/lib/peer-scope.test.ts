@@ -42,7 +42,10 @@ describe("web peer scope & event channel keys", () => {
         })
       }
       return new Response(
-        JSON.stringify({ items: [], counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 } }),
+        JSON.stringify({
+          items: [],
+          counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 },
+        }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       )
     }) as typeof fetch

@@ -13,8 +13,18 @@ import { getLocalPeerIdentity } from "../lib/peers/identity"
 import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
 import { parseQualifiedId, qualifyId } from "../lib/peers/types"
 
-const VALID_BUCKETS = new Set<InboxBucket>(["inbox", "running", "snoozed", "archived"])
-const VALID_ACTIONS = new Set<string>(["read", "unread", "archive", "unarchive", "complete", "reopen", "snooze"])
+const VALID_BUCKETS = new Set<InboxBucket>(["inbox", "running", "bookmarked", "snoozed", "archived"])
+const VALID_ACTIONS = new Set<string>([
+  "read",
+  "unread",
+  "archive",
+  "unarchive",
+  "complete",
+  "reopen",
+  "snooze",
+  "bookmark",
+  "unbookmark",
+])
 const ACTION_ALIASES: Record<string, InboxAction> = {
   complete: "archive",
   reopen: "unarchive",
@@ -42,17 +52,17 @@ inboxRoutes.get("/", async (c) => {
   if (remoteRepo) {
     const peer = await peerManager.getPeerRow(remoteRepo.peerId)
     if (!peer || peer.enabled !== 1) {
-      return c.json({ items: [], counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 } })
+      return c.json({ items: [], counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 } })
     }
     const qs = new URLSearchParams({ bucket, repoId: remoteRepo.innerId })
     if (agent) qs.set("agent", agent)
     if (rawSources) qs.set("sources", rawSources)
     const res = await peerManager.fetchPeerJson<{
       items: Array<Record<string, unknown>>
-      counts: { inbox: number; unread: number; running: number; snoozed: number; archived: number }
+      counts: { inbox: number; unread: number; running: number; bookmarked?: number; snoozed: number; archived: number }
     }>(peer, `/api/inbox?${qs.toString()}`)
     if (!res.ok) {
-      return c.json({ items: [], counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 } })
+      return c.json({ items: [], counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 } })
     }
     const items = (res.data.items ?? []).map((item) => ({
       ...item,
@@ -72,7 +82,7 @@ inboxRoutes.get("/", async (c) => {
 
   const localRes = includeLocal
     ? await listInboxItems({ bucket, repoId, agent, sources })
-    : { items: [], counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 } }
+    : { items: [], counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 } }
 
   const items: Array<Record<string, unknown>> = localRes.items.map((item) => ({
     ...item,
@@ -89,7 +99,14 @@ inboxRoutes.get("/", async (c) => {
     const remoteBatches = await peerManager.fanOutToPeers(peerScope, async (peer) => {
       const res = await peerManager.fetchPeerJson<{
         items: Array<Record<string, unknown>>
-        counts: { inbox: number; unread: number; running: number; snoozed: number; archived: number }
+        counts: {
+          inbox: number
+          unread: number
+          running: number
+          bookmarked?: number
+          snoozed: number
+          archived: number
+        }
       }>(peer, `/api/inbox?${qs.toString()}`)
       return res.ok ? res.data : null
     })
@@ -109,12 +126,17 @@ inboxRoutes.get("/", async (c) => {
         counts.inbox += result.counts.inbox ?? 0
         counts.unread += result.counts.unread ?? 0
         counts.running += result.counts.running ?? 0
+        counts.bookmarked += result.counts.bookmarked ?? 0
         counts.snoozed += result.counts.snoozed ?? 0
         counts.archived += result.counts.archived ?? 0
       }
     }
 
-    items.sort((a, b) => Number(b.lastEventAt ?? 0) - Number(a.lastEventAt ?? 0))
+    if (bucket === "bookmarked") {
+      items.sort((a, b) => Number(b.bookmarkedAt ?? b.lastEventAt ?? 0) - Number(a.bookmarkedAt ?? a.lastEventAt ?? 0))
+    } else {
+      items.sort((a, b) => Number(b.lastEventAt ?? 0) - Number(a.lastEventAt ?? 0))
+    }
   }
 
   return c.json({ items, counts })

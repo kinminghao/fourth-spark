@@ -34,6 +34,7 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  Star,
   X,
 } from "lucide-react"
 import type React from "react"
@@ -151,8 +152,19 @@ function InboxEventBadge({ item }: { item: InboxItem }) {
   )
 }
 
-function SidebarInboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boolean; onSelect: () => void }) {
-  const unread = item.readAt === null && item.triageStatus === "inbox"
+function SidebarInboxRow({
+  item,
+  selected,
+  onSelect,
+  onToggleBookmark,
+}: {
+  item: InboxItem
+  selected: boolean
+  onSelect: () => void
+  onToggleBookmark?: () => void
+}) {
+  const unread = item.readAt === null && (item.triageStatus === "inbox" || item.triageStatus === "bookmarked")
+  const isBookmarked = item.triageStatus === "bookmarked"
   const agentLabel = item.customAgentName ?? item.agent
   const linkedIssue = item.linkedIssues?.[0]
   const linkedPr = item.linkedPrs?.[0]
@@ -160,12 +172,13 @@ function SidebarInboxRow({ item, selected, onSelect }: { item: InboxItem; select
   const todoDone = item.todoDone ?? 0
 
   return (
-    <li>
+    <li className="group/row relative">
       <button
         type="button"
         onClick={onSelect}
         className={clsx(
           "group relative flex w-full flex-col gap-1 rounded-lg px-2 py-1.5 text-left transition-all duration-150",
+          onToggleBookmark && "pr-7",
           selected ? "bg-blue-500/12 shadow-2xs" : "hover:bg-elevated/70",
         )}
       >
@@ -239,6 +252,25 @@ function SidebarInboxRow({ item, selected, onSelect }: { item: InboxItem; select
 
         {item.previewText && <p className="line-clamp-1 pl-3 text-[11px] leading-snug text-fg-4">{item.previewText}</p>}
       </button>
+      {onToggleBookmark && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggleBookmark()
+          }}
+          title={isBookmarked ? "取消收藏" : "收藏"}
+          aria-label={isBookmarked ? "取消收藏" : "收藏"}
+          className={clsx(
+            "absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded transition-opacity",
+            isBookmarked
+              ? "text-amber-400 opacity-70 hover:bg-elevated hover:opacity-100"
+              : "text-fg-4 opacity-0 hover:bg-elevated hover:text-amber-400 focus:opacity-100 group-hover/row:opacity-100",
+          )}
+        >
+          <Star className={clsx("h-3 w-3", isBookmarked && "fill-amber-400")} />
+        </button>
+      )}
     </li>
   )
 }
@@ -348,7 +380,15 @@ export interface WorkSidebarProps {
   repos: Repo[]
   collaborators: CustomAgent[]
   inboxItems: InboxItem[]
-  inboxCounts: { inbox: number; unread: number; running: number; snoozed: number; archived: number }
+  bookmarkedItems: InboxItem[]
+  inboxCounts: {
+    inbox: number
+    unread: number
+    running: number
+    bookmarked?: number
+    snoozed: number
+    archived: number
+  }
   inboxBucket: InboxBucket
   agentFilter: string | null
   sourceFilter: InboxSource[] | null
@@ -366,6 +406,7 @@ export interface WorkSidebarProps {
   onRefreshAll: () => void
   onOpenAssignModal: (defaultRepoId?: string | null) => void
   onSelectInboxItem: (item: InboxItem) => void
+  onToggleBookmarkItem: (item: InboxItem) => void
   onSelectView: (viewId: WorkViewId) => void
   onSelectProject: (repoId: string, repoName: string) => void
   onReorderProjects: (orderedRepoIds: string[]) => void
@@ -376,6 +417,7 @@ export function WorkSidebar({
   repos,
   collaborators,
   inboxItems,
+  bookmarkedItems,
   inboxCounts,
   inboxBucket,
   agentFilter,
@@ -394,10 +436,12 @@ export function WorkSidebar({
   onRefreshAll,
   onOpenAssignModal,
   onSelectInboxItem,
+  onToggleBookmarkItem,
   onSelectView,
   onSelectProject,
   onReorderProjects,
 }: WorkSidebarProps) {
+  const [bookmarksSectionOpen, setBookmarksSectionOpen] = useState(true)
   const [inboxSectionOpen, setInboxSectionOpen] = useState(true)
   const [inboxExpandedAll, setInboxExpandedAll] = useState(false)
   const [viewsSectionOpen, setViewsSectionOpen] = useState(true)
@@ -555,8 +599,46 @@ export function WorkSidebar({
         }
       />
 
-      {/* Scrollable three-section Work Sidebar */}
+      {/* Scrollable Work Sidebar */}
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2 space-y-3">
+        {/* ── Section 0: 收藏 (Bookmarks, hidden when empty) ───────────── */}
+        {bookmarkedItems.length > 0 && (
+          <>
+            <section>
+              <div className="mb-1 flex items-center gap-1 px-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBookmarksSectionOpen((v) => !v)}
+                  className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold text-fg-3 transition-colors hover:text-fg"
+                >
+                  {bookmarksSectionOpen ? (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-fg-5" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 shrink-0 text-fg-5" />
+                  )}
+                  <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
+                  <span>收藏</span>
+                  <span className="font-mono text-[10px] tabular-nums text-fg-5">{bookmarkedItems.length}</span>
+                </button>
+              </div>
+              {bookmarksSectionOpen && (
+                <ul className="space-y-0.5">
+                  {bookmarkedItems.map((item) => (
+                    <SidebarInboxRow
+                      key={item.itemKey}
+                      item={item}
+                      selected={isInboxRowSelected(item)}
+                      onSelect={() => onSelectInboxItem(item)}
+                      onToggleBookmark={() => onToggleBookmarkItem(item)}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+            <div className="mx-1.5 border-t border-line/70" />
+          </>
+        )}
+
         {/* ── Section 1: 收件箱 ─────────────────────────────────────────── */}
         <section>
           <div className="mb-1 flex items-center gap-1 px-1.5">
@@ -879,6 +961,7 @@ export function WorkSidebar({
                         item={item}
                         selected={isInboxRowSelected(item)}
                         onSelect={() => onSelectInboxItem(item)}
+                        onToggleBookmark={() => onToggleBookmarkItem(item)}
                       />
                     ))}
                   </ul>
@@ -1020,7 +1103,7 @@ export function WorkSidebar({
 
       {/* Subtle footer shortcut hint */}
       <div className="hidden items-center justify-between border-t border-line/70 px-3 py-1.5 font-mono text-[10px] text-fg-5 md:flex">
-        <span>J/K 切换 · E 归档 · H 延后</span>
+        <span>J/K 切换 · S 收藏 · E 归档 · H 延后</span>
         <Clock className="h-3 w-3 opacity-60" />
       </div>
     </aside>

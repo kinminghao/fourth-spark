@@ -281,11 +281,13 @@ export function PeersSettingsSection() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* 1. Local Device Identity & Pairing Info */}
       <SectionCard
         title="本机设备身份"
         description="将本机 Tailscale 地址与配对密钥填入另一台电脑的「添加对端设备」，即可建立对等双向互联"
+        icon={<Laptop className="h-4 w-4" />}
+        iconTone="accent"
       >
         {!self ? (
           <div className="flex items-center gap-2 py-4 text-xs text-fg-4">
@@ -488,6 +490,8 @@ export function PeersSettingsSection() {
       <SectionCard
         title="添加对端设备"
         description="输入同一 Tailscale 内网中另一台 Fourth Spark 设备的地址与配对密钥，握手后将自动双向建立连接"
+        icon={<Plus className="h-4 w-4" />}
+        iconTone="purple"
       >
         <form onSubmit={(e) => void handleAddPeer(e)} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-3">
@@ -543,6 +547,8 @@ export function PeersSettingsSection() {
       <SectionCard
         title={`已互联设备 (${peers.length})`}
         description="在线设备的仓库、会话、收件箱、看板与定时任务会自动聚合到你的所有入口界面"
+        icon={<Network className="h-4 w-4" />}
+        iconTone="purple"
         actions={
           peers.length > 0 ? (
             <div className="flex items-center gap-1.5">
@@ -684,6 +690,8 @@ export function PeersSettingsSection() {
       <SectionCard
         title="跨设备资产与配置流动"
         description="开启的项目会在编辑时实时推送，并在设备上线重连时自动双向增量对齐"
+        icon={<RefreshCw className="h-4 w-4" />}
+        iconTone="success"
       >
         {self && (
           <div className="space-y-3">

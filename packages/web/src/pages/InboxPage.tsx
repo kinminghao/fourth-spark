@@ -15,6 +15,7 @@ import {
   PanelRight,
   RotateCcw,
   Square,
+  Star,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
@@ -132,6 +133,7 @@ export function InboxPage() {
 
   // Inbox store
   const items = useInboxStore((s) => s.items)
+  const bookmarkedItems = useInboxStore((s) => s.bookmarkedItems)
   const counts = useInboxStore((s) => s.counts)
   const bucket = useInboxStore((s) => s.bucket)
   const agentFilter = useInboxStore((s) => s.agentFilter)
@@ -247,26 +249,35 @@ export function InboxPage() {
     }
   }, [stage.kind, loaded, items, selectedSessionId, openInboxItem])
 
-  // Resolve currently displayed session item (from inbox list OR detail.item when opened from View/Project)
+  // Resolve currently displayed session item (from inbox list, bookmarks, OR detail.item when opened from View/Project)
   const selectedItem = useMemo(() => {
     if (stage.kind !== "inbox" && stage.kind !== "session") return null
     const targetSessionId = stage.kind === "session" ? stage.sessionId : selectedSessionId
     if (!targetSessionId) return null
     const fromList = items.find((i) => i.sessionId === targetSessionId && (i.itemType ?? "session") === "session")
     if (fromList) return fromList
+    const fromBookmarks = bookmarkedItems.find(
+      (i) => i.sessionId === targetSessionId && (i.itemType ?? "session") === "session",
+    )
+    if (fromBookmarks) return fromBookmarks
     if (detail?.sessionId === targetSessionId) return detail.item
     return null
-  }, [stage, items, selectedSessionId, detail])
+  }, [stage, items, bookmarkedItems, selectedSessionId, detail])
+
+  const activeEntityInboxKey = useMemo(() => {
+    if (stage.kind === "issue") return stage.inboxItemKey ?? `issue:${stage.issueId}`
+    if (stage.kind === "pr") return stage.inboxItemKey ?? `pr:${stage.prId}`
+    return null
+  }, [stage])
 
   const activeEntityInboxItem = useMemo(() => {
-    if (stage.kind === "issue" && stage.inboxItemKey) {
-      return items.find((i) => i.itemKey === stage.inboxItemKey) ?? null
-    }
-    if (stage.kind === "pr" && stage.inboxItemKey) {
-      return items.find((i) => i.itemKey === stage.inboxItemKey) ?? null
-    }
-    return null
-  }, [stage, items])
+    if (!activeEntityInboxKey) return null
+    return (
+      items.find((i) => i.itemKey === activeEntityInboxKey) ??
+      bookmarkedItems.find((i) => i.itemKey === activeEntityInboxKey) ??
+      null
+    )
+  }, [activeEntityInboxKey, items, bookmarkedItems])
 
   const selectedRepo = useMemo(
     () => (selectedItem ? repos.find((r) => r.id === selectedItem.repoId) : undefined),
@@ -407,6 +418,30 @@ export function InboxPage() {
     [],
   )
 
+  const handleToggleBookmarkItem = useCallback(
+    (item: InboxItem) => {
+      const nextAction = item.triageStatus === "bookmarked" ? "unbookmark" : "bookmark"
+      if ((item.itemType ?? "session") === "session" && item.sessionId) {
+        void performAction(item.sessionId, nextAction)
+      } else {
+        void performEntityAction(item.itemKey, nextAction)
+      }
+    },
+    [performAction, performEntityAction],
+  )
+
+  const handleToggleActiveBookmark = useCallback(() => {
+    if (selectedItem) {
+      const nextAction = selectedItem.triageStatus === "bookmarked" ? "unbookmark" : "bookmark"
+      void performAction(selectedItem.sessionId, nextAction)
+      return
+    }
+    if (activeEntityInboxKey) {
+      const nextAction = activeEntityInboxItem?.triageStatus === "bookmarked" ? "unbookmark" : "bookmark"
+      void performEntityAction(activeEntityInboxKey, nextAction)
+    }
+  }, [selectedItem, activeEntityInboxKey, activeEntityInboxItem, performAction, performEntityAction])
+
   const handleSelectViewItem = useCallback(
     (item: WorkListItem) => {
       const currentBack: WorkBackTarget | undefined =
@@ -515,6 +550,9 @@ export function InboxPage() {
           const action = activeEntityInboxItem.triageStatus === "archived" ? "unarchive" : "archive"
           void performEntityAction(activeEntityInboxItem.itemKey, action)
         }
+      } else if (key === "s" && (selectedItem || activeEntityInboxKey)) {
+        e.preventDefault()
+        handleToggleActiveBookmark()
       } else if (key === "h" && (selectedItem || activeEntityInboxItem)) {
         e.preventDefault()
         setSnoozeOpen((v) => !v)
@@ -534,10 +572,12 @@ export function InboxPage() {
     stage,
     selectedSessionId,
     selectedItem,
+    activeEntityInboxKey,
     activeEntityInboxItem,
     openInboxItem,
     performAction,
     performEntityAction,
+    handleToggleActiveBookmark,
     toggleRunViewMode,
   ])
 
@@ -595,6 +635,7 @@ export function InboxPage() {
         repos={repos}
         collaborators={collaborators}
         inboxItems={items}
+        bookmarkedItems={bookmarkedItems}
         inboxCounts={counts}
         inboxBucket={bucket}
         agentFilter={agentFilter}
@@ -616,6 +657,7 @@ export function InboxPage() {
         onRefreshAll={handleRefreshAll}
         onOpenAssignModal={(repoId) => handleOpenAssignModal({ repoId })}
         onSelectInboxItem={(item) => void openInboxItem(item)}
+        onToggleBookmarkItem={handleToggleBookmarkItem}
         onSelectView={(viewId: WorkViewId) => void openView(viewId)}
         onSelectProject={(repoId, repoName) => void openProject(repoId, repoName)}
         onReorderProjects={(orderedRepoIds) => void reorderProjects(orderedRepoIds)}
@@ -685,6 +727,30 @@ export function InboxPage() {
               <span className="font-mono text-xs text-fg-3">Issue #{stage.issueNumber}</span>
 
               <div className="ml-auto flex items-center gap-1">
+                {activeEntityInboxKey && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleToggleActiveBookmark}
+                    title={activeEntityInboxItem?.triageStatus === "bookmarked" ? "取消收藏 (S)" : "加入收藏 (S)"}
+                    className={clsx(
+                      activeEntityInboxItem?.triageStatus === "bookmarked"
+                        ? "bg-amber-500/10 text-amber-400 hover:bg-amber-500/15"
+                        : "hover:text-amber-400",
+                    )}
+                  >
+                    <Star
+                      className={clsx(
+                        "h-3.5 w-3.5",
+                        activeEntityInboxItem?.triageStatus === "bookmarked" && "fill-amber-400 text-amber-400",
+                      )}
+                    />
+                    <span className="hidden sm:inline">
+                      {activeEntityInboxItem?.triageStatus === "bookmarked" ? "已收藏" : "收藏"}
+                    </span>
+                    <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-4 lg:inline">S</kbd>
+                  </Button>
+                )}
                 {activeEntityInboxItem && (
                   <>
                     <SnoozeMenu
@@ -789,6 +855,30 @@ export function InboxPage() {
               <span className="font-mono text-xs text-fg-3">PR #{stage.prNumber}</span>
 
               <div className="ml-auto flex items-center gap-1">
+                {activeEntityInboxKey && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleToggleActiveBookmark}
+                    title={activeEntityInboxItem?.triageStatus === "bookmarked" ? "取消收藏 (S)" : "加入收藏 (S)"}
+                    className={clsx(
+                      activeEntityInboxItem?.triageStatus === "bookmarked"
+                        ? "bg-amber-500/10 text-amber-400 hover:bg-amber-500/15"
+                        : "hover:text-amber-400",
+                    )}
+                  >
+                    <Star
+                      className={clsx(
+                        "h-3.5 w-3.5",
+                        activeEntityInboxItem?.triageStatus === "bookmarked" && "fill-amber-400 text-amber-400",
+                      )}
+                    />
+                    <span className="hidden sm:inline">
+                      {activeEntityInboxItem?.triageStatus === "bookmarked" ? "已收藏" : "收藏"}
+                    </span>
+                    <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-4 lg:inline">S</kbd>
+                  </Button>
+                )}
                 {activeEntityInboxItem && (
                   <>
                     <SnoozeMenu
@@ -965,6 +1055,29 @@ export function InboxPage() {
                     <span className="hidden xl:inline">转交</span>
                   </Button>
                 )}
+
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleToggleActiveBookmark}
+                  title={selectedItem.triageStatus === "bookmarked" ? "取消收藏 (S)" : "收进「收藏」栏目 (S)"}
+                  className={clsx(
+                    selectedItem.triageStatus === "bookmarked"
+                      ? "bg-amber-500/10 text-amber-400 hover:bg-amber-500/15"
+                      : "hover:text-amber-400",
+                  )}
+                >
+                  <Star
+                    className={clsx(
+                      "h-3.5 w-3.5",
+                      selectedItem.triageStatus === "bookmarked" && "fill-amber-400 text-amber-400",
+                    )}
+                  />
+                  <span className="hidden sm:inline">
+                    {selectedItem.triageStatus === "bookmarked" ? "已收藏" : "收藏"}
+                  </span>
+                  <kbd className="hidden rounded bg-elevated px-1 font-mono text-[10px] text-fg-4 lg:inline">S</kbd>
+                </Button>
 
                 <SnoozeMenu
                   open={snoozeOpen}

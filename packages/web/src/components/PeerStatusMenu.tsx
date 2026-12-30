@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { usePeerStore } from "../stores/peer-store"
 import { useToastStore } from "../stores/toast-store"
+import { RailLabel, railIconBoxClass, railRowClass } from "./rail-ui"
 
 function statusDotClass(status: string): string {
   switch (status) {
@@ -18,7 +19,19 @@ function statusDotClass(status: string): string {
   }
 }
 
-export function PeerStatusMenu({ expanded }: { expanded: boolean }) {
+export function PeerStatusMenu({
+  expanded,
+  dockIndex,
+  hoveredIndex,
+  onHover,
+  onOpenChange,
+}: {
+  expanded: boolean
+  dockIndex: number
+  hoveredIndex: number | null
+  onHover: (idx: number) => void
+  onOpenChange?: (open: boolean) => void
+}) {
   const navigate = useNavigate()
   const self = usePeerStore((s) => s.self)
   const peers = usePeerStore((s) => s.peers)
@@ -30,6 +43,10 @@ export function PeerStatusMenu({ expanded }: { expanded: boolean }) {
 
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    onOpenChange?.(open)
+  }, [open, onOpenChange])
 
   useEffect(() => {
     if (!open) return
@@ -77,45 +94,49 @@ export function PeerStatusMenu({ expanded }: { expanded: boolean }) {
     }
   }
 
+  const focused = hoveredIndex === dockIndex || open
+  const isActive = open || isFiltered
+  const tone = isFiltered ? "violet" : "accent"
+  const peerDescription = hasPeers
+    ? `${totalOnlineDevices}/${1 + peers.length} 在线${isFiltered ? " · 已筛选" : ""}`
+    : "多机协同与同步"
+
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative w-full">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        title={hasPeers ? `互联设备 (${totalOnlineDevices} 台在线) · 点击切换范围` : "配置多设备互联"}
-        className={clsx(
-          "flex h-9 w-full items-center rounded-lg px-2 text-xs transition-colors",
-          isFiltered
-            ? "bg-violet-500/12 text-violet-400 hover:bg-violet-500/18"
-            : open
-              ? "bg-elevated text-fg"
-              : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
-        )}
+        onMouseEnter={() => onHover(dockIndex)}
+        onFocus={() => onHover(dockIndex)}
+        aria-label="设备互联"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title={
+          expanded ? undefined : hasPeers ? `互联设备 (${totalOnlineDevices} 台在线) · 点击切换范围` : "配置多设备互联"
+        }
+        className={railRowClass({ active: isActive, focused, tone })}
       >
-        <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
-          <Network className="h-4 w-4" />
+        <span className={railIconBoxClass({ dockIndex, hoveredIndex, active: isActive, focused, tone })}>
+          <Network className="h-4 w-4 shrink-0" />
           {hasPeers && (
             <span
+              aria-hidden="true"
               className={clsx(
-                "absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-surface",
+                "absolute right-1 top-1 h-2 w-2 rounded-full ring-2 ring-surface",
                 onlinePeers.length > 0 ? "bg-emerald-500" : "bg-fg-5",
               )}
             />
           )}
         </span>
-        <span
-          className={clsx(
-            "ml-2.5 flex min-w-0 flex-1 items-center justify-between gap-1 overflow-hidden transition-[opacity,transform] duration-200",
-            expanded ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-1.5 opacity-0",
-          )}
-        >
-          <span className="truncate font-medium">{scopeLabel}</span>
-          {hasPeers && (
-            <span className="shrink-0 rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">
-              {totalOnlineDevices}/{1 + peers.length}
-            </span>
-          )}
-        </span>
+        <RailLabel
+          expanded={expanded}
+          focused={focused}
+          label={scopeLabel}
+          description={peerDescription}
+          highlight={isActive}
+          tone={tone}
+          alwaysShowDescription={hasPeers || isFiltered}
+        />
       </button>
 
       {open && (

@@ -21,7 +21,8 @@ describe("useWorkStore", () => {
     })
     useInboxStore.setState({
       items: [],
-      counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 },
+      bookmarkedItems: [],
+      counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 },
       bucket: "inbox",
       repoFilter: null,
       agentFilter: null,
@@ -248,7 +249,7 @@ describe("useWorkStore", () => {
 
     useInboxStore.setState({
       items: [issueInboxItem],
-      counts: { inbox: 1, unread: 1, running: 0, snoozed: 0, archived: 0 },
+      counts: { inbox: 1, unread: 1, running: 0, bookmarked: 0, snoozed: 0, archived: 0 },
     })
 
     await useWorkStore.getState().openInboxItem(issueInboxItem)
