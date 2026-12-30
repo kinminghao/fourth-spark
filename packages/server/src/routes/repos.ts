@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
-import { eq } from "drizzle-orm"
+import { and, count, eq } from "drizzle-orm"
 import { Hono } from "hono"
 import { z } from "zod"
 import { capabilitiesFor } from "../core/runtime-capabilities"
 import { runtimeDiscovery } from "../core/runtime-discovery"
 import { db } from "../db/index"
-import { repos } from "../db/schema"
+import { issues, pullRequests, repos, workspaces } from "../db/schema"
 import {
   classifyGitError,
   cleanupStaleLock,
@@ -22,6 +22,8 @@ import { getLocalPeerIdentity } from "../lib/peers/identity"
 import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
 import { qualifyId } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
+import { extractRepoOverview, type RepoRecord } from "../lib/repo-discovery"
+import { listRepoFiles, readRepoFile, searchRepoCode } from "../lib/repo-fs"
 import { parseBody } from "../lib/validation"
 
 const ResolveRepoBody = z.object({
@@ -483,4 +485,211 @@ repoRoutes.patch("/:id/worktree", async (c) => {
     .set({ worktreeEnabled: body.enabled ? 1 : 0, updatedAt: Date.now() })
     .where(eq(repos.id, id))
   return c.json({ worktreeEnabled: body.enabled })
+})
+
+// ---------------------------------------------------------------------------
+// Read-only Repository Inspection Routes (also used by cross-peer MCP proxy)
+// ---------------------------------------------------------------------------
+
+export interface RepoInspectRouteDeps {
+  getRepoById: (id: string) => Promise<RepoRecord | null>
+  getActivityCounts?: (repoId: string) => Promise<{
+    openIssuesCount: number
+    openPrsCount: number
+    activeWorkspacesCount: number
+  }>
+}
+
+function parseOptionalInt(raw: string | undefined): number | undefined {
+  if (!raw?.trim()) return undefined
+  const n = Number.parseInt(raw.trim(), 10)
+  return Number.isFinite(n) ? n : undefined
+}
+
+function parseOptionalBool(raw: string | undefined): boolean | undefined {
+  if (!raw?.trim()) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (lower === "true" || lower === "1") return true
+  if (lower === "false" || lower === "0") return false
+  return undefined
+}
+
+function classifyRepoFsErrorStatus(message: string): 400 | 403 | 404 {
+  if (message.startsWith("Access denied:")) return 403
+  if (
+    message.startsWith("Path not found in repository:") ||
+    message.startsWith("Repository directory does not exist")
+  ) {
+    return 404
+  }
+  return 400
+}
+
+async function defaultGetRepoRecordById(id: string): Promise<RepoRecord | null> {
+  const [repo] = await db
+    .select({
+      id: repos.id,
+      name: repos.name,
+      gitUrl: repos.gitUrl,
+      localPath: repos.localPath,
+      runtimeType: repos.runtimeType,
+      status: repos.status,
+    })
+    .from(repos)
+    .where(and(eq(repos.id, id), eq(repos.kind, "repo")))
+    .limit(1)
+  return repo ?? null
+}
+
+async function defaultGetRepoActivityCounts(repoId: string) {
+  const [issueRows, prRows, wsRows] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(issues)
+      .where(and(eq(issues.repoId, repoId), eq(issues.state, "open"))),
+    db
+      .select({ total: count() })
+      .from(pullRequests)
+      .where(and(eq(pullRequests.repoId, repoId), eq(pullRequests.state, "open"))),
+    db
+      .select({ total: count() })
+      .from(workspaces)
+      .where(and(eq(workspaces.repoId, repoId), eq(workspaces.status, "active"))),
+  ])
+  return {
+    openIssuesCount: Number(issueRows[0]?.total ?? 0),
+    openPrsCount: Number(prRows[0]?.total ?? 0),
+    activeWorkspacesCount: Number(wsRows[0]?.total ?? 0),
+  }
+}
+
+export function registerRepoInspectRoutes(router: Hono, deps: RepoInspectRouteDeps): void {
+  const getActivityCounts =
+    deps.getActivityCounts ?? (async () => ({ openIssuesCount: 0, openPrsCount: 0, activeWorkspacesCount: 0 }))
+
+  // GET /api/repos/:id/overview — read-only repository overview
+  router.get("/:id/overview", async (c) => {
+    const repo = await deps.getRepoById(c.req.param("id"))
+    if (!repo) return c.json({ error: "Repo not found" }, 404)
+
+    const remote = parseGitUrl(repo.gitUrl)
+    const overview = extractRepoOverview(repo.localPath)
+    const activity = await getActivityCounts(repo.id).catch(() => ({
+      openIssuesCount: 0,
+      openPrsCount: 0,
+      activeWorkspacesCount: 0,
+    }))
+
+    return c.json({
+      id: repo.id,
+      name: repo.name,
+      localPath: repo.localPath,
+      gitUrl: repo.gitUrl,
+      host: remote?.host ?? null,
+      owner: remote?.owner ?? null,
+      repo: remote?.repo ?? null,
+      status: repo.status,
+      runtimeType: repo.runtimeType,
+      exists: overview.exists,
+      branch: overview.branch,
+      techStack: overview.techStack,
+      summary: overview.summary,
+      topLevelEntries: overview.topLevelEntries,
+      packages: overview.packages,
+      recentCommits: overview.recentCommits,
+      hasReadme: overview.hasReadme,
+      readmeFile: overview.readmeFile,
+      readmeExcerpt: overview.readmeExcerpt,
+      hasAgentsMd: overview.hasAgentsMd,
+      agentsMdFile: overview.agentsMdFile,
+      agentsMdExcerpt: overview.agentsMdExcerpt,
+      ...activity,
+    })
+  })
+
+  // GET /api/repos/:id/inspect/files — read-only directory listing / path search
+  router.get("/:id/inspect/files", async (c) => {
+    const repo = await deps.getRepoById(c.req.param("id"))
+    if (!repo) return c.json({ error: "Repo not found" }, 404)
+
+    try {
+      const result = listRepoFiles(repo.localPath, {
+        path: c.req.query("path") || undefined,
+        query: c.req.query("query") || undefined,
+        maxDepth: parseOptionalInt(c.req.query("maxDepth") ?? c.req.query("max_depth")),
+        limit: parseOptionalInt(c.req.query("limit")),
+      })
+      return c.json({
+        repoId: repo.id,
+        repoName: repo.name,
+        localPath: repo.localPath,
+        ...result,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return c.json({ error: msg }, classifyRepoFsErrorStatus(msg))
+    }
+  })
+
+  // GET /api/repos/:id/inspect/read — read-only text file reader
+  router.get("/:id/inspect/read", async (c) => {
+    const repo = await deps.getRepoById(c.req.param("id"))
+    if (!repo) return c.json({ error: "Repo not found" }, 404)
+
+    const filePath = c.req.query("path")?.trim()
+    if (!filePath) {
+      return c.json({ error: "Missing required query parameter: path" }, 400)
+    }
+
+    try {
+      const result = readRepoFile(repo.localPath, filePath, {
+        startLine: parseOptionalInt(c.req.query("startLine") ?? c.req.query("start_line")),
+        maxLines: parseOptionalInt(c.req.query("maxLines") ?? c.req.query("max_lines")),
+      })
+      return c.json({
+        repoId: repo.id,
+        repoName: repo.name,
+        ...result,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return c.json({ error: msg }, classifyRepoFsErrorStatus(msg))
+    }
+  })
+
+  // GET /api/repos/:id/inspect/search — read-only code grep
+  router.get("/:id/inspect/search", async (c) => {
+    const repo = await deps.getRepoById(c.req.param("id"))
+    if (!repo) return c.json({ error: "Repo not found" }, 404)
+
+    const query = c.req.query("query")?.trim()
+    if (!query) {
+      return c.json({ error: "Missing required query parameter: query" }, 400)
+    }
+
+    try {
+      const result = searchRepoCode([{ id: repo.id, name: repo.name, localPath: repo.localPath }], query, {
+        fileGlob: c.req.query("fileGlob") ?? c.req.query("file_glob") ?? undefined,
+        regex: parseOptionalBool(c.req.query("regex")),
+        caseSensitive: parseOptionalBool(c.req.query("caseSensitive") ?? c.req.query("case_sensitive")),
+        limit: parseOptionalInt(c.req.query("limit")),
+        maxPerRepo: parseOptionalInt(c.req.query("maxPerRepo") ?? c.req.query("max_per_repo")),
+      })
+      return c.json(result)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return c.json({ error: msg }, classifyRepoFsErrorStatus(msg))
+    }
+  })
+}
+
+export function createRepoInspectRoutes(deps: RepoInspectRouteDeps): Hono {
+  const router = new Hono()
+  registerRepoInspectRoutes(router, deps)
+  return router
+}
+
+registerRepoInspectRoutes(repoRoutes, {
+  getRepoById: defaultGetRepoRecordById,
+  getActivityCounts: defaultGetRepoActivityCounts,
 })

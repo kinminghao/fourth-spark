@@ -63,6 +63,8 @@ const TRUNCATE_ORDER = [
   schema.milestones,
   schema.tags,
   schema.promptFragments,
+  schema.commanderConfig,
+  schema.commanderRepoProfiles,
   schema.customAgents,
   schema.gitHosts,
   schema.settings,

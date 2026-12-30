@@ -145,7 +145,8 @@ function AppInner() {
     repos.length === 0 &&
     !repoLoadError &&
     location.pathname !== "/repos" &&
-    location.pathname !== "/commander"
+    location.pathname !== "/commander" &&
+    !location.pathname.startsWith("/commander/")
   ) {
     return (
       <>
@@ -160,7 +161,12 @@ function AppInner() {
       <Routes>
         <Route element={<Layout />}>
           <Route path="/inbox" element={guarded(InboxPage)} />
-          <Route path="/commander" element={guarded(CommanderPage)} />
+          <Route path="/commander" element={guarded(CommanderPage)}>
+            <Route index element={null} />
+            <Route path="fleet" element={null} />
+            <Route path="nodes" element={null} />
+            <Route path="settings" element={null} />
+          </Route>
           <Route path="/board" element={guarded(BoardPage)} />
           <Route path="/agents" element={guarded(AgentsPage)} />
           <Route path="/agents/:agentId" element={guarded(AgentDetailPage)} />

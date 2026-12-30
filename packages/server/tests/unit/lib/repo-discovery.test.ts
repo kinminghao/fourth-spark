@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -183,6 +183,36 @@ describe("extractRepoSummary & extractRepoOverview", () => {
     expect(missing.branch).toBeNull()
     expect(missing.techStack).toEqual([])
     expect(missing.summary).toBeNull()
+  })
+
+  test("rejects symlinks escaping repository root while allowing intra-repo symlinks", () => {
+    const outsideDir = makeTempDir("fs-discovery-outside-")
+    const secretFile = join(outsideDir, "secret.txt")
+    writeFileSync(secretFile, "TOP_SECRET_OUTSIDE_REPO_CONTENT\n")
+
+    const repoDir = makeTempDir("fs-discovery-symlink-")
+    symlinkSync(secretFile, join(repoDir, "README.md"))
+    symlinkSync(secretFile, join(repoDir, "AGENTS.md"))
+    symlinkSync(secretFile, join(repoDir, "package.json"))
+
+    const summary = extractRepoSummary(repoDir, { bypassCache: true })
+    expect(summary.exists).toBe(true)
+    expect(summary.summary).toBeNull()
+
+    const overview = extractRepoOverview(repoDir)
+    expect(overview.readmeExcerpt).toBeNull()
+    expect(overview.agentsMdExcerpt).toBeNull()
+    expect(JSON.stringify(overview)).not.toContain("TOP_SECRET_OUTSIDE_REPO_CONTENT")
+
+    // Intra-repo symlink remains readable
+    const validRepoDir = makeTempDir("fs-discovery-symlink-ok-")
+    mkdirSync(join(validRepoDir, "docs"), { recursive: true })
+    writeFileSync(join(validRepoDir, "docs", "README.md"), "# Internal\n\nSafe intra-repo README target.\n")
+    symlinkSync(join(validRepoDir, "docs", "README.md"), join(validRepoDir, "README.md"))
+
+    const validOverview = extractRepoOverview(validRepoDir)
+    expect(validOverview.summary).toBe("Safe intra-repo README target.")
+    expect(validOverview.readmeExcerpt).toContain("Safe intra-repo README target.")
   })
 })
 

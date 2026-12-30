@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { isAbsolute, join, relative } from "node:path"
 import { runGit } from "./git-runner"
 import { parseGitUrl } from "./git-url"
 
@@ -78,11 +78,25 @@ const MAX_SUMMARY_LENGTH = 200
 const MAX_DOC_EXCERPT_CHARS = 3_000
 const MAX_READ_BYTES = 64 * 1024
 
-function safeReadHead(filePath: string, maxBytes = MAX_READ_BYTES): string | null {
+function isInsideRepoRoot(repoRoot: string, filePath: string): string | null {
   try {
-    const stat = statSync(filePath)
+    const realRoot = realpathSync(repoRoot)
+    const realTarget = realpathSync(filePath)
+    const rel = relative(realRoot, realTarget)
+    if (rel.startsWith("..") || isAbsolute(rel)) return null
+    return realTarget
+  } catch {
+    return null
+  }
+}
+
+function safeReadHead(filePath: string, repoRoot: string, maxBytes = MAX_READ_BYTES): string | null {
+  try {
+    const realTarget = isInsideRepoRoot(repoRoot, filePath)
+    if (!realTarget) return null
+    const stat = statSync(realTarget)
     if (!stat.isFile()) return null
-    const raw = readFileSync(filePath, "utf-8")
+    const raw = readFileSync(realTarget, "utf-8")
     return raw.length > maxBytes ? raw.slice(0, maxBytes) : raw
   } catch {
     return null
@@ -227,8 +241,8 @@ interface PackageJsonLite {
   devDependencies?: Record<string, string>
 }
 
-function readPackageJson(dir: string): PackageJsonLite | null {
-  const raw = safeReadHead(join(dir, "package.json"), 32 * 1024)
+function readPackageJson(dir: string, repoRoot = dir): PackageJsonLite | null {
+  const raw = safeReadHead(join(dir, "package.json"), repoRoot, 32 * 1024)
   if (!raw) return null
   try {
     return JSON.parse(raw) as PackageJsonLite
@@ -237,8 +251,8 @@ function readPackageJson(dir: string): PackageJsonLite | null {
   }
 }
 
-function readTomlDescription(filePath: string): string | null {
-  const raw = safeReadHead(filePath, 16 * 1024)
+function readTomlDescription(filePath: string, repoRoot: string): string | null {
+  const raw = safeReadHead(filePath, repoRoot, 16 * 1024)
   if (!raw) return null
   const match = raw.match(/^\s*description\s*=\s*"([^"\n]+)"/m)
   const desc = match?.[1]?.trim()
@@ -273,7 +287,7 @@ function discoverSubPackages(localPath: string): RepoPackageInfo[] {
       } catch {
         continue
       }
-      const pkg = readPackageJson(full)
+      const pkg = readPackageJson(full, localPath)
       result.push({
         path: `${container}/${entry}`,
         name: typeof pkg?.name === "string" ? pkg.name : null,
@@ -312,7 +326,7 @@ function detectTechStack(localPath: string, rootPkg: PackageJsonLite | null): st
     // For monorepos, inspect up to 8 direct workspace packages for frameworks
     if (rootPkg.workspaces || existsSync(join(localPath, "packages")) || existsSync(join(localPath, "apps"))) {
       for (const sub of discoverSubPackages(localPath).slice(0, 8)) {
-        collectDeps(readPackageJson(join(localPath, sub.path)))
+        collectDeps(readPackageJson(join(localPath, sub.path), localPath))
       }
     }
   }
@@ -429,18 +443,18 @@ export function extractRepoSummary(localPath: string, opts?: { bypassCache?: boo
     summary = rootPkg.description.trim().slice(0, MAX_SUMMARY_LENGTH)
   }
   if (!summary && readmeFile) {
-    const readmeText = safeReadHead(join(localPath, readmeFile), 32 * 1024)
+    const readmeText = safeReadHead(join(localPath, readmeFile), localPath, 32 * 1024)
     if (readmeText) summary = extractFirstProseParagraph(readmeText)
   }
   if (!summary && agentsMdFile) {
-    const agentsText = safeReadHead(join(localPath, agentsMdFile), 32 * 1024)
+    const agentsText = safeReadHead(join(localPath, agentsMdFile), localPath, 32 * 1024)
     if (agentsText) summary = extractFirstProseParagraph(agentsText)
   }
   if (!summary && existsSync(join(localPath, "Cargo.toml"))) {
-    summary = readTomlDescription(join(localPath, "Cargo.toml"))
+    summary = readTomlDescription(join(localPath, "Cargo.toml"), localPath)
   }
   if (!summary && existsSync(join(localPath, "pyproject.toml"))) {
-    summary = readTomlDescription(join(localPath, "pyproject.toml"))
+    summary = readTomlDescription(join(localPath, "pyproject.toml"), localPath)
   }
 
   const value: RepoSummary = {
@@ -472,10 +486,10 @@ export function extractRepoOverview(localPath: string): RepoOverview {
   }
 
   const readmeExcerpt = base.readmeFile
-    ? truncateExcerpt(safeReadHead(join(localPath, base.readmeFile), MAX_READ_BYTES))
+    ? truncateExcerpt(safeReadHead(join(localPath, base.readmeFile), localPath, MAX_READ_BYTES))
     : null
   const agentsMdExcerpt = base.agentsMdFile
-    ? truncateExcerpt(safeReadHead(join(localPath, base.agentsMdFile), MAX_READ_BYTES))
+    ? truncateExcerpt(safeReadHead(join(localPath, base.agentsMdFile), localPath, MAX_READ_BYTES))
     : null
 
   return {
@@ -528,11 +542,127 @@ export interface ClusterNodeInstructionSummary {
   description: string
   runtimes: readonly string[]
   runningCount: number
+  runtimeHealth?: Readonly<
+    Record<
+      string,
+      {
+        health?: string
+        installed?: boolean
+        enabled?: boolean
+      }
+    >
+  >
   repos: ReadonlyArray<{ name: string }>
+}
+
+export interface DomainGroupCount {
+  domain: string
+  count: number
+}
+
+export interface CommanderFleetSummary {
+  totalLogicalRepos: number
+  domainCounts: readonly DomainGroupCount[]
 }
 
 export interface BuildMcpInstructionsOptions {
   isCommander?: boolean
+  fleetSummary?: CommanderFleetSummary
+}
+
+export function buildCommanderFleetSummary(
+  profiles: ReadonlyArray<{ domainGroup?: string | null }>,
+): CommanderFleetSummary {
+  const counts = new Map<string, number>()
+  for (const p of profiles) {
+    const raw = p.domainGroup?.trim()
+    const key = raw && raw.length > 0 ? raw : "uncategorized"
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+
+  const domainCounts: DomainGroupCount[] = [...counts.entries()]
+    .map(([domain, count]) => ({ domain, count }))
+    .sort((a, b) => {
+      const aUncat = a.domain === "uncategorized" || a.domain === "未分类"
+      const bUncat = b.domain === "uncategorized" || b.domain === "未分类"
+      if (aUncat !== bUncat) return aUncat ? 1 : -1
+      if (b.count !== a.count) return b.count - a.count
+      return a.domain.localeCompare(b.domain)
+    })
+
+  return {
+    totalLogicalRepos: profiles.length,
+    domainCounts,
+  }
+}
+
+function countHealthyRuntimes(node: ClusterNodeInstructionSummary): number {
+  if (node.runtimeHealth && Object.keys(node.runtimeHealth).length > 0) {
+    let healthy = 0
+    for (const entry of Object.values(node.runtimeHealth)) {
+      if (entry.installed === false || entry.enabled === false) continue
+      if (entry.health === "healthy") healthy += 1
+    }
+    return healthy
+  }
+  return node.runtimes.length
+}
+
+function formatDomainLabel(domain: string): string {
+  return domain === "uncategorized" ? "未分类" : domain
+}
+
+function buildCommanderLayer0Instructions(
+  catalog: readonly RepoCatalogEntry[],
+  clusterNodes?: readonly ClusterNodeInstructionSummary[],
+  fleetSummary?: CommanderFleetSummary,
+): string {
+  const fallbackLogicalTotal = (() => {
+    if (clusterNodes && clusterNodes.length > 0) {
+      const uniqueNames = new Set<string>()
+      for (const r of catalog) uniqueNames.add(r.name.toLowerCase())
+      for (const n of clusterNodes) {
+        for (const r of n.repos) uniqueNames.add(r.name.toLowerCase())
+      }
+      if (uniqueNames.size > 0) return uniqueNames.size
+    }
+    return catalog.length
+  })()
+
+  const totalLogicalRepos = fleetSummary?.totalLogicalRepos ?? fallbackLogicalTotal
+  const domainPart =
+    fleetSummary && fleetSummary.domainCounts.length > 0
+      ? ` | Domains: ${fleetSummary.domainCounts.map((d) => `${formatDomainLabel(d.domain)}(${d.count})`).join(" · ")}`
+      : ""
+
+  const nodeLine =
+    clusterNodes && clusterNodes.length > 0
+      ? `- Online nodes (${clusterNodes.length}): ${clusterNodes
+          .slice(0, MAX_NODES_IN_INSTRUCTIONS)
+          .map((n) => `${n.peerName}${n.isLocal ? "[local]" : ""}(${n.platform}, ${countHealthyRuntimes(n)} healthy)`)
+          .join(" · ")}`
+      : "- Online nodes: call `list_cluster_nodes` to inspect live nodes and runtimes."
+
+  return [
+    "You are connected to Fourth Spark's workspace MCP server (`fourth-spark-git`).",
+    "",
+    "Current workspace: **Commander Control Room** (`__commander__` — isolated global orchestration workspace, NOT bound to any single business repository).",
+    "Do NOT edit business repository files directly from this workspace. Inspect repos read-only, delegate execution via `dispatch_task` (specifying target `repo`, `risk_level`, `acceptance_criteria`, and `max_rounds`), and surface human checkpoints via `request_human_approval`.",
+    "",
+    "Fleet Summary (Layer 0):",
+    `- Logical repos: ${totalLogicalRepos}${domainPart}`,
+    nodeLine,
+    "",
+    "Progressive Repository Discovery (on-demand — do NOT bulk-fetch unrelated repos):",
+    "- Layer 1 (`list_repo_profiles`): compact fleet directory filterable by `query`, `domain`, `env_tag`, `peer`, `status`. Call only when locating target repos or decomposing cross-repo tasks.",
+    "- Layer 2 (`get_repo_profile`): full 6-section repo profile (positioning, capabilities, stack/env, relations, verify commands, redlines, human notes, instances). Call before dispatching work or writing `acceptance_criteria`.",
+    "- Maintenance: `refresh_repo_profile` (trigger async L0 exploration), `update_repo_profile_notes` (save redlines/domain/notes in protected human fields).",
+    "",
+    "Tools:",
+    "- Read-only cross-repo & cross-peer inspection (`peer~<peerId>~<repoId>` supported): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`; local workspace search: `search_workspace`.",
+    "- Delegation & cluster: `list_cluster_nodes`, `list_agents`, `dispatch_task`, `wait_for_tasks`, `list_delegated_tasks`, `get_delegated_task`, `followup_delegated_task`, `cancel_delegated_task`.",
+    "- Human Gates: `request_human_approval`, `list_pending_approvals`.",
+  ].join("\n")
 }
 
 export function buildMcpInstructions(
@@ -544,24 +674,20 @@ export function buildMcpInstructions(
   const isCommanderWorkspace = currentRepoId === "__commander__"
   const isCommander = opts?.isCommander || isCommanderWorkspace
 
+  if (isCommanderWorkspace) {
+    return buildCommanderLayer0Instructions(catalog, clusterNodes, opts?.fleetSummary)
+  }
+
   const lines: string[] = [
     "You are connected to Fourth Spark's workspace MCP server (`fourth-spark-git`), which gives you awareness and read/collaboration access across ALL repositories registered in this Fourth Spark instance.",
     "",
   ]
 
-  if (isCommanderWorkspace) {
-    lines.push(
-      "Current workspace: **Commander Control Room** (`__commander__` — isolated global orchestration workspace, NOT bound to any single business repository).",
-      "Do NOT edit business repository files directly from this workspace. Inspect repos read-only, delegate execution via `dispatch_task` (specifying target `repo`, `risk_level`, `acceptance_criteria`, and `max_rounds`), and surface human checkpoints via `request_human_approval`.",
-      "",
-    )
-  }
-
   if (catalog.length === 0) {
     lines.push("No repositories are currently registered. Call `list_repos` to refresh.")
   } else {
     const current = catalog.find((r) => r.id === currentRepoId)
-    if (current && !isCommanderWorkspace) {
+    if (current) {
       lines.push(`Current repository: **${current.name}** (\`${current.localPath}\`)`)
       lines.push("")
     }

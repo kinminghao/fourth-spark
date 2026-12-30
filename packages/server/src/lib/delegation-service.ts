@@ -1,21 +1,26 @@
 import { randomUUID } from "node:crypto"
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
-import { isSessionConfigRuntime } from "../core/runtime-capabilities"
+import { isSessionConfigRuntime, RUNTIME_IDS } from "../core/runtime-capabilities"
 import type { RuntimeClient } from "../core/runtime-client"
+import { runtimeDiscovery } from "../core/runtime-discovery"
 import type { SessionStatus } from "../core/runtime-types"
 import { db } from "../db/index"
 import { getMessagesPaginated, getTodosFromDB } from "../db/query"
 import {
+  type CommanderRoutingPolicy,
   customAgents,
   type DelegationArtifacts,
   messages as messagesTable,
   parts as partsTable,
+  type RuntimeHealthEntry,
+  type RuntimeHealthLevel,
   repos as reposTable,
   sessions as sessionsTable,
   taskDelegations,
   workspaces as workspacesTable,
 } from "../db/schema"
 import { logger } from "../middleware/logger"
+import { DEFAULT_FALLBACK_ORDER, getCommanderConfig } from "./commander-config-service"
 import { isCommanderSession, isCommanderWorkspaceId, normalizeRiskLevel, type RiskLevel } from "./commander-service"
 import { DEFAULT_VARIANT } from "./config"
 import { recordInboxEvent, truncatePreview } from "./inbox-service"
@@ -24,6 +29,13 @@ import { peerManager } from "./peers/peer-manager"
 import { flushPendingAssetPush } from "./peers/sync-engine"
 import { parseQualifiedId, qualifyId } from "./peers/types"
 import { runtimeManager } from "./process-manager"
+import {
+  isSilentEmptyCompletion,
+  LOCAL_NODE_KEY,
+  type RuntimeHealthTracker,
+  resolveStaticNodeRuntimeHealth,
+  runtimeHealthTracker,
+} from "./runtime-health"
 import { launchSession } from "./session-launcher"
 import { sessionMonitor } from "./session-monitor"
 import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "./session-runtime"
@@ -58,6 +70,7 @@ export interface ClusterNodeInfo {
   platform: string
   hostname: string
   runtimes: string[]
+  runtimeHealth: Record<string, RuntimeHealthEntry>
   tags: string[]
   description: string
   latencyMs: number | null
@@ -105,12 +118,43 @@ export interface ResolveTargetInput {
   peer?: string
   requiredTags?: readonly string[]
   preferRemote?: boolean
+  runtimeType?: string
   /** Fallback repo context (current parent repo) when `repo` is omitted. */
   fallbackRepo?: {
     id: string
     name: string
     gitUrl?: string | null
   }
+}
+
+export type RuntimeSelectionTier =
+  | "P1_explicit"
+  | "P1_custom_agent"
+  | "P2_risk_policy"
+  | "P3_repo_default"
+  | "P4_fallback"
+
+export interface ResolveDelegationRuntimeInput {
+  node: Pick<ClusterNodeInfo, "peerId" | "peerName" | "isLocal" | "runtimes" | "runtimeHealth">
+  repoRuntimeType?: string | null
+  explicitRuntimeType?: string | null
+  customAgent?: {
+    id?: string
+    name?: string
+    runtimeType?: string | null
+  } | null
+  riskLevel?: RiskLevel
+  routingPolicy?: Pick<CommanderRoutingPolicy, "byRiskLevel" | "fallbackOrder"> | null
+  tracker?: RuntimeHealthTracker
+  now?: number
+}
+
+export interface ResolvedDelegationRuntime {
+  runtimeType: string
+  tier: RuntimeSelectionTier
+  health: RuntimeHealthLevel
+  fallbackFrom?: string
+  fallbackReason?: string
 }
 
 export interface ResolvedTarget {
@@ -211,6 +255,196 @@ export function nodeMatchesRequiredTags(node: ClusterNodeInfo, requiredTags?: re
     if (!searchable.has(tag)) return false
   }
   return true
+}
+
+function isRuntimeEntryUsable(entry: RuntimeHealthEntry | undefined): boolean {
+  return Boolean(entry?.installed && entry.enabled && entry.health !== "unavailable")
+}
+
+function getRuntimeEntryRank(entry: RuntimeHealthEntry | undefined): number {
+  if (!entry || !isRuntimeEntryUsable(entry)) return 0
+  return entry.health === "healthy" ? 2 : 1
+}
+
+function getNodeHealthRank(
+  node: ClusterNodeInfo,
+  preferredRuntimeType?: string,
+): { preferred: number; overall: number } {
+  const healthMap = resolveStaticNodeRuntimeHealth(node)
+  let overall = 0
+  for (const entry of Object.values(healthMap)) {
+    const rank = getRuntimeEntryRank(entry)
+    if (rank > overall) overall = rank
+    if (overall === 2) break
+  }
+  const preferred = preferredRuntimeType?.trim() ? getRuntimeEntryRank(healthMap[preferredRuntimeType.trim()]) : 0
+  return { preferred, overall }
+}
+
+function describeUnavailableRuntime(entry: RuntimeHealthEntry | undefined): string {
+  if (!entry) return "未安装（节点未上报该引擎）"
+  if (!entry.installed) return entry.reason ?? "CLI 未安装"
+  if (!entry.enabled) return entry.reason ?? "引擎已停用或版本不支持"
+  const base = entry.reason ?? "当前不可用"
+  if (entry.cooldownUntil) {
+    return `${base}（冷却至 ${new Date(entry.cooldownUntil).toISOString()}）`
+  }
+  return base
+}
+
+function formatNodeRuntimeDiagnostics(healthMap: Record<string, RuntimeHealthEntry>): string {
+  const ids = [...new Set<string>([...RUNTIME_IDS, ...Object.keys(healthMap)])]
+  return ids
+    .map((id) => {
+      const entry = healthMap[id]
+      if (!entry) return `- ${id}: unavailable（未检测到该引擎）`
+      const detail = entry.reason ?? (!entry.installed ? "CLI 未安装" : !entry.enabled ? "已停用" : entry.health)
+      return `- ${id}: ${entry.health}（${detail}）`
+    })
+    .join("\n")
+}
+
+function pickFallbackRuntime(
+  healthMap: Record<string, RuntimeHealthEntry>,
+  fallbackOrder: readonly string[],
+): { runtimeType: string; entry: RuntimeHealthEntry } | null {
+  const orderedIds = [
+    ...new Set<string>([
+      ...fallbackOrder.map((id) => id.trim()).filter(Boolean),
+      ...RUNTIME_IDS,
+      ...Object.keys(healthMap),
+    ]),
+  ]
+
+  for (const id of orderedIds) {
+    const entry = healthMap[id]
+    if (entry && isRuntimeEntryUsable(entry) && entry.health === "healthy") {
+      return { runtimeType: id, entry }
+    }
+  }
+  for (const id of orderedIds) {
+    const entry = healthMap[id]
+    if (entry && isRuntimeEntryUsable(entry) && entry.health === "degraded") {
+      return { runtimeType: id, entry }
+    }
+  }
+  return null
+}
+
+/**
+ * 5-tier deterministic runtime selection with health-aware fallback and fail-fast diagnostics.
+ *
+ * - P1: explicit `runtime_type` (strict) or `customAgent.runtimeType` (health-checked with fallback)
+ * - P2: `commanderConfig.routingPolicy.byRiskLevel[riskLevel]`
+ * - P3: target repo default `runtimeType`
+ * - P4: health-aware fallback along `routingPolicy.fallbackOrder` (healthy first, then degraded)
+ * - P5: fail-fast `DelegationError(503)` listing every runtime's health and reason when all are unavailable
+ */
+export function resolveDelegationRuntime(input: ResolveDelegationRuntimeInput): ResolvedDelegationRuntime {
+  const healthMap = input.tracker
+    ? input.tracker.resolveNodeRuntimeHealth(input.node)
+    : resolveStaticNodeRuntimeHealth(input.node, input.now)
+  const fallbackOrder =
+    input.routingPolicy?.fallbackOrder && input.routingPolicy.fallbackOrder.length > 0
+      ? input.routingPolicy.fallbackOrder
+      : DEFAULT_FALLBACK_ORDER
+
+  // P1a: explicit runtime_type — fail immediately with diagnostics if unavailable on target node
+  const explicit = input.explicitRuntimeType?.trim() || null
+  if (explicit) {
+    const entry = healthMap[explicit]
+    if (!entry || !isRuntimeEntryUsable(entry)) {
+      const reason = describeUnavailableRuntime(entry)
+      const status = entry?.installed && entry.enabled && entry.health === "unavailable" ? 503 : 400
+      throw new DelegationError(
+        `节点 "${input.node.peerName}" 上显式指定的执行引擎 "${explicit}" 不可用：${reason}。\n节点引擎状态:\n${formatNodeRuntimeDiagnostics(healthMap)}`,
+        status,
+      )
+    }
+    return {
+      runtimeType: explicit,
+      tier: "P1_explicit",
+      health: entry.health,
+    }
+  }
+
+  let preferredRuntime: string | null = null
+  let preferredLabel = ""
+  let preferredReason = ""
+
+  // P1b: customAgent.runtimeType — use if healthy/degraded, else fall back via P4
+  const agentRuntime = input.customAgent?.runtimeType?.trim() || null
+  if (agentRuntime) {
+    const entry = healthMap[agentRuntime]
+    if (entry && isRuntimeEntryUsable(entry)) {
+      return {
+        runtimeType: agentRuntime,
+        tier: "P1_custom_agent",
+        health: entry.health,
+      }
+    }
+    preferredRuntime = agentRuntime
+    preferredLabel = input.customAgent?.name ? `协作 Agent "${input.customAgent.name}" 绑定引擎` : "协作 Agent 绑定引擎"
+    preferredReason = describeUnavailableRuntime(entry)
+  }
+
+  // P2: routingPolicy.byRiskLevel[riskLevel]
+  if (!preferredRuntime) {
+    const riskLevel = input.riskLevel ?? "L1"
+    const policyRuntime = input.routingPolicy?.byRiskLevel?.[riskLevel]?.trim() || null
+    if (policyRuntime) {
+      const entry = healthMap[policyRuntime]
+      if (entry && isRuntimeEntryUsable(entry)) {
+        return {
+          runtimeType: policyRuntime,
+          tier: "P2_risk_policy",
+          health: entry.health,
+        }
+      }
+      preferredRuntime = policyRuntime
+      preferredLabel = `风险等级策略 (${riskLevel})`
+      preferredReason = describeUnavailableRuntime(entry)
+    }
+  }
+
+  // P3: target repo default runtimeType
+  if (!preferredRuntime) {
+    const repoRuntime = input.repoRuntimeType?.trim() || null
+    if (repoRuntime) {
+      const entry = healthMap[repoRuntime]
+      if (entry && isRuntimeEntryUsable(entry)) {
+        return {
+          runtimeType: repoRuntime,
+          tier: "P3_repo_default",
+          health: entry.health,
+        }
+      }
+      preferredRuntime = repoRuntime
+      preferredLabel = "仓库默认引擎"
+      preferredReason = describeUnavailableRuntime(entry)
+    }
+  }
+
+  // P4: health-aware automatic fallback along fallbackOrder (healthy first, then degraded)
+  const fallback = pickFallbackRuntime(healthMap, fallbackOrder)
+  if (fallback) {
+    const fallbackReason = preferredRuntime
+      ? `节点 "${input.node.peerName}" 上${preferredLabel} "${preferredRuntime}" 不可用（${preferredReason}），已自动回退至 "${fallback.runtimeType}"（${fallback.entry.health}）`
+      : `节点 "${input.node.peerName}" 未命中首选引擎，已按 fallbackOrder 选择 "${fallback.runtimeType}"（${fallback.entry.health}）`
+    return {
+      runtimeType: fallback.runtimeType,
+      tier: "P4_fallback",
+      health: fallback.entry.health,
+      ...(preferredRuntime ? { fallbackFrom: preferredRuntime } : {}),
+      fallbackReason,
+    }
+  }
+
+  // P5: all runtimes on the target node are unavailable -> Fail-fast 503 with full diagnostics
+  throw new DelegationError(
+    `节点 "${input.node.peerName}" 上所有执行引擎均不可用，已拒绝派单：\n${formatNodeRuntimeDiagnostics(healthMap)}`,
+    503,
+  )
 }
 
 function formatAvailableNodesHint(nodes: readonly ClusterNodeInfo[]): string {
@@ -385,7 +619,25 @@ export function resolveDelegationTarget(nodes: readonly ClusterNodeInfo[], input
         ? matches.filter((m) => m.tier <= 2)
         : matches.filter((m) => m.tier === bestTier)
 
+  const healthRankCache = new Map<string, { preferred: number; overall: number }>()
+  const getRank = (node: ClusterNodeInfo) => {
+    let cached = healthRankCache.get(node.peerId)
+    if (!cached) {
+      cached = getNodeHealthRank(node, input.runtimeType)
+      healthRankCache.set(node.peerId, cached)
+    }
+    return cached
+  }
+
   pool.sort((a, b) => {
+    const rankA = getRank(a.node)
+    const rankB = getRank(b.node)
+    if (input.runtimeType?.trim() && rankA.preferred !== rankB.preferred) {
+      return rankB.preferred - rankA.preferred
+    }
+    if (rankA.overall !== rankB.overall) {
+      return rankB.overall - rankA.overall
+    }
     if (input.preferRemote && a.node.isLocal !== b.node.isLocal) {
       return a.node.isLocal ? 1 : -1
     }
@@ -533,9 +785,10 @@ interface RemoteRepoApiRow {
 }
 
 export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
-  const [self, localRepos] = await Promise.all([
+  const [self, localRepos, catalog] = await Promise.all([
     getLocalPeerIdentity(),
     db.select().from(reposTable).where(eq(reposTable.kind, "repo")),
+    runtimeDiscovery.getCatalog().catch(() => runtimeDiscovery.getCachedCatalog()),
   ])
 
   let localRunning = 0
@@ -554,6 +807,18 @@ export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
     }
   })
 
+  const localRuntimeHealth = catalog
+    ? runtimeHealthTracker.buildLocalRuntimeHealth(catalog, self.peerId)
+    : runtimeHealthTracker.resolveNodeRuntimeHealth({
+        peerId: self.peerId,
+        isLocal: true,
+        runtimes: self.runtimes,
+        runtimeHealth: self.runtimeHealth,
+      })
+  const localRuntimes = catalog
+    ? catalog.runtimes.filter((r) => r.installed && r.enabled).map((r) => r.id)
+    : self.runtimes
+
   const localNode: ClusterNodeInfo = {
     peerId: self.peerId,
     peerName: self.peerName,
@@ -561,7 +826,8 @@ export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
     status: "online",
     platform: self.platform,
     hostname: self.hostname,
-    runtimes: self.runtimes,
+    runtimes: localRuntimes,
+    runtimeHealth: localRuntimeHealth,
     tags: self.tags,
     description: self.description,
     latencyMs: 0,
@@ -593,6 +859,13 @@ export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
         worktreeEnabled: Boolean(r.worktreeEnabled),
       }
     })
+    const reportedRuntimes = info.capabilities?.runtimes ?? []
+    const runtimeHealth = runtimeHealthTracker.resolveNodeRuntimeHealth({
+      peerId: peer.id,
+      isLocal: false,
+      runtimes: reportedRuntimes,
+      runtimeHealth: info.capabilities?.runtimeHealth,
+    })
     return {
       peerId: peer.id,
       peerName: info.name,
@@ -600,7 +873,8 @@ export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
       status: "online",
       platform: info.capabilities?.platform ?? "unknown",
       hostname: info.capabilities?.hostname ?? info.name,
-      runtimes: info.capabilities?.runtimes ?? [],
+      runtimes: reportedRuntimes,
+      runtimeHealth,
       tags: info.capabilities?.tags ?? [],
       description: info.capabilities?.description ?? "",
       latencyMs: info.latencyMs,
@@ -655,10 +929,14 @@ function toApiItem(row: DelegationRow): DelegationApiItem {
   }
 }
 
-async function resolveCustomAgent(agentIdOrName?: string | null): Promise<{ id: string; name: string } | null> {
+async function resolveCustomAgent(
+  agentIdOrName?: string | null,
+): Promise<{ id: string; name: string; runtimeType: string | null } | null> {
   const input = agentIdOrName?.trim()
   if (!input) return null
-  const all = await db.select({ id: customAgents.id, name: customAgents.name }).from(customAgents)
+  const all = await db
+    .select({ id: customAgents.id, name: customAgents.name, runtimeType: customAgents.runtimeType })
+    .from(customAgents)
   const byId = all.find((a) => a.id === input)
   if (byId) return byId
   const lower = input.toLowerCase()
@@ -787,7 +1065,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     )
   }
 
-  const [nodes, customAgent, parentRepoRow, parentIsCommander] = await Promise.all([
+  const [nodes, customAgent, parentRepoRow, parentIsCommander, commanderCfg] = await Promise.all([
     listClusterNodes(),
     resolveCustomAgent(params.agent),
     params.parentRepoId && !parentIsCommanderWorkspace
@@ -798,6 +1076,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
           .then((r) => r[0] ?? null)
       : Promise.resolve(null),
     isCommanderSession(params.parentSessionId, params.parentRepoId),
+    getCommanderConfig().catch(() => null),
   ])
 
   const target = resolveDelegationTarget(nodes, {
@@ -805,12 +1084,22 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     peer: params.peer,
     requiredTags: params.requiredTags,
     preferRemote: params.preferRemote,
+    runtimeType: params.runtimeType,
     fallbackRepo: parentRepoRow
       ? { id: parentRepoRow.id, name: parentRepoRow.name, gitUrl: parentRepoRow.gitUrl }
       : undefined,
   })
 
   const riskLevel = normalizeRiskLevel(params.riskLevel, "L1")
+  const runtimeDecision = resolveDelegationRuntime({
+    node: target.node,
+    repoRuntimeType: target.repo.runtimeType,
+    explicitRuntimeType: params.runtimeType,
+    customAgent,
+    riskLevel,
+    routingPolicy: commanderCfg?.routingPolicy ?? null,
+    tracker: runtimeHealthTracker,
+  })
   const acceptanceCriteria = (params.acceptanceCriteria ?? [])
     .map((s) => s.trim())
     .filter(Boolean)
@@ -835,20 +1124,30 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
   })
 
   let childSessionId: string
-  let resolvedRuntimeType: string | null = params.runtimeType ?? target.repo.runtimeType ?? null
+  let resolvedRuntimeType: string | null = runtimeDecision.runtimeType
+  const targetNodeKey = target.node.isLocal ? LOCAL_NODE_KEY : target.node.peerId
 
   if (target.node.isLocal) {
-    const launched = await launchSession({
-      repoId: target.repo.remoteRepoId,
-      message: childPrompt,
-      title,
-      customAgentId: customAgent?.id,
-      runtimeType: params.runtimeType,
-      inboxNotifyPolicy: childInboxPolicy,
-      isDelegatedTask: true,
-    })
-    childSessionId = launched.session.id
-    resolvedRuntimeType = launched.runtimeType
+    try {
+      const launched = await launchSession({
+        repoId: target.repo.remoteRepoId,
+        message: childPrompt,
+        title,
+        customAgentId: customAgent?.id,
+        runtimeType: runtimeDecision.runtimeType,
+        inboxNotifyPolicy: childInboxPolicy,
+        isDelegatedTask: true,
+      })
+      childSessionId = launched.session.id
+      resolvedRuntimeType = launched.runtimeType
+    } catch (err) {
+      runtimeHealthTracker.recordFailure(
+        targetNodeKey,
+        runtimeDecision.runtimeType,
+        err instanceof Error ? err.message : String(err),
+      )
+      throw err
+    }
   } else {
     const peer = await peerManager.getPeerRow(target.node.peerId)
     if (peer?.enabled !== 1) {
@@ -860,11 +1159,11 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     const payload: Record<string, unknown> = {
       message: childPrompt,
       title,
+      runtimeType: runtimeDecision.runtimeType,
       inboxNotifyPolicy: childInboxPolicy,
       isDelegatedTask: true,
     }
     if (customAgent?.id) payload.customAgentId = customAgent.id
-    if (params.runtimeType) payload.runtimeType = params.runtimeType
 
     const res = await peerManager.fetchPeerJson<{ id: string; runtimeType?: string }>(
       peer,
@@ -876,9 +1175,11 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       },
     )
     if (!res.ok) {
+      runtimeHealthTracker.recordFailure(targetNodeKey, runtimeDecision.runtimeType, res.error)
       throw new DelegationError(`在设备 "${target.node.peerName}" 启动子任务失败：${res.error}`, res.status ?? 502)
     }
     if (!res.data?.id) {
+      runtimeHealthTracker.recordFailure(targetNodeKey, runtimeDecision.runtimeType, "未返回有效的子会话 ID")
       throw new DelegationError(`设备 "${target.node.peerName}" 未返回有效的子会话 ID`, 502)
     }
     childSessionId = res.data.id
@@ -928,6 +1229,10 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       targetRepo: target.repo.name,
       childSessionId,
       matchReason: target.matchReason,
+      runtimeType: resolvedRuntimeType,
+      runtimeTier: runtimeDecision.tier,
+      ...(runtimeDecision.fallbackFrom ? { fallbackFrom: runtimeDecision.fallbackFrom } : {}),
+      ...(runtimeDecision.fallbackReason ? { fallbackReason: runtimeDecision.fallbackReason } : {}),
     },
     "Dispatched delegated task",
   )
@@ -1132,7 +1437,13 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
 
   if (!changed) return row
 
-  await db
+  const isEnteringTerminal = !isTerminalDelegationStatus(row.status) && isTerminalDelegationStatus(derived.status)
+  const whereClause =
+    !force && !isTerminalDelegationStatus(row.status)
+      ? and(eq(taskDelegations.id, row.id), inArray(taskDelegations.status, ["running", "needs_input"]))
+      : eq(taskDelegations.id, row.id)
+
+  const updatedRows = await db
     .update(taskDelegations)
     .set({
       status: derived.status,
@@ -1143,7 +1454,42 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
       finishedAt,
       updatedAt: now,
     })
-    .where(eq(taskDelegations.id, row.id))
+    .where(whereClause)
+    .returning({ id: taskDelegations.id })
+
+  if (updatedRows.length === 0) {
+    const [latestRow] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, row.id))
+    return latestRow ?? row
+  }
+
+  // Passive runtime health feedback only when this update atomically transitioned a live row to terminal state
+  if (isEnteringTerminal && row.runtimeType) {
+    const nodeKey = row.targetPeerId ?? LOCAL_NODE_KEY
+    const delegationHealthKey = (row.followupCount ?? 0) > 0 ? `${row.id}#${row.followupCount}` : row.id
+    if (derived.status === "failed") {
+      runtimeHealthTracker.recordFailure(nodeKey, row.runtimeType, {
+        error: derived.error ?? "子任务执行失败",
+        delegationId: delegationHealthKey,
+        now,
+      })
+    } else if (derived.status === "completed") {
+      const hasSummary = Boolean(finalSummary && finalSummary.trim().length > 0)
+      if (hasSummary) {
+        runtimeHealthTracker.recordSuccess(nodeKey, row.runtimeType)
+      } else {
+        const turnStart = (row.followupCount ?? 0) > 0 ? row.updatedAt : row.createdAt
+        const durationMs = Math.max(0, (finishedAt ?? now) - turnStart)
+        if (isSilentEmptyCompletion({ status: derived.status, resultSummary: finalSummary, durationMs })) {
+          runtimeHealthTracker.recordFailure(nodeKey, row.runtimeType, {
+            kind: "silent_empty",
+            durationMs,
+            delegationId: delegationHealthKey,
+            now,
+          })
+        }
+      }
+    }
+  }
 
   return {
     ...row,

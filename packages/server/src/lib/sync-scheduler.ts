@@ -2,14 +2,17 @@ import { eq } from "drizzle-orm"
 import { db } from "../db/index"
 import { issueComments, issues, issueTags, milestones, prIssueLinks, pullRequests, repos, tags } from "../db/schema"
 import { logger } from "../middleware/logger"
+import { checkLocalRepoProfilesStaleness } from "./commander-stale-detector"
 import { createGitIssueClient, type GitComment, type GitPullRequest, getHostInfo } from "./git-provider"
 import { parseGitUrl } from "./git-url"
 import { recordIssueInboxEvent, recordPrInboxEvent } from "./inbox-service"
 
 const SYNC_INTERVAL_MS = 60 * 60 * 1000
+const PROFILE_STALE_CHECK_INTERVAL_MS = 10 * 60 * 1000
 const REPO_CONCURRENCY = 3
 
 let timer: ReturnType<typeof setInterval> | null = null
+let staleCheckTimer: ReturnType<typeof setInterval> | null = null
 
 function issueId(repoId: string, number: number): string {
   return `${repoId}_${number}`
@@ -439,22 +442,54 @@ async function runFullSync(): Promise<void> {
   logger.info("[sync-scheduler] full sync complete")
 }
 
+async function runProfileStaleCheck(): Promise<void> {
+  try {
+    const result = await checkLocalRepoProfilesStaleness()
+    if (result.markedStale > 0) {
+      logger.info(
+        { checked: result.checked, markedStale: result.markedStale },
+        "[sync-scheduler] marked stale commander repo profiles",
+      )
+    }
+  } catch (err) {
+    logger.warn({ err }, "[sync-scheduler] commander profile stale check failed")
+  }
+}
+
 export function startSyncScheduler(): void {
-  logger.info({ intervalMs: SYNC_INTERVAL_MS }, "[sync-scheduler] started")
+  logger.info(
+    { intervalMs: SYNC_INTERVAL_MS, profileStaleCheckIntervalMs: PROFILE_STALE_CHECK_INTERVAL_MS },
+    "[sync-scheduler] started",
+  )
   runFullSync().catch((err) => {
     logger.error({ err }, "[sync-scheduler] initial sync failed")
   })
+  if (timer) clearInterval(timer)
   timer = setInterval(() => {
     runFullSync().catch((err) => {
       logger.error({ err }, "[sync-scheduler] scheduled sync failed")
     })
   }, SYNC_INTERVAL_MS)
+
+  if (staleCheckTimer) clearInterval(staleCheckTimer)
+  staleCheckTimer = setInterval(() => {
+    void runProfileStaleCheck()
+  }, PROFILE_STALE_CHECK_INTERVAL_MS)
 }
 
 export function stopSyncScheduler(): void {
+  let stopped = false
   if (timer) {
     clearInterval(timer)
     timer = null
+    stopped = true
+  }
+  if (staleCheckTimer) {
+    clearInterval(staleCheckTimer)
+    staleCheckTimer = null
+    stopped = true
+  }
+  if (stopped) {
     logger.info("[sync-scheduler] stopped")
   }
 }

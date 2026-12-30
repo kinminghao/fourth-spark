@@ -13,8 +13,13 @@ import {
 import { normalizePeerTags } from "../../../src/lib/peers/identity"
 import { PEER_HEADER_FORWARDED } from "../../../src/lib/peers/types"
 import { buildMcpInstructions } from "../../../src/lib/repo-discovery"
+import { resolveStaticNodeRuntimeHealth } from "../../../src/lib/runtime-health"
 import { buildGitMcpServer } from "../../../src/mcp/git-tools"
 import { delegationRoutes } from "../../../src/routes/delegations"
+
+function makeHealth(runtimes: string[]) {
+  return resolveStaticNodeRuntimeHealth({ peerId: "p", isLocal: false, runtimes }, 1_700_000_000_000)
+}
 
 const SAMPLE_NODES: ClusterNodeInfo[] = [
   {
@@ -25,6 +30,7 @@ const SAMPLE_NODES: ClusterNodeInfo[] = [
     platform: "darwin",
     hostname: "macbook-pro",
     runtimes: ["opencode", "claude-code", "antigravity", "codex"],
+    runtimeHealth: makeHealth(["opencode", "claude-code", "antigravity", "codex"]),
     tags: ["macos", "ios-build"],
     description: "日常开发主力笔记本",
     latencyMs: 0,
@@ -61,6 +67,7 @@ const SAMPLE_NODES: ClusterNodeInfo[] = [
     platform: "linux",
     hostname: "gpu-box",
     runtimes: ["opencode", "claude-code"],
+    runtimeHealth: makeHealth(["opencode", "claude-code"]),
     tags: ["gpu", "docker", "high-mem"],
     description: "RTX 4090 训练与 Docker 构建机",
     latencyMs: 8,
@@ -97,6 +104,7 @@ const SAMPLE_NODES: ClusterNodeInfo[] = [
     platform: "darwin",
     hostname: "office-mac",
     runtimes: ["claude-code"],
+    runtimeHealth: makeHealth(["claude-code"]),
     tags: ["prod-vpn"],
     description: "公司内网机器",
     latencyMs: 22,

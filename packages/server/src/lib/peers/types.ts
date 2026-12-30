@@ -1,4 +1,6 @@
-import type { PeerCapabilities, PeerSyncScope } from "../../db/schema"
+import type { PeerCapabilities, PeerSyncScope, RuntimeHealthEntry, RuntimeHealthLevel } from "../../db/schema"
+
+export type { PeerCapabilities, PeerSyncScope, RuntimeHealthEntry, RuntimeHealthLevel }
 
 export const PEER_ID_PREFIX = "peer~"
 export const PEER_ID_SEP = "~"
@@ -14,6 +16,7 @@ export const DEFAULT_SYNC_SCOPE: PeerSyncScope = {
   agentsMd: true,
   settings: true,
   gitHosts: true,
+  commanderAssets: true,
 }
 
 export type PeerStatus = "online" | "connecting" | "offline" | "auth_error"
@@ -25,6 +28,8 @@ export type PeerSyncEntityType =
   | "git_host"
   | "setting"
   | "agents_md"
+  | "commander_repo_profile"
+  | "commander_config"
 
 export interface PeerSelfInfo {
   peerId: string
@@ -36,6 +41,7 @@ export interface PeerSelfInfo {
   advertisedUrl: string | null
   detectedUrls: string[]
   runtimes: string[]
+  runtimeHealth?: Record<string, RuntimeHealthEntry>
   tags: string[]
   description: string
   syncScope: PeerSyncScope
@@ -53,6 +59,8 @@ export interface PeerSyncSummary {
     gitHosts: number
     settings: number
     agentsMd: number
+    commanderRepoProfiles: number
+    commanderConfigs: number
     tombstones: number
   }
 }

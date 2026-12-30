@@ -5,6 +5,13 @@ import { db } from "../../db/index"
 import {
   type AgentRuntimeConfigs,
   agentMemories,
+  type CommanderGovernancePolicy,
+  type CommanderRepoProfileStatus,
+  type CommanderRepoProfileStructured,
+  type CommanderRepoScope,
+  type CommanderRoutingPolicy,
+  commanderConfig,
+  commanderRepoProfiles,
   customAgentFragments,
   customAgents,
   gitHosts,
@@ -122,6 +129,39 @@ export interface SyncAgentsMdPayload {
   updatedAt: number
 }
 
+export interface SyncCommanderRepoProfilePayload {
+  repoKey: string
+  displayName: string
+  gitUrl: string | null
+  domainGroup: string
+  summaryOneLiner: string | null
+  structuredData: CommanderRepoProfileStructured | null
+  profileMarkdown: string | null
+  humanNotes: string
+  pinnedFields: string[]
+  status: CommanderRepoProfileStatus
+  analyzedCommitSha: string | null
+  analyzedBranch: string | null
+  analyzedPeerId: string | null
+  analyzedAt: number | null
+  lastDelegationId: string | null
+  lastError: string | null
+  updatedByPeerId: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SyncCommanderConfigPayload {
+  id: string
+  agentId: string | null
+  repoScope: CommanderRepoScope
+  routingPolicy: CommanderRoutingPolicy
+  governancePolicy: CommanderGovernancePolicy
+  updatedByPeerId: string | null
+  createdAt: number
+  updatedAt: number
+}
+
 export interface SyncTombstonePayload {
   entityType: string
   entityId: string
@@ -140,6 +180,8 @@ export interface SyncDeltaPayload {
   gitHosts: SyncGitHostPayload[]
   settings: SyncSettingPayload[]
   agentsMd: SyncAgentsMdPayload[]
+  commanderRepoProfiles?: SyncCommanderRepoProfilePayload[]
+  commanderConfigs?: SyncCommanderConfigPayload[]
   tombstones: SyncTombstonePayload[]
 }
 
@@ -183,6 +225,374 @@ export function mergeMemoryHistory(
   }
   merged.sort((a, b) => a.ts - b.ts)
   return merged
+}
+
+export interface CommanderAssetsSyncStore {
+  getProfile(repoKey: string): Promise<SyncCommanderRepoProfilePayload | null>
+  upsertProfile(profile: SyncCommanderRepoProfilePayload): Promise<void>
+  deleteProfile(repoKey: string): Promise<void>
+  getConfig(id: string): Promise<SyncCommanderConfigPayload | null>
+  upsertConfig(config: SyncCommanderConfigPayload): Promise<void>
+  deleteConfig(id: string): Promise<void>
+  hasAgent(agentId: string): Promise<boolean>
+}
+
+const VALID_SYNC_PROFILE_STATUSES = new Set<CommanderRepoProfileStatus>([
+  "empty",
+  "refreshing",
+  "ready",
+  "stale",
+  "failed",
+])
+
+function normalizeSyncProfileStatus(raw: string | null | undefined): CommanderRepoProfileStatus {
+  if (raw && VALID_SYNC_PROFILE_STATUSES.has(raw as CommanderRepoProfileStatus)) {
+    return raw as CommanderRepoProfileStatus
+  }
+  return "empty"
+}
+
+/**
+ * Determine whether an incoming commander repo profile should overwrite a local row.
+ * - Never applies transient `refreshing` payloads from remote peers.
+ * - Protects a locally `refreshing` row from same-or-older incoming timestamps.
+ * - Otherwise enforces deterministic LWW via `incomingWinsLww`.
+ */
+export function shouldApplyCommanderProfileSync(
+  local: Pick<SyncCommanderRepoProfilePayload, "status" | "updatedAt"> | null | undefined,
+  incoming: Pick<SyncCommanderRepoProfilePayload, "status" | "updatedAt">,
+  sourcePeerId: string,
+  localPeerId: string,
+): { apply: boolean; conflict: boolean } {
+  if (incoming.status === "refreshing") {
+    return { apply: false, conflict: false }
+  }
+  if (!local) {
+    return { apply: true, conflict: false }
+  }
+  if (local.status === "refreshing" && incoming.updatedAt <= local.updatedAt) {
+    return { apply: false, conflict: false }
+  }
+  if (incomingWinsLww(incoming.updatedAt, local.updatedAt, sourcePeerId, localPeerId)) {
+    return { apply: true, conflict: local.updatedAt !== incoming.updatedAt }
+  }
+  return { apply: false, conflict: false }
+}
+
+async function applyCommanderRepoProfilesToStore(params: {
+  store: CommanderAssetsSyncStore
+  profiles: readonly SyncCommanderRepoProfilePayload[] | undefined
+  isTombstoned: (entityType: string, entityId: string, updatedAt: number) => boolean
+  sourcePeerId: string
+  localPeerId: string
+}): Promise<{ applied: number; conflictsResolved: number }> {
+  let applied = 0
+  let conflictsResolved = 0
+  if (!Array.isArray(params.profiles)) return { applied, conflictsResolved }
+
+  for (const prof of params.profiles) {
+    if (!prof || typeof prof.repoKey !== "string" || !prof.repoKey.trim()) continue
+    const status = normalizeSyncProfileStatus(prof.status)
+    if (status === "refreshing") continue
+    if (params.isTombstoned("commander_repo_profile", prof.repoKey, prof.updatedAt)) continue
+
+    const existing = await params.store.getProfile(prof.repoKey)
+    const decision = shouldApplyCommanderProfileSync(
+      existing,
+      { status, updatedAt: prof.updatedAt },
+      params.sourcePeerId,
+      params.localPeerId,
+    )
+    if (!decision.apply) continue
+
+    if (decision.conflict) conflictsResolved += 1
+    await params.store.upsertProfile({
+      repoKey: prof.repoKey,
+      displayName: prof.displayName || prof.repoKey,
+      gitUrl: prof.gitUrl ?? null,
+      domainGroup: prof.domainGroup || "uncategorized",
+      summaryOneLiner: prof.summaryOneLiner ?? null,
+      structuredData: prof.structuredData ?? null,
+      profileMarkdown: prof.profileMarkdown ?? null,
+      humanNotes: typeof prof.humanNotes === "string" ? prof.humanNotes : "",
+      pinnedFields: Array.isArray(prof.pinnedFields) ? prof.pinnedFields : [],
+      status,
+      analyzedCommitSha: prof.analyzedCommitSha ?? null,
+      analyzedBranch: prof.analyzedBranch ?? null,
+      analyzedPeerId: prof.analyzedPeerId ?? null,
+      analyzedAt: prof.analyzedAt ?? null,
+      lastDelegationId: prof.lastDelegationId ?? null,
+      lastError: prof.lastError ?? null,
+      updatedByPeerId: prof.updatedByPeerId ?? params.sourcePeerId,
+      createdAt: existing ? Math.min(existing.createdAt, prof.createdAt) : prof.createdAt,
+      updatedAt: prof.updatedAt,
+    })
+    applied += 1
+  }
+
+  return { applied, conflictsResolved }
+}
+
+async function applyCommanderConfigsToStore(params: {
+  store: CommanderAssetsSyncStore
+  configs: readonly SyncCommanderConfigPayload[] | undefined
+  isTombstoned: (entityType: string, entityId: string, updatedAt: number) => boolean
+  sourcePeerId: string
+  localPeerId: string
+}): Promise<{ applied: number; conflictsResolved: number }> {
+  let applied = 0
+  let conflictsResolved = 0
+  if (!Array.isArray(params.configs)) return { applied, conflictsResolved }
+
+  for (const cfg of params.configs) {
+    if (!cfg || typeof cfg.id !== "string" || !cfg.id.trim()) continue
+    if (params.isTombstoned("commander_config", cfg.id, cfg.updatedAt)) continue
+
+    const existing = await params.store.getConfig(cfg.id)
+    const shouldApply =
+      !existing || incomingWinsLww(cfg.updatedAt, existing.updatedAt, params.sourcePeerId, params.localPeerId)
+    if (!shouldApply) continue
+
+    if (existing && existing.updatedAt !== cfg.updatedAt) conflictsResolved += 1
+    const safeAgentId = cfg.agentId && (await params.store.hasAgent(cfg.agentId)) ? cfg.agentId : null
+    await params.store.upsertConfig({
+      id: cfg.id,
+      agentId: safeAgentId,
+      repoScope: cfg.repoScope ?? { mode: "all" },
+      routingPolicy: cfg.routingPolicy ?? {
+        byRiskLevel: {},
+        fallbackOrder: ["antigravity", "claude-code", "codex", "opencode"],
+        maxConcurrencyPerNode: 4,
+      },
+      governancePolicy: cfg.governancePolicy ?? {
+        defaultMaxRounds: 3,
+        requirePlanApprovalForL3: true,
+        globalRedlines: [],
+      },
+      updatedByPeerId: cfg.updatedByPeerId ?? params.sourcePeerId,
+      createdAt: existing ? Math.min(existing.createdAt, cfg.createdAt) : cfg.createdAt,
+      updatedAt: cfg.updatedAt,
+    })
+    applied += 1
+  }
+
+  return { applied, conflictsResolved }
+}
+
+async function applyCommanderAssetTombstoneToStore(
+  store: CommanderAssetsSyncStore,
+  tomb: SyncTombstonePayload,
+): Promise<"commander_repo_profile" | "commander_config" | null> {
+  if (tomb.entityType === "commander_repo_profile") {
+    const existing = await store.getProfile(tomb.entityId)
+    if (existing && tomb.deletedAt > existing.updatedAt) {
+      await store.deleteProfile(tomb.entityId)
+      return "commander_repo_profile"
+    }
+  } else if (tomb.entityType === "commander_config") {
+    const existing = await store.getConfig(tomb.entityId)
+    if (existing && tomb.deletedAt > existing.updatedAt) {
+      await store.deleteConfig(tomb.entityId)
+      return "commander_config"
+    }
+  }
+  return null
+}
+
+export function isCommanderAssetEntityType(entityType: string): boolean {
+  return entityType === "commander_repo_profile" || entityType === "commander_config"
+}
+
+export function isTombstoneAllowedByScope(entityType: string, scope: Pick<PeerSyncScope, "commanderAssets">): boolean {
+  if (isCommanderAssetEntityType(entityType) && !scope.commanderAssets) {
+    return false
+  }
+  return true
+}
+
+export function filterSyncTombstonesByScope<T extends { entityType: string }>(
+  tombstones: readonly T[],
+  scope: Pick<PeerSyncScope, "commanderAssets">,
+): T[] {
+  return tombstones.filter((t) => isTombstoneAllowedByScope(t.entityType, scope))
+}
+
+/**
+ * Injectable Commander assets sync processor (profiles + configs + tombstones).
+ * Used directly by unit tests and via the Drizzle store adapter inside `applySyncDelta`.
+ */
+export async function applyCommanderAssetsDelta(params: {
+  store: CommanderAssetsSyncStore
+  tombstones: Map<string, number>
+  incomingProfiles?: readonly SyncCommanderRepoProfilePayload[]
+  incomingConfigs?: readonly SyncCommanderConfigPayload[]
+  incomingTombstones?: readonly SyncTombstonePayload[]
+  sourcePeerId: string
+  localPeerId: string
+  enabled?: boolean
+}): Promise<{
+  profilesApplied: number
+  configsApplied: number
+  tombstonesApplied: number
+  conflictsResolved: number
+  changedEntities: string[]
+}> {
+  const enabled = params.enabled ?? true
+  const changedSet = new Set<string>()
+  let profilesApplied = 0
+  let configsApplied = 0
+  let tombstonesApplied = 0
+  let conflictsResolved = 0
+
+  const isTombstoned = (entityType: string, entityId: string, updatedAt: number): boolean => {
+    const deletedAt = params.tombstones.get(`${entityType}:${entityId}`)
+    return deletedAt !== undefined && deletedAt >= updatedAt
+  }
+
+  if (enabled) {
+    const profRes = await applyCommanderRepoProfilesToStore({
+      store: params.store,
+      profiles: params.incomingProfiles,
+      isTombstoned,
+      sourcePeerId: params.sourcePeerId,
+      localPeerId: params.localPeerId,
+    })
+    profilesApplied += profRes.applied
+    conflictsResolved += profRes.conflictsResolved
+    if (profRes.applied > 0) changedSet.add("commander_repo_profile")
+
+    const cfgRes = await applyCommanderConfigsToStore({
+      store: params.store,
+      configs: params.incomingConfigs,
+      isTombstoned,
+      sourcePeerId: params.sourcePeerId,
+      localPeerId: params.localPeerId,
+    })
+    configsApplied += cfgRes.applied
+    conflictsResolved += cfgRes.conflictsResolved
+    if (cfgRes.applied > 0) changedSet.add("commander_config")
+  }
+
+  if (enabled && Array.isArray(params.incomingTombstones)) {
+    for (const tomb of params.incomingTombstones) {
+      if (!isCommanderAssetEntityType(tomb.entityType)) continue
+      const key = `${tomb.entityType}:${tomb.entityId}`
+      const localDeletedAt = params.tombstones.get(key)
+      if (localDeletedAt !== undefined && localDeletedAt >= tomb.deletedAt) continue
+      params.tombstones.set(key, tomb.deletedAt)
+
+      const deletedEntity = await applyCommanderAssetTombstoneToStore(params.store, tomb)
+      if (deletedEntity) {
+        tombstonesApplied += 1
+        changedSet.add(deletedEntity)
+      }
+    }
+  }
+
+  return {
+    profilesApplied,
+    configsApplied,
+    tombstonesApplied,
+    conflictsResolved,
+    changedEntities: Array.from(changedSet),
+  }
+}
+
+function createDbCommanderAssetsStore(): CommanderAssetsSyncStore {
+  return {
+    async getProfile(repoKey) {
+      const [row] = await db.select().from(commanderRepoProfiles).where(eq(commanderRepoProfiles.repoKey, repoKey))
+      if (!row) return null
+      return {
+        repoKey: row.repoKey,
+        displayName: row.displayName,
+        gitUrl: row.gitUrl ?? null,
+        domainGroup: row.domainGroup,
+        summaryOneLiner: row.summaryOneLiner ?? null,
+        structuredData: row.structuredData ?? null,
+        profileMarkdown: row.profileMarkdown ?? null,
+        humanNotes: row.humanNotes,
+        pinnedFields: row.pinnedFields ?? [],
+        status: normalizeSyncProfileStatus(row.status),
+        analyzedCommitSha: row.analyzedCommitSha ?? null,
+        analyzedBranch: row.analyzedBranch ?? null,
+        analyzedPeerId: row.analyzedPeerId ?? null,
+        analyzedAt: row.analyzedAt ?? null,
+        lastDelegationId: row.lastDelegationId ?? null,
+        lastError: row.lastError ?? null,
+        updatedByPeerId: row.updatedByPeerId ?? null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }
+    },
+    async upsertProfile(profile) {
+      await db
+        .insert(commanderRepoProfiles)
+        .values(profile)
+        .onConflictDoUpdate({
+          target: commanderRepoProfiles.repoKey,
+          set: {
+            displayName: profile.displayName,
+            gitUrl: profile.gitUrl,
+            domainGroup: profile.domainGroup,
+            summaryOneLiner: profile.summaryOneLiner,
+            structuredData: profile.structuredData,
+            profileMarkdown: profile.profileMarkdown,
+            humanNotes: profile.humanNotes,
+            pinnedFields: profile.pinnedFields,
+            status: profile.status,
+            analyzedCommitSha: profile.analyzedCommitSha,
+            analyzedBranch: profile.analyzedBranch,
+            analyzedPeerId: profile.analyzedPeerId,
+            analyzedAt: profile.analyzedAt,
+            lastDelegationId: profile.lastDelegationId,
+            lastError: profile.lastError,
+            updatedByPeerId: profile.updatedByPeerId,
+            updatedAt: profile.updatedAt,
+          },
+        })
+    },
+    async deleteProfile(repoKey) {
+      await db.delete(commanderRepoProfiles).where(eq(commanderRepoProfiles.repoKey, repoKey))
+    },
+    async getConfig(id) {
+      const [row] = await db.select().from(commanderConfig).where(eq(commanderConfig.id, id))
+      if (!row) return null
+      return {
+        id: row.id,
+        agentId: row.agentId ?? null,
+        repoScope: row.repoScope,
+        routingPolicy: row.routingPolicy,
+        governancePolicy: row.governancePolicy,
+        updatedByPeerId: row.updatedByPeerId ?? null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }
+    },
+    async upsertConfig(config) {
+      await db
+        .insert(commanderConfig)
+        .values(config)
+        .onConflictDoUpdate({
+          target: commanderConfig.id,
+          set: {
+            agentId: config.agentId,
+            repoScope: config.repoScope,
+            routingPolicy: config.routingPolicy,
+            governancePolicy: config.governancePolicy,
+            updatedByPeerId: config.updatedByPeerId,
+            updatedAt: config.updatedAt,
+          },
+        })
+    },
+    async deleteConfig(id) {
+      await db.delete(commanderConfig).where(eq(commanderConfig.id, id))
+    },
+    async hasAgent(agentId) {
+      const [row] = await db.select({ id: customAgents.id }).from(customAgents).where(eq(customAgents.id, agentId))
+      return Boolean(row)
+    },
+  }
 }
 
 export async function recordSyncTombstone(
@@ -261,6 +671,8 @@ export async function exportSyncDelta(since = 0, scopeOverride?: PeerSyncScope):
     gitHosts: [],
     settings: [],
     agentsMd: [],
+    commanderRepoProfiles: [],
+    commanderConfigs: [],
     tombstones: [],
   }
 
@@ -376,11 +788,52 @@ export async function exportSyncDelta(since = 0, scopeOverride?: PeerSyncScope):
     payload.agentsMd = mdEntries.filter((e): e is SyncAgentsMdPayload => e !== null && e.updatedAt > since)
   }
 
+  if (scope.commanderAssets) {
+    const profileRows = await db.select().from(commanderRepoProfiles)
+    payload.commanderRepoProfiles = profileRows
+      .filter((p) => p.updatedAt > since && p.status !== "refreshing")
+      .map((p) => ({
+        repoKey: p.repoKey,
+        displayName: p.displayName,
+        gitUrl: p.gitUrl ?? null,
+        domainGroup: p.domainGroup,
+        summaryOneLiner: p.summaryOneLiner ?? null,
+        structuredData: p.structuredData ?? null,
+        profileMarkdown: p.profileMarkdown ?? null,
+        humanNotes: p.humanNotes,
+        pinnedFields: p.pinnedFields ?? [],
+        status: normalizeSyncProfileStatus(p.status),
+        analyzedCommitSha: p.analyzedCommitSha ?? null,
+        analyzedBranch: p.analyzedBranch ?? null,
+        analyzedPeerId: p.analyzedPeerId ?? null,
+        analyzedAt: p.analyzedAt ?? null,
+        lastDelegationId: p.lastDelegationId ?? null,
+        lastError: p.lastError ?? null,
+        updatedByPeerId: p.updatedByPeerId ?? null,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+      }))
+
+    const configRows = await db.select().from(commanderConfig)
+    payload.commanderConfigs = configRows
+      .filter((c) => c.updatedAt > since)
+      .map((c) => ({
+        id: c.id,
+        agentId: c.agentId ?? null,
+        repoScope: c.repoScope,
+        routingPolicy: c.routingPolicy,
+        governancePolicy: c.governancePolicy,
+        updatedByPeerId: c.updatedByPeerId ?? null,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+      }))
+  }
+
   const tombstoneRows =
     since > 0
       ? await db.select().from(syncTombstones).where(gt(syncTombstones.deletedAt, since))
       : await db.select().from(syncTombstones)
-  payload.tombstones = tombstoneRows.map((t) => ({
+  payload.tombstones = filterSyncTombstonesByScope(tombstoneRows, scope).map((t) => ({
     entityType: t.entityType,
     entityId: t.entityId,
     deletedAt: t.deletedAt,
@@ -408,6 +861,8 @@ export async function applySyncDelta(
     gitHosts: 0,
     settings: 0,
     agentsMd: 0,
+    commanderRepoProfiles: 0,
+    commanderConfigs: 0,
     tombstones: 0,
   }
   let conflictsResolved = 0
@@ -692,9 +1147,35 @@ export async function applySyncDelta(
     }
   }
 
+  // 6b. Commander repo profiles & config (optional fields for backward compatibility with older peers)
+  const commanderStore = createDbCommanderAssetsStore()
+  if (scope.commanderAssets) {
+    const profRes = await applyCommanderRepoProfilesToStore({
+      store: commanderStore,
+      profiles: payload.commanderRepoProfiles,
+      isTombstoned,
+      sourcePeerId,
+      localPeerId: self.peerId,
+    })
+    details.commanderRepoProfiles += profRes.applied
+    conflictsResolved += profRes.conflictsResolved
+    if (profRes.applied > 0) changedSet.add("commander_repo_profile")
+
+    const cfgRes = await applyCommanderConfigsToStore({
+      store: commanderStore,
+      configs: payload.commanderConfigs,
+      isTombstoned,
+      sourcePeerId,
+      localPeerId: self.peerId,
+    })
+    details.commanderConfigs += cfgRes.applied
+    conflictsResolved += cfgRes.conflictsResolved
+    if (cfgRes.applied > 0) changedSet.add("commander_config")
+  }
+
   // 7. Tombstones (propagate deletes if deletion is newer than local updatedAt)
   if (Array.isArray(payload.tombstones)) {
-    for (const tomb of payload.tombstones) {
+    for (const tomb of filterSyncTombstonesByScope(payload.tombstones, scope)) {
       const key = `${tomb.entityType}:${tomb.entityId}`
       const localDeletedAt = tombMap.get(key)
       if (localDeletedAt !== undefined && localDeletedAt >= tomb.deletedAt) continue
@@ -748,6 +1229,15 @@ export async function applySyncDelta(
           details.tombstones += 1
           changedSet.add("setting")
         }
+      } else if (
+        (tomb.entityType === "commander_repo_profile" || tomb.entityType === "commander_config") &&
+        scope.commanderAssets
+      ) {
+        const deletedEntity = await applyCommanderAssetTombstoneToStore(commanderStore, tomb)
+        if (deletedEntity) {
+          details.tombstones += 1
+          changedSet.add(deletedEntity)
+        }
       }
     }
   }
@@ -759,6 +1249,8 @@ export async function applySyncDelta(
     details.gitHosts +
     details.settings +
     details.agentsMd +
+    details.commanderRepoProfiles +
+    details.commanderConfigs +
     details.tombstones
 
   const changedEntities = Array.from(changedSet)
@@ -891,13 +1383,13 @@ export async function flushPendingAssetPush(): Promise<void> {
 }
 
 async function pushRecentChangesToOnlinePeers(): Promise<void> {
-  const online = await peerManager.getOnlinePeers("all")
-  if (online.length === 0) return
-
-  const since = lastPushStartedAt > 0 ? Math.max(0, lastPushStartedAt - 10_000) : Math.max(0, Date.now() - 60_000)
-  lastPushStartedAt = Date.now()
-
   try {
+    const online = await peerManager.getOnlinePeers("all")
+    if (online.length === 0) return
+
+    const since = lastPushStartedAt > 0 ? Math.max(0, lastPushStartedAt - 10_000) : Math.max(0, Date.now() - 60_000)
+    lastPushStartedAt = Date.now()
+
     const delta = await exportSyncDelta(since)
     const hasData =
       delta.promptFragments.length > 0 ||
@@ -906,6 +1398,8 @@ async function pushRecentChangesToOnlinePeers(): Promise<void> {
       delta.gitHosts.length > 0 ||
       delta.settings.length > 0 ||
       delta.agentsMd.length > 0 ||
+      (delta.commanderRepoProfiles?.length ?? 0) > 0 ||
+      (delta.commanderConfigs?.length ?? 0) > 0 ||
       delta.tombstones.length > 0
     if (!hasData) return
 

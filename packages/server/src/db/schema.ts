@@ -524,8 +524,21 @@ export const scheduledTaskRuns = pgTable(
   ],
 )
 
+export type RuntimeHealthLevel = "healthy" | "degraded" | "unavailable"
+
+export type RuntimeHealthEntry = {
+  installed: boolean
+  enabled: boolean
+  version?: string
+  health: RuntimeHealthLevel
+  reason?: string
+  checkedAt: number
+  cooldownUntil?: number
+}
+
 export type PeerCapabilities = {
   runtimes: string[]
+  runtimeHealth?: Record<string, RuntimeHealthEntry>
   version?: string
   hostname?: string
   platform?: string
@@ -540,6 +553,7 @@ export type PeerSyncScope = {
   agentsMd: boolean
   settings: boolean
   gitHosts: boolean
+  commanderAssets: boolean
 }
 
 export const peers = pgTable(
@@ -562,7 +576,7 @@ export const peers = pgTable(
 export const syncTombstones = pgTable(
   "sync_tombstones",
   {
-    entityType: text("entity_type").notNull(), // "custom_agent" | "prompt_fragment" | "agent_memory" | "git_host" | "setting"
+    entityType: text("entity_type").notNull(), // "custom_agent" | "prompt_fragment" | "agent_memory" | "git_host" | "setting" | "commander_repo_profile" | "commander_config"
     entityId: text("entity_id").notNull(),
     deletedAt: bigint("deleted_at", { mode: "number" }).notNull(),
     deletedByPeerId: text("deleted_by_peer_id"),
@@ -646,3 +660,106 @@ export const commanderApprovals = pgTable(
     index("commander_approvals_session_idx").on(t.sessionId, t.createdAt),
   ],
 )
+
+export type CommanderRepoProfileStatus = "empty" | "refreshing" | "ready" | "stale" | "failed"
+
+export type CommanderRepoProfileStructured = {
+  positioning: {
+    summary?: string
+    ownership?: string
+    stage?: string
+  }
+  capabilities: string[]
+  nonGoals: string[]
+  techStack: string[]
+  envConstraints: string[]
+  relations: {
+    upstream: string[]
+    downstream: string[]
+    protocols: string[]
+  }
+  verifyCommands: {
+    build?: string
+    test?: string
+    lint?: string
+    sources?: string[]
+  }
+  redlines: {
+    highRiskPaths: string[]
+    collaborationRules: string[]
+  }
+}
+
+export const commanderRepoProfiles = pgTable(
+  "commander_repo_profiles",
+  {
+    repoKey: text("repo_key").primaryKey(),
+    displayName: text("display_name").notNull(),
+    gitUrl: text("git_url"),
+    domainGroup: text("domain_group").notNull().default("uncategorized"),
+    summaryOneLiner: text("summary_one_liner"),
+    structuredData: jsonb("structured_data").$type<CommanderRepoProfileStructured | null>(),
+    profileMarkdown: text("profile_markdown"),
+    humanNotes: text("human_notes").notNull().default(""),
+    pinnedFields: jsonb("pinned_fields").$type<string[]>().notNull().default([]),
+    status: text("status").notNull().default("empty"), // "empty" | "refreshing" | "ready" | "stale" | "failed"
+    analyzedCommitSha: text("analyzed_commit_sha"),
+    analyzedBranch: text("analyzed_branch"),
+    analyzedPeerId: text("analyzed_peer_id"),
+    analyzedAt: bigint("analyzed_at", { mode: "number" }),
+    lastDelegationId: text("last_delegation_id"),
+    lastError: text("last_error"),
+    updatedByPeerId: text("updated_by_peer_id"),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("commander_repo_profiles_domain_idx").on(t.domainGroup, t.updatedAt),
+    index("commander_repo_profiles_status_idx").on(t.status),
+  ],
+)
+
+export type CommanderRepoScope = {
+  mode: "all" | "include" | "exclude"
+  repoKeys?: string[]
+  domains?: string[]
+}
+
+export type CommanderRoutingPolicy = {
+  byRiskLevel: {
+    L0?: string | null
+    L1?: string | null
+    L2?: string | null
+    L3?: string | null
+  }
+  fallbackOrder: string[]
+  maxConcurrencyPerNode: number
+}
+
+export type CommanderGovernancePolicy = {
+  defaultMaxRounds: number
+  requirePlanApprovalForL3: boolean
+  globalRedlines: string[]
+}
+
+export const commanderConfig = pgTable("commander_config", {
+  id: text("id").primaryKey(),
+  agentId: text("agent_id").references(() => customAgents.id, { onDelete: "set null" }),
+  repoScope: jsonb("repo_scope").$type<CommanderRepoScope>().notNull().default({ mode: "all" }),
+  routingPolicy: jsonb("routing_policy")
+    .$type<CommanderRoutingPolicy>()
+    .notNull()
+    .default({
+      byRiskLevel: {},
+      fallbackOrder: ["antigravity", "claude-code", "codex", "opencode"],
+      maxConcurrencyPerNode: 4,
+    }),
+  governancePolicy: jsonb("governance_policy").$type<CommanderGovernancePolicy>().notNull().default({
+    defaultMaxRounds: 3,
+    requirePlanApprovalForL3: true,
+    globalRedlines: [],
+  }),
+  updatedByPeerId: text("updated_by_peer_id"),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+})
