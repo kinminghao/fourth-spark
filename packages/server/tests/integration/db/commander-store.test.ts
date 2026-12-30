@@ -1,0 +1,162 @@
+import { beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import { execSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { sql } from "drizzle-orm"
+import { db } from "../../../src/db/index"
+import { customAgents, repos } from "../../../src/db/schema"
+import { getCommanderConfig, updateCommanderConfig } from "../../../src/lib/commander-config-service"
+import {
+  deleteRepoProfile,
+  getRepoProfile,
+  importRepoProfiles,
+  listRepoProfiles,
+  setProfileStatus,
+  updateHumanProfile,
+  upsertMachineProfile,
+} from "../../../src/lib/commander-repo-profile-service"
+import { COMMANDER_AGENT_ID } from "../../../src/lib/system-agents"
+import { truncateAll } from "../../helpers/db"
+
+beforeAll(async () => {
+  execSync("bunx drizzle-kit push --force", {
+    cwd: new URL("../../../", import.meta.url).pathname,
+    env: { ...process.env },
+    stdio: "pipe",
+  })
+
+  // Also verify raw migration 0021 SQL executes idempotently against PostgreSQL
+  const migrationPath = join(
+    new URL("../../../drizzle/0021_commander_profiles_and_config.sql", import.meta.url).pathname,
+  )
+  const statements = readFileSync(migrationPath, "utf-8")
+    .split("--> statement-breakpoint")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  for (const stmt of statements) {
+    await db.execute(sql.raw(stmt))
+  }
+})
+
+beforeEach(async () => {
+  await truncateAll(db as unknown as Parameters<typeof truncateAll>[0])
+})
+
+describe("commander_config DB persistence", () => {
+  test("initializes defaults, links system-commander agent, and persists partial updates", async () => {
+    const now = Date.now()
+    await db.insert(customAgents).values({
+      id: COMMANDER_AGENT_ID,
+      name: "总指挥官",
+      description: "Commander",
+      baseAgent: "Sisyphus",
+      role: "commander",
+      isSystem: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    const initial = await getCommanderConfig()
+    expect(initial.id).toBe(COMMANDER_AGENT_ID)
+    expect(initial.agentId).toBe(COMMANDER_AGENT_ID)
+    expect(initial.repoScope).toEqual({ mode: "all" })
+    expect(initial.routingPolicy.maxConcurrencyPerNode).toBe(4)
+    expect(initial.governancePolicy.defaultMaxRounds).toBe(3)
+    expect(initial.governancePolicy.requirePlanApprovalForL3).toBe(true)
+
+    const updated = await updateCommanderConfig({
+      repoScope: { mode: "include", domains: ["platform"] },
+      routingPolicy: { byRiskLevel: { L3: "claude-code" }, maxConcurrencyPerNode: 6 },
+      governancePolicy: { globalRedlines: ["禁止直接推送 main"] },
+    })
+    expect(updated.repoScope).toEqual({ mode: "include", domains: ["platform"] })
+    expect(updated.routingPolicy.byRiskLevel.L3).toBe("claude-code")
+    expect(updated.routingPolicy.maxConcurrencyPerNode).toBe(6)
+    expect(updated.governancePolicy.globalRedlines).toEqual(["禁止直接推送 main"])
+
+    const reloaded = await getCommanderConfig()
+    expect(reloaded.repoScope).toEqual({ mode: "include", domains: ["platform"] })
+    expect(reloaded.routingPolicy.byRiskLevel.L3).toBe("claude-code")
+  })
+})
+
+describe("commander_repo_profiles DB persistence", () => {
+  test("protects humanNotes and pinnedFields across machine refreshes and merges live local repos", async () => {
+    const now = Date.now()
+    await db.insert(repos).values({
+      id: "repo-local-1",
+      name: "fourth-spark",
+      gitUrl: "git@github.com:kinminghao/fourth-spark.git",
+      localPath: "/tmp/fourth-spark",
+      kind: "repo",
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    // Unanalyzed cluster repo appears as status="empty"
+    const beforeAnalysis = await listRepoProfiles()
+    expect(beforeAnalysis).toHaveLength(1)
+    expect(beforeAnalysis[0].repoKey).toBe("github.com/kinminghao/fourth-spark")
+    expect(beforeAnalysis[0].status).toBe("empty")
+    expect(beforeAnalysis[0].instances).toHaveLength(1)
+
+    // Human can annotate and pin fields even before first machine analysis
+    const annotated = await updateHumanProfile("github.com/kinminghao/fourth-spark", {
+      domainGroup: "control-plane",
+      summaryOneLiner: "人类维护的核心简介",
+      humanNotes: "严禁自动覆盖的人类备注",
+      pinnedFields: ["domainGroup", "summaryOneLiner"],
+    })
+    expect(annotated.domainGroup).toBe("control-plane")
+    expect(annotated.humanNotes).toBe("严禁自动覆盖的人类备注")
+
+    // Set refreshing status
+    const refreshing = await setProfileStatus("github.com/kinminghao/fourth-spark", "refreshing", {
+      lastDelegationId: "del_refresh_1",
+    })
+    expect(refreshing.status).toBe("refreshing")
+    expect(refreshing.lastDelegationId).toBe("del_refresh_1")
+
+    // Machine refresh updates unpinned fields while preserving humanNotes & pinnedFields
+    const refreshed = await upsertMachineProfile({
+      repoKey: "github.com/kinminghao/fourth-spark",
+      displayName: "fourth-spark",
+      domainGroup: "auto-domain",
+      summaryOneLiner: "Auto summary",
+      structuredData: {
+        techStack: ["TypeScript", "Bun"],
+        verifyCommands: { test: "bun run test" },
+      },
+      profileMarkdown: "# fourth-spark",
+      humanNotes: "should not overwrite",
+      analyzedCommitSha: "abc1234",
+      analyzedBranch: "main",
+      status: "ready",
+    })
+
+    expect(refreshed.status).toBe("ready")
+    expect(refreshed.domainGroup).toBe("control-plane")
+    expect(refreshed.summaryOneLiner).toBe("人类维护的核心简介")
+    expect(refreshed.humanNotes).toBe("严禁自动覆盖的人类备注")
+    expect(refreshed.pinnedFields).toEqual(["domainGroup", "summaryOneLiner"])
+    expect(refreshed.structuredData?.techStack).toEqual(["TypeScript", "Bun"])
+
+    // Bulk import + lookup + delete
+    const imported = await importRepoProfiles([
+      {
+        gitUrl: "https://github.com/org/service-b.git",
+        domainGroup: "backend",
+        summaryOneLiner: "Service B",
+      },
+    ])
+    expect(imported.created).toBe(1)
+    expect(imported.imported).toBe(1)
+
+    const fetchedByDisplayName = await getRepoProfile("service-b")
+    expect(fetchedByDisplayName?.repoKey).toBe("github.com/org/service-b")
+
+    const del = await deleteRepoProfile("github.com/org/service-b")
+    expect(del).toEqual({ deleted: true, repoKey: "github.com/org/service-b" })
+    expect(await getRepoProfile("github.com/org/service-b")).toBeNull()
+  })
+})

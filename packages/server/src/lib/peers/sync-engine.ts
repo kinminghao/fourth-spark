@@ -891,13 +891,13 @@ export async function flushPendingAssetPush(): Promise<void> {
 }
 
 async function pushRecentChangesToOnlinePeers(): Promise<void> {
-  const online = await peerManager.getOnlinePeers("all")
-  if (online.length === 0) return
-
-  const since = lastPushStartedAt > 0 ? Math.max(0, lastPushStartedAt - 10_000) : Math.max(0, Date.now() - 60_000)
-  lastPushStartedAt = Date.now()
-
   try {
+    const online = await peerManager.getOnlinePeers("all")
+    if (online.length === 0) return
+
+    const since = lastPushStartedAt > 0 ? Math.max(0, lastPushStartedAt - 10_000) : Math.max(0, Date.now() - 60_000)
+    lastPushStartedAt = Date.now()
+
     const delta = await exportSyncDelta(since)
     const hasData =
       delta.promptFragments.length > 0 ||
