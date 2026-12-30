@@ -37,19 +37,30 @@ const FollowupDelegationBody = z.object({
 
 const VALID_STATUSES = new Set<DelegationStatus>(["running", "needs_input", "completed", "failed", "cancelled"])
 
+interface ReboundDelegationApiItem extends DelegationApiItem {
+  qualifiedParentRepoId?: string
+  ownerPeerId?: string | null
+  ownerPeerName?: string
+}
+
 /**
  * Re-qualify delegation items returned by a remote owner peer so the current viewer
- * can click through to child sessions regardless of which peer ran the child task.
+ * can click through to both parent and child sessions regardless of which peer ran them.
  */
 function rebindDelegationForViewer(
   item: DelegationApiItem,
   ownerPeerId: string,
+  ownerPeerName: string,
   selfPeerId: string,
-): DelegationApiItem {
+): ReboundDelegationApiItem {
+  const qualifiedParentRepoId = qualifyId(ownerPeerId, item.parentRepoId)
   // Child ran locally on ownerPeer -> from viewer's perspective it lives on ownerPeer
   if (!item.targetPeerId) {
     return {
       ...item,
+      ownerPeerId,
+      ownerPeerName,
+      qualifiedParentRepoId,
       targetPeerId: ownerPeerId,
       qualifiedRepoId: qualifyId(ownerPeerId, item.targetRepoId),
       isRemote: true,
@@ -59,6 +70,9 @@ function rebindDelegationForViewer(
   if (item.targetPeerId === selfPeerId) {
     return {
       ...item,
+      ownerPeerId,
+      ownerPeerName,
+      qualifiedParentRepoId,
       targetPeerId: null,
       qualifiedRepoId: item.targetRepoId,
       isRemote: false,
@@ -67,6 +81,9 @@ function rebindDelegationForViewer(
   // Child ran on a third peer -> keep qualified with that peer
   return {
     ...item,
+    ownerPeerId,
+    ownerPeerName,
+    qualifiedParentRepoId,
     qualifiedRepoId: qualifyId(item.targetPeerId, item.targetRepoId),
     isRemote: true,
   }
@@ -82,6 +99,7 @@ delegationRoutes.get("/nodes", async (c) => {
 delegationRoutes.get("/", async (c) => {
   const parentSessionId = c.req.query("parentSessionId")?.trim() || undefined
   const parentRepoId = c.req.query("parentRepoId")?.trim() || undefined
+  const scope = c.req.query("scope")?.trim() || undefined
   const rawStatus = c.req.query("status")?.trim()
   const status =
     rawStatus && VALID_STATUSES.has(rawStatus as DelegationStatus) ? (rawStatus as DelegationStatus) : undefined
@@ -111,12 +129,45 @@ delegationRoutes.get("/", async (c) => {
       return c.json({ items: [] })
     }
     const self = await getLocalPeerIdentity()
-    const items = (res.data?.items ?? []).map((item) => rebindDelegationForViewer(item, peer.id, self.peerId))
+    const items = (res.data?.items ?? []).map((item) =>
+      rebindDelegationForViewer(item, peer.id, peer.name, self.peerId),
+    )
     return c.json({ items })
   }
 
-  const items = await listDelegations({ parentSessionId, status, refresh })
-  return c.json({ items })
+  const [self, localItems] = await Promise.all([
+    getLocalPeerIdentity(),
+    listDelegations({ parentSessionId, status, refresh }),
+  ])
+  const enrichedLocal: ReboundDelegationApiItem[] = localItems.map((item) => ({
+    ...item,
+    ownerPeerId: null,
+    ownerPeerName: self.peerName,
+    qualifiedParentRepoId: item.parentRepoId,
+  }))
+
+  // Aggregate delegations from online peers when requested by the global /delegations page
+  if (scope === "all" && !parentSessionId && !isPeerForwardedRequest(c.req.raw)) {
+    const qs = new URLSearchParams()
+    if (status) qs.set("status", status)
+    if (!refresh) qs.set("refresh", "false")
+    const suffix = qs.toString() ? `?${qs.toString()}` : ""
+    const remoteBatches = await peerManager.fanOutToPeers("all", async (peer) => {
+      const res = await peerManager.fetchPeerJson<{ items?: DelegationApiItem[] }>(peer, `/api/delegations${suffix}`, {
+        timeoutMs: 6_000,
+      })
+      if (!res.ok || !Array.isArray(res.data?.items)) return [] as ReboundDelegationApiItem[]
+      return res.data.items.map((item) => rebindDelegationForViewer(item, peer.id, peer.name, self.peerId))
+    })
+    const merged: ReboundDelegationApiItem[] = [...enrichedLocal]
+    for (const batch of remoteBatches) {
+      merged.push(...batch.result)
+    }
+    merged.sort((a, b) => b.createdAt - a.createdAt)
+    return c.json({ items: merged })
+  }
+
+  return c.json({ items: enrichedLocal })
 })
 
 delegationRoutes.get("/:id", async (c) => {
@@ -142,7 +193,7 @@ delegationRoutes.get("/:id", async (c) => {
       return c.json({ error: res.error }, (res.status ?? 502) as ContentfulStatusCode)
     }
     const self = await getLocalPeerIdentity()
-    return c.json(rebindDelegationForViewer(res.data, peer.id, self.peerId))
+    return c.json(rebindDelegationForViewer(res.data, peer.id, peer.name, self.peerId))
   }
 
   const item = await getDelegation(id, { refresh })
@@ -172,7 +223,7 @@ delegationRoutes.post("/", async (c) => {
       return c.json({ error: res.error }, (res.status ?? 502) as ContentfulStatusCode)
     }
     const self = await getLocalPeerIdentity()
-    return c.json(rebindDelegationForViewer(res.data, peer.id, self.peerId), 201)
+    return c.json(rebindDelegationForViewer(res.data, peer.id, peer.name, self.peerId), 201)
   }
 
   try {
@@ -214,7 +265,7 @@ delegationRoutes.post("/:id/followup", async (c) => {
       return c.json({ error: res.error }, (res.status ?? 502) as ContentfulStatusCode)
     }
     const self = await getLocalPeerIdentity()
-    return c.json(rebindDelegationForViewer(res.data, peer.id, self.peerId))
+    return c.json(rebindDelegationForViewer(res.data, peer.id, peer.name, self.peerId))
   }
 
   try {
@@ -250,7 +301,7 @@ delegationRoutes.post("/:id/cancel", async (c) => {
       return c.json({ error: res.error }, (res.status ?? 502) as ContentfulStatusCode)
     }
     const self = await getLocalPeerIdentity()
-    return c.json(rebindDelegationForViewer(res.data, peer.id, self.peerId))
+    return c.json(rebindDelegationForViewer(res.data, peer.id, peer.name, self.peerId))
   }
 
   try {

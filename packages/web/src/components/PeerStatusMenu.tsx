@@ -1,5 +1,5 @@
 import clsx from "clsx"
-import { Check, Laptop, Loader2, Monitor, Network, RefreshCw, Settings2 } from "lucide-react"
+import { Check, GitFork, Laptop, Loader2, Monitor, Network, RefreshCw, Settings2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { usePeerStore } from "../stores/peer-store"
@@ -231,7 +231,18 @@ export function PeerStatusMenu({ expanded }: { expanded: boolean }) {
             })}
           </div>
 
-          <div className="border-t border-line p-1.5">
+          <div className="space-y-1 border-t border-line p-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                navigate("/delegations")
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-violet-300 transition-colors hover:bg-violet-500/12"
+            >
+              <GitFork className="h-3.5 w-3.5" />
+              查看集群委派任务
+            </button>
             <button
               type="button"
               onClick={() => {

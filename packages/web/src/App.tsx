@@ -9,6 +9,7 @@ import { AgentDetailPage } from "./pages/AgentDetailPage"
 import { AgentsPage } from "./pages/AgentsPage"
 import { AnalyticsPage } from "./pages/AnalyticsPage"
 import { BoardPage } from "./pages/BoardPage"
+import { DelegationsPage } from "./pages/DelegationsPage"
 import { DevPage } from "./pages/DevPage"
 import { InboxPage } from "./pages/InboxPage"
 import { PreviewPage } from "./pages/PreviewPage"
@@ -157,6 +158,7 @@ function AppInner() {
           <Route path="/dev/pulls" element={guarded(DevPage)} />
           <Route path="/dev/board" element={guarded(DevPage)} />
           <Route path="/schedules" element={guarded(SchedulesPage)} />
+          <Route path="/delegations" element={guarded(DelegationsPage)} />
           <Route path="/repos" element={guarded(ReposPage)} />
           <Route path="/settings" element={guarded(SettingsPage)} />
           <Route path="/analytics" element={guarded(AnalyticsPage)} />

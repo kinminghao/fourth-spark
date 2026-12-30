@@ -6,6 +6,7 @@ import {
   Box,
   Check,
   ChevronDown,
+  GitFork,
   Menu,
   PanelRight,
   Plus,
@@ -40,6 +41,7 @@ import { applyRepoOrder, useWorkStore } from "../stores/work-store"
 import { AgentBadge } from "./AgentBadge"
 import { AssignTaskModal, type HandoffSource } from "./AssignTaskModal"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
+import { DispatchDelegationModal } from "./DispatchDelegationModal"
 import { InputBar } from "./InputBar"
 import { MarkdownContent } from "./MarkdownContent"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "./SessionConversationBody"
@@ -897,6 +899,9 @@ export function RunView({
   const canRevert = capabilities?.revert === true
   const [headerExpanded, setHeaderExpanded] = useState(false)
   const [handoffSource, setHandoffSource] = useState<HandoffSource | null>(null)
+  const [delegateModalOpen, setDelegateModalOpen] = useState(false)
+  const [delegationRefreshKey, setDelegationRefreshKey] = useState(0)
+  const [delegationCount, setDelegationCount] = useState(0)
   const customAgents = useCustomAgentStore((state) => state.agents)
   const resolvedCustomAgent = session?.customAgentId
     ? customAgents.find((a) => a.id === session.customAgentId)
@@ -1126,6 +1131,24 @@ export function RunView({
                   </button>
                 </div>
               )}
+              {activeRepoId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderExpanded(false)
+                    setDelegateModalOpen(true)
+                  }}
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-violet-500/35 bg-violet-500/8 px-2.5 py-1.5 text-xs text-violet-300 transition-colors hover:bg-violet-500/15"
+                >
+                  <GitFork className="h-3.5 w-3.5" />
+                  委派子任务（跨仓库 / 跨设备）
+                  {delegationCount > 0 && (
+                    <span className="rounded-full bg-violet-500/20 px-1.5 font-mono text-[10px]">
+                      {delegationCount}
+                    </span>
+                  )}
+                </button>
+              )}
               {messages.length > 0 && hasCollaborators && (
                 <button
                   type="button"
@@ -1210,6 +1233,22 @@ export function RunView({
               #{linkedIssue.number}
             </span>
             <span className="hidden max-w-[120px] truncate sm:inline">{linkedIssue.title}</span>
+          </button>
+        )}
+        {activeRepoId && (
+          <button
+            type="button"
+            onClick={() => setDelegateModalOpen(true)}
+            title="向本机其他仓库或互联设备派发并行子任务"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 transition-colors hover:border-violet-500/45 hover:bg-violet-500/10 hover:text-violet-300"
+          >
+            <GitFork className="h-3.5 w-3.5 text-violet-400" />
+            委派
+            {delegationCount > 0 && (
+              <span className="ml-0.5 rounded-full bg-violet-500/18 px-1.5 font-mono text-[10px] text-violet-300">
+                {delegationCount}
+              </span>
+            )}
           </button>
         )}
         {messages.length > 0 && hasCollaborators && (
@@ -1316,6 +1355,9 @@ export function RunView({
         }
         onOpenTodoPanel={onToggleRightPanel}
         onPreviewFile={onPreviewFile}
+        delegationRefreshKey={delegationRefreshKey}
+        onOpenDelegateModal={activeRepoId ? () => setDelegateModalOpen(true) : undefined}
+        onDelegationCountChange={setDelegationCount}
       />
 
       <InputBar capabilities={capabilities} />
@@ -1326,6 +1368,17 @@ export function RunView({
         defaultRepoId={activeRepoId}
         handoff={handoffSource}
       />
+
+      {activeRepoId && activeSessionId && (
+        <DispatchDelegationModal
+          open={delegateModalOpen}
+          onClose={() => setDelegateModalOpen(false)}
+          parentSessionId={activeSessionId}
+          parentRepoId={activeRepoId}
+          parentSessionTitle={session?.title?.trim() || undefined}
+          onDispatched={() => setDelegationRefreshKey((k) => k + 1)}
+        />
+      )}
     </div>
   )
 }

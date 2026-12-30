@@ -10,13 +10,22 @@ import {
   GitFork,
   HelpCircle,
   Loader2,
+  MessageSquarePlus,
+  Plus,
   RefreshCw,
+  Send,
   Square,
   XCircle,
 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useInRouterContext, useNavigate } from "react-router-dom"
-import { cancelDelegation, type DelegationStatus, listDelegations, type TaskDelegation } from "../lib/api-client"
+import {
+  cancelDelegation,
+  type DelegationStatus,
+  followupDelegation,
+  listDelegations,
+  type TaskDelegation,
+} from "../lib/api-client"
 import { useToastStore } from "../stores/toast-store"
 import { PeerBadge } from "./PeerBadge"
 
@@ -100,14 +109,23 @@ export function DelegationPanel({
   parentSessionId,
   parentRepoId,
   parentStatus,
+  refreshKey = 0,
+  onOpenDispatch,
+  onCountChange,
 }: {
   parentSessionId: string
   parentRepoId?: string | null
   parentStatus?: string
+  refreshKey?: number
+  onOpenDispatch?: () => void
+  onCountChange?: (count: number) => void
 }) {
   const [items, setItems] = useState<TaskDelegation[]>([])
   const [collapsed, setCollapsed] = useState(false)
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
+  const [followupTargetId, setFollowupTargetId] = useState<string | null>(null)
+  const [followupDraft, setFollowupDraft] = useState("")
+  const [sendingFollowup, setSendingFollowup] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const addToast = useToastStore((s) => s.addToast)
@@ -133,7 +151,9 @@ export function DelegationPanel({
           refresh: true,
         })
         if (mountedRef.current && seq === requestSeqRef.current) {
-          setItems(res.items ?? [])
+          const next = res.items ?? []
+          setItems(next)
+          onCountChange?.(next.length)
         }
       } catch {
         // Silent background fetch failure — panel remains hidden if empty
@@ -141,16 +161,27 @@ export function DelegationPanel({
         if (mountedRef.current && manual && seq === requestSeqRef.current) setRefreshing(false)
       }
     },
-    [parentSessionId, parentRepoId],
+    [parentSessionId, parentRepoId, onCountChange],
   )
 
-  // Initial load + reload when parent session changes or transitions status (e.g. AI just called dispatch_task)
+  // Initial load + reload when parent session changes
   useEffect(() => {
     requestSeqRef.current += 1
     setItems([])
     setExpandedIds({})
+    setFollowupTargetId(null)
+    setFollowupDraft("")
+    onCountChange?.(0)
     void fetchList(false)
-  }, [fetchList])
+  }, [fetchList, onCountChange])
+
+  // Explicit refresh trigger after user dispatches a task via modal
+  useEffect(() => {
+    if (refreshKey > 0) {
+      setCollapsed(false)
+      void fetchList(false)
+    }
+  }, [refreshKey, fetchList])
 
   useEffect(() => {
     if (!parentSessionId) return
@@ -203,6 +234,23 @@ export function DelegationPanel({
     }
   }
 
+  const handleSendFollowup = async (item: TaskDelegation) => {
+    const msg = followupDraft.trim()
+    if (!msg) return
+    setSendingFollowup(true)
+    try {
+      const updated = await followupDelegation(item.id, msg, parentRepoId)
+      setItems((prev) => prev.map((it) => (it.id === item.id ? updated : it)))
+      setFollowupDraft("")
+      setFollowupTargetId(null)
+      addToast(`已向子任务「${item.title}」发送追问`, "success")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "发送追问失败", "error")
+    } finally {
+      setSendingFollowup(false)
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-4xl px-4 pt-3">
       <div className="overflow-hidden rounded-xl border border-line bg-surface/90 shadow-2xs">
@@ -245,15 +293,27 @@ export function DelegationPanel({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => void fetchList(true)}
-            disabled={refreshing}
-            title="刷新子任务状态"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg disabled:opacity-50"
-          >
-            <RefreshCw className={clsx("h-3 w-3", refreshing && "animate-spin")} />
-          </button>
+          <div className="flex items-center gap-1">
+            {onOpenDispatch && (
+              <button
+                type="button"
+                onClick={onOpenDispatch}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 text-[11px] font-medium text-violet-300 transition-colors hover:bg-violet-500/18"
+              >
+                <Plus className="h-3 w-3" />
+                派发
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void fetchList(true)}
+              disabled={refreshing}
+              title="刷新子任务状态"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg disabled:opacity-50"
+            >
+              <RefreshCw className={clsx("h-3 w-3", refreshing && "animate-spin")} />
+            </button>
+          </div>
         </div>
 
         {!collapsed && (
@@ -323,6 +383,19 @@ export function DelegationPanel({
                           {isExpanded ? "收起摘要" : "查看摘要"}
                         </button>
                       )}
+                      {!canCancel && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFollowupTargetId((prev) => (prev === item.id ? null : item.id))
+                            setFollowupDraft("")
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
+                        >
+                          <MessageSquarePlus className="h-3 w-3" />
+                          追问
+                        </button>
+                      )}
                       {canCancel && (
                         <button
                           type="button"
@@ -341,6 +414,32 @@ export function DelegationPanel({
                       <OpenSessionButton href={targetHref} />
                     </div>
                   </div>
+
+                  {followupTargetId === item.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void handleSendFollowup(item)
+                      }}
+                      className="mt-2 flex items-center gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={followupDraft}
+                        onChange={(e) => setFollowupDraft(e.target.value)}
+                        placeholder={`向「${item.title}」发送追加指令或 Review 意见…`}
+                        className="h-7 min-w-0 flex-1 rounded-md border border-line bg-base px-2.5 text-[11px] text-fg outline-none focus:border-violet-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={sendingFollowup || !followupDraft.trim()}
+                        className="inline-flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-500 disabled:opacity-50"
+                      >
+                        {sendingFollowup ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                        发送
+                      </button>
+                    </form>
+                  )}
 
                   {isExpanded && (item.error || item.resultSummary) && (
                     <div className="mt-2 rounded-lg border border-line/80 bg-base/80 p-2.5 text-[11px] leading-relaxed text-fg-2">

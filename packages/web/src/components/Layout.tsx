@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Code2,
   GitBranch,
+  GitFork,
   HelpCircle,
   Inbox,
   Kanban,
@@ -82,6 +83,14 @@ const MAIN_NAV_ITEMS: NavItem[] = [
     description: "周期与定时调度",
     global: true,
     matchPrefix: "schedules",
+  },
+  {
+    segment: "delegations",
+    icon: GitFork,
+    label: "集群委派",
+    description: "跨仓库与跨设备子任务",
+    global: true,
+    matchPrefix: "delegations",
   },
 ]
 
