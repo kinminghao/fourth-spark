@@ -70,11 +70,23 @@ describe("runtime capabilities", () => {
     expect(capabilitiesFor("unknown").automation).toBe(true)
   })
 
-  test("exposes the runtime catalog over HTTP", async () => {
+  test("exposes the runtime catalog over HTTP with install links and status fields", async () => {
     const response = await runtimeRoutes.request("/")
-    const body = (await response.json()) as { runtimes: typeof RUNTIME_INFO; defaultRuntime: string }
+    const body = (await response.json()) as {
+      runtimes: Array<(typeof RUNTIME_INFO)[number] & { installed: boolean; enabled: boolean; available: boolean }>
+      defaultRuntime: string | null
+    }
     expect(response.status).toBe(200)
-    expect(body.defaultRuntime).toBe("opencode")
     expect(body.runtimes.map((runtime) => runtime.id)).toEqual(["opencode", "claude-code", "antigravity", "codex"])
+    for (const rt of body.runtimes) {
+      expect(rt.installUrl).toMatch(/^https:\/\//)
+      expect(rt.shortLabel.length).toBeGreaterThan(0)
+      expect(typeof rt.installed).toBe("boolean")
+      expect(typeof rt.enabled).toBe("boolean")
+      expect(typeof rt.available).toBe("boolean")
+    }
+    if (body.defaultRuntime !== null) {
+      expect(body.runtimes.some((r) => r.id === body.defaultRuntime && r.available)).toBe(true)
+    }
   })
 })

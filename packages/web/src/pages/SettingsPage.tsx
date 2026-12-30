@@ -22,6 +22,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Terminal,
   Trash2,
   User,
   Users,
@@ -37,6 +38,7 @@ import { AntigravityUsageSection } from "../components/AntigravityUsageSection"
 import { CodexUsageSection } from "../components/CodexUsageSection"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { PeersSettingsSection } from "../components/PeersSettingsSection"
+import { RuntimesSettingsSection } from "../components/RuntimesSettingsSection"
 import { SpeechSettingsSection } from "../components/SpeechSettingsSection"
 import { Button, PageHeader, SectionCard } from "../components/ui"
 import type { AccountUsage, GitHost, ModelInfo, UsageResult, UsageWindow } from "../lib/api-client"
@@ -46,10 +48,11 @@ import { freezeMonitor } from "../lib/freeze-monitor"
 import { useRepoStore } from "../stores/repo-store"
 import { RepoListContent } from "./ReposPage"
 
-type Tab = "repos" | "peers" | "usage" | "git" | "models" | "agents" | "general" | "server" | "diagnostics"
+type Tab = "repos" | "runtimes" | "peers" | "usage" | "git" | "models" | "agents" | "general" | "server" | "diagnostics"
 
 const BASE_TABS: { id: Tab; label: string; icon: typeof Zap }[] = [
   { id: "repos", label: "仓库", icon: Box },
+  { id: "runtimes", label: "执行引擎", icon: Terminal },
   { id: "peers", label: "设备互联", icon: Network },
   { id: "usage", label: "账号", icon: Zap },
   { id: "git", label: "Git 源站", icon: GitBranch },
@@ -1714,6 +1717,7 @@ export function SettingsPage() {
 
         <div>
           {tab === "repos" && <RepoListContent embedded />}
+          {tab === "runtimes" && <RuntimesSettingsSection />}
           {tab === "peers" && <PeersSettingsSection />}
           {tab === "usage" && <AccountSection />}
           {tab === "git" && <GitHostSection />}

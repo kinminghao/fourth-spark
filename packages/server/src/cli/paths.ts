@@ -2,13 +2,11 @@ import { execFileSync, execSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import postgres from "postgres"
 import { ACCOUNT_LOCK_FILE, ACCOUNT_LOG_FILE, DATA_DIR, LOG_DIR } from "./log-path"
 
 export { ACCOUNT_LOCK_FILE, ACCOUNT_LOG_FILE, DATA_DIR }
 
 const MIN_OPENCODE_VERSION = "1.4.0"
-const DEFAULT_DATABASE_URL = "postgresql://fourth_spark:fourth_spark@localhost:5460/fourth_spark"
 
 export const PID_FILE = join(DATA_DIR, "fourth-spark.pid")
 export const LOG_FILE = process.env.FOURTH_SPARK_LOG_FILE ?? join(LOG_DIR, "server.log")
@@ -66,21 +64,10 @@ type DependencyCheckOptions = {
   checkRuntimes?: boolean
 }
 
-async function loadConfiguredRuntimes(): Promise<string[] | null> {
-  let sql: ReturnType<typeof postgres> | undefined
-  try {
-    sql = postgres(process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL, { max: 1, connect_timeout: 2 })
-    const rows = await sql<{ runtime_type: string }[]>`select distinct runtime_type from repos`
-    return rows.map((row) => row.runtime_type)
-  } catch {
-    return null
-  } finally {
-    if (sql) await sql.end({ timeout: 1 }).catch(() => {})
-  }
-}
-
 function isVersionTooOld(raw: string, minimum: string): boolean {
-  const parts = raw.split(".").map(Number)
+  const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(raw)
+  if (!match) return false
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)]
   const min = minimum.split(".").map(Number)
   return (
     parts[0] < min[0] ||
@@ -89,39 +76,37 @@ function isVersionTooOld(raw: string, minimum: string): boolean {
   )
 }
 
-function checkOpenCode(errors: string[]): void {
+function detectInstalledRuntimes(): { installed: string[]; warnings: string[] } {
+  const installed: string[] = []
+  const warnings: string[] = []
+
   try {
-    const raw = execSync("opencode --version", { stdio: "pipe" }).toString().trim()
+    const raw = execFileSync(process.env.FOURTH_SPARK_OPENCODE_BIN ?? "opencode", ["--version"], {
+      stdio: "pipe",
+      timeout: 3_000,
+    })
+      .toString()
+      .trim()
     if (isVersionTooOld(raw, MIN_OPENCODE_VERSION)) {
-      errors.push(
-        `OpenCode CLI version ${raw} is too old (requires >= ${MIN_OPENCODE_VERSION})\n` +
-          "  Upgrade: https://opencode.ai/docs",
-      )
+      warnings.push(`OpenCode CLI 版本过低（当前 ${raw}，需要 >= ${MIN_OPENCODE_VERSION}）：https://opencode.ai/docs`)
+    } else {
+      installed.push("opencode")
     }
-  } catch {
-    errors.push("OpenCode CLI is not installed (required for agent runtime)\n" + "  Install: https://opencode.ai/docs")
-  }
-}
+  } catch {}
 
-function checkAntigravity(errors: string[]): void {
-  try {
-    execFileSync(process.env.FOURTH_SPARK_AGY_BIN ?? "agy", ["--version"], { stdio: "pipe" })
-  } catch {
-    errors.push(
-      "Antigravity CLI (agy) is not installed (required by an Antigravity repo)\n" +
-        "  Install: https://antigravity.google/docs/cli/",
-    )
+  const optionalChecks: Array<{ id: string; bin: string }> = [
+    { id: "claude-code", bin: process.env.FOURTH_SPARK_CLAUDE_BIN ?? "claude" },
+    { id: "antigravity", bin: process.env.FOURTH_SPARK_AGY_BIN ?? "agy" },
+    { id: "codex", bin: process.env.FOURTH_SPARK_CODEX_BIN ?? "codex" },
+  ]
+  for (const check of optionalChecks) {
+    try {
+      execFileSync(check.bin, ["--version"], { stdio: "pipe", timeout: 3_000 })
+      installed.push(check.id)
+    } catch {}
   }
-}
 
-function checkCodex(errors: string[]): void {
-  try {
-    execFileSync(process.env.FOURTH_SPARK_CODEX_BIN ?? "codex", ["--version"], { stdio: "pipe" })
-  } catch {
-    errors.push(
-      "Codex CLI (codex) is not installed (required by a Codex repo)\n" + "  Install: https://github.com/openai/codex",
-    )
-  }
+  return { installed, warnings }
 }
 
 export async function ensureDependencies(options: DependencyCheckOptions = {}): Promise<void> {
@@ -155,16 +140,6 @@ export async function ensureDependencies(options: DependencyCheckOptions = {}): 
     }
   }
 
-  let configuredRuntimes: string[] | null = null
-  if (options.checkRuntimes !== false) {
-    configuredRuntimes = await loadConfiguredRuntimes()
-  }
-  const runtimes = configuredRuntimes ?? (options.checkRuntimes !== false ? ["opencode"] : [])
-
-  if (runtimes.includes("opencode")) checkOpenCode(errors)
-  if (runtimes.includes("antigravity")) checkAntigravity(errors)
-  if (runtimes.includes("codex")) checkCodex(errors)
-
   if (errors.length > 0) {
     console.error("Cannot start: missing required dependencies\n")
     for (const msg of errors) {
@@ -174,7 +149,19 @@ export async function ensureDependencies(options: DependencyCheckOptions = {}): 
     process.exit(1)
   }
 
-  if (runtimes.includes("opencode")) {
+  if (options.checkRuntimes === false) return
+
+  // Non-blocking runtime discovery: Fourth Spark starts cleanly regardless of which CLIs are installed.
+  const { installed, warnings } = detectInstalledRuntimes()
+  for (const warning of warnings) {
+    console.warn(`  ⚠ ${warning}`)
+  }
+  if (installed.length === 0) {
+    console.info(
+      "\n  💡 未检测到已安装的执行引擎（OpenCode / Claude Code / Antigravity / Codex）。\n" +
+        "     服务将继续启动，你可以在「系统设置 → 执行引擎」中查看各引擎的安装链接并重新检测。\n",
+    )
+  } else if (installed.includes("opencode")) {
     try {
       const configPath = join(homedir(), ".config", "opencode", "opencode.json")
       if (existsSync(configPath)) {

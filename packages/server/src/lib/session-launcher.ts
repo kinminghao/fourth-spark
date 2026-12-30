@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, isNull } from "drizzle-orm"
 import { capabilitiesFor, isSessionConfigRuntime } from "../core/runtime-capabilities"
+import { runtimeDiscovery } from "../core/runtime-discovery"
 import type { PromptFile, Session } from "../core/runtime-types"
 import { db } from "../db/index"
 import {
@@ -86,8 +87,19 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     ? (await db.select().from(customAgents).where(eq(customAgents.id, params.customAgentId)))[0]
     : undefined
 
-  // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default
-  const runtimeType = params.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? "opencode"
+  // 3-tier runtime resolution: explicit manual override > Custom Agent binding > Repo default > active default
+  const catalog = await runtimeDiscovery.getCatalog()
+  const runtimeType =
+    params.runtimeType ?? customAgentRow?.runtimeType ?? repo.runtimeType ?? catalog.defaultRuntime ?? "opencode"
+  const runtimeStatus = catalog.runtimes.find((r) => r.id === runtimeType)
+  if (runtimeStatus && !runtimeStatus.available) {
+    throw new SessionLaunchError(
+      runtimeStatus.installed
+        ? `${runtimeStatus.name} 当前已停用或版本不满足要求，请在「系统设置 → 执行引擎」中启用，或切换到其他可用引擎`
+        : `${runtimeStatus.name} 尚未安装，请在「系统设置 → 执行引擎」中查看安装指引，或切换到其他可用引擎`,
+      400,
+    )
+  }
   const isAntigravity = runtimeType === "antigravity"
   const usesSessionConfig = isSessionConfigRuntime(runtimeType)
   const runtimeCaps = capabilitiesFor(runtimeType)
