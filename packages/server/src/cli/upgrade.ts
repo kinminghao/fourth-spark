@@ -168,6 +168,7 @@ function isNewer(latest: string, current: string): boolean {
 }
 
 function detectInstallMethod(): InstallMethod {
+  if (process.env.FOURTH_SPARK_ASSETS_DIR?.trim()) return "npm"
   try {
     const real = realpathSync(process.execPath)
     if (real.includes("node_modules")) return "npm"
