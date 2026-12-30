@@ -1,47 +1,49 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
+import type { GlobalEventDispatcher } from "../../src/lib/global-event-dispatcher"
+import { SessionOrchestrator } from "../../src/lib/session-orchestrator"
+import type { SessionSupervisor } from "../../src/lib/session-supervisor"
+import type { SessionWorker } from "../../src/lib/session-worker"
 
 const mockWorkerStop = mock()
 const mockWorkerActivate = mock()
 const mockWorkerDeactivate = mock()
 const mockWorkerDispatch = mock()
 
-mock.module("../../src/lib/session-worker", () => ({
-  SessionWorker: class {
-    sessionId: string
-    constructor(sessionId: string) {
-      this.sessionId = sessionId
-    }
-    dispatch = mockWorkerDispatch
-    stop = mockWorkerStop
-    activate = mockWorkerActivate
-    deactivate = mockWorkerDeactivate
-    refreshOnIdle = mock()
-  },
-}))
+class FakeSessionWorker {
+  sessionId: string
+  constructor(sessionId: string) {
+    this.sessionId = sessionId
+  }
+  dispatch = mockWorkerDispatch
+  stop = mockWorkerStop
+  activate = mockWorkerActivate
+  deactivate = mockWorkerDeactivate
+  refreshOnIdle = mock()
+}
 
 const mockDispatcherStart = mock()
 const mockDispatcherStop = mock()
 
-mock.module("../../src/lib/global-event-dispatcher", () => ({
-  GlobalEventDispatcher: class {
-    start = mockDispatcherStart
-    stop = mockDispatcherStop
-  },
-}))
+class FakeGlobalEventDispatcher {
+  start = mockDispatcherStart
+  stop = mockDispatcherStop
+}
 
 const mockSupervisorStart = mock()
 const mockSupervisorStop = mock()
 
-mock.module("../../src/lib/session-supervisor", () => ({
-  SessionSupervisor: class {
-    start = mockSupervisorStart
-    stop = mockSupervisorStop
-    pause = mock()
-    resume = mock()
-  },
-}))
+class FakeSessionSupervisor {
+  start = mockSupervisorStart
+  stop = mockSupervisorStop
+  pause = mock()
+  resume = mock()
+}
 
-const { orchestrator } = await import("../../src/lib/session-orchestrator")
+const orchestrator = new SessionOrchestrator({
+  SessionWorker: FakeSessionWorker as unknown as typeof SessionWorker,
+  GlobalEventDispatcher: FakeGlobalEventDispatcher as unknown as typeof GlobalEventDispatcher,
+  SessionSupervisor: FakeSessionSupervisor as unknown as typeof SessionSupervisor,
+})
 
 describe("SessionOrchestrator", () => {
   beforeEach(() => {

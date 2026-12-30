@@ -74,6 +74,7 @@ class StubClient implements RuntimeClient {
 }
 
 let sharedClient = new StubClient()
+const startedRepos = new Set<string>()
 
 const provider: RuntimeProvider = {
   id: "test-session-runtime",
@@ -85,20 +86,26 @@ const provider: RuntimeProvider = {
   },
   credentialChannel: "external",
   automationAllowed: false,
-  async initialize() {},
-  async teardown() {},
-  isReady() {
-    return true
+  async initialize(repoId) {
+    startedRepos.add(repoId)
   },
-  getClient() {
-    return sharedClient
+  async teardown(repoId) {
+    startedRepos.delete(repoId)
+  },
+  isReady(repoId) {
+    return startedRepos.has(repoId)
+  },
+  getClient(repoId) {
+    return startedRepos.has(repoId) ? sharedClient : null
   },
   async healthCheck() {
     return { reachable: true }
   },
   injectMcp() {},
   removeMcp() {},
-  killAllSync() {},
+  killAllSync() {
+    startedRepos.clear()
+  },
 }
 
 runtimeManager.registerProvider(provider)
@@ -114,6 +121,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   await truncateAll(testDb)
+  startedRepos.clear()
   sharedClient = new StubClient()
   await testDb.insert(repos).values({
     id: "repo-test",
@@ -164,10 +172,19 @@ describe("session runtime lazy load", () => {
     expect((error as RuntimeError).status).toBe(409)
   })
 
-  test("does not start a runtime for an inactive repo", async () => {
+  test("starts a runtime on demand for an inactive repo and marks it active", async () => {
     await testDb.update(repos).set({ status: "inactive" }).where(eq(repos.id, "repo-test"))
-    expect(await getSessionClient("repo-test", "sess-test")).toBeNull()
+
+    // Read-only lookup still never starts an inactive repo
+    expect(await getSessionClient("repo-test", "sess-test", { load: false })).toBeNull()
     expect(sharedClient.loadCalls).toEqual([])
+
+    const client = await getSessionClient("repo-test", "sess-test")
+    expect(client).toBe(sharedClient)
+    expect(sharedClient.loadCalls).toHaveLength(1)
+
+    const [updatedRepo] = await testDb.select({ status: repos.status }).from(repos).where(eq(repos.id, "repo-test"))
+    expect(updatedRepo?.status).toBe("active")
   })
 
   test("loads an unloaded session when its runtime is already running even if DB repo status is stale", async () => {

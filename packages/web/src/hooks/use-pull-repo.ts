@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { pullRepo } from "../lib/api-client"
+import * as api from "../lib/api-client"
 import { useRepoStore } from "../stores/repo-store"
 import { useToastStore } from "../stores/toast-store"
 import { parseError } from "./use-async-data"
@@ -19,7 +19,7 @@ export function usePullRepo() {
   const pull = async (repoId: string) => {
     setPullingId(repoId)
     try {
-      const result = await pullRepo(repoId)
+      const result = await api.pullRepo(repoId)
       await loadRepos()
       const variant = result.alreadyUpToDate ? "info" : "success"
       addToast(result.summary, variant, undefined, { persistent: true })

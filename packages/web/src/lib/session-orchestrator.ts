@@ -4,12 +4,27 @@ import { GlobalEventDispatcher } from "./global-event-dispatcher"
 import { SessionSupervisor } from "./session-supervisor"
 import { SessionWorker, type WorkerPoolCallbacks } from "./session-worker"
 
-class SessionOrchestrator {
+export interface SessionOrchestratorDeps {
+  SessionWorker?: typeof SessionWorker
+  GlobalEventDispatcher?: typeof GlobalEventDispatcher
+  SessionSupervisor?: typeof SessionSupervisor
+}
+
+export class SessionOrchestrator {
   private workers = new Map<string, SessionWorker>()
   private dispatcher: GlobalEventDispatcher | null = null
   private supervisor: SessionSupervisor | null = null
   private visibilityHandler: (() => void) | null = null
   private repoId: string | null = null
+  private readonly WorkerCtor: typeof SessionWorker
+  private readonly DispatcherCtor: typeof GlobalEventDispatcher
+  private readonly SupervisorCtor: typeof SessionSupervisor
+
+  constructor(deps: SessionOrchestratorDeps = {}) {
+    this.WorkerCtor = deps.SessionWorker ?? SessionWorker
+    this.DispatcherCtor = deps.GlobalEventDispatcher ?? GlobalEventDispatcher
+    this.SupervisorCtor = deps.SessionSupervisor ?? SessionSupervisor
+  }
 
   start(repoId: string): void {
     this.stop()
@@ -22,7 +37,7 @@ class SessionOrchestrator {
       },
     }
 
-    this.dispatcher = new GlobalEventDispatcher(
+    this.dispatcher = new this.DispatcherCtor(
       repoId,
       (sessionId, eventName, data) => {
         const worker = this.ensureWorker(sessionId, repoId, poolCallbacks)
@@ -42,7 +57,7 @@ class SessionOrchestrator {
     )
     this.dispatcher.start()
 
-    this.supervisor = new SessionSupervisor(repoId, {
+    this.supervisor = new this.SupervisorCtor(repoId, {
       ensureWorker: (sessionId) => this.ensureWorker(sessionId, repoId, poolCallbacks),
       onMissedCompletion: (sessionId) => {
         if (useSessionStore.getState().activeSessionId === sessionId) {
@@ -98,7 +113,7 @@ class SessionOrchestrator {
   private ensureWorker(sessionId: string, repoId: string, callbacks: WorkerPoolCallbacks): SessionWorker {
     let worker = this.workers.get(sessionId)
     if (!worker) {
-      worker = new SessionWorker(sessionId, repoId, callbacks)
+      worker = new this.WorkerCtor(sessionId, repoId, callbacks)
       this.workers.set(sessionId, worker)
       freezeMonitor.setGauge("workers", this.workers.size)
     }
