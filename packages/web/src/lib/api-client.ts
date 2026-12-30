@@ -2753,6 +2753,9 @@ export interface TaskDelegation {
   id: string
   parentSessionId: string
   parentRepoId: string
+  qualifiedParentRepoId?: string
+  ownerPeerId?: string | null
+  ownerPeerName?: string
   targetPeerId: string | null
   targetPeerName: string
   targetRepoId: string
@@ -2787,11 +2790,13 @@ export async function listDelegations(params: {
   parentRepoId?: string | null
   status?: DelegationStatus
   refresh?: boolean
+  scope?: "all" | "local"
 }): Promise<{ items: TaskDelegation[] }> {
   const qs = new URLSearchParams()
   if (params.parentSessionId) qs.set("parentSessionId", params.parentSessionId)
   if (params.parentRepoId) qs.set("parentRepoId", params.parentRepoId)
   if (params.status) qs.set("status", params.status)
+  if (params.scope) qs.set("scope", params.scope)
   if (params.refresh === false) qs.set("refresh", "false")
   const suffix = qs.toString()
   return apiFetch<{ items: TaskDelegation[] }>(`/api/delegations${suffix ? `?${suffix}` : ""}`)

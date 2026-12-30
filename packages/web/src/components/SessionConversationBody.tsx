@@ -146,6 +146,9 @@ export interface SessionConversationBodyProps {
   onNavigatePr?: (prId: string) => void
   onOpenTodoPanel?: () => void
   onPreviewFile?: (info: PreviewFileInfo) => void
+  delegationRefreshKey?: number
+  onOpenDelegateModal?: () => void
+  onDelegationCountChange?: (count: number) => void
 }
 
 export function SessionConversationBody({
@@ -178,6 +181,9 @@ export function SessionConversationBody({
   onNavigatePr,
   onOpenTodoPanel,
   onPreviewFile,
+  delegationRefreshKey,
+  onOpenDelegateModal,
+  onDelegationCountChange,
 }: SessionConversationBodyProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
@@ -296,7 +302,16 @@ export function SessionConversationBody({
           }}
           className="h-full overflow-y-auto"
         >
-          {sessionId && <DelegationPanel parentSessionId={sessionId} parentRepoId={repoId} parentStatus={status} />}
+          {sessionId && (
+            <DelegationPanel
+              parentSessionId={sessionId}
+              parentRepoId={repoId}
+              parentStatus={status}
+              refreshKey={delegationRefreshKey}
+              onOpenDispatch={onOpenDelegateModal}
+              onCountChange={onDelegationCountChange}
+            />
+          )}
           {initialLoading ? (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="h-5 w-5 animate-spin text-fg-5" />
