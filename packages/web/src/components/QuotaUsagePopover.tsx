@@ -16,6 +16,7 @@ import {
   formatAntigravityReset,
   remainingBarColor,
 } from "./AntigravityUsageSection"
+import { RailLabel, railIconBoxClass, railRowClass } from "./rail-ui"
 
 const CACHE_TTL_MS = 60_000
 const HOVER_CLOSE_DELAY_MS = 180
@@ -210,7 +211,6 @@ export interface QuotaUsagePopoverProps {
   expanded: boolean
   dockIndex: number
   hoveredIndex: number | null
-  dockIconScale: (index: number, hoveredIndex: number | null) => string
   onHover: (idx: number) => void
   onOpenChange: (open: boolean) => void
 }
@@ -219,7 +219,6 @@ export function QuotaUsagePopover({
   expanded,
   dockIndex,
   hoveredIndex,
-  dockIconScale,
   onHover,
   onOpenChange,
 }: QuotaUsagePopoverProps) {
@@ -376,23 +375,10 @@ export function QuotaUsagePopover({
         aria-expanded={isOpen}
         aria-haspopup="dialog"
         title={expanded ? undefined : "套餐额度检查 (Claude · Antigravity · Codex)"}
-        className={clsx(
-          "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-          isOpen
-            ? "bg-blue-500/12 text-blue-500"
-            : focused
-              ? "bg-elevated/90 text-fg"
-              : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-        )}
+        className={railRowClass({ active: isOpen, focused })}
       >
-        <span
-          className={clsx(
-            "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-            dockIconScale(dockIndex, isOpen ? dockIndex : hoveredIndex),
-            focused && (isOpen ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
-          )}
-        >
-          <Gauge className="h-4 w-4" />
+        <span className={railIconBoxClass({ dockIndex, hoveredIndex, active: isOpen, focused })}>
+          <Gauge className="h-4 w-4 shrink-0" />
           {statusDotColor && (
             <span
               aria-hidden="true"
@@ -400,36 +386,21 @@ export function QuotaUsagePopover({
             />
           )}
         </span>
-        <span
-          className={clsx(
-            "ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden text-left transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
-            expanded ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-1.5 opacity-0",
-          )}
-        >
-          <span
-            className={clsx(
-              "truncate text-xs leading-tight transition-colors duration-150",
-              isOpen ? "font-semibold text-blue-500" : focused ? "font-semibold text-fg" : "font-medium text-fg-2",
-            )}
-          >
-            套餐额度
-          </span>
-          <span
-            className={clsx(
-              "truncate text-[10px] leading-tight transition-[max-height,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
-              lowestRemaining !== null && lowestRemaining <= 10
-                ? "text-red-400"
-                : lowestRemaining !== null && lowestRemaining <= 30
-                  ? "text-amber-400"
-                  : "text-fg-4",
-              expanded && (focused || lowestRemaining !== null)
-                ? "mt-0.5 max-h-3.5 opacity-100"
-                : "mt-0 max-h-0 opacity-0",
-            )}
-          >
-            {descriptionText}
-          </span>
-        </span>
+        <RailLabel
+          expanded={expanded}
+          focused={focused}
+          label="套餐额度"
+          description={descriptionText}
+          descriptionClassName={
+            lowestRemaining !== null && lowestRemaining <= 10
+              ? "text-red-400"
+              : lowestRemaining !== null && lowestRemaining <= 30
+                ? "text-amber-400"
+                : "text-fg-4"
+          }
+          highlight={isOpen}
+          alwaysShowDescription={lowestRemaining !== null}
+        />
       </button>
 
       {isOpen && (

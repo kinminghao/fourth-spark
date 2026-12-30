@@ -40,6 +40,7 @@ import { GuideTour } from "./GuideTour"
 import { sectionFromPath } from "./guide-steps"
 import { PeerStatusMenu } from "./PeerStatusMenu"
 import { QuotaUsagePopover } from "./QuotaUsagePopover"
+import { dockIconScale, RailLabel, railIconBoxClass, railRowClass } from "./rail-ui"
 import { SpeechPlayer } from "./SpeechPlayer"
 
 interface NavItem {
@@ -108,59 +109,6 @@ const THEME_LABELS: Record<string, string> = {
   light: "浅色模式",
   dark: "深色模式",
   system: "跟随系统",
-}
-
-function dockIconScale(index: number, hoveredIndex: number | null): string {
-  if (hoveredIndex === null) return "scale-100"
-  const dist = Math.abs(hoveredIndex - index)
-  if (dist === 0) return "scale-[1.22]"
-  if (dist === 1) return "scale-[1.08]"
-  return "scale-100"
-}
-
-function RailLabel({
-  expanded,
-  focused,
-  label,
-  description,
-  highlight,
-  alwaysShowDescription = false,
-}: {
-  expanded: boolean
-  focused: boolean
-  label: string
-  description?: string
-  highlight?: boolean
-  alwaysShowDescription?: boolean
-}) {
-  const showDesc = expanded && Boolean(description) && (focused || alwaysShowDescription)
-  return (
-    <span
-      className={clsx(
-        "ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden text-left transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
-        expanded ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-1.5 opacity-0",
-      )}
-    >
-      <span
-        className={clsx(
-          "truncate text-xs leading-tight transition-colors duration-150",
-          highlight ? "font-semibold text-blue-500" : focused ? "font-semibold text-fg" : "font-medium text-fg-2",
-        )}
-      >
-        {label}
-      </span>
-      {description && (
-        <span
-          className={clsx(
-            "truncate text-[10px] leading-tight text-fg-4 transition-[max-height,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
-            showDesc ? "mt-0.5 max-h-3.5 opacity-100" : "mt-0 max-h-0 opacity-0",
-          )}
-        >
-          {description}
-        </span>
-      )}
-    </span>
-  )
 }
 
 function navPath(segment: string, global: boolean, repoName: string | null): string {
@@ -598,10 +546,7 @@ function RailRepoPopover({
         aria-haspopup="listbox"
         aria-expanded={open}
         title={expanded ? undefined : tooltip}
-        className={clsx(
-          "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-          open ? "bg-blue-500/12" : focused ? "bg-elevated/80" : "hover:bg-elevated/60",
-        )}
+        className={railRowClass({ active: open, focused })}
       >
         <span
           className={clsx(
@@ -611,7 +556,7 @@ function RailRepoPopover({
               ? "border-blue-500 bg-blue-500/15 text-blue-500 shadow-sm"
               : activeRepo
                 ? focused
-                  ? "border-blue-500/60 bg-elevated text-fg shadow-sm"
+                  ? "border-blue-500/60 bg-base/70 text-fg shadow-xs"
                   : "border-line bg-elevated/80 text-fg-2"
                 : "border-dashed border-line text-fg-4",
           )}
@@ -633,7 +578,7 @@ function RailRepoPopover({
       </button>
 
       {open && (
-        <div className="fs-popover absolute left-full top-0 z-50 ml-3 w-72 rounded-xl">
+        <div className="fs-popover absolute left-full top-0 z-50 ml-2 w-72 rounded-xl">
           {activeRepo && (
             <div className="border-b border-line px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-fg-5">
@@ -756,17 +701,9 @@ function RailBrandBadge({
               ? `Fourth Spark v${__APP_VERSION__} (v${latestVersion} 可用)`
               : `Fourth Spark v${__APP_VERSION__}`
         }
-        className={clsx(
-          "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-          open ? "bg-blue-500/12" : focused ? "bg-elevated/80" : "hover:bg-elevated/60",
-        )}
+        className={railRowClass({ active: open, focused })}
       >
-        <span
-          className={clsx(
-            "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-blue-500 transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-            dockIconScale(dockIndex, open ? dockIndex : hoveredIndex),
-          )}
-        >
+        <span className={clsx(railIconBoxClass({ dockIndex, hoveredIndex, active: open, focused }), "text-blue-500")}>
           <Zap className="h-4 w-4" />
           {latestVersion && (
             <span
@@ -780,12 +717,13 @@ function RailBrandBadge({
           focused={focused}
           label="Fourth Spark"
           description={latestVersion ? `v${latestVersion} 可用` : `v${__APP_VERSION__}`}
+          highlight={open}
           alwaysShowDescription={Boolean(latestVersion)}
         />
       </button>
 
       {open && (
-        <div className="fs-popover absolute left-full top-0 z-50 ml-3 w-60 rounded-xl p-3">
+        <div className="fs-popover absolute left-full top-0 z-50 ml-2 w-60 rounded-xl p-3">
           <div className="flex items-center gap-2">
             <Zap className="h-4 w-4 text-blue-500" />
             <span className="text-xs font-bold tracking-tight text-fg">Fourth Spark</span>
@@ -1035,6 +973,7 @@ function DesktopIconRail({
   const [brandOpen, setBrandOpen] = useState(false)
   const [repoOpen, setRepoOpen] = useState(false)
   const [quotaOpen, setQuotaOpen] = useState(false)
+  const [peerOpen, setPeerOpen] = useState(false)
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const navRef = useRef<HTMLElement>(null)
@@ -1052,7 +991,7 @@ function DesktopIconRail({
   // When a popover closes (e.g. after selecting a repo), browsers may not fire
   // mouseleave on <nav> if the pointer was over the unmounted popover. Collapse
   // immediately unless the pointer is still hovering the rail itself.
-  const anyPopoverOpen = brandOpen || repoOpen || quotaOpen
+  const anyPopoverOpen = brandOpen || repoOpen || quotaOpen || peerOpen
   useEffect(() => {
     if (prevPopoverOpenRef.current && !anyPopoverOpen) {
       const stillHovering = navRef.current?.matches(":hover") ?? false
@@ -1090,7 +1029,8 @@ function DesktopIconRail({
   const dockIdxTheme = dockIdxRepos + 3
   const dockIdxGuide = dockIdxRepos + 4
   const dockIdxGitHub = dockIdxRepos + 5
-  const dockIdxSettings = dockIdxRepos + 6
+  const dockIdxPeer = dockIdxRepos + 6
+  const dockIdxSettings = dockIdxRepos + 7
 
   return (
     <div className="relative z-40 w-12 shrink-0">
@@ -1128,7 +1068,7 @@ function DesktopIconRail({
         )}
       >
         {/* Top: Brand + Repo Context */}
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-0.5">
           <RailBrandBadge
             latestVersion={latestVersion}
             expanded={expanded}
@@ -1156,21 +1096,16 @@ function DesktopIconRail({
             onFocus={() => setHoveredIndex(dockIdxSearch)}
             aria-label="打开命令面板"
             title={expanded ? undefined : "命令面板 (⌘K)"}
-            className={clsx(
-              "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-              hoveredIndex === dockIdxSearch
-                ? "bg-elevated/90 text-fg"
-                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-            )}
+            className={railRowClass({ focused: hoveredIndex === dockIdxSearch })}
           >
             <span
-              className={clsx(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                dockIconScale(dockIdxSearch, hoveredIndex),
-                hoveredIndex === dockIdxSearch && "bg-base/70 shadow-xs",
-              )}
+              className={railIconBoxClass({
+                dockIndex: dockIdxSearch,
+                hoveredIndex,
+                focused: hoveredIndex === dockIdxSearch,
+              })}
             >
-              <Search className="h-4 w-4" />
+              <Search className="h-4 w-4 shrink-0" />
             </span>
             <RailLabel
               expanded={expanded}
@@ -1185,7 +1120,7 @@ function DesktopIconRail({
         <div className={clsx("my-2 h-px bg-line transition-[margin] duration-200", expanded ? "mx-3" : "mx-2.5")} />
 
         {/* Main Nav Items */}
-        <div className="flex flex-1 flex-col gap-1">
+        <div className="flex flex-1 flex-col gap-0.5">
           {MAIN_NAV_ITEMS.map((item, i) => {
             const dockIdx = dockIdxMainStart + i
             const forceActive = isNavItemActive(item, location.pathname, repoName)
@@ -1198,29 +1133,14 @@ function DesktopIconRail({
                 aria-label={item.label}
                 onMouseEnter={() => setHoveredIndex(dockIdx)}
                 onFocus={() => setHoveredIndex(dockIdx)}
-                className={({ isActive }) =>
-                  clsx(
-                    "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-                    isActive || forceActive
-                      ? "bg-blue-500/12 text-blue-500"
-                      : focused
-                        ? "bg-elevated/90 text-fg"
-                        : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-                  )
-                }
+                className={({ isActive }) => railRowClass({ active: isActive || forceActive, focused })}
               >
                 {({ isActive }) => {
                   const active = isActive || forceActive
                   return (
                     <>
                       {active && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
-                      <span
-                        className={clsx(
-                          "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                          dockIconScale(dockIdx, hoveredIndex),
-                          focused && (active ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
-                        )}
-                      >
+                      <span className={railIconBoxClass({ dockIndex: dockIdx, hoveredIndex, active, focused })}>
                         <item.icon className="h-4 w-4 shrink-0" />
                         {item.segment === "inbox" && inboxUnread > 0 && (
                           <span
@@ -1269,16 +1189,7 @@ function DesktopIconRail({
             aria-label="仓库管理"
             onMouseEnter={() => setHoveredIndex(dockIdxRepos)}
             onFocus={() => setHoveredIndex(dockIdxRepos)}
-            className={({ isActive }) =>
-              clsx(
-                "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-                isActive
-                  ? "bg-blue-500/12 text-blue-500"
-                  : hoveredIndex === dockIdxRepos
-                    ? "bg-elevated/90 text-fg"
-                    : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-              )
-            }
+            className={({ isActive }) => railRowClass({ active: isActive, focused: hoveredIndex === dockIdxRepos })}
           >
             {({ isActive }) => {
               const focused = hoveredIndex === dockIdxRepos
@@ -1286,11 +1197,7 @@ function DesktopIconRail({
                 <>
                   {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
                   <span
-                    className={clsx(
-                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                      dockIconScale(dockIdxRepos, hoveredIndex),
-                      focused && (isActive ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
-                    )}
+                    className={railIconBoxClass({ dockIndex: dockIdxRepos, hoveredIndex, active: isActive, focused })}
                   >
                     <Box className="h-4 w-4 shrink-0" />
                   </span>
@@ -1317,16 +1224,7 @@ function DesktopIconRail({
             aria-label="统计"
             onMouseEnter={() => setHoveredIndex(dockIdxAnalytics)}
             onFocus={() => setHoveredIndex(dockIdxAnalytics)}
-            className={({ isActive }) =>
-              clsx(
-                "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-                isActive
-                  ? "bg-blue-500/12 text-blue-500"
-                  : hoveredIndex === dockIdxAnalytics
-                    ? "bg-elevated/90 text-fg"
-                    : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-              )
-            }
+            className={({ isActive }) => railRowClass({ active: isActive, focused: hoveredIndex === dockIdxAnalytics })}
           >
             {({ isActive }) => {
               const focused = hoveredIndex === dockIdxAnalytics
@@ -1334,13 +1232,14 @@ function DesktopIconRail({
                 <>
                   {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
                   <span
-                    className={clsx(
-                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                      dockIconScale(dockIdxAnalytics, hoveredIndex),
-                      focused && (isActive ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
-                    )}
+                    className={railIconBoxClass({
+                      dockIndex: dockIdxAnalytics,
+                      hoveredIndex,
+                      active: isActive,
+                      focused,
+                    })}
                   >
-                    <BarChart3 className="h-4 w-4" />
+                    <BarChart3 className="h-4 w-4 shrink-0" />
                   </span>
                   <RailLabel
                     expanded={expanded}
@@ -1358,7 +1257,6 @@ function DesktopIconRail({
             expanded={expanded}
             dockIndex={dockIdxQuota}
             hoveredIndex={hoveredIndex}
-            dockIconScale={dockIconScale}
             onHover={setHoveredIndex}
             onOpenChange={setQuotaOpen}
           />
@@ -1370,21 +1268,16 @@ function DesktopIconRail({
             onFocus={() => setHoveredIndex(dockIdxTheme)}
             title={expanded ? undefined : `主题: ${THEME_LABELS[preference] ?? preference}`}
             aria-label={`主题: ${preference}`}
-            className={clsx(
-              "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-              hoveredIndex === dockIdxTheme
-                ? "bg-elevated/90 text-fg"
-                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-            )}
+            className={railRowClass({ focused: hoveredIndex === dockIdxTheme })}
           >
             <span
-              className={clsx(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                dockIconScale(dockIdxTheme, hoveredIndex),
-                hoveredIndex === dockIdxTheme && "bg-base/70 shadow-xs",
-              )}
+              className={railIconBoxClass({
+                dockIndex: dockIdxTheme,
+                hoveredIndex,
+                focused: hoveredIndex === dockIdxTheme,
+              })}
             >
-              <ThemeIcon className="h-4 w-4" />
+              <ThemeIcon className="h-4 w-4 shrink-0" />
             </span>
             <RailLabel
               expanded={expanded}
@@ -1401,21 +1294,16 @@ function DesktopIconRail({
             onFocus={() => setHoveredIndex(dockIdxGuide)}
             title={expanded ? undefined : "功能引导"}
             aria-label="功能引导"
-            className={clsx(
-              "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-              hoveredIndex === dockIdxGuide
-                ? "bg-elevated/90 text-fg"
-                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-            )}
+            className={railRowClass({ focused: hoveredIndex === dockIdxGuide })}
           >
             <span
-              className={clsx(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                dockIconScale(dockIdxGuide, hoveredIndex),
-                hoveredIndex === dockIdxGuide && "bg-base/70 shadow-xs",
-              )}
+              className={railIconBoxClass({
+                dockIndex: dockIdxGuide,
+                hoveredIndex,
+                focused: hoveredIndex === dockIdxGuide,
+              })}
             >
-              <HelpCircle className="h-4 w-4" />
+              <HelpCircle className="h-4 w-4 shrink-0" />
             </span>
             <RailLabel
               expanded={expanded}
@@ -1433,21 +1321,16 @@ function DesktopIconRail({
             onFocus={() => setHoveredIndex(dockIdxGitHub)}
             title={expanded ? undefined : "GitHub"}
             aria-label="GitHub"
-            className={clsx(
-              "flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-              hoveredIndex === dockIdxGitHub
-                ? "bg-elevated/90 text-fg"
-                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-            )}
+            className={railRowClass({ focused: hoveredIndex === dockIdxGitHub })}
           >
             <span
-              className={clsx(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                dockIconScale(dockIdxGitHub, hoveredIndex),
-                hoveredIndex === dockIdxGitHub && "bg-base/70 shadow-xs",
-              )}
+              className={railIconBoxClass({
+                dockIndex: dockIdxGitHub,
+                hoveredIndex,
+                focused: hoveredIndex === dockIdxGitHub,
+              })}
             >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
               </svg>
             </span>
@@ -1459,7 +1342,13 @@ function DesktopIconRail({
             />
           </a>
 
-          <PeerStatusMenu expanded={expanded} />
+          <PeerStatusMenu
+            expanded={expanded}
+            dockIndex={dockIdxPeer}
+            hoveredIndex={hoveredIndex}
+            onHover={setHoveredIndex}
+            onOpenChange={setPeerOpen}
+          />
 
           <NavLink
             to="/settings"
@@ -1467,16 +1356,7 @@ function DesktopIconRail({
             aria-label="设置"
             onMouseEnter={() => setHoveredIndex(dockIdxSettings)}
             onFocus={() => setHoveredIndex(dockIdxSettings)}
-            className={({ isActive }) =>
-              clsx(
-                "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
-                isActive
-                  ? "bg-blue-500/12 text-blue-500"
-                  : hoveredIndex === dockIdxSettings
-                    ? "bg-elevated/90 text-fg"
-                    : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
-              )
-            }
+            className={({ isActive }) => railRowClass({ active: isActive, focused: hoveredIndex === dockIdxSettings })}
           >
             {({ isActive }) => {
               const focused = hoveredIndex === dockIdxSettings
@@ -1484,13 +1364,14 @@ function DesktopIconRail({
                 <>
                   {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
                   <span
-                    className={clsx(
-                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                      dockIconScale(dockIdxSettings, hoveredIndex),
-                      focused && (isActive ? "bg-blue-500/15" : "bg-base/70 shadow-xs"),
-                    )}
+                    className={railIconBoxClass({
+                      dockIndex: dockIdxSettings,
+                      hoveredIndex,
+                      active: isActive,
+                      focused,
+                    })}
                   >
-                    <Settings className="h-4 w-4" />
+                    <Settings className="h-4 w-4 shrink-0" />
                   </span>
                   <RailLabel
                     expanded={expanded}
