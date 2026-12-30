@@ -127,7 +127,7 @@ export function CommanderPage() {
   const [approvals, setApprovals] = useState<CommanderApproval[]>([])
   const [delegations, setDelegations] = useState<TaskDelegation[]>([])
 
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => searchParams.get("session"))
+  const selectedSessionId = searchParams.get("session")?.trim() || null
   const [selectedCommanderId, setSelectedCommanderId] = useState<string>("")
   const [selectedRuntime, setSelectedRuntime] = useState<string>("")
 
@@ -160,20 +160,14 @@ export function CommanderPage() {
   const [delegationRefreshKey, setDelegationRefreshKey] = useState(0)
 
   const mountedRef = useRef(true)
+  const convReqSeqRef = useRef(0)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
     }
   }, [])
-
-  // Sync URL query param -> state
-  useEffect(() => {
-    const q = searchParams.get("session")
-    if (q && q !== selectedSessionId) {
-      setSelectedSessionId(q)
-    }
-  }, [searchParams, selectedSessionId])
 
   const loadGovernance = useCallback(
     async (manual = false) => {
@@ -299,6 +293,7 @@ export function CommanderPage() {
   const activeRepoId = activeSessionSummary?.repoId || COMMANDER_WORKSPACE_ID
 
   const loadConversation = useCallback(async (sessionId: string, repoId: string, silent = false) => {
+    const reqSeq = ++convReqSeqRef.current
     if (!silent) setLoadingMessages(true)
     try {
       const [snap, msgPage, liveCfg] = await Promise.all([
@@ -306,7 +301,7 @@ export function CommanderPage() {
         api.getMessages(repoId, sessionId, { limit: 120 }),
         api.getSessionConfig(repoId, sessionId).catch(() => null),
       ])
-      if (!mountedRef.current) return
+      if (!mountedRef.current || convReqSeqRef.current !== reqSeq) return
       setMessages(msgPage.messages)
       if (liveCfg && liveCfg.configOptions.length > 0) {
         setActiveSessionConfig(liveCfg)
@@ -330,7 +325,7 @@ export function CommanderPage() {
     } catch {
       // ignore transient poll errors
     } finally {
-      if (mountedRef.current && !silent) {
+      if (mountedRef.current && convReqSeqRef.current === reqSeq && !silent) {
         setLoadingMessages(false)
       }
     }
@@ -338,11 +333,15 @@ export function CommanderPage() {
 
   useEffect(() => {
     if (!selectedSessionId) {
+      convReqSeqRef.current += 1
       setActiveSession(null)
       setActiveSessionConfig(null)
       setMessages([])
       setTodos([])
       setSessionStatus("idle")
+      setSessionOutcome(undefined)
+      setSessionReason(undefined)
+      setLoadingMessages(false)
       return
     }
     void loadConversation(selectedSessionId, activeRepoId, false)
@@ -362,14 +361,24 @@ export function CommanderPage() {
     return () => clearInterval(timer)
   }, [isBusy, hasActiveDelegation, selectedSessionId, activeRepoId, loadGovernance, loadConversation])
 
-  const selectSession = (sessionId: string | null) => {
-    setSelectedSessionId(sessionId)
-    if (sessionId) {
-      setSearchParams({ session: sessionId }, { replace: true })
-    } else {
-      setSearchParams({}, { replace: true })
-    }
-  }
+  const selectSession = useCallback(
+    (sessionId: string | null) => {
+      convReqSeqRef.current += 1
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (sessionId) next.set("session", sessionId)
+          else next.delete("session")
+          return next
+        },
+        { replace: true },
+      )
+      if (!sessionId) {
+        requestAnimationFrame(() => composerRef.current?.focus())
+      }
+    },
+    [setSearchParams],
+  )
 
   const handleSend = async () => {
     const text = draft.trim()
@@ -965,6 +974,7 @@ export function CommanderPage() {
           <div className="shrink-0 border-t border-line bg-surface p-3">
             <div className="mx-auto flex max-w-4xl items-end gap-2">
               <textarea
+                ref={composerRef}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
