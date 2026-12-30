@@ -817,9 +817,9 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     .slice(0, 20)
   const maxRounds = Math.min(Math.max(Math.trunc(params.maxRounds ?? 3), 1), 10)
   const autoWakeParent = params.autoWakeParent === false ? 0 : 1
-  // When dispatched by a Commander with auto-wake enabled, suppress child Inbox spam so
-  // the Commander absorbs and verifies outcomes first, only escalating via Human Gates.
-  const childInboxPolicy = parentIsCommander && autoWakeParent === 1 ? "never" : "errors_only"
+  // Commander-dispatched worker tasks are owned and reviewed by the Commander
+  // (via auto-wake or wait_for_tasks) and must never flood the human Inbox.
+  const childInboxPolicy = parentIsCommander ? "never" : "errors_only"
 
   const title = params.title?.trim() || truncatePreview(prompt, 80) || "委派子任务"
   const childPrompt = buildDelegatedChildPrompt({

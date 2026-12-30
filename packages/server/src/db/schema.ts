@@ -188,6 +188,7 @@ export const sessions = pgTable(
     userId: text("user_id"),
     completedAt: bigint("completed_at", { mode: "number" }),
     pinnedAt: bigint("pinned_at", { mode: "number" }),
+    inboxNotifyPolicy: text("inbox_notify_policy"), // "always" | "errors_only" | "never" | null
     timeCreated: bigint("time_created", { mode: "number" }).notNull(),
     timeUpdated: bigint("time_updated", { mode: "number" }).notNull(),
     // Memory extraction cursor state. `lastExtractionAt` is a snapshot of `timeUpdated`

@@ -13,6 +13,7 @@ import {
   scheduledTasks,
   sessionLinks,
   sessions,
+  taskDelegations,
   todos,
 } from "../db/schema"
 import { logger } from "../middleware/logger"
@@ -242,6 +243,23 @@ export function emitInboxChange(event: InboxChangeBroadcast): void {
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-tested without touching any DB)
 // ---------------------------------------------------------------------------
+
+export function parseExplicitInboxNotifyPolicy(raw: string | null | undefined): InboxNotifyPolicy | null {
+  if (raw === "always" || raw === "errors_only" || raw === "never") return raw
+  return null
+}
+
+export function shouldSuppressSessionInboxEvent(params: {
+  policy: InboxNotifyPolicy | null
+  eventType: InboxEventType
+  hasExistingRow: boolean
+}): boolean {
+  const { policy, eventType, hasExistingRow } = params
+  if (!policy) return false
+  if (policy === "never") return true
+  if (hasExistingRow) return false
+  return !shouldNotifyInboxForScheduledTask(policy, eventType)
+}
 
 export function inboxItemKey(sessionId: string): string {
   return `session:${sessionId}`
@@ -738,6 +756,7 @@ export async function recordInboxEvent(params: {
         repoId: sessions.repoId,
         parentId: sessions.parentId,
         completedAt: sessions.completedAt,
+        inboxNotifyPolicy: sessions.inboxNotifyPolicy,
       })
       .from(sessions)
       .where(eq(sessions.id, params.sessionId))
@@ -751,24 +770,58 @@ export async function recordInboxEvent(params: {
     const key = inboxItemKey(params.sessionId)
     const [existingRow] = await db.select().from(inboxStates).where(eq(inboxStates.itemKey, key)).limit(1)
 
-    // Gate NEW inbox entries for scheduled-task sessions using the task's inboxNotifyPolicy.
-    // Once a session has already entered inbox (e.g. via needs_input or error), subsequent
-    // status transitions still update its row so it does not remain stuck in an outdated state.
-    if (!existingRow) {
-      const [schedRow] = await db
-        .select({ inboxNotifyPolicy: scheduledTasks.inboxNotifyPolicy })
-        .from(scheduledTaskRuns)
-        .innerJoin(scheduledTasks, eq(scheduledTaskRuns.taskId, scheduledTasks.id))
-        .where(eq(scheduledTaskRuns.sessionId, params.sessionId))
+    // Resolve effective inbox notification policy:
+    // 1. Live scheduled task policy (if this session belongs to a scheduled task run)
+    // 2. Persisted session-level policy (covers delegated tasks locally & on remote peers, >60s, restarts, follow-ups)
+    // 3. Fallback delegation lookup (defensive coverage for legacy delegated sessions without persisted policy)
+    // 4. Short-lived in-memory policy registry (for early SSE events before DB commit)
+    const [schedRow] = await db
+      .select({ inboxNotifyPolicy: scheduledTasks.inboxNotifyPolicy })
+      .from(scheduledTaskRuns)
+      .innerJoin(scheduledTasks, eq(scheduledTaskRuns.taskId, scheduledTasks.id))
+      .where(eq(scheduledTaskRuns.sessionId, params.sessionId))
+      .limit(1)
+
+    let policy: InboxNotifyPolicy | null = schedRow
+      ? normalizeInboxNotifyPolicy(schedRow.inboxNotifyPolicy)
+      : parseExplicitInboxNotifyPolicy(sessionRow.inboxNotifyPolicy)
+
+    if (!policy) {
+      const [delegRow] = await db
+        .select({
+          parentRepoId: taskDelegations.parentRepoId,
+          parentSessionId: taskDelegations.parentSessionId,
+        })
+        .from(taskDelegations)
+        .where(eq(taskDelegations.childSessionId, params.sessionId))
         .limit(1)
-
-      const policy = schedRow
-        ? normalizeInboxNotifyPolicy(schedRow.inboxNotifyPolicy)
-        : getPendingSessionInboxPolicy(params.sessionId)
-
-      if (policy && !shouldNotifyInboxForScheduledTask(policy, params.eventType)) {
-        return
+      if (delegRow) {
+        if (delegRow.parentRepoId === "__commander__") {
+          policy = "never"
+        } else {
+          const [parentAgent] = await db
+            .select({ role: customAgents.role })
+            .from(sessions)
+            .innerJoin(customAgents, eq(sessions.customAgentId, customAgents.id))
+            .where(eq(sessions.id, delegRow.parentSessionId))
+            .limit(1)
+          policy = parentAgent?.role === "commander" ? "never" : "errors_only"
+        }
       }
+    }
+
+    if (!policy) {
+      policy = getPendingSessionInboxPolicy(params.sessionId)
+    }
+
+    // Enforce policy:
+    // - "never": always suppress (even if an existing row somehow existed)
+    // - "errors_only": gate NEW inbox entries to error / needs_input; once already in inbox,
+    //   allow subsequent status updates so the item doesn't stay stuck in an outdated state.
+    if (
+      shouldSuppressSessionInboxEvent({ policy, eventType: params.eventType, hasExistingRow: Boolean(existingRow) })
+    ) {
+      return
     }
 
     let previewText = params.previewText ?? ""
@@ -1209,6 +1262,7 @@ async function backfillInitialInboxIfEmpty(): Promise<void> {
       and(
         isNull(sessions.parentId),
         isNull(sessions.completedAt),
+        or(isNull(sessions.inboxNotifyPolicy), eq(sessions.inboxNotifyPolicy, "always")),
         sql`${sessions.repoId} IS NOT NULL`,
         sql`${sessions.title} NOT LIKE '[internal]%'`,
         gte(sessions.timeUpdated, cutoff),
@@ -1289,6 +1343,7 @@ export async function listInboxItems(params?: {
       state: inboxStates,
       sessionTitle: sessions.title,
       sessionParentId: sessions.parentId,
+      sessionInboxNotifyPolicy: sessions.inboxNotifyPolicy,
       agent: sessions.agent,
       customAgentId: sessions.customAgentId,
       runtimeType: sessions.runtimeType,
@@ -1320,7 +1375,8 @@ export async function listInboxItems(params?: {
       Boolean(r.state.sessionId) &&
       r.sessionTitle !== null &&
       r.sessionParentId === null &&
-      !r.sessionTitle.startsWith("[internal]"),
+      !r.sessionTitle.startsWith("[internal]") &&
+      r.sessionInboxNotifyPolicy !== "never",
   )
 
   const sessionIds = validSessionRows.map((r) => r.state.sessionId as string)
@@ -1519,7 +1575,8 @@ export async function listInboxItems(params?: {
       !r.state.sessionId ||
       r.sessionTitle === null ||
       r.sessionParentId !== null ||
-      r.sessionTitle.startsWith("[internal]")
+      r.sessionTitle.startsWith("[internal]") ||
+      r.sessionInboxNotifyPolicy === "never"
     ) {
       continue
     }
