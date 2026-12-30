@@ -189,4 +189,22 @@ describe("RuntimeManager multi-runtime routing", () => {
     expect(manager.isRunning("repo-5", "opencode")).toBe(true)
     expect(manager.isRunning("repo-5", "antigravity")).toBe(false)
   })
+
+  test("startCompanionRuntimes skips runtimes reported unavailable by isRuntimeAvailable", async () => {
+    const manager = createDefaultRuntimeManager({
+      isRuntimeAvailable: (id) => id === "codex" || id === "opencode",
+    })
+    manager.registerProvider(stubProvider("opencode", stubClient("/oc")))
+    manager.registerProvider(stubProvider("antigravity", stubClient("/agy")))
+    manager.registerProvider(stubProvider("codex", stubClient("/cdx")))
+    manager.registerProvider(stubProvider("claude-code", stubClient("/cc")))
+
+    await manager.start("repo-6", "/tmp/repo", "opencode")
+    const companions = await manager.startCompanionRuntimes("repo-6", "/tmp/repo", "opencode")
+
+    expect(companions).toEqual(["codex"])
+    expect(manager.isRunning("repo-6", "codex")).toBe(true)
+    expect(manager.isRunning("repo-6", "antigravity")).toBe(false)
+    expect(manager.isRunning("repo-6", "claude-code")).toBe(false)
+  })
 })

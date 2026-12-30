@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { capabilitiesFor, type RUNTIME_INFO } from "../../../src/core/runtime-capabilities"
-import { runtimeRoutes } from "../../../src/routes/runtimes"
+import { createRuntimeDiscoveryService } from "../../../src/core/runtime-discovery"
+import { createRuntimeRoutes } from "../../../src/routes/runtimes"
 
 describe("runtime capabilities", () => {
   test("returns the Antigravity capability profile", () => {
@@ -83,11 +84,29 @@ describe("runtime capabilities", () => {
     expect(capabilitiesFor("unknown").automation).toBe(true)
   })
 
-  test("exposes the runtime catalog over HTTP", async () => {
-    const response = await runtimeRoutes.request("/")
-    const body = (await response.json()) as { runtimes: typeof RUNTIME_INFO; defaultRuntime: string }
+  test("exposes the runtime catalog over HTTP with install links and status fields", async () => {
+    const service = createRuntimeDiscoveryService({
+      probe: async (rt) => ({
+        installed: rt.id === "claude-code",
+        ...(rt.id === "claude-code" ? { version: "2.1.196" } : {}),
+        versionSupported: rt.id === "claude-code",
+      }),
+      readSettings: async () => ({ enabledOverrides: {}, preferredDefaultRuntime: null }),
+    })
+    const response = await createRuntimeRoutes(service).request("/")
+    const body = (await response.json()) as {
+      runtimes: Array<(typeof RUNTIME_INFO)[number] & { installed: boolean; enabled: boolean; available: boolean }>
+      defaultRuntime: string | null
+    }
     expect(response.status).toBe(200)
-    expect(body.defaultRuntime).toBe("opencode")
+    expect(body.defaultRuntime).toBe("claude-code")
     expect(body.runtimes.map((runtime) => runtime.id)).toEqual(["opencode", "claude-code", "antigravity", "codex"])
+    for (const rt of body.runtimes) {
+      expect(rt.installUrl).toMatch(/^https:\/\//)
+      expect(rt.shortLabel.length).toBeGreaterThan(0)
+      expect(typeof rt.installed).toBe("boolean")
+      expect(typeof rt.enabled).toBe("boolean")
+      expect(typeof rt.available).toBe("boolean")
+    }
   })
 })

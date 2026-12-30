@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm"
 import { Hono } from "hono"
 import { z } from "zod"
 import { capabilitiesFor } from "../core/runtime-capabilities"
+import { runtimeDiscovery } from "../core/runtime-discovery"
 import { db } from "../db/index"
 import { repos } from "../db/schema"
 import {
@@ -128,7 +129,19 @@ repoRoutes.post("/", async (c) => {
     return c.json({ error: `Local path does not exist: ${body.localPath}` }, 400)
   }
 
-  const runtimeType = body.runtimeType ?? "opencode"
+  const catalog = await runtimeDiscovery.getCatalog()
+  const runtimeType = body.runtimeType ?? catalog.defaultRuntime ?? "opencode"
+  const requestedRuntime = catalog.runtimes.find((r) => r.id === runtimeType)
+  if (body.runtimeType && requestedRuntime && !requestedRuntime.available) {
+    return c.json(
+      {
+        error: requestedRuntime.installed
+          ? `${requestedRuntime.name} 当前已停用或版本不满足要求，请先在「系统设置 → 执行引擎」中启用`
+          : `${requestedRuntime.name} 尚未安装，请先安装后在「系统设置 → 执行引擎」中重新检测`,
+      },
+      400,
+    )
+  }
 
   const [existing] = await db
     .select({ id: repos.id, name: repos.name })
@@ -154,6 +167,11 @@ repoRoutes.post("/", async (c) => {
     createdAt: now,
     updatedAt: now,
   })
+
+  if (requestedRuntime && !requestedRuntime.available) {
+    const [repo] = await db.select().from(repos).where(eq(repos.id, id))
+    return c.json({ ...repo, capabilities: capabilitiesFor(repo.runtimeType) }, 201)
+  }
 
   try {
     await runtimeManager.start(id, body.localPath, runtimeType)
@@ -249,13 +267,23 @@ repoRoutes.post("/:id/start", async (c) => {
     .from(repos)
     .where(eq(repos.id, c.req.param("id")))
   if (!repo) return c.json({ error: "Repo not found" }, 404)
-  try {
-    await runtimeManager.start(repo.id, repo.localPath, repo.runtimeType ?? undefined)
-    const companions = await runtimeManager.startCompanionRuntimes(
-      repo.id,
-      repo.localPath,
-      repo.runtimeType ?? undefined,
+  const catalog = await runtimeDiscovery.getCatalog()
+  const primaryRuntime = repo.runtimeType ?? catalog.defaultRuntime ?? undefined
+  const primaryStatus = primaryRuntime ? catalog.runtimes.find((r) => r.id === primaryRuntime) : undefined
+  if (!primaryRuntime || (primaryStatus && !primaryStatus.available)) {
+    const label = primaryStatus?.name ?? primaryRuntime ?? "默认引擎"
+    return c.json(
+      {
+        error: primaryStatus?.installed
+          ? `${label} 当前已停用或版本不满足要求，请在「系统设置 → 执行引擎」中启用或切换仓库引擎`
+          : `${label} 尚未安装，请在「系统设置 → 执行引擎」查看安装指引或切换仓库引擎`,
+      },
+      400,
     )
+  }
+  try {
+    await runtimeManager.start(repo.id, repo.localPath, primaryRuntime)
+    const companions = await runtimeManager.startCompanionRuntimes(repo.id, repo.localPath, primaryRuntime)
     await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repo.id))
     return c.json({
       status: "active",
@@ -413,6 +441,19 @@ repoRoutes.patch("/:id/runtime", async (c) => {
 
   if (repo.runtimeType === body.runtimeType) {
     return c.json({ runtimeType: body.runtimeType })
+  }
+
+  const catalog = await runtimeDiscovery.getCatalog()
+  const targetStatus = catalog.runtimes.find((r) => r.id === body.runtimeType)
+  if (targetStatus && !targetStatus.available) {
+    return c.json(
+      {
+        error: targetStatus.installed
+          ? `${targetStatus.name} 当前已停用或版本不满足要求，请先在「系统设置 → 执行引擎」中启用`
+          : `${targetStatus.name} 尚未安装，请先安装后在「系统设置 → 执行引擎」中重新检测`,
+      },
+      400,
+    )
   }
 
   const wasRunning = runtimeManager.isRunning(id) || repo.status === "active"

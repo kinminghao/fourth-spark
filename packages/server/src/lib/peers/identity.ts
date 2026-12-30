@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { hostname, networkInterfaces, platform } from "node:os"
 import { eq, inArray } from "drizzle-orm"
+import { runtimeDiscovery } from "../../core/runtime-discovery"
 import { db } from "../../db/index"
 import { type PeerCapabilities, type PeerSyncScope, settings } from "../../db/schema"
 import { APP_VERSION, PORT } from "../config"
@@ -187,8 +188,9 @@ async function ensureIdentityLoaded() {
 }
 
 export function getLocalCapabilities(): PeerCapabilities {
+  const discovered = runtimeDiscovery.getCachedAvailableRuntimeIds()
   return {
-    runtimes: runtimeManager.listProviders().map((p) => p.id),
+    runtimes: discovered ?? runtimeManager.listProviders().map((p) => p.id),
     version: APP_VERSION,
     hostname: defaultPeerName(),
     platform: platform(),

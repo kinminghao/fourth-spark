@@ -1,4 +1,4 @@
-import { AlertTriangle, Box, ChevronDown, FolderSearch, GitBranch, Loader2 } from "lucide-react"
+import { AlertTriangle, Box, ChevronDown, ExternalLink, FolderSearch, GitBranch, Loader2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { cloneRepo, listGitHosts, listRuntimes, type RuntimeInfo, resolveRepo } from "../lib/api-client"
@@ -18,7 +18,7 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
   const [gitUrl, setGitUrl] = useState("")
   const [cloneTargetDir, setCloneTargetDir] = useState("")
   const [showCloneDirPicker, setShowCloneDirPicker] = useState(false)
-  const [runtimeType, setRuntimeType] = useState("opencode")
+  const [runtimeType, setRuntimeType] = useState("")
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [runtimesLoading, setRuntimesLoading] = useState(true)
   const [runtimesError, setRuntimesError] = useState<string | null>(null)
@@ -34,7 +34,8 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
       .then((result) => {
         if (cancelled) return
         setRuntimes(result.runtimes)
-        setRuntimeType(result.defaultRuntime)
+        const firstAvailable = result.runtimes.find((r) => r.available !== false)?.id
+        setRuntimeType(result.defaultRuntime ?? firstAvailable ?? result.runtimes[0]?.id ?? "")
         setRuntimesError(null)
       })
       .catch((err: unknown) => {
@@ -48,7 +49,17 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
     }
   }, [])
 
-  const canSubmit = name.trim() !== "" && gitUrl.trim() !== "" && localPath.trim() !== "" && !resolving && !cloning
+  const selectedRuntime = runtimes.find((runtime) => runtime.id === runtimeType)
+  const hasAnyAvailableRuntime = runtimes.some((r) => r.available !== false)
+  const selectedRuntimeUnavailable = Boolean(selectedRuntime && selectedRuntime.available === false)
+
+  const canSubmit =
+    name.trim() !== "" &&
+    gitUrl.trim() !== "" &&
+    localPath.trim() !== "" &&
+    !resolving &&
+    !cloning &&
+    !(hasAnyAvailableRuntime && selectedRuntimeUnavailable)
 
   const parseApiError = (err: unknown): string => {
     const msg = err instanceof Error ? err.message : "操作失败"
@@ -153,7 +164,8 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
   const handleSubmit = async () => {
     if (!canSubmit) return
     setError("")
-    const repo = await addRepo(name.trim(), gitUrl.trim(), localPath.trim(), runtimeType)
+    const effectiveRuntimeArg = selectedRuntimeUnavailable ? undefined : runtimeType || undefined
+    const repo = await addRepo(name.trim(), gitUrl.trim(), localPath.trim(), effectiveRuntimeArg)
     if (repo) onClose()
   }
 
@@ -351,38 +363,90 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
         )}
 
         <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-fg-3">运行时</span>
-          <div className="flex flex-wrap gap-2">
-            {runtimes.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={runtimeType === opt.id}
-                onClick={() => setRuntimeType(opt.id)}
-                className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-all duration-150 ${
-                  runtimeType === opt.id
-                    ? "border-blue-500/50 bg-blue-500/12 text-accent shadow-2xs"
-                    : "border-line bg-base text-fg-3 hover:border-line-hard hover:bg-elevated hover:text-fg"
-                }`}
-              >
-                {opt.name}
-              </button>
-            ))}
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-fg-3">执行引擎</span>
+            <button
+              type="button"
+              onClick={() => {
+                onClose()
+                navigate("/settings?tab=runtimes")
+              }}
+              className="text-[11px] font-medium text-accent hover:opacity-80"
+            >
+              管理引擎与安装指引 →
+            </button>
           </div>
-          <span className="text-[11px] text-fg-4" aria-live="polite">
-            {runtimesLoading
-              ? "正在加载运行时…"
-              : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "antigravity"
-                ? "需要本地安装 Antigravity CLI (agy) 并完成登录"
-                : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "codex"
-                  ? "需要本地安装 Codex CLI (codex) 并完成登录"
-                  : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "claude-code"
-                    ? "需要本地安装 Claude Code CLI (claude) 并完成登录"
-                    : "需要本地安装 OpenCode CLI"}
-          </span>
-          {runtimesError && (
-            <span className="text-[11px] text-warn">运行时列表暂不可用，仍可使用默认 OpenCode。{runtimesError}</span>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {runtimes.map((opt) => {
+              const unavailable = opt.available === false
+              const statusTag =
+                !opt.installed && opt.installed !== undefined
+                  ? "未安装"
+                  : opt.versionSupported === false
+                    ? "版本过低"
+                    : opt.userDisabled
+                      ? "已停用"
+                      : null
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={runtimeType === opt.id}
+                  onClick={() => setRuntimeType(opt.id)}
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-all duration-150 ${
+                    runtimeType === opt.id
+                      ? unavailable
+                        ? "border-amber-500/50 bg-amber-500/10 text-warn shadow-2xs"
+                        : "border-blue-500/50 bg-blue-500/12 text-accent shadow-2xs"
+                      : unavailable
+                        ? "border-line/70 bg-base/50 text-fg-5 hover:border-line hover:text-fg-3"
+                        : "border-line bg-base text-fg-3 hover:border-line-hard hover:bg-elevated hover:text-fg"
+                  }`}
+                >
+                  <span>{opt.name}</span>
+                  {statusTag && (
+                    <span className="rounded bg-elevated px-1 py-px text-[10px] font-normal text-fg-4">
+                      {statusTag}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-fg-4" aria-live="polite">
+            {runtimesLoading ? (
+              <span>正在检测本机执行引擎…</span>
+            ) : selectedRuntimeUnavailable && selectedRuntime ? (
+              <span className="flex flex-wrap items-center gap-1.5 text-warn">
+                <span>
+                  {selectedRuntime.installed === false
+                    ? `${selectedRuntime.name} 尚未安装`
+                    : selectedRuntime.versionWarning
+                      ? selectedRuntime.versionWarning
+                      : `${selectedRuntime.name} 当前已停用`}
+                </span>
+                {selectedRuntime.installUrl && (
+                  <a
+                    href={selectedRuntime.installUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 font-medium text-accent underline hover:opacity-80"
+                  >
+                    安装指引
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </span>
+            ) : selectedRuntime ? (
+              <span>
+                {selectedRuntime.description ?? `已就绪：${selectedRuntime.name}`}
+                {selectedRuntime.version ? `（${selectedRuntime.version}）` : ""}
+              </span>
+            ) : (
+              <span>暂未检测到可用的执行引擎，可先添加仓库再安装</span>
+            )}
+          </div>
+          {runtimesError && <span className="text-[11px] text-warn">运行时列表暂不可用。{runtimesError}</span>}
         </div>
 
         {error && (

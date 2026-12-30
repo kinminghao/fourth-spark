@@ -247,6 +247,7 @@ function CustomAgentForm({
   const [showPreview, setShowPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinnedModels, setPinnedModels] = useState<ModelInfo[]>([])
+  const [runtimes, setRuntimes] = useState<api.RuntimeInfo[]>([])
   const [sessionConfigModelChoices, setSessionConfigModelChoices] = useState<Array<{ value: string; label: string }>>(
     [],
   )
@@ -257,6 +258,19 @@ function CustomAgentForm({
   const isCodex = runtimeType === "codex"
   const isClaudeCode = runtimeType === "claude-code"
   const usesSessionConfig = isAntigravity || isCodex || isClaudeCode
+
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .listRuntimes()
+      .then((res) => {
+        if (!cancelled) setRuntimes(res.runtimes)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (!usesSessionConfig && !baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
@@ -416,10 +430,31 @@ function CustomAgentForm({
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">跟随仓库默认</option>
-            <option value="opencode">OpenCode</option>
-            <option value="antigravity">Antigravity</option>
-            <option value="codex">Codex</option>
-            <option value="claude-code">Claude Code</option>
+            {(runtimes.length > 0
+              ? runtimes
+              : [
+                  { id: "opencode", name: "OpenCode" },
+                  { id: "antigravity", name: "Antigravity" },
+                  { id: "codex", name: "Codex" },
+                  { id: "claude-code", name: "Claude Code" },
+                ]
+            ).map((rt) => {
+              const info = "available" in rt ? rt : undefined
+              const suffix =
+                info?.installed === false
+                  ? "（未安装）"
+                  : info?.versionSupported === false
+                    ? "（版本过低）"
+                    : info?.userDisabled
+                      ? "（已停用）"
+                      : ""
+              return (
+                <option key={rt.id} value={rt.id}>
+                  {rt.name}
+                  {suffix}
+                </option>
+              )
+            })}
           </select>
         </label>
         {isAntigravity || isClaudeCode ? (

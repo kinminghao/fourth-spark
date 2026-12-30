@@ -103,9 +103,16 @@ function createLeaseAccountPool(leaseClient: LeaseClient, keeper: LeaseKeeper): 
 // ---------------------------------------------------------------------------
 
 const DEFAULT_RUNTIME_ID = "opencode"
-const COMPANION_RUNTIMES = ["opencode", "antigravity", "codex", "claude-code"] as const
+const COMPANION_RUNTIMES = ["opencode", "claude-code", "antigravity", "codex"] as const
 
-export function createDefaultRuntimeManager(): RuntimeManager {
+export type RuntimeManagerOptions = {
+  /** Optional predicate checking whether a runtime is installed and enabled by the user. */
+  isRuntimeAvailable?: (runtimeId: string) => Promise<boolean> | boolean
+  /** Optional startup hook (e.g. warming runtime CLI discovery cache). */
+  onStartup?: () => Promise<void> | void
+}
+
+export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {}): RuntimeManager {
   const providers = new Map<string, RuntimeProvider>()
   const runtimeClients = new Map<string, { providerId: string; client: RuntimeClient }>()
   const repoDefaultRuntime = new Map<string, string>()
@@ -270,6 +277,10 @@ export function createDefaultRuntimeManager(): RuntimeManager {
       for (const candidate of COMPANION_RUNTIMES) {
         if (candidate === primary) continue
         if (!providers.has(candidate)) continue
+        if (options.isRuntimeAvailable) {
+          const available = await Promise.resolve(options.isRuntimeAvailable(candidate)).catch(() => false)
+          if (!available) continue
+        }
         try {
           await manager.ensureRuntime(repoId, localPath, candidate)
           started.push(candidate)
@@ -354,6 +365,11 @@ export function createDefaultRuntimeManager(): RuntimeManager {
     },
 
     async startAll(): Promise<void> {
+      if (options.onStartup) {
+        await Promise.resolve(options.onStartup()).catch((err) =>
+          logger.warn({ err }, "runtime manager startup hook failed"),
+        )
+      }
       if (isWorkerMode()) {
         const cfg = getWorkerConfig()
         if (!cfg) throw new Error("Worker config unavailable despite worker mode being active")
@@ -393,13 +409,16 @@ export function createDefaultRuntimeManager(): RuntimeManager {
         if (repoAttached) {
           attachedCount += 1
           // When an already-running OpenCode process is attached, also prepare
-          // zero-process companion clients (Antigravity, Codex, Claude Code) if available on this machine.
-          for (const companion of ["antigravity", "codex", "claude-code"] as const) {
-            if (providers.has(companion)) {
-              await manager.ensureRuntime(repo.id, repo.localPath, companion).catch((err) => {
-                logger.warn({ err, repoId: repo.id, runtimeId: companion }, "companion runtime init failed on attach")
-              })
+          // available zero-process companion clients (Claude Code, Antigravity, Codex) if enabled.
+          for (const companion of ["claude-code", "antigravity", "codex"] as const) {
+            if (!providers.has(companion)) continue
+            if (options.isRuntimeAvailable) {
+              const available = await Promise.resolve(options.isRuntimeAvailable(companion)).catch(() => false)
+              if (!available) continue
             }
+            await manager.ensureRuntime(repo.id, repo.localPath, companion).catch((err) => {
+              logger.warn({ err, repoId: repo.id, runtimeId: companion }, "companion runtime init failed on attach")
+            })
           }
           if (repo.status !== "active") {
             await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repo.id))

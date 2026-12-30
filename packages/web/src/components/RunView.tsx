@@ -114,8 +114,9 @@ function ContextInfo({
 
 const MAX_NEW_HEIGHT_PX = 144
 
-const RUNTIME_SWITCH_OPTIONS: Array<{ id: string; shortLabel: string; label: string }> = [
+const FALLBACK_RUNTIME_SWITCH_OPTIONS: Array<{ id: string; shortLabel: string; label: string }> = [
   { id: "opencode", shortLabel: "OC", label: "OpenCode" },
+  { id: "claude-code", shortLabel: "CC", label: "Claude Code" },
   { id: "antigravity", shortLabel: "AGY", label: "Antigravity" },
   { id: "codex", shortLabel: "CDX", label: "Codex" },
   { id: "claude-code", shortLabel: "CC", label: "Claude Code" },
@@ -140,6 +141,7 @@ function NewSessionInput({
   runtimes?: RuntimeInfo[]
   allowRepoSelect?: boolean
 }) {
+  const navigate = useNavigate()
   const [draft, setDraft] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [customAgentId, setCustomAgentId] = useState("")
@@ -162,7 +164,25 @@ function NewSessionInput({
   const customAgents = useCustomAgentStore((state) => state.agents)
   const visibleAgents = customAgents.filter(isCollaboratorAgent)
   const selectedAgent = visibleAgents.find((a) => a.id === customAgentId)
-  const effectiveRuntime = runtimeOverride ?? selectedAgent?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
+  const availableRuntimes = useMemo(() => runtimes.filter((r) => r.available !== false), [runtimes])
+  const noRuntimeAvailable = runtimes.length > 0 && availableRuntimes.length === 0
+  const runtimeSwitchOptions = useMemo(
+    () =>
+      runtimes.length > 0
+        ? availableRuntimes.map((r) => ({
+            id: r.id,
+            shortLabel: r.shortLabel ?? runtimeShortTag(r.id) ?? r.id,
+            label: r.name,
+          }))
+        : FALLBACK_RUNTIME_SWITCH_OPTIONS,
+    [runtimes, availableRuntimes],
+  )
+  const rawRuntime =
+    runtimeOverride ?? selectedAgent?.runtimeType ?? activeRepo?.runtimeType ?? availableRuntimes[0]?.id ?? "opencode"
+  const effectiveRuntime =
+    availableRuntimes.length > 0 && !availableRuntimes.some((r) => r.id === rawRuntime)
+      ? availableRuntimes[0].id
+      : rawRuntime
   const effectiveCapabilities = resolveCapabilities(effectiveRuntime, activeRepo, runtimes) ?? capabilities
   const usesSessionConfig =
     effectiveCapabilities?.sessionConfig === true ||
@@ -591,6 +611,7 @@ function NewSessionInput({
               onClick={submit}
               disabled={
                 submitting ||
+                noRuntimeAvailable ||
                 !activeRepoId ||
                 (!draft.trim() && !hasContext && attachments.length === 0 && foldedTexts.length === 0)
               }
@@ -602,40 +623,53 @@ function NewSessionInput({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 border-t border-line/70 bg-base/45 px-4 py-2 rounded-b-2xl">
-            <div
-              role="group"
-              aria-label="选择执行引擎"
-              className="inline-flex shrink-0 items-center rounded-lg border border-line/80 bg-elevated/65 p-0.5"
-            >
-              {RUNTIME_SWITCH_OPTIONS.map((rt) => {
-                const active = effectiveRuntime === rt.id
-                return (
-                  <button
-                    key={rt.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setRuntimeOverride(rt.id)
-                      setConfigOverrides(buildAgentConfigOverrides(selectedAgent, rt.id))
-                    }}
-                    className={clsx(
-                      "rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-all duration-150",
-                      active
-                        ? rt.id === "antigravity"
-                          ? "bg-base text-success shadow-xs ring-1 ring-line/60"
-                          : rt.id === "codex"
-                            ? "bg-base text-warn shadow-xs ring-1 ring-line/60"
-                            : rt.id === "claude-code"
-                              ? "bg-base text-purple shadow-xs ring-1 ring-line/60"
-                              : "bg-base text-accent shadow-xs ring-1 ring-line/60"
-                        : "text-fg-4 hover:text-fg-2",
-                    )}
-                  >
-                    {rt.label}
-                  </button>
-                )
-              })}
-            </div>
+            {noRuntimeAvailable ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-warn">
+                <span>当前尚未启用任何执行引擎</span>
+                <button
+                  type="button"
+                  onClick={() => navigate("/settings?tab=runtimes")}
+                  className="font-medium text-accent underline hover:opacity-80"
+                >
+                  前往安装或启用 →
+                </button>
+              </div>
+            ) : (
+              <div
+                role="group"
+                aria-label="选择执行引擎"
+                className="inline-flex shrink-0 items-center rounded-lg border border-line/80 bg-elevated/65 p-0.5"
+              >
+                {runtimeSwitchOptions.map((rt) => {
+                  const active = effectiveRuntime === rt.id
+                  return (
+                    <button
+                      key={rt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setRuntimeOverride(rt.id)
+                        setConfigOverrides(buildAgentConfigOverrides(selectedAgent, rt.id))
+                      }}
+                      className={clsx(
+                        "rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-all duration-150",
+                        active
+                          ? rt.id === "antigravity"
+                            ? "bg-base text-success shadow-xs ring-1 ring-line/60"
+                            : rt.id === "codex"
+                              ? "bg-base text-warn shadow-xs ring-1 ring-line/60"
+                              : rt.id === "claude-code"
+                                ? "bg-base text-purple shadow-xs ring-1 ring-line/60"
+                                : "bg-base text-accent shadow-xs ring-1 ring-line/60"
+                          : "text-fg-4 hover:text-fg-2",
+                      )}
+                    >
+                      {rt.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             {linkedIssueLabel && (
               <>
                 <span className="shrink-0 font-mono text-[11px] text-fg-4">关联</span>

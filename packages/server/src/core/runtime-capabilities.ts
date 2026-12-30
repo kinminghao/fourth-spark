@@ -21,6 +21,10 @@ export type RuntimeCapabilities = {
 export type RuntimeInfo = {
   id: string
   name: string
+  shortLabel: string
+  description: string
+  installUrl: string
+  minVersion?: string
   capabilities: RuntimeCapabilities
 }
 
@@ -105,15 +109,48 @@ const CODEX: RuntimeCapabilities = {
 }
 
 export const RUNTIME_INFO: RuntimeInfo[] = [
-  { id: "opencode", name: "OpenCode", capabilities: OPENCODE },
-  { id: "claude-code", name: "Claude Code", capabilities: CLAUDE_CODE },
-  { id: "antigravity", name: "Antigravity", capabilities: ANTIGRAVITY },
-  { id: "codex", name: "Codex", capabilities: CODEX },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    shortLabel: "OC",
+    description: "开源终端 AI 编程代理，支持多模型聚合、子会话与插件扩展",
+    installUrl: "https://opencode.ai/docs",
+    minVersion: "1.4.0",
+    capabilities: OPENCODE,
+  },
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    shortLabel: "CC",
+    description: "Anthropic 官方终端编程代理，支持原生工具审批、Thinking 档位与费用统计",
+    installUrl: "https://docs.anthropic.com/en/docs/claude-code/overview",
+    capabilities: CLAUDE_CODE,
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    shortLabel: "AGY",
+    description: "Google Antigravity CLI，支持实时会话配置与思考档位切换",
+    installUrl: "https://antigravity.google/docs/cli/",
+    capabilities: ANTIGRAVITY,
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    shortLabel: "CDX",
+    description: "OpenAI Codex CLI，支持沙箱审批、会话回退与多线程恢复",
+    installUrl: "https://github.com/openai/codex",
+    capabilities: CODEX,
+  },
 ]
 
 export const RUNTIME_IDS = ["opencode", "claude-code", "antigravity", "codex"] as const
 
 const BY_ID = new Map(RUNTIME_INFO.map((runtime) => [runtime.id, runtime]))
+
+export function getRuntimeInfo(runtimeType: string): RuntimeInfo | undefined {
+  return BY_ID.get(runtimeType)
+}
 
 export function capabilitiesFor(runtimeType?: string | null): RuntimeCapabilities {
   return BY_ID.get(runtimeType ?? "opencode")?.capabilities ?? OPENCODE
