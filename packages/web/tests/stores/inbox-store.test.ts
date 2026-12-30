@@ -38,7 +38,8 @@ describe("useInboxStore", () => {
     localStorage.clear()
     useInboxStore.setState({
       items: [],
-      counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 },
+      bookmarkedItems: [],
+      counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 },
       bucket: "inbox",
       repoFilter: null,
       agentFilter: null,
@@ -75,6 +76,7 @@ describe("useInboxStore", () => {
             inbox: items.length,
             unread: items.filter((i) => i.readAt === null).length,
             running: 0,
+            bookmarked: 0,
             snoozed: 0,
             archived: 0,
           },
@@ -159,7 +161,14 @@ describe("useInboxStore", () => {
               eventType: liveStatus === "busy" ? "running" : "completed",
             }),
           ],
-          counts: { inbox: 1, unread: 0, running: liveStatus === "busy" ? 1 : 0, snoozed: 0, archived: 0 },
+          counts: {
+            inbox: 1,
+            unread: 0,
+            running: liveStatus === "busy" ? 1 : 0,
+            bookmarked: 0,
+            snoozed: 0,
+            archived: 0,
+          },
         }
         return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } })
       }
@@ -229,7 +238,14 @@ describe("useInboxStore", () => {
         return new Response(
           JSON.stringify({
             items,
-            counts: { inbox: items.length, unread: 0, running: inInbox ? 0 : 1, snoozed: 0, archived: 0 },
+            counts: {
+              inbox: items.length,
+              unread: 0,
+              running: inInbox ? 0 : 1,
+              bookmarked: 0,
+              snoozed: 0,
+              archived: 0,
+            },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         )
@@ -318,7 +334,7 @@ describe("useInboxStore", () => {
         return new Response(
           JSON.stringify({
             items: [makeItem({ sessionId: "s-live", repoId: "r1", liveStatus: "busy", readAt: 100 })],
-            counts: { inbox: 1, unread: 0, running: 1, snoozed: 0, archived: 0 },
+            counts: { inbox: 1, unread: 0, running: 1, bookmarked: 0, snoozed: 0, archived: 0 },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         )
@@ -414,7 +430,7 @@ describe("useInboxStore", () => {
         return new Response(
           JSON.stringify({
             items: [],
-            counts: { inbox: 0, unread: 0, running: 0, snoozed: 0, archived: 0 },
+            counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         )
@@ -465,5 +481,86 @@ describe("useInboxStore", () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(useInboxStore.getState().sourceFilter).toBeNull()
     expect(localStorage.getItem("fourth-spark:inbox-source-filter")).toBeNull()
+  })
+
+  test("bookmark moves item from inbox into bookmarkedItems while keeping active session open", async () => {
+    let bookmarked = false
+    const sessionItem = () =>
+      makeItem({
+        sessionId: "s-fav",
+        repoId: "r1",
+        repoName: "org/repo-a",
+        triageStatus: bookmarked ? "bookmarked" : "inbox",
+        bookmarkedAt: bookmarked ? 5000 : null,
+        readAt: 100,
+      })
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString()
+      const method = init?.method ?? "GET"
+      const body = typeof init?.body === "string" ? init.body : undefined
+
+      if (url.startsWith("/api/inbox") && method === "GET") {
+        const isBookmarkedReq = url.includes("bucket=bookmarked")
+        const list = isBookmarkedReq ? (bookmarked ? [sessionItem()] : []) : bookmarked ? [] : [sessionItem()]
+        return new Response(
+          JSON.stringify({
+            items: list,
+            counts: {
+              inbox: bookmarked ? 0 : 1,
+              unread: 0,
+              running: 0,
+              bookmarked: bookmarked ? 1 : 0,
+              snoozed: 0,
+              archived: 0,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+
+      if (url.startsWith("/api/inbox/") && method === "PATCH") {
+        const parsed = body ? (JSON.parse(body) as { action?: string }) : {}
+        if (parsed.action === "bookmark") bookmarked = true
+        if (parsed.action === "unbookmark") bookmarked = false
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+
+      if (url.includes("/sessions/snapshot/")) {
+        return new Response(
+          JSON.stringify({
+            session: { id: "s-fav", title: "Task s-fav" },
+            todos: [],
+            status: { type: "idle" },
+            links: { issues: [], pullRequests: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify({ messages: [], total: 0, hasMore: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+
+      return new Response("{}", { status: 200 })
+    }) as typeof fetch
+
+    await useInboxStore.getState().loadInbox()
+    await useInboxStore.getState().selectItem("s-fav")
+    expect(useInboxStore.getState().items).toHaveLength(1)
+    expect(useInboxStore.getState().bookmarkedItems).toHaveLength(0)
+
+    await useInboxStore.getState().performAction("s-fav", "bookmark")
+    expect(useInboxStore.getState().items).toHaveLength(0)
+    expect(useInboxStore.getState().bookmarkedItems.map((i) => i.sessionId)).toEqual(["s-fav"])
+    expect(useInboxStore.getState().selectedSessionId).toBe("s-fav")
+    expect(useInboxStore.getState().detail?.item.triageStatus).toBe("bookmarked")
+
+    await useInboxStore.getState().performAction("s-fav", "unbookmark")
+    expect(useInboxStore.getState().items.map((i) => i.sessionId)).toEqual(["s-fav"])
+    expect(useInboxStore.getState().bookmarkedItems).toHaveLength(0)
   })
 })
