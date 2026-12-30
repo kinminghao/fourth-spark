@@ -30,6 +30,7 @@ import { useAsyncData } from "../hooks/use-async-data"
 import type {
   AgentMemory,
   AgentRole,
+  AgentRuntimeConfigs,
   AgentSession,
   BaseAgentOption,
   ConsolidationStats,
@@ -905,6 +906,7 @@ function ConfigSection({
     model?: string | null
     variant?: string | null
     mode?: string | null
+    runtimeConfigs?: AgentRuntimeConfigs
     memoryModel?: string | null
     role?: AgentRole
     systemPrompt?: string
@@ -922,6 +924,10 @@ function ConfigSection({
   const [model, setModel] = useState(agent.model ?? "")
   const [variant, setVariant] = useState(agent.variant ?? "")
   const [mode, setMode] = useState(agent.mode ?? "")
+  const [runtimeConfigs, setRuntimeConfigs] = useState<AgentRuntimeConfigs>(() => ({ ...(agent.runtimeConfigs ?? {}) }))
+  const [profileTab, setProfileTab] = useState<string>("codex")
+  const [profileModelChoices, setProfileModelChoices] = useState<Array<{ value: string; label: string }>>([])
+  const [profileThoughtChoices, setProfileThoughtChoices] = useState<Array<{ value: string; label: string }>>([])
   const [memoryModel, setMemoryModel] = useState(agent.memoryModel ?? "")
   const [systemPrompt, setSystemPrompt] = useState(agent.systemPrompt)
   const [showPreview, setShowPreview] = useState(false)
@@ -979,6 +985,34 @@ function ConfigSection({
       cancelled = true
     }
   }, [activeRepoId, usesSessionConfig, runtimeType])
+
+  useEffect(() => {
+    const repoKey = activeRepoId || "__commander__"
+    const isSessionCfgTab = profileTab === "codex" || profileTab === "claude-code" || profileTab === "antigravity"
+    if (!editing || !isSessionCfgTab) {
+      setProfileModelChoices([])
+      setProfileThoughtChoices([])
+      return
+    }
+    let cancelled = false
+    void api
+      .getDefaultSessionConfig(repoKey, profileTab)
+      .then((cfg) => {
+        if (cancelled) return
+        const controls = getConfigControls(cfg)
+        setProfileModelChoices(controls.find((c) => c.configId === "model")?.options ?? [])
+        setProfileThoughtChoices(controls.find((c) => c.configId === "thought_level")?.options ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProfileModelChoices([])
+          setProfileThoughtChoices([])
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [editing, activeRepoId, profileTab])
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -1049,6 +1083,15 @@ function ConfigSection({
     if (!isSystem && !usesSessionConfig && !baseAgent) return
     setSaving(true)
     try {
+      const nextRuntimeConfigs: AgentRuntimeConfigs = { ...runtimeConfigs }
+      if (runtimeType) {
+        nextRuntimeConfigs[runtimeType] = {
+          ...(nextRuntimeConfigs[runtimeType] ?? {}),
+          ...(model.trim() ? { model: model.trim() } : {}),
+          ...(variant.trim() ? { variant: variant.trim() } : {}),
+          ...(usesSessionConfig && mode.trim() ? { mode: mode.trim() } : {}),
+        }
+      }
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
@@ -1058,6 +1101,7 @@ function ConfigSection({
         model: model.trim() || null,
         variant: variant.trim() || null,
         mode: usesSessionConfig ? mode.trim() || null : null,
+        runtimeConfigs: nextRuntimeConfigs,
         memoryModel: memoryModel.trim() || null,
         systemPrompt,
         systemPromptPosition: spPosition,
@@ -1144,6 +1188,32 @@ function ConfigSection({
             <span className="w-20 shrink-0 text-fg-5">记忆模型</span>
             <span className="font-mono text-fg">{agent.memoryModel || "跟随主模型"}</span>
           </div>
+          {agent.runtimeConfigs && Object.keys(agent.runtimeConfigs).length > 0 && (
+            <div className="flex items-start gap-2 text-xs">
+              <span className="w-20 shrink-0 pt-0.5 text-fg-5">引擎预设</span>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(agent.runtimeConfigs).map(([rt, cfg]) => {
+                  if (!cfg) return null
+                  const summary = [
+                    cfg.model ? `model=${cfg.model}` : null,
+                    cfg.variant ? `thinking=${cfg.variant}` : null,
+                    cfg.mode ? `mode=${cfg.mode}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                  if (!summary) return null
+                  return (
+                    <span
+                      key={rt}
+                      className="rounded-md border border-line bg-base px-2 py-0.5 font-mono text-[11px] text-fg-3"
+                    >
+                      <span className="font-semibold text-fg">{rt}</span>: {summary}
+                    </span>
+                  )
+                })}
+              </div>
+            </div>
+          )}
           {agent.fragments.length > 0 && (
             <div className="flex items-start gap-2 text-xs">
               <span className="w-20 shrink-0 pt-0.5 text-fg-5">片段</span>
@@ -1440,6 +1510,159 @@ function ConfigSection({
           </div>
         )}
       </div>
+      {/* Per-Runtime Independent Profiles */}
+      <div className="space-y-2.5 rounded-lg border border-line bg-base/50 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-medium text-fg-2">多引擎独立参数预设</span>
+            <p className="text-[11px] text-fg-5">按执行引擎分别保存模型、Thinking 与权限模式，切换引擎时自动匹配。</p>
+          </div>
+          <div className="flex gap-1 rounded-lg border border-line bg-base p-0.5">
+            {(
+              [
+                { id: "codex", label: "Codex" },
+                { id: "claude-code", label: "Claude Code" },
+                { id: "antigravity", label: "Antigravity" },
+                { id: "opencode", label: "OpenCode" },
+              ] as const
+            ).map((tab) => {
+              const hasCfg = Boolean(
+                runtimeConfigs[tab.id]?.model || runtimeConfigs[tab.id]?.variant || runtimeConfigs[tab.id]?.mode,
+              )
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setProfileTab(tab.id)}
+                  className={clsx(
+                    "rounded-md px-2 py-1 font-mono text-[11px] transition-colors",
+                    profileTab === tab.id ? "bg-blue-500/15 font-semibold text-blue-400" : "text-fg-4 hover:text-fg-2",
+                  )}
+                >
+                  {tab.label}
+                  {hasCfg && (
+                    <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {(() => {
+          const cur = runtimeConfigs[profileTab] ?? {}
+          const updateTabField = (field: "model" | "variant" | "mode", val: string) => {
+            setRuntimeConfigs((prev) => {
+              const nextEntry = { ...(prev[profileTab] ?? {}) }
+              if (val.trim()) nextEntry[field] = val.trim()
+              else delete nextEntry[field]
+              const next = { ...prev }
+              if (Object.keys(nextEntry).length > 0) next[profileTab] = nextEntry
+              else delete next[profileTab]
+              return next
+            })
+          }
+          const isTabSessionConfig = profileTab !== "opencode"
+          return (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <label className="block">
+                <span className="text-[11px] text-fg-4">模型</span>
+                <select
+                  value={cur.model ?? ""}
+                  onChange={(e) => updateTabField("model", e.target.value)}
+                  className="mt-1 w-full rounded-md border border-line bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">默认模型</option>
+                  {cur.model &&
+                    !(isTabSessionConfig
+                      ? profileModelChoices.some((m) => m.value === cur.model)
+                      : pinnedModels.some((m) => m.id === cur.model)) && <option value={cur.model}>{cur.model}</option>}
+                  {isTabSessionConfig
+                    ? profileModelChoices.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))
+                    : pinnedModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name || m.id}
+                        </option>
+                      ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[11px] text-fg-4">{isTabSessionConfig ? "Thinking" : "Variant"}</span>
+                <select
+                  value={cur.variant ?? ""}
+                  onChange={(e) => updateTabField("variant", e.target.value)}
+                  className="mt-1 w-full rounded-md border border-line bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">默认</option>
+                  {isTabSessionConfig ? (
+                    profileThoughtChoices.length > 0 ? (
+                      profileThoughtChoices.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label || opt.value}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="low">low</option>
+                        <option value="medium">medium</option>
+                        <option value="high">high</option>
+                        <option value="xhigh">xhigh</option>
+                        <option value="max">max</option>
+                      </>
+                    )
+                  ) : (
+                    <>
+                      <option value="high">high</option>
+                      <option value="max">max</option>
+                    </>
+                  )}
+                </select>
+              </label>
+
+              {isTabSessionConfig && (
+                <label className="block">
+                  <span className="text-[11px] text-fg-4">权限模式</span>
+                  <select
+                    value={cur.mode ?? ""}
+                    onChange={(e) => updateTabField("mode", e.target.value)}
+                    className="mt-1 w-full rounded-md border border-line bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="">默认{agent.role === "commander" ? "（指挥官自动 Bypass）" : ""}</option>
+                    <option value="bypass">bypass（免审 + 黑名单保护）</option>
+                    {profileTab === "codex" ? (
+                      <>
+                        <option value="on-request">on-request（按需审批）</option>
+                        <option value="untrusted">untrusted（严格审批）</option>
+                        <option value="read-only">read-only（只读）</option>
+                      </>
+                    ) : profileTab === "claude-code" ? (
+                      <>
+                        <option value="auto">auto（智能审批）</option>
+                        <option value="acceptEdits">acceptEdits（自动改文件）</option>
+                        <option value="plan">plan（规划只读）</option>
+                        <option value="default">default（按需审批）</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="auto">auto</option>
+                        <option value="accept-edits">accept-edits</option>
+                        <option value="plan">plan</option>
+                        <option value="default">default</option>
+                      </>
+                    )}
+                  </select>
+                </label>
+              )}
+            </div>
+          )
+        })()}
+      </div>
+
       <div>
         <span className="text-xs font-medium text-fg-3">记忆提取/整理模型</span>
         <select
@@ -1657,6 +1880,7 @@ export function AgentDetailPage() {
     model?: string | null
     variant?: string | null
     mode?: string | null
+    runtimeConfigs?: AgentRuntimeConfigs
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number

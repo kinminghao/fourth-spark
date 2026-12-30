@@ -199,16 +199,24 @@ function NewSessionInput({
   const [searchParams, setSearchParams] = useSearchParams()
 
   const buildAgentConfigOverrides = useCallback((agent: typeof selectedAgent, runtime: string) => {
-    if (
-      !agent ||
-      (runtime !== "antigravity" && runtime !== "codex" && runtime !== "claude-code") ||
-      agent.runtimeType !== runtime
-    )
+    if (!agent || (runtime !== "antigravity" && runtime !== "codex" && runtime !== "claude-code")) {
       return {}
+    }
     const next: Record<string, string> = {}
-    if (agent.model?.trim()) next.model = agent.model.trim()
-    if (agent.variant?.trim()) next.thought_level = agent.variant.trim()
-    if (agent.mode?.trim()) next.mode = agent.mode.trim()
+    if (agent.role === "commander") {
+      next.mode = "bypass"
+    }
+    if (agent.runtimeType === runtime) {
+      if (agent.model?.trim()) next.model = agent.model.trim()
+      if (agent.variant?.trim()) next.thought_level = agent.variant.trim()
+      if (agent.mode?.trim()) next.mode = agent.mode.trim()
+    }
+    const perRt = agent.runtimeConfigs?.[runtime]
+    if (perRt) {
+      if (perRt.model?.trim()) next.model = perRt.model.trim()
+      if (perRt.variant?.trim()) next.thought_level = perRt.variant.trim()
+      if (perRt.mode?.trim()) next.mode = perRt.mode.trim()
+    }
     return next
   }, [])
 

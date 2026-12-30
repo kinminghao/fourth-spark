@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm"
 import { db } from "../db/index"
-import { customAgents } from "../db/schema"
+import { type AgentRuntimeConfigs, customAgents } from "../db/schema"
 import { logger } from "../middleware/logger"
+import { DEFAULT_COMMANDER_RUNTIME_CONFIGS } from "./agent-runtime-config"
 
 const DEFAULT_AGENT_ID = "system-default"
 const COMMANDER_AGENT_ID = "system-commander"
@@ -260,6 +261,7 @@ const SYSTEM_AGENTS: Array<{
   baseAgent: string
   systemPrompt: string
   role: "worker" | "commander"
+  runtimeConfigs?: AgentRuntimeConfigs
   isSystem: number
   memoryEnabled: number
   memoryModel: string | null
@@ -272,6 +274,7 @@ const SYSTEM_AGENTS: Array<{
     baseAgent: "Sisyphus - ultraworker",
     systemPrompt: COMMANDER_SYSTEM_PROMPT,
     role: "commander",
+    runtimeConfigs: DEFAULT_COMMANDER_RUNTIME_CONFIGS,
     isSystem: 1,
     memoryEnabled: 1,
     memoryModel: "anthropic/claude-sonnet-4-6",
@@ -344,6 +347,10 @@ async function seedOnce(): Promise<void> {
     const [existing] = await db.select().from(customAgents).where(eq(customAgents.id, agent.id))
 
     if (existing) {
+      const existingRuntimeConfigs =
+        existing.runtimeConfigs && typeof existing.runtimeConfigs === "object" ? existing.runtimeConfigs : {}
+      const needsDefaultRuntimeConfigs =
+        Boolean(agent.runtimeConfigs) && Object.keys(existingRuntimeConfigs).length === 0
       const unchanged =
         existing.description === agent.description &&
         existing.baseAgent === agent.baseAgent &&
@@ -352,7 +359,8 @@ async function seedOnce(): Promise<void> {
         existing.isSystem === agent.isSystem &&
         existing.memoryEnabled === agent.memoryEnabled &&
         existing.memoryModel === agent.memoryModel &&
-        existing.sortOrder === agent.sortOrder
+        existing.sortOrder === agent.sortOrder &&
+        !needsDefaultRuntimeConfigs
       if (unchanged) continue
 
       await db
@@ -362,6 +370,7 @@ async function seedOnce(): Promise<void> {
           baseAgent: agent.baseAgent,
           systemPrompt: agent.systemPrompt,
           role: agent.role,
+          ...(needsDefaultRuntimeConfigs ? { runtimeConfigs: agent.runtimeConfigs } : {}),
           isSystem: agent.isSystem,
           memoryEnabled: agent.memoryEnabled,
           memoryModel: agent.memoryModel,
@@ -379,6 +388,7 @@ async function seedOnce(): Promise<void> {
       description: agent.description,
       baseAgent: agent.baseAgent,
       model: null,
+      runtimeConfigs: agent.runtimeConfigs ?? {},
       systemPrompt: agent.systemPrompt,
       systemPromptPosition: -1,
       role: agent.role,

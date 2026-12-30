@@ -845,6 +845,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       customAgentId: customAgent?.id,
       runtimeType: params.runtimeType,
       inboxNotifyPolicy: childInboxPolicy,
+      isDelegatedTask: true,
     })
     childSessionId = launched.session.id
     resolvedRuntimeType = launched.runtimeType
@@ -860,6 +861,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       message: childPrompt,
       title,
       inboxNotifyPolicy: childInboxPolicy,
+      isDelegatedTask: true,
     }
     if (customAgent?.id) payload.customAgentId = customAgent.id
     if (params.runtimeType) payload.runtimeType = params.runtimeType

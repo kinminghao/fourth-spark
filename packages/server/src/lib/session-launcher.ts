@@ -13,7 +13,9 @@ import {
 } from "../db/schema"
 import { logger } from "../middleware/logger"
 import { autoAssignIssue, buildIssueContext } from "../routes/sessions/issue-context"
+import { resolveAgentConfigForRuntime } from "./agent-runtime-config"
 import { resolveAgent } from "./agent-validator"
+import { isCommanderWorkspaceId } from "./commander-service"
 import { DEFAULT_VARIANT } from "./config"
 import { recordInboxEvent, registerSessionInboxPolicy, truncatePreview } from "./inbox-service"
 import { runtimeManager } from "./process-manager"
@@ -34,6 +36,7 @@ export interface LaunchSessionParams {
   files?: PromptFile[]
   configOptions?: Array<{ configId: string; value: string }>
   inboxNotifyPolicy?: InboxNotifyPolicy
+  isDelegatedTask?: boolean
 }
 
 export interface LaunchSessionResult {
@@ -112,8 +115,18 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     )
   }
 
-  let agent = usesSessionConfig ? undefined : params.agent
-  let model = usesSessionConfig ? undefined : params.model
+  const resolvedProfile = resolveAgentConfigForRuntime({
+    agent: customAgentRow,
+    runtimeType,
+    isCommanderWorkspace: isCommanderWorkspaceId(repoId),
+    isDelegatedTask: params.isDelegatedTask === true,
+  })
+
+  let agent = usesSessionConfig ? resolvedProfile.baseAgent : (params.agent ?? resolvedProfile.baseAgent)
+  const model = usesSessionConfig ? undefined : (params.model ?? resolvedProfile.model)
+  const effectiveVariant = usesSessionConfig
+    ? undefined
+    : (params.variant ?? resolvedProfile.variant ?? DEFAULT_VARIANT)
   let systemPrompt: string | undefined
   let systemPromptPosition = -1
   let customAgentId: string | null = null
@@ -127,19 +140,6 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
   if (customAgentRow) {
     customAgentId = customAgentRow.id
     memoryEnabled = customAgentRow.memoryEnabled === 1
-    if (usesSessionConfig) {
-      // Forward baseAgent as native `--agent <name>` when this Custom Agent is explicitly scoped to Antigravity or Claude Code.
-      if (
-        (isAntigravity || isClaudeCode) &&
-        customAgentRow.runtimeType === runtimeType &&
-        customAgentRow.baseAgent?.trim()
-      ) {
-        agent = customAgentRow.baseAgent.trim()
-      }
-    } else {
-      if (customAgentRow.baseAgent?.trim()) agent = customAgentRow.baseAgent.trim()
-      if (customAgentRow.model && !isSessionConfigRuntime(customAgentRow.runtimeType)) model = customAgentRow.model
-    }
     if (customAgentRow.systemPrompt) systemPrompt = customAgentRow.systemPrompt
     systemPromptPosition = customAgentRow.systemPromptPosition
   }
@@ -236,15 +236,13 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
       set: { repoId, workspaceId, issueId: params.issueId ?? null, customAgentId, timeUpdated: now },
     })
 
-  // Merge session-config Custom Agent defaults (Antigravity / Codex / Claude Code) with explicit request overrides
+  // Merge resolved per-runtime Custom Agent / role defaults with explicit request overrides
   const effectiveConfigOptions: Array<{ configId: string; value: string }> = []
   if (usesSessionConfig) {
     const merged = new Map<string, string>()
-    if (customAgentRow?.runtimeType === runtimeType) {
-      if (customAgentRow.model?.trim()) merged.set("model", customAgentRow.model.trim())
-      if (customAgentRow.variant?.trim()) merged.set("thought_level", customAgentRow.variant.trim())
-      if (customAgentRow.mode?.trim()) merged.set("mode", customAgentRow.mode.trim())
-    }
+    if (resolvedProfile.model) merged.set("model", resolvedProfile.model)
+    if (resolvedProfile.variant) merged.set("thought_level", resolvedProfile.variant)
+    if (resolvedProfile.mode) merged.set("mode", resolvedProfile.mode)
     for (const opt of params.configOptions ?? []) {
       merged.set(opt.configId, opt.value)
     }
@@ -269,7 +267,7 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     await client.prompt(
       session.id,
       prompt,
-      usesSessionConfig ? { files } : { agent, model, variant: params.variant ?? DEFAULT_VARIANT, files },
+      usesSessionConfig ? { files } : { agent, model, variant: effectiveVariant, files },
     )
   } catch (e) {
     logger.error({ err: e, sessionId: session.id, agent, model }, "prompt failed after session creation, cleaning up")

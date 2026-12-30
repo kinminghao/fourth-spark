@@ -15,6 +15,7 @@ export const CreateSessionBody = z.object({
   issueId: z.string().optional(),
   customAgentId: z.string().optional(),
   inboxNotifyPolicy: z.enum(["always", "errors_only", "never"]).optional(),
+  isDelegatedTask: z.boolean().optional(),
   configOptions: z
     .array(
       z.object({

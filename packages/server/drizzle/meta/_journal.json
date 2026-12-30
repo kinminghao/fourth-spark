@@ -134,6 +134,13 @@
       "when": 1797400000000,
       "tag": "0018_commander_system",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797500000000,
+      "tag": "0019_agent_runtime_configs",
+      "breakpoints": true
     }
   ]
 }

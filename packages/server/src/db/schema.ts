@@ -115,6 +115,15 @@ export const promptFragments = pgTable(
   (t) => [index("prompt_fragments_repo_idx").on(t.repoId)],
 )
 
+export type AgentRuntimeConfig = {
+  baseAgent?: string | null
+  model?: string | null
+  variant?: string | null
+  mode?: string | null
+}
+
+export type AgentRuntimeConfigs = Partial<Record<string, AgentRuntimeConfig>>
+
 export const customAgents = pgTable(
   "custom_agents",
   {
@@ -126,6 +135,7 @@ export const customAgents = pgTable(
     model: text("model"),
     variant: text("variant"),
     mode: text("mode"),
+    runtimeConfigs: jsonb("runtime_configs").$type<AgentRuntimeConfigs>().notNull().default({}),
     systemPrompt: text("system_prompt").notNull().default(""),
     systemPromptPosition: integer("system_prompt_position").notNull().default(-1),
     role: text("role").notNull().default("worker"), // "worker" | "commander"

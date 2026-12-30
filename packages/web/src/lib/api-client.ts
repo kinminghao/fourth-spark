@@ -359,6 +359,15 @@ export type ApprovalStatus = "pending" | "approved" | "rejected" | "cancelled"
 
 export const COMMANDER_WORKSPACE_ID = "__commander__"
 
+export interface AgentRuntimeConfig {
+  baseAgent?: string | null
+  model?: string | null
+  variant?: string | null
+  mode?: string | null
+}
+
+export type AgentRuntimeConfigs = Partial<Record<string, AgentRuntimeConfig>>
+
 export interface CustomAgent {
   id: string
   name: string
@@ -369,6 +378,7 @@ export interface CustomAgent {
   model: string | null
   variant: string | null
   mode?: string | null
+  runtimeConfigs?: AgentRuntimeConfigs
   systemPrompt: string
   systemPromptPosition: number
   isSystem: number
@@ -947,6 +957,7 @@ export async function createGlobalCustomAgent(data: {
   model?: string
   variant?: string
   mode?: string | null
+  runtimeConfigs?: AgentRuntimeConfigs
   systemPrompt?: string
   systemPromptPosition?: number
   fragmentIds?: string[]
@@ -965,6 +976,7 @@ export async function updateCustomAgent(
     model?: string | null
     variant?: string | null
     mode?: string | null
+    runtimeConfigs?: AgentRuntimeConfigs
     memoryModel?: string | null
     systemPrompt?: string
     systemPromptPosition?: number
@@ -993,6 +1005,7 @@ export interface CustomAgentExport {
     model: string | null
     variant: string | null
     mode?: string | null
+    runtimeConfigs?: AgentRuntimeConfigs
     systemPrompt: string
   }
   fragments: Array<{ name: string; content: string }>
@@ -2975,6 +2988,7 @@ export async function createCommanderSession(payload: {
   runtimeType?: string
   model?: string
   variant?: string
+  configOptions?: Array<{ configId: string; value: string }>
 }): Promise<Session & { repoId: string; runtimeType: string }> {
   return apiFetch<Session & { repoId: string; runtimeType: string }>("/api/commander/sessions", {
     method: "POST",

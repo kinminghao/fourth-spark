@@ -3,6 +3,7 @@ import { dirname } from "node:path"
 import { asc, eq, gt, inArray, isNull } from "drizzle-orm"
 import { db } from "../../db/index"
 import {
+  type AgentRuntimeConfigs,
   agentMemories,
   customAgentFragments,
   customAgents,
@@ -73,6 +74,7 @@ export interface SyncCustomAgentPayload {
   model: string | null
   variant: string | null
   mode: string | null
+  runtimeConfigs?: AgentRuntimeConfigs
   systemPrompt: string
   systemPromptPosition: number
   isSystem: number
@@ -310,6 +312,7 @@ export async function exportSyncDelta(since = 0, scopeOverride?: PeerSyncScope):
         model: a.model,
         variant: a.variant,
         mode: a.mode,
+        runtimeConfigs: a.runtimeConfigs ?? {},
         systemPrompt: a.systemPrompt,
         systemPromptPosition: a.systemPromptPosition,
         isSystem: a.isSystem,
@@ -477,6 +480,7 @@ export async function applySyncDelta(
           model: ag.model ?? null,
           variant: ag.variant ?? null,
           mode: ag.mode ?? null,
+          runtimeConfigs: ag.runtimeConfigs ?? {},
           systemPrompt: ag.systemPrompt ?? "",
           systemPromptPosition: ag.systemPromptPosition ?? -1,
           isSystem: ag.isSystem ?? 0,
@@ -498,6 +502,7 @@ export async function applySyncDelta(
               model: ag.model ?? existing.model,
               variant: ag.variant ?? existing.variant,
               mode: ag.mode ?? existing.mode,
+              runtimeConfigs: ag.runtimeConfigs ?? existing.runtimeConfigs,
               memoryModel: ag.memoryModel ?? existing.memoryModel,
               updatedAt: ag.updatedAt,
             })
@@ -514,6 +519,7 @@ export async function applySyncDelta(
               model: ag.model ?? null,
               variant: ag.variant ?? null,
               mode: ag.mode ?? null,
+              runtimeConfigs: ag.runtimeConfigs ?? existing.runtimeConfigs,
               systemPrompt: ag.systemPrompt ?? "",
               systemPromptPosition: ag.systemPromptPosition ?? -1,
               memoryEnabled: ag.memoryEnabled ?? 1,

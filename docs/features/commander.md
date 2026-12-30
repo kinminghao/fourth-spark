@@ -69,10 +69,12 @@
 
 | 实体 | 数据表 / 模块 | 语义 |
 |---|---|---|
-| **CustomAgent** | `custom_agents` + `prompt_fragments` + `agent_memories` | AI 员工画像、提示词组合与跨会话长期记忆 |
+| **CustomAgent** | `custom_agents` + `prompt_fragments` + `agent_memories` | AI 员工画像、提示词组合、按引擎独立保存的参数预设（`runtime_configs`）与跨会话长期记忆 |
 | **Role** | `custom_agents.role` (`worker` \| `commander`) | 角色定位与权限边界 |
 | **Session** | `sessions` | 具体一次运行实例与上下文线程 |
 | **Delegation** | `task_delegations` | 运行时的动态父子委派与契约追踪 |
+
+> **多 Runtime 参数解耦（`runtime_configs`）**：同一个 Agent 共享一份灵魂（角色、System Prompt、片段、长期记忆），同时按引擎（OpenCode / Claude Code / Codex / Antigravity）独立保存各自的模型、Thinking 与权限模式。指挥官会话与委派后台子任务在 Codex / Claude Code / Antigravity 下默认启用受高危命令黑名单保护的 **`bypass`（免审）**模式，避免底层工具审批频繁打断编排流，同时可在 `/commander` 界面随时覆盖或切换。
 
 复用 `custom_agents` 的直接收益：指挥官自动继承 Prompt 片段拼接、模型/Runtime 切换、`agent_memories` 自动提炼与合并、以及 Peer 双向资产同步，且 100% 向后兼容现有单 Agent 直聊模式。
 

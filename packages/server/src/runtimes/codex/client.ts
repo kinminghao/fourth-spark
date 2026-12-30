@@ -1437,6 +1437,20 @@ export class CodexClient implements RuntimeClient {
     if (method === "item/permissions/requestApproval") {
       return this.handlePermissionsApproval(state, generation, requestId, rec)
     }
+    if (method === "mcpServer/elicitation/request") {
+      if (state.autoApprovePermissions) {
+        const schema = isRecord(rec.requestedSchema) ? rec.requestedSchema : undefined
+        const props = schema && isRecord(schema.properties) ? Object.keys(schema.properties) : []
+        if (props.length === 0) {
+          logger.info(
+            { sessionId: state.id, requestId: String(requestId), serverName: asString(rec.serverName) },
+            "Auto-accepted Codex MCP elicitation in bypass mode",
+          )
+          return { action: "accept", content: {} }
+        }
+      }
+      return { action: "decline" }
+    }
     if (method === "item/tool/requestUserInput") {
       return this.handleUserInputRequest(state, generation, requestId, rec)
     }
