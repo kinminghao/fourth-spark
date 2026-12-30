@@ -10,7 +10,7 @@
 npm install -g fourth-spark
 ```
 
-安装时自动下载对应平台的编译二进制（macOS/Linux/Windows，x64/arm64）。
+通过平台专属 `optionalDependencies` 子包自动安装对应平台的预编译二进制（macOS/Linux/Windows，x64/arm64），无需任何 `postinstall` 脚本，兼容新版 npm / pnpm / bun 的默认安全策略。
 
 ## 前置依赖
 

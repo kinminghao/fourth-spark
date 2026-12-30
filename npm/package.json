@@ -15,12 +15,15 @@
     "public/",
     "drizzle/",
     "docker-compose.yml",
-    "postinstall.js",
     "README.md",
     "scripts/init-test-db.sh"
   ],
-  "scripts": {
-    "postinstall": "node postinstall.js"
+  "optionalDependencies": {
+    "fourth-spark-darwin-arm64": "0.0.0",
+    "fourth-spark-darwin-x64": "0.0.0",
+    "fourth-spark-linux-x64": "0.0.0",
+    "fourth-spark-linux-arm64": "0.0.0",
+    "fourth-spark-windows-x64": "0.0.0"
   },
   "os": [
     "darwin",

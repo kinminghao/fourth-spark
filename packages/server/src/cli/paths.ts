@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { ACCOUNT_LOCK_FILE, ACCOUNT_LOG_FILE, DATA_DIR, LOG_DIR } from "./log-path"
@@ -30,9 +30,31 @@ export function isProcessRunning(pid: number): boolean {
   }
 }
 
+export function resolveBinaryDir(): string {
+  try {
+    return dirname(realpathSync(process.execPath))
+  } catch {
+    return dirname(resolve(process.execPath))
+  }
+}
+
+/**
+ * Resolve the directory holding runtime assets (`public/`, `drizzle/`, `docker-compose.yml`).
+ * When launched via the npm wrapper (`fourth-spark` + platform optionalDependency binary),
+ * `FOURTH_SPARK_ASSETS_DIR` points to the main `fourth-spark` package directory.
+ * For standalone binaries (GitHub Release / local builds), falls back to the binary's directory.
+ */
+export function resolveAssetsDir(): string {
+  const fromEnv = process.env.FOURTH_SPARK_ASSETS_DIR?.trim()
+  if (fromEnv) return resolve(fromEnv)
+  return resolveBinaryDir()
+}
+
 export function findDockerCompose(): string | null {
-  const binaryDir = dirname(resolve(process.execPath))
-  const nearBinary = resolve(binaryDir, "docker-compose.yml")
+  const inAssets = resolve(resolveAssetsDir(), "docker-compose.yml")
+  if (existsSync(inAssets)) return inAssets
+
+  const nearBinary = resolve(resolveBinaryDir(), "docker-compose.yml")
   if (existsSync(nearBinary)) return nearBinary
 
   const inCwd = resolve("docker-compose.yml")

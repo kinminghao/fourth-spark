@@ -321,14 +321,14 @@ fourth-spark/
 │           │   └── config.ts            # API 地址配置
 │           └── hooks/
 │
-├── npm/                                 # npm 发布包模板
-│   ├── package.json                     # npm 包配置
-│   ├── cli.js                           # bin wrapper → 调用编译二进制
-│   ├── postinstall.js                   # 按平台下载 GitHub Release 二进制
+├── npm/                                 # npm 发布包模板（零 postinstall，通过 optionalDependencies 分发二进制）
+│   ├── package.json                     # 主包配置（声明 5 平台 optionalDependencies）
+│   ├── cli.js                           # bin wrapper → 解析平台子包二进制并注入 FOURTH_SPARK_ASSETS_DIR
 │   └── README.md                        # npm 页面展示的精简 README
 │
 ├── scripts/
-│   ├── build.sh                         # 跨平台构建 + npm 包组装
+│   ├── build.sh                         # 跨平台构建 + npm 主包组装
+│   ├── assemble-npm-platforms.sh        # 从 Release 产物组装 5 个平台二进制 npm 子包
 │   ├── start.sh                         # 生产环境启动脚本
 │   └── stop.sh                          # 生产环境停止脚本
 │

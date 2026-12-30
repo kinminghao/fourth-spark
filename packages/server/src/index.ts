@@ -189,7 +189,9 @@ app.route("/api/repos/:repoId", repoScoped)
 // ---------------------------------------------------------------------------
 // Static file serving (production build)
 // ---------------------------------------------------------------------------
-const BINARY_DIR = (() => {
+const ASSETS_DIR = (() => {
+  const fromEnv = process.env.FOURTH_SPARK_ASSETS_DIR?.trim()
+  if (fromEnv) return resolve(fromEnv)
   try {
     return dirname(realpathSync(process.execPath))
   } catch {
@@ -197,7 +199,7 @@ const BINARY_DIR = (() => {
   }
 })()
 
-const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(BINARY_DIR, "public"))
+const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(ASSETS_DIR, "public"))
 
 if (existsSync(join(STATIC_DIR, "index.html"))) {
   logger.info({ dir: STATIC_DIR }, "serving static frontend")

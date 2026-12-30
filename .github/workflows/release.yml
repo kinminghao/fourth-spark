@@ -86,11 +86,38 @@ jobs:
           node-version: "20"
           registry-url: "https://registry.npmjs.org"
 
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
       - run: bun install --frozen-lockfile
 
       - run: bash scripts/build.sh
 
-      - name: Publish to npm
+      - name: Assemble platform npm packages
+        run: bash scripts/assemble-npm-platforms.sh artifacts dist/npm-platforms
+
+      - name: Publish platform packages to npm
+        run: |
+          TAG_ARGS=""
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            TAG_ARGS="--tag canary"
+          fi
+          for pkg_dir in dist/npm-platforms/*/; do
+            name="$(node -p "require('./${pkg_dir}package.json').name")"
+            version="$(node -p "require('./${pkg_dir}package.json').version")"
+            if npm view "${name}@${version}" version >/dev/null 2>&1; then
+              echo "Skipping ${name}@${version} (already published)"
+              continue
+            fi
+            echo "Publishing ${name}@${version}..."
+            npm publish "$pkg_dir" --access public $TAG_ARGS
+          done
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish main package to npm
         run: |
           if [ "$IS_PRERELEASE" = "true" ]; then
             npm publish dist/npm/ --access public --tag canary

@@ -64,7 +64,9 @@ function makeIdempotent(sql: string): string {
  * Returns true if any migrations were applied.
  */
 export async function runMigrations(): Promise<boolean> {
-  const binaryDir = (() => {
+  const assetsDir = (() => {
+    const fromEnv = process.env.FOURTH_SPARK_ASSETS_DIR?.trim()
+    if (fromEnv) return resolve(fromEnv)
     try {
       return dirname(realpathSync(process.execPath))
     } catch {
@@ -72,7 +74,7 @@ export async function runMigrations(): Promise<boolean> {
     }
   })()
 
-  const migrationsFolder = resolve(process.env.MIGRATIONS_DIR ?? join(binaryDir, "drizzle"))
+  const migrationsFolder = resolve(process.env.MIGRATIONS_DIR ?? join(assetsDir, "drizzle"))
   const journalPath = join(migrationsFolder, "meta", "_journal.json")
   if (!existsSync(journalPath)) {
     console.warn(`[migrate] migration journal not found at ${journalPath} — skipping migrations`)

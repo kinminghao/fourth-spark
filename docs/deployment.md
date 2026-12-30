@@ -169,26 +169,25 @@ npm install -g fourth-spark
 fourth-spark start
 ```
 
-`postinstall` 脚本会根据当前平台自动从 GitHub Release 下载对应的编译二进制：
+npm 会通过平台专属 `optionalDependencies` 子包自动安装当前平台对应的预编译二进制（零 `postinstall` 脚本，兼容 Node 26 / npm / pnpm / bun 默认禁止安装脚本策略）：
 
-| 平台 | 产物 |
-|------|------|
-| macOS x64 | `fourth-spark-darwin-x64.tar.gz` |
-| macOS arm64 | `fourth-spark-darwin-arm64.tar.gz` |
-| Linux x64 | `fourth-spark-linux-x64.tar.gz` |
-| Linux arm64 | `fourth-spark-linux-arm64.tar.gz` |
-| Windows x64 | `fourth-spark-windows-x64.zip` |
+| 平台 | npm 平台子包 | GitHub Release 产物 |
+|------|--------------|---------------------|
+| macOS x64 | `fourth-spark-darwin-x64` | `fourth-spark-darwin-x64.tar.gz` |
+| macOS arm64 | `fourth-spark-darwin-arm64` | `fourth-spark-darwin-arm64.tar.gz` |
+| Linux x64 | `fourth-spark-linux-x64` | `fourth-spark-linux-x64.tar.gz` |
+| Linux arm64 | `fourth-spark-linux-arm64` | `fourth-spark-linux-arm64.tar.gz` |
+| Windows x64 | `fourth-spark-windows-x64` | `fourth-spark-windows-x64.zip` |
 
 npm 包内容：
 
 ```
 fourth-spark/
-├── bin/cli.js          # Node wrapper → 调用同目录下的编译二进制
-├── postinstall.js      # 按平台下载二进制
-├── fourth-spark        # 编译二进制（postinstall 下载）
+├── bin/cli.js          # Node wrapper → 查找平台 optionalDependency 二进制并注入 FOURTH_SPARK_ASSETS_DIR
 ├── public/             # 前端静态资源
 ├── drizzle/            # SQL migration 文件
 ├── docker-compose.yml  # PostgreSQL 容器配置
+├── scripts/            # Docker bind mount 辅助脚本
 └── README.md
 ```
 
@@ -402,9 +401,10 @@ cp docker-compose.yml → dist/
 cp -r packages/server/drizzle → dist/drizzle
 cp scripts/init-test-db.sh → dist/scripts/   # docker-compose 的 bind mount 源，缺失时 Docker 会创建 root 属主目录
 
-# 6. 组装 npm 包（仅本地构建）
-mkdir dist/npm && 复制 cli.js, postinstall.js, public/, drizzle/, docker-compose.yml, scripts/init-test-db.sh
-sed 替换 package.json 中的版本号
+# 6. 组装 npm 主包（无 postinstall 脚本）+ 5 个平台二进制子包
+mkdir dist/npm && 复制 cli.js, public/, drizzle/, docker-compose.yml, scripts/init-test-db.sh
+sed 替换 package.json 与 optionalDependencies 中的版本号
+bash scripts/assemble-npm-platforms.sh artifacts dist/npm-platforms
 ```
 
 版本号从 git tag 提取（如 `v0.4.0` → `0.4.0`），无 tag 时 fallback 到 commit hash。
