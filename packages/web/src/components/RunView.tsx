@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
+import { useInputHistory } from "../hooks/use-input-history"
 import { useVoiceInput } from "../hooks/use-voice-input"
 import type {
   Message as ApiMessage,
@@ -288,6 +289,12 @@ function NewSessionInput({
     el.style.height = `${Math.min(el.scrollHeight, MAX_NEW_HEIGHT_PX)}px`
   }, [draft])
 
+  const inputHistory = useInputHistory({
+    value: draft,
+    onChange: setDraft,
+    textareaRef,
+  })
+
   const selectedAgentDesc = visibleAgents.find((a) => a.id === customAgentId)?.description
   const hasContext = Boolean(issueId)
 
@@ -306,6 +313,7 @@ function NewSessionInput({
     const end = textarea.selectionEnd ?? draft.length
     const newValue = draft.slice(0, start) + fold.placeholder + draft.slice(end)
     setDraft(newValue)
+    inputHistory.resetNavigation()
     requestAnimationFrame(() => {
       const pos = start + fold.placeholder.length
       textarea.setSelectionRange(pos, pos)
@@ -314,7 +322,10 @@ function NewSessionInput({
 
   const handleRemoveFoldedText = (id: string) => {
     const fold = foldedTexts.find((f) => f._id === id)
-    if (fold) setDraft(draft.replace(fold.placeholder, ""))
+    if (fold) {
+      setDraft(draft.replace(fold.placeholder, ""))
+      inputHistory.resetNavigation()
+    }
     removeFoldedText(id)
   }
 
@@ -342,6 +353,11 @@ function NewSessionInput({
         effectiveRuntime,
       )
       if (session) {
+        if (text) {
+          inputHistory.record(text)
+        } else {
+          inputHistory.resetNavigation()
+        }
         setDraft("")
         clear()
       }
@@ -352,6 +368,7 @@ function NewSessionInput({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (inputHistory.handleKeyDown(event)) return
     if (visibleAgents.length > 1 && event.key === "Tab") {
       event.preventDefault()
       const currentIdx = visibleAgents.findIndex((a) => a.id === customAgentId)
@@ -375,7 +392,7 @@ function NewSessionInput({
             .filter(([, v]) => v.length > 0)
             .map(([configId, value]) => ({ configId, value }))
         : undefined
-      createSession(
+      void createSession(
         activeRepoId,
         text,
         undefined,
@@ -386,12 +403,15 @@ function NewSessionInput({
         undefined,
         initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
         effectiveRuntime,
-      )
+      ).then((session) => {
+        if (session) inputHistory.record(text)
+      })
       return undefined
     },
     [
       activeRepoId,
       createSession,
+      inputHistory,
       issueId,
       customAgentId,
       selectedVariant,
@@ -537,7 +557,10 @@ function NewSessionInput({
               rows={2}
               value={draft}
               disabled={!activeRepoId}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                inputHistory.resetNavigation()
+              }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               placeholder={
@@ -679,7 +702,7 @@ function NewSessionInput({
           error={voice.stt.error}
           onCancel={voice.cancel}
           onConfirm={() => void voice.confirm()}
-          idleHint="⌘⏎ / ctrl+⏎ 开始运行"
+          idleHint={`⌘⏎ / ctrl+⏎ 开始运行 · ${inputHistory.shortcutHint}`}
           className="mt-2 flex items-center justify-center gap-2"
         />
 
