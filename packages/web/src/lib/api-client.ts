@@ -82,6 +82,8 @@ export interface PeerCapabilities {
   version?: string
   hostname?: string
   platform?: string
+  tags?: string[]
+  description?: string
 }
 
 export interface PeerSelfInfo {
@@ -94,6 +96,8 @@ export interface PeerSelfInfo {
   advertisedUrl: string | null
   detectedUrls: string[]
   runtimes: string[]
+  tags: string[]
+  description: string
   syncScope: PeerSyncScope
 }
 
@@ -2653,6 +2657,8 @@ export async function updateSelfPeer(patch: {
   advertisedUrl?: string | null
   regenerateToken?: boolean
   syncScope?: Partial<PeerSyncScope>
+  tags?: string[]
+  description?: string
 }): Promise<PeerSelfInfo> {
   return apiFetch<PeerSelfInfo>("/api/peers/self", {
     method: "PUT",
@@ -2706,6 +2712,125 @@ export interface PeerSyncAllResultItem {
 
 export async function syncAllPeers(full = false): Promise<{ ok: boolean; results: PeerSyncAllResultItem[] }> {
   return apiFetch<{ ok: boolean; results: PeerSyncAllResultItem[] }>(`/api/peers/sync-all${full ? "?full=true" : ""}`, {
+    method: "POST",
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Repo & Multi-Node Task Delegation API — /api/delegations
+// ---------------------------------------------------------------------------
+
+export type DelegationStatus = "running" | "needs_input" | "completed" | "failed" | "cancelled"
+
+export interface ClusterRepoInfo {
+  id: string
+  remoteRepoId: string
+  name: string
+  gitUrl: string
+  localPath: string
+  status: string
+  runtimeType: string
+  worktreeEnabled: boolean
+}
+
+export interface ClusterNodeInfo {
+  peerId: string
+  peerName: string
+  isLocal: boolean
+  status: "online"
+  platform: string
+  hostname: string
+  runtimes: string[]
+  tags: string[]
+  description: string
+  latencyMs: number | null
+  runningCount: number
+  repoCount: number
+  repos: ClusterRepoInfo[]
+}
+
+export interface TaskDelegation {
+  id: string
+  parentSessionId: string
+  parentRepoId: string
+  targetPeerId: string | null
+  targetPeerName: string
+  targetRepoId: string
+  qualifiedRepoId: string
+  targetRepoName: string
+  isRemote: boolean
+  childSessionId: string
+  customAgentId: string | null
+  customAgentName: string | null
+  runtimeType: string | null
+  title: string
+  prompt: string
+  depth: number
+  status: DelegationStatus
+  resultSummary: string | null
+  error: string | null
+  todoDone: number
+  todoTotal: number
+  autoWakeParent: boolean
+  parentWokenAt: number | null
+  createdAt: number
+  updatedAt: number
+  finishedAt: number | null
+}
+
+export async function listClusterNodes(): Promise<{ nodes: ClusterNodeInfo[] }> {
+  return apiFetch<{ nodes: ClusterNodeInfo[] }>("/api/delegations/nodes")
+}
+
+export async function listDelegations(params: {
+  parentSessionId?: string
+  parentRepoId?: string | null
+  status?: DelegationStatus
+  refresh?: boolean
+}): Promise<{ items: TaskDelegation[] }> {
+  const qs = new URLSearchParams()
+  if (params.parentSessionId) qs.set("parentSessionId", params.parentSessionId)
+  if (params.parentRepoId) qs.set("parentRepoId", params.parentRepoId)
+  if (params.status) qs.set("status", params.status)
+  if (params.refresh === false) qs.set("refresh", "false")
+  const suffix = qs.toString()
+  return apiFetch<{ items: TaskDelegation[] }>(`/api/delegations${suffix ? `?${suffix}` : ""}`)
+}
+
+export async function dispatchDelegation(payload: {
+  parentSessionId: string
+  parentRepoId: string
+  title?: string
+  prompt: string
+  repo?: string
+  peer?: string
+  requiredTags?: string[]
+  preferRemote?: boolean
+  agent?: string
+  runtimeType?: string
+  autoWakeParent?: boolean
+}): Promise<TaskDelegation> {
+  return apiFetch<TaskDelegation>("/api/delegations", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function followupDelegation(
+  id: string,
+  message: string,
+  parentRepoId?: string | null,
+): Promise<TaskDelegation> {
+  const qs = parentRepoId ? `?parentRepoId=${encodeURIComponent(parentRepoId)}` : ""
+  return apiFetch<TaskDelegation>(`/api/delegations/${encodeURIComponent(id)}/followup${qs}`, {
+    method: "POST",
+    body: JSON.stringify({ message }),
+  })
+}
+
+export async function cancelDelegation(id: string, parentRepoId?: string | null): Promise<TaskDelegation> {
+  const qs = parentRepoId ? `?parentRepoId=${encodeURIComponent(parentRepoId)}` : ""
+  return apiFetch<TaskDelegation>(`/api/delegations/${encodeURIComponent(id)}/cancel${qs}`, {
     method: "POST",
   })
 }

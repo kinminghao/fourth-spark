@@ -1,0 +1,276 @@
+import type { McpServer } from "@modelcontextprotocol/server"
+import { z } from "zod"
+import {
+  cancelDelegatedTask,
+  dispatchDelegatedTask,
+  followupDelegatedTask,
+  getDelegation,
+  listClusterNodes,
+  listDelegations,
+  MAX_DELEGATION_DEPTH,
+  waitForDelegations,
+} from "../../lib/delegation-service"
+import { logger } from "../../middleware/logger"
+import { errorResult, textResult } from "./helpers"
+
+export function registerDelegationTools(server: McpServer, repoId: string, sessionId?: string): void {
+  // ── list_cluster_nodes ───────────────────────────────────────────────────
+  server.registerTool(
+    "list_cluster_nodes",
+    {
+      description:
+        "List all online Fourth Spark nodes in the cluster (this local machine + all online Tailscale/LAN peer machines), including each node's platform, capability tags, description, available runtimes, current running load, and registered repositories. Call this before dispatching cross-repo or cross-machine tasks.",
+      inputSchema: z.object({}),
+    },
+    async () => {
+      try {
+        const nodes = await listClusterNodes()
+        return textResult({
+          nodeCount: nodes.length,
+          maxDelegationDepth: MAX_DELEGATION_DEPTH,
+          nodes: nodes.map((n) => ({
+            peerId: n.peerId,
+            peerName: n.peerName,
+            isLocal: n.isLocal,
+            platform: n.platform,
+            hostname: n.hostname,
+            tags: n.tags,
+            description: n.description,
+            runtimes: n.runtimes,
+            runningCount: n.runningCount,
+            latencyMs: n.latencyMs,
+            repos: n.repos.map((r) => ({
+              id: r.id,
+              name: r.name,
+              gitUrl: r.gitUrl,
+              status: r.status,
+              runtimeType: r.runtimeType,
+              worktreeEnabled: r.worktreeEnabled,
+            })),
+          })),
+        })
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  // ── dispatch_task ────────────────────────────────────────────────────────
+  server.registerTool(
+    "dispatch_task",
+    {
+      description:
+        "Delegate an autonomous sub-task to a repository on the local machine or on a remote peer node, running in its own isolated session (and git worktree when enabled). Use this to parallelize work across multiple repositories, assign specialized Custom Agents, or offload work to a peer with matching hardware/environment tags (e.g. gpu, linux, macos, docker). Returns immediately with a delegation ID so you can dispatch multiple tasks in parallel and then call wait_for_tasks.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(160).describe("Short human-readable title for the delegated sub-task"),
+        prompt: z
+          .string()
+          .min(1)
+          .describe(
+            "Complete, self-contained instructions for the child agent (include all necessary context and acceptance criteria)",
+          ),
+        repo: z
+          .string()
+          .optional()
+          .describe(
+            "Target repository ID, qualified ID (peer~<peerId>~<repoId>), name, or git URL. If omitted, matches the current repository (or its clone on the selected peer/tagged node).",
+          ),
+        peer: z
+          .string()
+          .optional()
+          .describe(
+            "Optional target node selector: 'local' for this machine, or a peer ID / peer display name. Omit for automatic load-aware routing.",
+          ),
+        required_tags: z
+          .array(z.string().min(1).max(40))
+          .max(10)
+          .optional()
+          .describe(
+            "Optional capability tags the target node must match (checked against node tags, platform like linux/macos/windows, and runtimes like claude-code/opencode/codex).",
+          ),
+        prefer_remote: z
+          .boolean()
+          .optional()
+          .describe(
+            "When true and the target repo exists on both local and remote nodes, prefer offloading to a remote peer.",
+          ),
+        agent: z
+          .string()
+          .optional()
+          .describe(
+            "Optional Custom Agent ID or name to execute the sub-task (call list_agents to inspect available collaborators).",
+          ),
+        runtime_type: z
+          .enum(["opencode", "claude-code", "antigravity", "codex"])
+          .optional()
+          .describe("Optional runtime override (otherwise inherits from Custom Agent or target repo default)."),
+        auto_wake_parent: z
+          .boolean()
+          .optional()
+          .describe(
+            "Whether to notify/wake the parent session automatically when all delegated sub-tasks finish (default true).",
+          ),
+      }),
+    },
+    async (args) => {
+      if (!sessionId) {
+        return errorResult("Cannot dispatch delegated tasks outside an active session context.")
+      }
+      try {
+        const created = await dispatchDelegatedTask({
+          parentSessionId: sessionId,
+          parentRepoId: repoId,
+          title: args.title,
+          prompt: args.prompt,
+          repo: args.repo,
+          peer: args.peer,
+          requiredTags: args.required_tags,
+          preferRemote: args.prefer_remote,
+          agent: args.agent,
+          runtimeType: args.runtime_type,
+          autoWakeParent: args.auto_wake_parent,
+        })
+        logger.info(
+          {
+            delegationId: created.id,
+            parentSessionId: sessionId,
+            targetPeer: created.targetPeerName,
+            targetRepo: created.targetRepoName,
+          },
+          "MCP: dispatched delegated task",
+        )
+        return textResult(created)
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  // ── list_delegated_tasks ─────────────────────────────────────────────────
+  server.registerTool(
+    "list_delegated_tasks",
+    {
+      description:
+        "List sub-tasks delegated from the current session (with live refreshed status, todo progress, and result summaries).",
+      inputSchema: z.object({
+        status: z
+          .enum(["running", "needs_input", "completed", "failed", "cancelled"])
+          .optional()
+          .describe("Optional status filter"),
+        all_sessions: z
+          .boolean()
+          .optional()
+          .describe("If true, list recent delegations across all sessions instead of only the current session."),
+      }),
+    },
+    async (args) => {
+      try {
+        if (!args.all_sessions && !sessionId) {
+          return textResult({ count: 0, tasks: [] })
+        }
+        const items = await listDelegations({
+          parentSessionId: args.all_sessions ? undefined : sessionId,
+          status: args.status,
+          refresh: true,
+        })
+        return textResult({ count: items.length, tasks: items })
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  // ── get_delegated_task ───────────────────────────────────────────────────
+  server.registerTool(
+    "get_delegated_task",
+    {
+      description:
+        "Get the latest live status, todo progress, error details, and final result summary of a delegated sub-task by ID.",
+      inputSchema: z.object({
+        id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
+      }),
+    },
+    async (args) => {
+      try {
+        const item = await getDelegation(args.id, { refresh: true })
+        if (!item) return errorResult(`Delegated task not found: ${args.id}`)
+        return textResult(item)
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  // ── wait_for_tasks ───────────────────────────────────────────────────────
+  server.registerTool(
+    "wait_for_tasks",
+    {
+      description:
+        "Wait for one or more delegated sub-tasks to finish (completed/failed/cancelled) and return all their summaries together. Returns early if any task enters 'needs_input' so you can inform the user or follow up.",
+      inputSchema: z.object({
+        ids: z
+          .array(z.string().min(1))
+          .min(1)
+          .max(20)
+          .describe("Delegation IDs to wait for (returned by dispatch_task)"),
+        timeout_seconds: z
+          .number()
+          .int()
+          .min(5)
+          .max(1800)
+          .optional()
+          .describe("Maximum wait time in seconds (default 600, max 1800)"),
+      }),
+    },
+    async (args) => {
+      try {
+        const result = await waitForDelegations(args.ids, {
+          timeoutMs: (args.timeout_seconds ?? 600) * 1000,
+        })
+        return textResult(result)
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  // ── followup_delegated_task ──────────────────────────────────────────────
+  server.registerTool(
+    "followup_delegated_task",
+    {
+      description:
+        "Send a follow-up instruction or review feedback to an existing delegated sub-task session (local or remote) to continue working in its same workspace.",
+      inputSchema: z.object({
+        id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
+        message: z.string().min(1).describe("Follow-up instruction to send to the child agent"),
+      }),
+    },
+    async (args) => {
+      try {
+        const updated = await followupDelegatedTask(args.id, args.message)
+        return textResult(updated)
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  // ── cancel_delegated_task ────────────────────────────────────────────────
+  server.registerTool(
+    "cancel_delegated_task",
+    {
+      description: "Abort a running delegated sub-task (local or remote) and mark it as cancelled.",
+      inputSchema: z.object({
+        id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
+      }),
+    },
+    async (args) => {
+      try {
+        const cancelled = await cancelDelegatedTask(args.id)
+        return textResult(cancelled)
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+}

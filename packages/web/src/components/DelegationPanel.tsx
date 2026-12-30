@@ -1,0 +1,368 @@
+import clsx from "clsx"
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FolderGit2,
+  GitFork,
+  HelpCircle,
+  Loader2,
+  RefreshCw,
+  Square,
+  XCircle,
+} from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useInRouterContext, useNavigate } from "react-router-dom"
+import { cancelDelegation, type DelegationStatus, listDelegations, type TaskDelegation } from "../lib/api-client"
+import { useToastStore } from "../stores/toast-store"
+import { PeerBadge } from "./PeerBadge"
+
+const POLL_INTERVAL_MS = 4_000
+
+function statusBadgeMeta(status: DelegationStatus): {
+  label: string
+  className: string
+  icon: typeof Loader2
+  spin?: boolean
+} {
+  switch (status) {
+    case "running":
+      return {
+        label: "运行中",
+        className: "bg-blue-500/12 text-blue-400 ring-blue-500/25",
+        icon: Loader2,
+        spin: true,
+      }
+    case "needs_input":
+      return {
+        label: "需确认",
+        className: "bg-amber-500/15 text-amber-400 ring-amber-500/30",
+        icon: HelpCircle,
+      }
+    case "completed":
+      return {
+        label: "已完成",
+        className: "bg-emerald-500/12 text-emerald-400 ring-emerald-500/25",
+        icon: CheckCircle2,
+      }
+    case "failed":
+      return {
+        label: "失败",
+        className: "bg-red-500/12 text-danger ring-red-500/25",
+        icon: XCircle,
+      }
+    case "cancelled":
+      return {
+        label: "已中止",
+        className: "bg-elevated text-fg-4 ring-line",
+        icon: Square,
+      }
+  }
+}
+
+function RouterOpenButton({ href, onClick }: { href: string; onClick?: () => void }) {
+  const navigate = useNavigate()
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onClick?.()
+        navigate(href)
+      }}
+      className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
+    >
+      <ExternalLink className="h-3 w-3" />
+      查看会话
+    </button>
+  )
+}
+
+function OpenSessionButton({ href }: { href: string }) {
+  const inRouter = useInRouterContext()
+  if (inRouter) {
+    return <RouterOpenButton href={href} />
+  }
+  return (
+    <a
+      href={href}
+      className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
+    >
+      <ExternalLink className="h-3 w-3" />
+      查看会话
+    </a>
+  )
+}
+
+export function DelegationPanel({
+  parentSessionId,
+  parentRepoId,
+  parentStatus,
+}: {
+  parentSessionId: string
+  parentRepoId?: string | null
+  parentStatus?: string
+}) {
+  const [items, setItems] = useState<TaskDelegation[]>([])
+  const [collapsed, setCollapsed] = useState(false)
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
+  const [refreshing, setRefreshing] = useState(false)
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
+  const addToast = useToastStore((s) => s.addToast)
+  const mountedRef = useRef(true)
+  const requestSeqRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const fetchList = useCallback(
+    async (manual = false) => {
+      if (!parentSessionId) return
+      const seq = ++requestSeqRef.current
+      if (manual) setRefreshing(true)
+      try {
+        const res = await listDelegations({
+          parentSessionId,
+          parentRepoId: parentRepoId ?? undefined,
+          refresh: true,
+        })
+        if (mountedRef.current && seq === requestSeqRef.current) {
+          setItems(res.items ?? [])
+        }
+      } catch {
+        // Silent background fetch failure — panel remains hidden if empty
+      } finally {
+        if (mountedRef.current && manual && seq === requestSeqRef.current) setRefreshing(false)
+      }
+    },
+    [parentSessionId, parentRepoId],
+  )
+
+  // Initial load + reload when parent session changes or transitions status (e.g. AI just called dispatch_task)
+  useEffect(() => {
+    requestSeqRef.current += 1
+    setItems([])
+    setExpandedIds({})
+    void fetchList(false)
+  }, [fetchList])
+
+  useEffect(() => {
+    if (!parentSessionId) return
+    // Re-check when parent is busy (to pick up newly dispatched tasks) or just became idle
+    if (parentStatus === "busy" || parentStatus === "idle") {
+      const timer = setTimeout(() => {
+        void fetchList(false)
+      }, 1_500)
+      return () => clearTimeout(timer)
+    }
+  }, [parentSessionId, parentStatus, fetchList])
+
+  const hasActive = items.some((i) => i.status === "running" || i.status === "needs_input")
+  const parentBusy = parentStatus === "busy" || parentStatus === "retry"
+
+  // Poll while any delegated child is active (or while parent is actively streaming and might dispatch)
+  useEffect(() => {
+    if (!parentSessionId) return
+    if (!hasActive && !parentBusy) return
+    const interval = setInterval(
+      () => {
+        void fetchList(false)
+      },
+      hasActive ? POLL_INTERVAL_MS : 8_000,
+    )
+    return () => clearInterval(interval)
+  }, [parentSessionId, hasActive, parentBusy, fetchList])
+
+  if (items.length === 0) return null
+
+  const runningCount = items.filter((i) => i.status === "running").length
+  const needsInputCount = items.filter((i) => i.status === "needs_input").length
+  const completedCount = items.filter((i) => i.status === "completed").length
+  const failedCount = items.filter((i) => i.status === "failed").length
+
+  const toggleExpand = (id: string) => {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  const handleCancel = async (item: TaskDelegation) => {
+    setCancellingId(item.id)
+    try {
+      const updated = await cancelDelegation(item.id, parentRepoId)
+      setItems((prev) => prev.map((it) => (it.id === item.id ? updated : it)))
+      addToast(`已中止子任务「${item.title}」`, "info")
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "中止子任务失败", "error")
+    } finally {
+      setCancellingId(null)
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-4xl px-4 pt-3">
+      <div className="overflow-hidden rounded-xl border border-line bg-surface/90 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            className="flex min-w-0 items-center gap-2 text-left text-xs font-medium text-fg-2 hover:text-fg"
+          >
+            {collapsed ? (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-4" />
+            )}
+            <GitFork className="h-3.5 w-3.5 shrink-0 text-violet-400" />
+            <span>委派子任务 ({items.length})</span>
+            <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-normal">
+              {runningCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/12 px-1.5 py-0.5 text-blue-400">
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  {runningCount} 运行中
+                </span>
+              )}
+              {needsInputCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-amber-400">
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  {needsInputCount} 需确认
+                </span>
+              )}
+              {completedCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-emerald-400">
+                  {completedCount} 完成
+                </span>
+              )}
+              {failedCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-500/12 px-1.5 py-0.5 text-danger">
+                  {failedCount} 失败
+                </span>
+              )}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetchList(true)}
+            disabled={refreshing}
+            title="刷新子任务状态"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-elevated hover:text-fg disabled:opacity-50"
+          >
+            <RefreshCw className={clsx("h-3 w-3", refreshing && "animate-spin")} />
+          </button>
+        </div>
+
+        {!collapsed && (
+          <div className="divide-y divide-line/70 border-t border-line/70">
+            {items.map((item) => {
+              const meta = statusBadgeMeta(item.status)
+              const StatusIcon = meta.icon
+              const isExpanded = Boolean(expandedIds[item.id])
+              const hasDetail = Boolean(item.resultSummary || item.error)
+              const canCancel = item.status === "running" || item.status === "needs_input"
+              const targetHref = `/run?repo=${encodeURIComponent(item.qualifiedRepoId)}&session=${encodeURIComponent(item.childSessionId)}`
+
+              return (
+                <div key={item.id} className="px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                      <span
+                        className={clsx(
+                          "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset",
+                          meta.className,
+                        )}
+                      >
+                        <StatusIcon className={clsx("h-2.5 w-2.5", meta.spin && "animate-spin")} />
+                        {meta.label}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => hasDetail && toggleExpand(item.id)}
+                        className={clsx(
+                          "min-w-0 truncate text-left font-medium text-fg",
+                          hasDetail && "hover:text-blue-400",
+                        )}
+                        title={item.title}
+                      >
+                        {item.title}
+                      </button>
+
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                        <FolderGit2 className="h-2.5 w-2.5 text-fg-4" />
+                        {item.targetRepoName}
+                      </span>
+
+                      <PeerBadge peerName={item.targetPeerName} isLocal={!item.isRemote} forceShow />
+
+                      {item.customAgentName && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-fg-3">
+                          <Bot className="h-2.5 w-2.5 text-fg-4" />
+                          {item.customAgentName}
+                        </span>
+                      )}
+
+                      {item.todoTotal > 0 && (
+                        <span className="shrink-0 font-mono text-[10px] text-fg-4">
+                          {item.todoDone}/{item.todoTotal} todo
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {hasDetail && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(item.id)}
+                          className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+                        >
+                          {isExpanded ? "收起摘要" : "查看摘要"}
+                        </button>
+                      )}
+                      {canCancel && (
+                        <button
+                          type="button"
+                          disabled={cancellingId === item.id}
+                          onClick={() => void handleCancel(item)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/8 px-2 py-0.5 text-[11px] text-danger transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                        >
+                          {cancellingId === item.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Square className="h-2.5 w-2.5 fill-current" />
+                          )}
+                          中止
+                        </button>
+                      )}
+                      <OpenSessionButton href={targetHref} />
+                    </div>
+                  </div>
+
+                  {isExpanded && (item.error || item.resultSummary) && (
+                    <div className="mt-2 rounded-lg border border-line/80 bg-base/80 p-2.5 text-[11px] leading-relaxed text-fg-2">
+                      {item.error && (
+                        <div className="mb-1.5 flex items-start gap-1.5 text-danger">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span className="whitespace-pre-wrap break-words">{item.error}</span>
+                        </div>
+                      )}
+                      {item.resultSummary && (
+                        <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[11px] text-fg-2">
+                          {item.resultSummary}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

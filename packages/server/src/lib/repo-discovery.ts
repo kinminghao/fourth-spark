@@ -517,8 +517,25 @@ export function buildRepoCatalog(records: readonly RepoRecord[], currentRepoId: 
 // ---------------------------------------------------------------------------
 
 const MAX_REPOS_IN_INSTRUCTIONS = 30
+const MAX_NODES_IN_INSTRUCTIONS = 12
 
-export function buildMcpInstructions(currentRepoId: string, catalog: readonly RepoCatalogEntry[]): string {
+export interface ClusterNodeInstructionSummary {
+  peerId: string
+  peerName: string
+  isLocal: boolean
+  platform: string
+  tags: readonly string[]
+  description: string
+  runtimes: readonly string[]
+  runningCount: number
+  repos: ReadonlyArray<{ name: string }>
+}
+
+export function buildMcpInstructions(
+  currentRepoId: string,
+  catalog: readonly RepoCatalogEntry[],
+  clusterNodes?: readonly ClusterNodeInstructionSummary[],
+): string {
   const lines: string[] = [
     "You are connected to Fourth Spark's workspace MCP server (`fourth-spark-git`), which gives you awareness and read/collaboration access across ALL repositories registered in this Fourth Spark instance.",
     "",
@@ -558,7 +575,32 @@ export function buildMcpInstructions(currentRepoId: string, catalog: readonly Re
     "- Discovery & project concepts: `list_repos`, `get_repo_overview` (returns README/AGENTS.md excerpts, tech stack, directory layout, recent commits, open issue/PR counts), and MCP resources `spark://repos` & `spark://repos/{repo}/overview`.",
     "- Read-only cross-repo inspection (works even when sandboxed to the current repo): `list_repo_files`, `read_repo_file`, `search_repo_code` (grep code across one or all repos), `search_workspace` (search issues, PRs, sessions, files across repos).",
     "- Cross-repo Git platform operations: `get_repo_info`, `list_issues`, `get_issue`, `create_issue`, `update_issue`, `create_comment`, `list_comments`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `list_pr_comments`, `create_pr_comment`, `merge_pull_request` all default to the current repo and accept an optional `repo` parameter (ID or name) to target a sibling repository.",
+    "",
+    "Multi-repo & multi-node task delegation (autonomous parallel execution):",
+    "- You can decompose work and delegate sub-tasks to other repositories (on this machine or on online peer machines) or specialized Custom Agents using `dispatch_task`.",
+    "- Workflow: call `list_cluster_nodes` (and optionally `list_agents`) to see online nodes, capability tags, and repos -> call `dispatch_task` once per independent sub-task (in parallel!) -> call `wait_for_tasks` to collect all results, or use `list_delegated_tasks` / `get_delegated_task` / `followup_delegated_task` / `cancel_delegated_task`.",
+    "- Routing: specify `repo` (name, ID, or git URL) and optionally `peer`, `required_tags` (matched against node tags, platform, and runtimes), or `prefer_remote: true` to offload execution to another device.",
   )
+
+  if (clusterNodes && clusterNodes.length > 0) {
+    lines.push("", `Online cluster nodes (${clusterNodes.length} total):`)
+    for (const node of clusterNodes.slice(0, MAX_NODES_IN_INSTRUCTIONS)) {
+      const roleTag = node.isLocal ? "[LOCAL]" : "[PEER]"
+      const meta: string[] = [node.platform, `load: ${node.runningCount}`]
+      if (node.tags.length > 0) meta.push(`tags: ${node.tags.join(", ")}`)
+      if (node.runtimes.length > 0) meta.push(`runtimes: ${node.runtimes.join(", ")}`)
+      const desc = node.description ? ` — ${node.description}` : ""
+      const repoPreview =
+        node.repos.length > 0
+          ? node.repos
+              .slice(0, 8)
+              .map((r) => r.name)
+              .join(", ") + (node.repos.length > 8 ? ` (+${node.repos.length - 8} more)` : "")
+          : "none"
+      lines.push(`- **${node.peerName}** ${roleTag} (${meta.join(" | ")})${desc}`)
+      lines.push(`  - repos: ${repoPreview}`)
+    }
+  }
 
   return lines.join("\n")
 }

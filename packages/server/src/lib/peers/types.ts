@@ -36,6 +36,8 @@ export interface PeerSelfInfo {
   advertisedUrl: string | null
   detectedUrls: string[]
   runtimes: string[]
+  tags: string[]
+  description: string
   syncScope: PeerSyncScope
 }
 

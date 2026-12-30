@@ -1,0 +1,1457 @@
+import { randomUUID } from "node:crypto"
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
+import { isSessionConfigRuntime } from "../core/runtime-capabilities"
+import type { RuntimeClient } from "../core/runtime-client"
+import type { SessionStatus } from "../core/runtime-types"
+import { db } from "../db/index"
+import { getMessagesPaginated, getTodosFromDB } from "../db/query"
+import {
+  customAgents,
+  messages as messagesTable,
+  parts as partsTable,
+  repos as reposTable,
+  sessions as sessionsTable,
+  taskDelegations,
+  workspaces as workspacesTable,
+} from "../db/schema"
+import { logger } from "../middleware/logger"
+import { DEFAULT_VARIANT } from "./config"
+import { recordInboxEvent, truncatePreview } from "./inbox-service"
+import { getLocalPeerIdentity } from "./peers/identity"
+import { peerManager } from "./peers/peer-manager"
+import { flushPendingAssetPush } from "./peers/sync-engine"
+import { parseQualifiedId, qualifyId } from "./peers/types"
+import { runtimeManager } from "./process-manager"
+import { launchSession } from "./session-launcher"
+import { sessionMonitor } from "./session-monitor"
+import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "./session-runtime"
+
+export const MAX_DELEGATION_DEPTH = 2
+const STARTUP_GRACE_MS = 15_000
+const DELEGATION_MONITOR_INTERVAL_MS = 4_000
+const DEFAULT_WAIT_TIMEOUT_MS = 600_000
+const MIN_WAIT_TIMEOUT_MS = 5_000
+const MAX_WAIT_TIMEOUT_MS = 1_800_000
+const DEFAULT_WAIT_POLL_MS = 2_500
+const MAX_SUMMARY_LENGTH = 4_000
+
+export type DelegationStatus = "running" | "needs_input" | "completed" | "failed" | "cancelled"
+
+export interface ClusterRepoInfo {
+  id: string
+  remoteRepoId: string
+  name: string
+  gitUrl: string
+  localPath: string
+  status: string
+  runtimeType: string
+  worktreeEnabled: boolean
+}
+
+export interface ClusterNodeInfo {
+  peerId: string
+  peerName: string
+  isLocal: boolean
+  status: "online"
+  platform: string
+  hostname: string
+  runtimes: string[]
+  tags: string[]
+  description: string
+  latencyMs: number | null
+  runningCount: number
+  repoCount: number
+  repos: ClusterRepoInfo[]
+}
+
+export interface DelegationApiItem {
+  id: string
+  parentSessionId: string
+  parentRepoId: string
+  targetPeerId: string | null
+  targetPeerName: string
+  targetRepoId: string
+  qualifiedRepoId: string
+  targetRepoName: string
+  isRemote: boolean
+  childSessionId: string
+  customAgentId: string | null
+  customAgentName: string | null
+  runtimeType: string | null
+  title: string
+  prompt: string
+  depth: number
+  status: DelegationStatus
+  resultSummary: string | null
+  error: string | null
+  todoDone: number
+  todoTotal: number
+  autoWakeParent: boolean
+  parentWokenAt: number | null
+  createdAt: number
+  updatedAt: number
+  finishedAt: number | null
+}
+
+export interface ResolveTargetInput {
+  repo?: string
+  peer?: string
+  requiredTags?: readonly string[]
+  preferRemote?: boolean
+  /** Fallback repo context (current parent repo) when `repo` is omitted. */
+  fallbackRepo?: {
+    id: string
+    name: string
+    gitUrl?: string | null
+  }
+}
+
+export interface ResolvedTarget {
+  node: ClusterNodeInfo
+  repo: ClusterRepoInfo
+  matchReason: string
+}
+
+export interface DispatchDelegationParams {
+  parentSessionId: string
+  parentRepoId: string
+  title?: string
+  prompt: string
+  repo?: string
+  peer?: string
+  requiredTags?: string[]
+  preferRemote?: boolean
+  agent?: string
+  runtimeType?: string
+  autoWakeParent?: boolean
+}
+
+export class DelegationError extends Error {
+  readonly status: number
+
+  constructor(message: string, status = 400) {
+    super(message)
+    this.name = "DelegationError"
+    this.status = status
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers (unit-tested directly)
+// ---------------------------------------------------------------------------
+
+export function isTerminalDelegationStatus(status: string): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled"
+}
+
+export function parseDelegatedDepthFromPrompt(text: string | null | undefined): number | null {
+  if (!text?.includes("[DELEGATED TASK]")) return null
+  const match = text.match(/\[DELEGATED TASK\][\s\S]*?\(delegation depth (\d+)\/\d+\)/)
+  if (!match) return null
+  const parsed = Number.parseInt(match[1], 10)
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : null
+}
+
+export function normalizeGitUrlForMatch(url: string | null | undefined): string {
+  if (!url) return ""
+  const trimmed = url.trim().toLowerCase()
+  if (!trimmed) return ""
+  // Convert ssh git@host:owner/repo.git -> host/owner/repo
+  const sshMatch = trimmed.match(/^[^@]+@([^:]+):(.+)$/)
+  if (sshMatch) {
+    return `${sshMatch[1]}/${sshMatch[2]}`.replace(/\.git$/, "").replace(/\/+$/, "")
+  }
+  try {
+    const parsed = new URL(trimmed)
+    return `${parsed.host}${parsed.pathname}`.replace(/\.git$/, "").replace(/\/+$/, "")
+  } catch {
+    return trimmed.replace(/\.git$/, "").replace(/\/+$/, "")
+  }
+}
+
+function repoBasename(repo: Pick<ClusterRepoInfo, "name" | "gitUrl" | "localPath">): string {
+  const normGit = normalizeGitUrlForMatch(repo.gitUrl)
+  if (normGit) {
+    const parts = normGit.split("/").filter(Boolean)
+    if (parts.length > 0) return parts[parts.length - 1]
+  }
+  const pathParts = repo.localPath.split(/[\\/]/).filter(Boolean)
+  if (pathParts.length > 0) return pathParts[pathParts.length - 1].toLowerCase()
+  return repo.name.toLowerCase()
+}
+
+function expandPlatformTagAliases(platform: string): string[] {
+  const p = platform.trim().toLowerCase()
+  if (!p) return []
+  if (p === "darwin") return ["darwin", "macos", "mac", "osx"]
+  if (p === "win32") return ["win32", "windows", "win"]
+  return [p]
+}
+
+export function nodeMatchesRequiredTags(node: ClusterNodeInfo, requiredTags?: readonly string[]): boolean {
+  if (!requiredTags || requiredTags.length === 0) return true
+  const searchable = new Set<string>([
+    ...node.tags.map((t) => t.trim().toLowerCase()).filter(Boolean),
+    ...expandPlatformTagAliases(node.platform),
+    ...node.runtimes.map((r) => r.trim().toLowerCase()).filter(Boolean),
+  ])
+  for (const raw of requiredTags) {
+    const tag = raw.trim().toLowerCase()
+    if (!tag) continue
+    if (!searchable.has(tag)) return false
+  }
+  return true
+}
+
+function formatAvailableNodesHint(nodes: readonly ClusterNodeInfo[]): string {
+  if (nodes.length === 0) return "No online nodes available."
+  return nodes
+    .map((n) => {
+      const label = n.isLocal ? `${n.peerName} [local]` : `${n.peerName} (${n.peerId})`
+      const tagStr = n.tags.length > 0 ? ` tags=[${n.tags.join(",")}]` : ""
+      const repoNames = n.repos.map((r) => r.name).join(", ") || "none"
+      return `- ${label} (${n.platform}${tagStr}): repos=[${repoNames}]`
+    })
+    .join("\n")
+}
+
+export function resolveDelegationTarget(nodes: readonly ClusterNodeInfo[], input: ResolveTargetInput): ResolvedTarget {
+  if (nodes.length === 0) {
+    throw new DelegationError("没有可用的在线节点", 503)
+  }
+
+  let candidateNodes = [...nodes]
+  const requestedRepo = input.repo?.trim() || ""
+
+  // If `repo` is a qualified ID (`peer~<peerId>~<innerRepoId>`), pin both node and inner repo ID.
+  const qualified = parseQualifiedId(requestedRepo)
+  if (qualified) {
+    const pinnedNode = candidateNodes.find((n) => !n.isLocal && n.peerId === qualified.peerId)
+    if (!pinnedNode) {
+      throw new DelegationError(
+        `目标设备 (${qualified.peerId}) 当前不在线或未找到。\n可用节点:\n${formatAvailableNodesHint(nodes)}`,
+        404,
+      )
+    }
+    const pinnedRepo = pinnedNode.repos.find((r) => r.remoteRepoId === qualified.innerId || r.id === requestedRepo)
+    if (!pinnedRepo) {
+      throw new DelegationError(
+        `在节点 "${pinnedNode.peerName}" 上未找到仓库 "${qualified.innerId}"。\n可用节点:\n${formatAvailableNodesHint(nodes)}`,
+        404,
+      )
+    }
+    if (!nodeMatchesRequiredTags(pinnedNode, input.requiredTags)) {
+      throw new DelegationError(
+        `节点 "${pinnedNode.peerName}" 不满足标签要求 [${(input.requiredTags ?? []).join(", ")}]。`,
+        400,
+      )
+    }
+    return { node: pinnedNode, repo: pinnedRepo, matchReason: "qualified_id" }
+  }
+
+  // Filter by explicit `peer` selector
+  const peerSelector = input.peer?.trim()
+  if (peerSelector) {
+    const lower = peerSelector.toLowerCase()
+    if (lower === "local" || lower === "self" || lower === "this") {
+      candidateNodes = candidateNodes.filter((n) => n.isLocal)
+    } else {
+      const exactMatches = candidateNodes.filter(
+        (n) => n.peerId === peerSelector || n.peerName.toLowerCase() === lower || n.hostname.toLowerCase() === lower,
+      )
+      if (exactMatches.length > 0) {
+        candidateNodes = exactMatches
+      } else {
+        candidateNodes = candidateNodes.filter(
+          (n) => n.peerName.toLowerCase().includes(lower) || n.hostname.toLowerCase().includes(lower),
+        )
+      }
+    }
+    if (candidateNodes.length === 0) {
+      throw new DelegationError(
+        `未找到匹配的在线节点 "${peerSelector}"。\n可用节点:\n${formatAvailableNodesHint(nodes)}`,
+        404,
+      )
+    }
+  }
+
+  // Filter by requiredTags (tags + platform aliases + runtimes)
+  if (input.requiredTags && input.requiredTags.length > 0) {
+    candidateNodes = candidateNodes.filter((n) => nodeMatchesRequiredTags(n, input.requiredTags))
+    if (candidateNodes.length === 0) {
+      throw new DelegationError(
+        `没有在线节点满足能力标签要求 [${input.requiredTags.join(", ")}]。\n可用节点:\n${formatAvailableNodesHint(nodes)}`,
+        404,
+      )
+    }
+  }
+
+  interface ScoredCandidate {
+    node: ClusterNodeInfo
+    repo: ClusterRepoInfo
+    tier: number
+    reason: string
+  }
+
+  const matches: ScoredCandidate[] = []
+
+  const collectMatchesForQuery = (query: string, gitUrlHint?: string) => {
+    const lower = query.toLowerCase()
+    const normQueryGit = normalizeGitUrlForMatch(gitUrlHint || query)
+
+    for (const node of candidateNodes) {
+      for (const repo of node.repos) {
+        if (repo.id === query || repo.remoteRepoId === query) {
+          matches.push({ node, repo, tier: 0, reason: "exact_id" })
+          continue
+        }
+        if (repo.name.toLowerCase() === lower) {
+          matches.push({ node, repo, tier: 1, reason: "exact_name" })
+          continue
+        }
+        const normRepoGit = normalizeGitUrlForMatch(repo.gitUrl)
+        if (normQueryGit && normRepoGit && normRepoGit === normQueryGit) {
+          matches.push({ node, repo, tier: 2, reason: "git_url" })
+          continue
+        }
+        if (normQueryGit && normRepoGit?.endsWith(`/${normQueryGit}`)) {
+          matches.push({ node, repo, tier: 3, reason: "git_slug" })
+          continue
+        }
+        if (repoBasename(repo) === lower) {
+          matches.push({ node, repo, tier: 4, reason: "basename" })
+          continue
+        }
+        if (repo.name.toLowerCase().includes(lower)) {
+          matches.push({ node, repo, tier: 5, reason: "name_substring" })
+        }
+      }
+    }
+  }
+
+  if (requestedRepo) {
+    collectMatchesForQuery(requestedRepo)
+  } else if (input.fallbackRepo) {
+    // When `repo` is omitted, match the parent repo and its clones on remote/tagged peers
+    // at the same exact-match tier so `preferRemote` and load balancing apply across nodes.
+    const fb = input.fallbackRepo
+    const normFbGit = normalizeGitUrlForMatch(fb.gitUrl)
+    for (const node of candidateNodes) {
+      for (const repo of node.repos) {
+        if (repo.id === fb.id || repo.remoteRepoId === fb.id) {
+          matches.push({ node, repo, tier: 1, reason: "parent_repo" })
+          continue
+        }
+        const normRepoGit = normalizeGitUrlForMatch(repo.gitUrl)
+        if (normFbGit && normRepoGit && normRepoGit === normFbGit) {
+          matches.push({ node, repo, tier: 1, reason: "parent_git_url" })
+          continue
+        }
+        if (repo.name.toLowerCase() === fb.name.toLowerCase()) {
+          matches.push({ node, repo, tier: 2, reason: "parent_repo_name" })
+        }
+      }
+    }
+  } else {
+    throw new DelegationError("必须指定目标仓库 repo（或在会话上下文内调用以默认使用当前仓库）", 400)
+  }
+
+  if (matches.length === 0) {
+    const queryDesc = requestedRepo || input.fallbackRepo?.name || "(current repo)"
+    throw new DelegationError(
+      `在符合条件的节点上未找到仓库 "${queryDesc}"。\n可用节点与仓库:\n${formatAvailableNodesHint(nodes)}`,
+      404,
+    )
+  }
+
+  // Keep only the best match tier (unless exact_id + parent_git_url when preferRemote or peer/tags filter)
+  const bestTier = Math.min(...matches.map((m) => m.tier))
+  // If user requested a repo by name/gitUrl that exists on multiple nodes, exact_name (1) and git_url (2)
+  // are both exact repo matches — allow comparing load across all exact matches (tier <= 2) when no exact_id pin.
+  const pool =
+    bestTier === 0
+      ? matches.filter((m) => m.tier === 0)
+      : bestTier <= 2
+        ? matches.filter((m) => m.tier <= 2)
+        : matches.filter((m) => m.tier === bestTier)
+
+  pool.sort((a, b) => {
+    if (input.preferRemote && a.node.isLocal !== b.node.isLocal) {
+      return a.node.isLocal ? 1 : -1
+    }
+    if (a.node.runningCount !== b.node.runningCount) {
+      return a.node.runningCount - b.node.runningCount
+    }
+    if (a.tier !== b.tier) {
+      return a.tier - b.tier
+    }
+    if (a.node.isLocal !== b.node.isLocal) {
+      return a.node.isLocal ? -1 : 1
+    }
+    const latA = a.node.latencyMs ?? 0
+    const latB = b.node.latencyMs ?? 0
+    if (latA !== latB) return latA - latB
+    return a.node.peerName.localeCompare(b.node.peerName)
+  })
+
+  const chosen = pool[0]
+  return {
+    node: chosen.node,
+    repo: chosen.repo,
+    matchReason: chosen.reason,
+  }
+}
+
+export function extractAssistantSummary(
+  messages: readonly unknown[],
+  maxLen = MAX_SUMMARY_LENGTH,
+): { summary: string | null; hasAssistantReply: boolean; errorMessage: string | null } {
+  let hasAssistantReply = false
+  let errorMessage: string | null = null
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const raw = messages[i] as Record<string, unknown> | null | undefined
+    if (!raw || typeof raw !== "object") continue
+    const info = (raw.info && typeof raw.info === "object" ? (raw.info as Record<string, unknown>) : raw) as Record<
+      string,
+      unknown
+    >
+    const role = typeof info.role === "string" ? info.role : typeof raw.role === "string" ? raw.role : ""
+    // If the newest message in the transcript is a user prompt (e.g. a freshly sent follow-up),
+    // the current turn has NOT received an assistant reply yet — never reach back to an older turn.
+    if (role === "user") {
+      if (!hasAssistantReply) {
+        return { summary: null, hasAssistantReply: false, errorMessage: null }
+      }
+      break
+    }
+    if (role !== "assistant") continue
+
+    hasAssistantReply = true
+
+    // Inspect error field if present on assistant message
+    const rawErr = info.error ?? raw.error
+    if (rawErr && !errorMessage) {
+      if (typeof rawErr === "string" && rawErr.trim()) {
+        errorMessage = rawErr.trim()
+      } else if (typeof rawErr === "object") {
+        const errObj = rawErr as Record<string, unknown>
+        const nested = errObj.data && typeof errObj.data === "object" ? (errObj.data as Record<string, unknown>) : null
+        const msg =
+          (typeof errObj.message === "string" && errObj.message) ||
+          (typeof nested?.message === "string" && nested.message) ||
+          (typeof errObj.name === "string" && errObj.name) ||
+          null
+        if (msg) errorMessage = msg.trim()
+      }
+    }
+
+    const parts = Array.isArray(raw.parts) ? (raw.parts as Array<Record<string, unknown>>) : []
+    const textChunks: string[] = []
+    for (const part of parts) {
+      if (!part || typeof part !== "object") continue
+      if (part.type === "text") {
+        const textVal = typeof part.text === "string" ? part.text : typeof part.content === "string" ? part.content : ""
+        if (textVal.trim()) textChunks.push(textVal.trim())
+      }
+    }
+
+    if (textChunks.length > 0) {
+      const joined = textChunks.join("\n\n").trim()
+      const summary = joined.length > maxLen ? `${joined.slice(0, maxLen - 1)}…` : joined
+      return { summary, hasAssistantReply: true, errorMessage }
+    }
+  }
+
+  return { summary: null, hasAssistantReply, errorMessage }
+}
+
+export function deriveDelegationState(params: {
+  currentStatus: DelegationStatus
+  liveStatus: { type: string; message?: string; error?: string } | null
+  pendingQuestionsCount: number
+  assistantSummary: string | null
+  hasAssistantReply: boolean
+  assistantError: string | null
+  createdAt: number
+  /** Timestamp when the current turn started (e.g. follow-up `updatedAt`); defaults to `createdAt`. */
+  turnStartedAt?: number
+  now?: number
+}): { status: DelegationStatus; resultSummary: string | null; error: string | null } {
+  const now = params.now ?? Date.now()
+  const graceOrigin = params.turnStartedAt ?? params.createdAt
+  if (params.currentStatus === "cancelled") {
+    return { status: "cancelled", resultSummary: params.assistantSummary, error: null }
+  }
+  if (params.pendingQuestionsCount > 0) {
+    return { status: "needs_input", resultSummary: params.assistantSummary, error: null }
+  }
+  const liveType = params.liveStatus?.type
+  if (liveType === "busy" || liveType === "retry") {
+    return { status: "running", resultSummary: params.assistantSummary, error: null }
+  }
+  if (liveType === "error") {
+    const errMsg = params.liveStatus?.message || params.liveStatus?.error || params.assistantError || "子任务执行失败"
+    return { status: "failed", resultSummary: params.assistantSummary, error: errMsg }
+  }
+  if (params.assistantError) {
+    return { status: "failed", resultSummary: params.assistantSummary, error: params.assistantError }
+  }
+  if (params.hasAssistantReply || params.assistantSummary) {
+    return { status: "completed", resultSummary: params.assistantSummary, error: null }
+  }
+  // Keep running during initial startup/follow-up grace period before the runtime reports busy/messages
+  if (now - graceOrigin < STARTUP_GRACE_MS) {
+    return { status: "running", resultSummary: null, error: null }
+  }
+  return { status: params.currentStatus, resultSummary: params.assistantSummary, error: null }
+}
+
+// ---------------------------------------------------------------------------
+// Cluster discovery
+// ---------------------------------------------------------------------------
+
+interface RemoteRepoApiRow {
+  id: string
+  remoteRepoId?: string
+  name: string
+  gitUrl?: string
+  localPath?: string
+  status?: string
+  runtimeType?: string
+  worktreeEnabled?: boolean | number
+}
+
+export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
+  const [self, localRepos] = await Promise.all([getLocalPeerIdentity(), db.select().from(reposTable)])
+
+  let localRunning = 0
+  const localClusterRepos: ClusterRepoInfo[] = localRepos.map((r) => {
+    const isRunning = runtimeManager.isRunning(r.id)
+    if (isRunning) localRunning += 1
+    return {
+      id: r.id,
+      remoteRepoId: r.id,
+      name: r.name,
+      gitUrl: r.gitUrl,
+      localPath: r.localPath,
+      status: isRunning ? "running" : r.status,
+      runtimeType: r.runtimeType ?? "opencode",
+      worktreeEnabled: Boolean(r.worktreeEnabled),
+    }
+  })
+
+  const localNode: ClusterNodeInfo = {
+    peerId: self.peerId,
+    peerName: self.peerName,
+    isLocal: true,
+    status: "online",
+    platform: self.platform,
+    hostname: self.hostname,
+    runtimes: self.runtimes,
+    tags: self.tags,
+    description: self.description,
+    latencyMs: 0,
+    runningCount: localRunning,
+    repoCount: localClusterRepos.length,
+    repos: localClusterRepos,
+  }
+
+  const remoteResults = await peerManager.fanOutToPeers("all", async (peer) => {
+    const res = await peerManager.fetchPeerJson<RemoteRepoApiRow[]>(peer, "/api/repos?peerId=local", {
+      timeoutMs: 4_000,
+    })
+    if (!res.ok) return [] as RemoteRepoApiRow[]
+    return Array.isArray(res.data) ? res.data : []
+  })
+
+  const remoteNodes: ClusterNodeInfo[] = remoteResults.map(({ peer, result }) => {
+    const info = peerManager.toPeerInfo(peer)
+    const repos: ClusterRepoInfo[] = result.map((r) => {
+      const innerId = r.remoteRepoId || r.id
+      return {
+        id: qualifyId(peer.id, innerId),
+        remoteRepoId: innerId,
+        name: r.name,
+        gitUrl: r.gitUrl ?? "",
+        localPath: r.localPath ?? "",
+        status: r.status ?? "idle",
+        runtimeType: r.runtimeType ?? "opencode",
+        worktreeEnabled: Boolean(r.worktreeEnabled),
+      }
+    })
+    return {
+      peerId: peer.id,
+      peerName: info.name,
+      isLocal: false,
+      status: "online",
+      platform: info.capabilities?.platform ?? "unknown",
+      hostname: info.capabilities?.hostname ?? info.name,
+      runtimes: info.capabilities?.runtimes ?? [],
+      tags: info.capabilities?.tags ?? [],
+      description: info.capabilities?.description ?? "",
+      latencyMs: info.latencyMs,
+      runningCount: info.runningCount,
+      repoCount: repos.length,
+      repos,
+    }
+  })
+
+  return [localNode, ...remoteNodes]
+}
+
+// ---------------------------------------------------------------------------
+// Delegation CRUD & lifecycle
+// ---------------------------------------------------------------------------
+
+type DelegationRow = typeof taskDelegations.$inferSelect
+
+function toApiItem(row: DelegationRow): DelegationApiItem {
+  return {
+    id: row.id,
+    parentSessionId: row.parentSessionId,
+    parentRepoId: row.parentRepoId,
+    targetPeerId: row.targetPeerId ?? null,
+    targetPeerName: row.targetPeerName,
+    targetRepoId: row.targetRepoId,
+    qualifiedRepoId: row.targetPeerId ? qualifyId(row.targetPeerId, row.targetRepoId) : row.targetRepoId,
+    targetRepoName: row.targetRepoName,
+    isRemote: Boolean(row.targetPeerId),
+    childSessionId: row.childSessionId ?? "",
+    customAgentId: row.customAgentId ?? null,
+    customAgentName: row.customAgentName ?? null,
+    runtimeType: row.runtimeType ?? null,
+    title: row.title,
+    prompt: row.prompt,
+    depth: row.depth,
+    status: row.status as DelegationStatus,
+    resultSummary: row.resultSummary ?? null,
+    error: row.error ?? null,
+    todoDone: row.todoDone,
+    todoTotal: row.todoTotal,
+    autoWakeParent: row.autoWakeParent === 1,
+    parentWokenAt: row.parentWokenAt ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    finishedAt: row.finishedAt ?? null,
+  }
+}
+
+async function resolveCustomAgent(agentIdOrName?: string | null): Promise<{ id: string; name: string } | null> {
+  const input = agentIdOrName?.trim()
+  if (!input) return null
+  const all = await db.select({ id: customAgents.id, name: customAgents.name }).from(customAgents)
+  const byId = all.find((a) => a.id === input)
+  if (byId) return byId
+  const lower = input.toLowerCase()
+  const byName = all.find((a) => a.name.toLowerCase() === lower)
+  if (byName) return byName
+  throw new DelegationError(`未找到名为 "${input}" 的协作 Agent，请先调用 list_agents 查看可用列表。`, 404)
+}
+
+function buildDelegatedChildPrompt(params: {
+  title: string
+  prompt: string
+  parentRepoName?: string
+  targetPeerName: string
+  targetRepoName: string
+  depth: number
+}): string {
+  const lines = [
+    "[DELEGATED TASK]",
+    `Task: ${params.title}`,
+    `Target: ${params.targetRepoName} @ ${params.targetPeerName} (delegation depth ${params.depth}/${MAX_DELEGATION_DEPTH})`,
+    "You are executing a delegated sub-task dispatched by a coordinator agent.",
+    "Complete the task autonomously in your workspace. Avoid asking clarifying questions unless truly blocked on missing credentials or an ambiguous destructive action.",
+    "End your final response with a concise, structured summary of: (1) what you did, (2) files/branches/PRs/commands verified, and (3) any open risks or blockers.",
+    "[/DELEGATED TASK]",
+    "",
+    params.prompt.trim(),
+  ]
+  return lines.join("\n")
+}
+
+async function resolveParentDelegationDepth(parentSessionId: string, parentRepoId: string): Promise<number> {
+  // 1. Check local task_delegations table first
+  const [asChild] = await db
+    .select({ depth: taskDelegations.depth })
+    .from(taskDelegations)
+    .where(eq(taskDelegations.childSessionId, parentSessionId))
+    .limit(1)
+  if (asChild) return asChild.depth
+
+  // 2. Cross-peer fallback: inspect the session's first user message for the [DELEGATED TASK] header
+  try {
+    const firstRows = await db
+      .select({ data: partsTable.data })
+      .from(messagesTable)
+      .innerJoin(partsTable, eq(partsTable.messageId, messagesTable.id))
+      .where(
+        and(eq(messagesTable.sessionId, parentSessionId), eq(messagesTable.role, "user"), eq(partsTable.type, "text")),
+      )
+      .orderBy(asc(messagesTable.timeCreated), asc(partsTable.timeCreated))
+      .limit(3)
+
+    for (const row of firstRows) {
+      const data = row.data as Record<string, unknown> | null
+      const text = typeof data?.text === "string" ? data.text : typeof data?.content === "string" ? data.content : ""
+      const parsed = parseDelegatedDepthFromPrompt(text)
+      if (parsed !== null) return parsed
+    }
+  } catch {
+    // ignore DB lookup errors
+  }
+
+  // 3. Live runtime fallback when messages haven't been flushed to DB yet
+  try {
+    const client = await getSessionClient(parentRepoId, parentSessionId, { load: false })
+    if (client) {
+      const liveMsgs = await client.getMessages(parentSessionId).catch(() => [])
+      for (const msg of liveMsgs.slice(0, 3)) {
+        const raw = msg as unknown as Record<string, unknown>
+        const info = (raw.info && typeof raw.info === "object" ? (raw.info as Record<string, unknown>) : raw) as Record<
+          string,
+          unknown
+        >
+        const role = typeof info.role === "string" ? info.role : typeof raw.role === "string" ? raw.role : ""
+        if (role !== "user") continue
+        const msgParts = Array.isArray(raw.parts) ? (raw.parts as Array<Record<string, unknown>>) : []
+        for (const p of msgParts) {
+          const text = typeof p.text === "string" ? p.text : typeof p.content === "string" ? p.content : ""
+          const parsed = parseDelegatedDepthFromPrompt(text)
+          if (parsed !== null) return parsed
+        }
+      }
+    }
+  } catch {
+    // ignore runtime fallback errors
+  }
+
+  return 0
+}
+
+export async function dispatchDelegatedTask(params: DispatchDelegationParams): Promise<DelegationApiItem> {
+  const prompt = params.prompt.trim()
+  if (!prompt) {
+    throw new DelegationError("任务指令 prompt 不能为空", 400)
+  }
+  if (!params.parentSessionId?.trim()) {
+    throw new DelegationError("缺少 parentSessionId", 400)
+  }
+
+  // Depth guard — prevent runaway recursive delegation chains (both local & cross-peer)
+  const parentDepth = await resolveParentDelegationDepth(params.parentSessionId, params.parentRepoId)
+  const depth = parentDepth + 1
+  if (depth > MAX_DELEGATION_DEPTH) {
+    throw new DelegationError(
+      `委派嵌套深度超过上限（当前深度 ${depth}，最大允许 ${MAX_DELEGATION_DEPTH}），请直接在当前会话完成或向父任务汇报。`,
+      400,
+    )
+  }
+
+  const [nodes, customAgent, parentRepoRow] = await Promise.all([
+    listClusterNodes(),
+    resolveCustomAgent(params.agent),
+    params.parentRepoId
+      ? db
+          .select({ id: reposTable.id, name: reposTable.name, gitUrl: reposTable.gitUrl })
+          .from(reposTable)
+          .where(eq(reposTable.id, params.parentRepoId))
+          .then((r) => r[0] ?? null)
+      : Promise.resolve(null),
+  ])
+
+  const target = resolveDelegationTarget(nodes, {
+    repo: params.repo,
+    peer: params.peer,
+    requiredTags: params.requiredTags,
+    preferRemote: params.preferRemote,
+    fallbackRepo: parentRepoRow
+      ? { id: parentRepoRow.id, name: parentRepoRow.name, gitUrl: parentRepoRow.gitUrl }
+      : undefined,
+  })
+
+  const title = params.title?.trim() || truncatePreview(prompt, 80) || "委派子任务"
+  const childPrompt = buildDelegatedChildPrompt({
+    title,
+    prompt,
+    parentRepoName: parentRepoRow?.name,
+    targetPeerName: target.node.peerName,
+    targetRepoName: target.repo.name,
+    depth,
+  })
+
+  let childSessionId: string
+  let resolvedRuntimeType: string | null = params.runtimeType ?? target.repo.runtimeType ?? null
+
+  if (target.node.isLocal) {
+    const launched = await launchSession({
+      repoId: target.repo.remoteRepoId,
+      message: childPrompt,
+      title,
+      customAgentId: customAgent?.id,
+      runtimeType: params.runtimeType,
+      inboxNotifyPolicy: "errors_only",
+    })
+    childSessionId = launched.session.id
+    resolvedRuntimeType = launched.runtimeType
+  } else {
+    const peer = await peerManager.getPeerRow(target.node.peerId)
+    if (peer?.enabled !== 1) {
+      throw new DelegationError(`目标设备 "${target.node.peerName}" 不可用或已禁用`, 503)
+    }
+    // Ensure freshly created/updated Custom Agents & fragments are synced to the remote peer first
+    await flushPendingAssetPush()
+
+    const payload: Record<string, unknown> = {
+      message: childPrompt,
+      title,
+      inboxNotifyPolicy: "errors_only",
+    }
+    if (customAgent?.id) payload.customAgentId = customAgent.id
+    if (params.runtimeType) payload.runtimeType = params.runtimeType
+
+    const res = await peerManager.fetchPeerJson<{ id: string; runtimeType?: string }>(
+      peer,
+      `/api/repos/${encodeURIComponent(target.repo.remoteRepoId)}/sessions`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        timeoutMs: 25_000,
+      },
+    )
+    if (!res.ok) {
+      throw new DelegationError(`在设备 "${target.node.peerName}" 启动子任务失败：${res.error}`, res.status ?? 502)
+    }
+    if (!res.data?.id) {
+      throw new DelegationError(`设备 "${target.node.peerName}" 未返回有效的子会话 ID`, 502)
+    }
+    childSessionId = res.data.id
+    resolvedRuntimeType = res.data.runtimeType ?? resolvedRuntimeType
+  }
+
+  const now = Date.now()
+  const id = `del_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+  const row: typeof taskDelegations.$inferInsert = {
+    id,
+    parentSessionId: params.parentSessionId,
+    parentRepoId: params.parentRepoId,
+    targetPeerId: target.node.isLocal ? null : target.node.peerId,
+    targetPeerName: target.node.peerName,
+    targetRepoId: target.repo.remoteRepoId,
+    targetRepoName: target.repo.name,
+    childSessionId,
+    customAgentId: customAgent?.id ?? null,
+    customAgentName: customAgent?.name ?? null,
+    runtimeType: resolvedRuntimeType,
+    title,
+    prompt,
+    depth,
+    status: "running",
+    resultSummary: null,
+    error: null,
+    todoDone: 0,
+    todoTotal: 0,
+    autoWakeParent: params.autoWakeParent === false ? 0 : 1,
+    parentWokenAt: null,
+    createdAt: now,
+    updatedAt: now,
+    finishedAt: null,
+  }
+
+  await db.insert(taskDelegations).values(row)
+  logger.info(
+    {
+      delegationId: id,
+      parentSessionId: params.parentSessionId,
+      targetPeer: target.node.peerName,
+      targetRepo: target.repo.name,
+      childSessionId,
+      matchReason: target.matchReason,
+    },
+    "Dispatched delegated task",
+  )
+
+  return toApiItem(row as DelegationRow)
+}
+
+interface SnapshotProbe {
+  liveStatus: { type: string; message?: string; error?: string } | null
+  pendingQuestionsCount: number
+  todos: Array<{ status?: string }>
+  messages: unknown[]
+}
+
+async function resolveSessionCwd(sessionId: string): Promise<string | null> {
+  try {
+    const [row] = await db
+      .select({ directory: sessionsTable.directory, workspaceId: sessionsTable.workspaceId })
+      .from(sessionsTable)
+      .where(eq(sessionsTable.id, sessionId))
+      .limit(1)
+    if (!row) return null
+    if (row.workspaceId) {
+      const [ws] = await db
+        .select({ localPath: workspacesTable.localPath })
+        .from(workspacesTable)
+        .where(eq(workspacesTable.id, row.workspaceId))
+        .limit(1)
+      if (ws?.localPath) return ws.localPath
+    }
+    return row.directory ?? null
+  } catch {
+    return null
+  }
+}
+
+async function collectSessionProbeClients(
+  repoId: string,
+  sessionId: string,
+  primaryClient: RuntimeClient | null,
+): Promise<RuntimeClient[]> {
+  const candidates: RuntimeClient[] = []
+  const seen = new Set<RuntimeClient>()
+  const add = (c: RuntimeClient | null | undefined) => {
+    if (!c || seen.has(c)) return
+    seen.add(c)
+    candidates.push(c)
+  }
+
+  const cwd = await resolveSessionCwd(sessionId)
+  const baseClients: RuntimeClient[] = []
+  if (primaryClient) baseClients.push(primaryClient)
+  for (const c of runtimeManager.listClients(repoId)) {
+    if (!baseClients.includes(c)) baseClients.push(c)
+  }
+
+  // Prefer worktree-scoped clients first so OpenCode worktree sessions report accurate live status
+  if (cwd) {
+    for (const c of baseClients) {
+      if (c.directory !== cwd) {
+        try {
+          add(c.withDirectory(cwd))
+        } catch {
+          // Ignore runtimes without per-directory scoping
+        }
+      }
+    }
+  }
+  for (const c of baseClients) add(c)
+  return candidates
+}
+
+async function probeLocalChildSession(repoId: string, childSessionId: string): Promise<SnapshotProbe> {
+  const primaryClient = await getSessionClient(repoId, childSessionId, { load: false })
+  const clients = await collectSessionProbeClients(repoId, childSessionId, primaryClient)
+
+  let liveStatus: SessionStatus | null = null
+  const seenQuestionIds = new Set<string>()
+  let todos: Array<{ status?: string }> = []
+  let messages: unknown[] = []
+
+  for (const client of clients) {
+    const [statusMap, questions] = await Promise.all([
+      client.getSessionStatus().catch(() => ({}) as Record<string, SessionStatus>),
+      client.listQuestions().catch(() => []),
+    ])
+    const found = statusMap[childSessionId]
+    if (found) {
+      if (found.type === "busy" || found.type === "retry") {
+        liveStatus = found
+      } else if (!liveStatus || (liveStatus.type === "idle" && found.type === "error")) {
+        liveStatus = found
+      }
+    }
+    for (const q of questions) {
+      if (q.sessionID === childSessionId) seenQuestionIds.add(q.id)
+    }
+    if (todos.length === 0) {
+      const liveTodos = await client.getTodos(childSessionId).catch(() => null)
+      if (liveTodos && liveTodos.length > 0) todos = liveTodos
+    }
+    if (messages.length === 0) {
+      const liveMsgs = await client.getMessages(childSessionId).catch(() => null)
+      if (liveMsgs && liveMsgs.length > 0) messages = liveMsgs.slice(-10)
+    }
+  }
+
+  if (todos.length === 0) {
+    todos = await getTodosFromDB(childSessionId).catch(() => [])
+  }
+  if (messages.length === 0) {
+    const paged = await getMessagesPaginated(childSessionId, 8).catch(() => ({ messages: [] }))
+    messages = paged.messages
+  }
+
+  return {
+    liveStatus: liveStatus as { type: string; message?: string; error?: string } | null,
+    pendingQuestionsCount: seenQuestionIds.size,
+    todos,
+    messages,
+  }
+}
+
+async function probeRemoteChildSession(
+  peerId: string,
+  remoteRepoId: string,
+  childSessionId: string,
+): Promise<SnapshotProbe | null> {
+  const peer = await peerManager.getPeerRow(peerId)
+  if (peer?.enabled !== 1) return null
+
+  const encodedRepo = encodeURIComponent(remoteRepoId)
+  const encodedSession = encodeURIComponent(childSessionId)
+
+  const [snapRes, msgRes] = await Promise.all([
+    peerManager.fetchPeerJson<{
+      status?: { type: string; message?: string; error?: string }
+      todos?: Array<{ status?: string }>
+      pendingQuestions?: unknown[]
+    }>(peer, `/api/repos/${encodedRepo}/sessions/snapshot/${encodedSession}`, { timeoutMs: 5_000 }),
+    peerManager.fetchPeerJson<{ messages?: unknown[] } | unknown[]>(
+      peer,
+      `/api/repos/${encodedRepo}/sessions/${encodedSession}/messages?limit=8`,
+      { timeoutMs: 5_000 },
+    ),
+  ])
+
+  if (!snapRes.ok && !msgRes.ok) return null
+
+  const liveStatus = snapRes.ok ? (snapRes.data?.status ?? null) : null
+  const pendingQuestionsCount =
+    snapRes.ok && Array.isArray(snapRes.data?.pendingQuestions) ? snapRes.data.pendingQuestions.length : 0
+  const todos = snapRes.ok && Array.isArray(snapRes.data?.todos) ? snapRes.data.todos : []
+  let messages: unknown[] = []
+  if (msgRes.ok) {
+    if (Array.isArray(msgRes.data)) messages = msgRes.data
+    else if (Array.isArray(msgRes.data?.messages)) messages = msgRes.data.messages
+  }
+
+  return { liveStatus, pendingQuestionsCount, todos, messages }
+}
+
+async function refreshDelegationRow(row: DelegationRow, force = false): Promise<DelegationRow> {
+  if (!force && isTerminalDelegationStatus(row.status)) {
+    return row
+  }
+  if (!row.childSessionId) {
+    return row
+  }
+
+  const probe = row.targetPeerId
+    ? await probeRemoteChildSession(row.targetPeerId, row.targetRepoId, row.childSessionId)
+    : await probeLocalChildSession(row.targetRepoId, row.childSessionId)
+
+  if (!probe) return row
+
+  const extracted = extractAssistantSummary(probe.messages)
+  const derived = deriveDelegationState({
+    currentStatus: row.status as DelegationStatus,
+    liveStatus: probe.liveStatus,
+    pendingQuestionsCount: probe.pendingQuestionsCount,
+    assistantSummary: extracted.summary,
+    hasAssistantReply: extracted.hasAssistantReply,
+    assistantError: extracted.errorMessage,
+    createdAt: row.createdAt,
+    turnStartedAt: Math.max(row.createdAt, row.updatedAt),
+  })
+  const finalSummary = derived.resultSummary ?? row.resultSummary ?? null
+
+  const todoTotal = probe.todos.length
+  const todoDone = probe.todos.filter((t) => t.status === "completed").length
+  const now = Date.now()
+  const finishedAt = isTerminalDelegationStatus(derived.status) ? (row.finishedAt ?? now) : null
+
+  const changed =
+    derived.status !== row.status ||
+    finalSummary !== row.resultSummary ||
+    derived.error !== row.error ||
+    todoDone !== row.todoDone ||
+    todoTotal !== row.todoTotal ||
+    finishedAt !== row.finishedAt
+
+  if (!changed) return row
+
+  await db
+    .update(taskDelegations)
+    .set({
+      status: derived.status,
+      resultSummary: finalSummary,
+      error: derived.error,
+      todoDone,
+      todoTotal,
+      finishedAt,
+      updatedAt: now,
+    })
+    .where(eq(taskDelegations.id, row.id))
+
+  return {
+    ...row,
+    status: derived.status,
+    resultSummary: finalSummary,
+    error: derived.error,
+    todoDone,
+    todoTotal,
+    finishedAt,
+    updatedAt: now,
+  }
+}
+
+export async function getDelegation(id: string, opts?: { refresh?: boolean }): Promise<DelegationApiItem | null> {
+  const [row] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, id))
+  if (!row) return null
+  const finalRow = opts?.refresh === false ? row : await refreshDelegationRow(row)
+  return toApiItem(finalRow)
+}
+
+export async function listDelegations(filters?: {
+  parentSessionId?: string
+  status?: DelegationStatus
+  refresh?: boolean
+  limit?: number
+}): Promise<DelegationApiItem[]> {
+  const conditions = []
+  if (filters?.parentSessionId) {
+    conditions.push(eq(taskDelegations.parentSessionId, filters.parentSessionId))
+  }
+  if (filters?.status) {
+    conditions.push(eq(taskDelegations.status, filters.status))
+  }
+
+  const baseQuery = db
+    .select()
+    .from(taskDelegations)
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(desc(taskDelegations.createdAt))
+    .limit(filters?.limit ?? 100)
+
+  const rows = await baseQuery
+  if (filters?.refresh === false) {
+    return rows.map(toApiItem)
+  }
+
+  const refreshed = await Promise.all(
+    rows.map((r) => (isTerminalDelegationStatus(r.status) ? Promise.resolve(r) : refreshDelegationRow(r))),
+  )
+  return refreshed.map(toApiItem)
+}
+
+export async function waitForDelegations(
+  ids: readonly string[],
+  opts?: {
+    timeoutMs?: number
+    pollMs?: number
+    returnOnNeedsInput?: boolean
+    signal?: AbortSignal
+  },
+): Promise<{
+  tasks: DelegationApiItem[]
+  allDone: boolean
+  waitingForHuman: boolean
+  timedOut: boolean
+}> {
+  const uniqueIds = [...new Set(ids.map((s) => s.trim()).filter(Boolean))]
+  if (uniqueIds.length === 0) {
+    throw new DelegationError("请提供至少一个任务 ID", 400)
+  }
+
+  const timeoutMs = Math.min(
+    Math.max(opts?.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS, MIN_WAIT_TIMEOUT_MS),
+    MAX_WAIT_TIMEOUT_MS,
+  )
+  const pollMs = Math.max(opts?.pollMs ?? DEFAULT_WAIT_POLL_MS, 500)
+  const returnOnNeedsInput = opts?.returnOnNeedsInput !== false
+  const deadline = Date.now() + timeoutMs
+
+  let latest: DelegationApiItem[] = []
+
+  while (true) {
+    const rows = await db.select().from(taskDelegations).where(inArray(taskDelegations.id, uniqueIds))
+    const refreshed = await Promise.all(rows.map((r) => refreshDelegationRow(r)))
+    const rowMap = new Map(refreshed.map((r) => [r.id, toApiItem(r)]))
+    latest = uniqueIds.map((id) => rowMap.get(id)).filter((x): x is DelegationApiItem => Boolean(x))
+
+    if (latest.length === 0) {
+      throw new DelegationError(`未找到指定的委派任务: ${uniqueIds.join(", ")}`, 404)
+    }
+
+    const allDone = latest.every((t) => isTerminalDelegationStatus(t.status))
+    const waitingForHuman = latest.some((t) => t.status === "needs_input")
+
+    if (allDone || (returnOnNeedsInput && waitingForHuman)) {
+      // Mark finished tasks as woken so the background monitor won't send a duplicate wake-up prompt.
+      const finishedIds = latest.filter((t) => isTerminalDelegationStatus(t.status)).map((t) => t.id)
+      if (finishedIds.length > 0) {
+        await db
+          .update(taskDelegations)
+          .set({ parentWokenAt: Date.now() })
+          .where(and(inArray(taskDelegations.id, finishedIds), isNull(taskDelegations.parentWokenAt)))
+      }
+      return { tasks: latest, allDone, waitingForHuman, timedOut: false }
+    }
+
+    if (Date.now() >= deadline || opts?.signal?.aborted) {
+      return { tasks: latest, allDone: false, waitingForHuman: false, timedOut: true }
+    }
+
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, Math.min(pollMs, Math.max(200, deadline - Date.now())))
+      opts?.signal?.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer)
+          resolve()
+        },
+        { once: true },
+      )
+    })
+  }
+}
+
+export async function followupDelegatedTask(id: string, message: string): Promise<DelegationApiItem> {
+  const cleaned = message.trim()
+  if (!cleaned) {
+    throw new DelegationError("追加指令 message 不能为空", 400)
+  }
+
+  const [row] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, id))
+  if (!row) {
+    throw new DelegationError(`未找到委派任务 (${id})`, 404)
+  }
+  if (!row.childSessionId) {
+    throw new DelegationError(`委派任务 (${id}) 尚未关联子会话`, 400)
+  }
+
+  if (!row.targetPeerId) {
+    const client = await requireSessionClient(row.targetRepoId, row.childSessionId)
+    const runtimeType = await getSessionRuntimeType(row.childSessionId)
+    await client.prompt(
+      row.childSessionId,
+      cleaned,
+      isSessionConfigRuntime(runtimeType) ? {} : { variant: DEFAULT_VARIANT },
+    )
+    await db.update(sessionsTable).set({ completedAt: null }).where(eq(sessionsTable.id, row.childSessionId))
+  } else {
+    const peer = await peerManager.getPeerRow(row.targetPeerId)
+    if (peer?.enabled !== 1) {
+      throw new DelegationError(`目标设备 "${row.targetPeerName}" 当前不可用`, 503)
+    }
+    const res = await peerManager.fetchPeerJson(
+      peer,
+      `/api/repos/${encodeURIComponent(row.targetRepoId)}/sessions/${encodeURIComponent(row.childSessionId)}/actions/prompt`,
+      {
+        method: "POST",
+        body: JSON.stringify({ content: cleaned }),
+        timeoutMs: 20_000,
+      },
+    )
+    if (!res.ok) {
+      throw new DelegationError(`向远程子任务发送追加指令失败：${res.error}`, res.status ?? 502)
+    }
+  }
+
+  const now = Date.now()
+  await db
+    .update(taskDelegations)
+    .set({
+      status: "running",
+      resultSummary: null,
+      error: null,
+      finishedAt: null,
+      parentWokenAt: null,
+      updatedAt: now,
+    })
+    .where(eq(taskDelegations.id, row.id))
+
+  return toApiItem({
+    ...row,
+    status: "running",
+    resultSummary: null,
+    error: null,
+    finishedAt: null,
+    parentWokenAt: null,
+    updatedAt: now,
+  })
+}
+
+export async function cancelDelegatedTask(id: string): Promise<DelegationApiItem> {
+  const [row] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, id))
+  if (!row) {
+    throw new DelegationError(`未找到委派任务 (${id})`, 404)
+  }
+
+  if (!isTerminalDelegationStatus(row.status) && row.childSessionId) {
+    if (!row.targetPeerId) {
+      sessionMonitor.markAborted(row.childSessionId)
+      const client = await getSessionClient(row.targetRepoId, row.childSessionId, { load: false })
+      if (client) {
+        await client.abort(row.childSessionId).catch((err) => {
+          logger.warn({ err, delegationId: id }, "Failed to abort local child session")
+        })
+      }
+    } else {
+      const peer = await peerManager.getPeerRow(row.targetPeerId)
+      if (peer?.enabled === 1) {
+        await peerManager
+          .fetchPeerJson(
+            peer,
+            `/api/repos/${encodeURIComponent(row.targetRepoId)}/sessions/${encodeURIComponent(row.childSessionId)}/actions/abort`,
+            { method: "POST", timeoutMs: 8_000 },
+          )
+          .catch(() => {})
+      }
+    }
+  }
+
+  const now = Date.now()
+  await db
+    .update(taskDelegations)
+    .set({
+      status: "cancelled",
+      finishedAt: row.finishedAt ?? now,
+      updatedAt: now,
+    })
+    .where(eq(taskDelegations.id, row.id))
+
+  return toApiItem({
+    ...row,
+    status: "cancelled",
+    finishedAt: row.finishedAt ?? now,
+    updatedAt: now,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Background delegation monitor & parent auto-wake
+// ---------------------------------------------------------------------------
+
+let monitorTimer: ReturnType<typeof setInterval> | null = null
+let monitorTicking = false
+
+async function wakeParentSession(parentRepoId: string, parentSessionId: string, batch: DelegationRow[]): Promise<void> {
+  const summaryLines = batch.map((d) => {
+    const location = `${d.targetRepoName} @ ${d.targetPeerName}`
+    const detail = d.status === "failed" ? `Error: ${d.error ?? "unknown"}` : (d.resultSummary ?? "(no text summary)")
+    return `### [${d.status.toUpperCase()}] ${d.title} (${location}, id=${d.id})\n${detail}`
+  })
+
+  const completedCount = batch.filter((d) => d.status === "completed").length
+  const failedCount = batch.filter((d) => d.status === "failed").length
+
+  const client = await getSessionClient(parentRepoId, parentSessionId, { load: false })
+  const probeClients = await collectSessionProbeClients(parentRepoId, parentSessionId, client)
+
+  // If parent is currently busy (e.g. still executing or inside wait_for_tasks), defer wake-up to next tick.
+  for (const probeClient of probeClients) {
+    const statuses = await probeClient.getSessionStatus().catch(() => ({}) as Record<string, SessionStatus>)
+    const parentStatus = statuses[parentSessionId]
+    if (parentStatus && (parentStatus.type === "busy" || parentStatus.type === "retry")) {
+      return
+    }
+  }
+
+  const now = Date.now()
+  const batchIds = batch.map((b) => b.id)
+  const claimed = await db
+    .update(taskDelegations)
+    .set({ parentWokenAt: now })
+    .where(and(inArray(taskDelegations.id, batchIds), isNull(taskDelegations.parentWokenAt)))
+    .returning({ id: taskDelegations.id })
+
+  // Another caller (e.g. waitForDelegations) already claimed this batch while we checked status.
+  if (claimed.length === 0) return
+
+  // Respect automationAllowed === false (Antigravity / Codex) — never auto-prompt human-driven runtimes!
+  if (client && client.automationAllowed !== false) {
+    const wakePrompt = [
+      "[DELEGATED TASKS COMPLETED]",
+      `All ${batch.length} delegated sub-task(s) have finished (${completedCount} completed, ${failedCount} failed).`,
+      "Review the results below, perform any needed follow-up or integration, and report back to the user.",
+      "",
+      ...summaryLines,
+      "[/DELEGATED TASKS COMPLETED]",
+    ].join("\n")
+
+    try {
+      const runtimeType = await getSessionRuntimeType(parentSessionId)
+      await client.prompt(
+        parentSessionId,
+        wakePrompt,
+        isSessionConfigRuntime(runtimeType) ? {} : { variant: DEFAULT_VARIANT },
+      )
+      logger.info({ parentSessionId, count: batch.length }, "Auto-woke parent session with delegated task results")
+      return
+    } catch (err) {
+      logger.warn({ err, parentSessionId }, "Failed to auto-wake parent session, falling back to inbox notification")
+    }
+  }
+
+  // Fallback for human-driven runtimes or unloaded parent sessions: notify Inbox
+  void recordInboxEvent({
+    sessionId: parentSessionId,
+    repoId: parentRepoId,
+    eventType: failedCount > 0 ? "error" : "completed",
+    previewText: truncatePreview(
+      `委派子任务已结束（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）：${batch.map((b) => b.title).join("、")}`,
+    ),
+  })
+}
+
+async function runDelegationMonitorTick(): Promise<void> {
+  if (monitorTicking) return
+  monitorTicking = true
+  try {
+    // 1. Refresh all active delegations
+    const activeRows = await db
+      .select()
+      .from(taskDelegations)
+      .where(inArray(taskDelegations.status, ["running", "needs_input"]))
+
+    for (const row of activeRows) {
+      await refreshDelegationRow(row).catch((err) => {
+        logger.debug({ err, delegationId: row.id }, "Delegation refresh failed")
+      })
+    }
+
+    // 2. Check autoWakeParent batches ready to notify
+    const pendingWake = await db
+      .select()
+      .from(taskDelegations)
+      .where(and(eq(taskDelegations.autoWakeParent, 1), isNull(taskDelegations.parentWokenAt)))
+
+    if (pendingWake.length === 0) return
+
+    const byParent = new Map<string, DelegationRow[]>()
+    for (const row of pendingWake) {
+      const list = byParent.get(row.parentSessionId) ?? []
+      list.push(row)
+      byParent.set(row.parentSessionId, list)
+    }
+
+    for (const [parentSessionId, rows] of byParent) {
+      // Only wake when ALL pending auto-wake sub-tasks for this parent are finished
+      if (rows.every((r) => isTerminalDelegationStatus(r.status))) {
+        await wakeParentSession(rows[0].parentRepoId, parentSessionId, rows).catch((err) => {
+          logger.warn({ err, parentSessionId }, "Failed during delegation parent wake-up")
+        })
+      }
+    }
+  } finally {
+    monitorTicking = false
+  }
+}
+
+export function startDelegationMonitor(): void {
+  if (monitorTimer) return
+  monitorTimer = setInterval(() => {
+    void runDelegationMonitorTick()
+  }, DELEGATION_MONITOR_INTERVAL_MS)
+  logger.info("Delegation monitor started")
+}
+
+export function stopDelegationMonitor(): void {
+  if (monitorTimer) {
+    clearInterval(monitorTimer)
+    monitorTimer = null
+  }
+}

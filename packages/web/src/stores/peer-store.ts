@@ -27,6 +27,8 @@ interface PeerState {
     advertisedUrl?: string | null
     regenerateToken?: boolean
     syncScope?: Partial<PeerSyncScope>
+    tags?: string[]
+    description?: string
   }) => Promise<PeerSelfInfo>
   addPeer: (payload: { url: string; pairToken: string; name?: string }) => Promise<PeerInfo>
   updatePeer: (

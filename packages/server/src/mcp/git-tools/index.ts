@@ -1,7 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import type { McpToolProvider, ToolContext } from "../../core/types"
+import { listClusterNodes } from "../../lib/delegation-service"
 import { buildMcpInstructions } from "../../lib/repo-discovery"
 import { logger } from "../../middleware/logger"
+import { registerDelegationTools } from "./delegation-tools"
 import { registerIssueTools } from "./issue-tools"
 import { registerPrTools } from "./pr-tools"
 import { loadRepoCatalog, type RepoToolDeps, registerRepoTools } from "./repo-tools"
@@ -14,6 +16,7 @@ export const gitToolProvider: McpToolProvider = {
     registerIssueTools(server as McpServer, context.repoId, context.sessionId)
     registerPrTools(server as McpServer, context.repoId, context.sessionId)
     registerScheduleTools(server as McpServer, context.repoId, context.sessionId)
+    registerDelegationTools(server as McpServer, context.repoId, context.sessionId)
   },
 }
 
@@ -29,8 +32,11 @@ export async function buildGitMcpServer(
 ): Promise<McpServer> {
   let instructions: string | undefined
   try {
-    const catalog = await loadRepoCatalog(repoId, opts?.repoDeps)
-    instructions = buildMcpInstructions(repoId, catalog)
+    const [catalog, clusterNodes] = await Promise.all([
+      loadRepoCatalog(repoId, opts?.repoDeps),
+      opts?.repoDeps ? Promise.resolve(undefined) : listClusterNodes().catch(() => undefined),
+    ])
+    instructions = buildMcpInstructions(repoId, catalog, clusterNodes)
   } catch (err) {
     logger.warn({ err, repoId }, "MCP: failed to build dynamic repository instructions, falling back to static")
     instructions = buildMcpInstructions(repoId, [])
@@ -51,6 +57,7 @@ export async function buildGitMcpServer(
     registerIssueTools(server, repoId, sessionId)
     registerPrTools(server, repoId, sessionId)
     registerScheduleTools(server, repoId, sessionId)
+    registerDelegationTools(server, repoId, sessionId)
   } else {
     gitToolProvider.register(server, { repoId, sessionId })
   }

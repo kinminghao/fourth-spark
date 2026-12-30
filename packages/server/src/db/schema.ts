@@ -514,6 +514,8 @@ export type PeerCapabilities = {
   version?: string
   hostname?: string
   platform?: string
+  tags?: string[]
+  description?: string
 }
 
 export type PeerSyncScope = {
@@ -551,4 +553,39 @@ export const syncTombstones = pgTable(
     deletedByPeerId: text("deleted_by_peer_id"),
   },
   (t) => [primaryKey({ columns: [t.entityType, t.entityId] }), index("sync_tombstones_deleted_at_idx").on(t.deletedAt)],
+)
+
+export const taskDelegations = pgTable(
+  "task_delegations",
+  {
+    id: text("id").primaryKey(),
+    parentSessionId: text("parent_session_id").notNull(),
+    parentRepoId: text("parent_repo_id").notNull(),
+    targetPeerId: text("target_peer_id"), // null = local machine
+    targetPeerName: text("target_peer_name").notNull(),
+    targetRepoId: text("target_repo_id").notNull(), // raw repoId on target machine
+    targetRepoName: text("target_repo_name").notNull(),
+    childSessionId: text("child_session_id"),
+    customAgentId: text("custom_agent_id"),
+    customAgentName: text("custom_agent_name"),
+    runtimeType: text("runtime_type"),
+    title: text("title").notNull(),
+    prompt: text("prompt").notNull(),
+    depth: integer("depth").notNull().default(1),
+    status: text("status").notNull().default("running"), // "running" | "needs_input" | "completed" | "failed" | "cancelled"
+    resultSummary: text("result_summary"),
+    error: text("error"),
+    todoDone: integer("todo_done").notNull().default(0),
+    todoTotal: integer("todo_total").notNull().default(0),
+    autoWakeParent: integer("auto_wake_parent").notNull().default(0),
+    parentWokenAt: bigint("parent_woken_at", { mode: "number" }),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    finishedAt: bigint("finished_at", { mode: "number" }),
+  },
+  (t) => [
+    index("task_delegations_parent_idx").on(t.parentSessionId, t.createdAt),
+    index("task_delegations_child_idx").on(t.childSessionId),
+    index("task_delegations_status_idx").on(t.status),
+  ],
 )
