@@ -9,6 +9,7 @@ import {
 } from "../db/schema"
 import { CommanderError } from "./commander-service"
 import { getLocalPeerIdentity } from "./peers/identity"
+import { notifyAssetChanged } from "./peers/sync-engine"
 import { COMMANDER_AGENT_ID } from "./system-agents"
 
 export const DEFAULT_COMMANDER_CONFIG_ID = COMMANDER_AGENT_ID
@@ -330,5 +331,6 @@ export async function updateCommanderConfig(
     })
     .where(eq(commanderConfig.id, configId))
 
+  notifyAssetChanged("commander_config")
   return merged
 }

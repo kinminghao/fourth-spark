@@ -25,6 +25,7 @@ import {
   getCommanderApproval,
   listCommanderApprovals,
 } from "../lib/commander-service"
+import { checkLocalRepoProfilesStaleness } from "../lib/commander-stale-detector"
 import { type ClusterNodeInfo, listClusterNodes, listDelegations } from "../lib/delegation-service"
 import { getLocalPeerIdentity, updateLocalPeerIdentity } from "../lib/peers/identity"
 import { type PeerRow, peerManager } from "../lib/peers/peer-manager"
@@ -314,6 +315,7 @@ export interface CommanderRouteDeps {
   updateHumanProfile?: typeof updateHumanProfile
   importRepoProfiles?: typeof importRepoProfiles
   deleteRepoProfile?: typeof deleteRepoProfile
+  checkLocalRepoProfilesStaleness?: typeof checkLocalRepoProfilesStaleness
   profileExplorer?: Pick<CommanderProfileExplorer, "startRefresh" | "getRefreshJob" | "listRefreshJobs">
   listClusterNodes?: typeof listClusterNodes
   getLocalPeerIdentity?: typeof getLocalPeerIdentity
@@ -343,6 +345,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
     updateHumanProfile: deps.updateHumanProfile ?? updateHumanProfile,
     importRepoProfiles: deps.importRepoProfiles ?? importRepoProfiles,
     deleteRepoProfile: deps.deleteRepoProfile ?? deleteRepoProfile,
+    checkLocalRepoProfilesStaleness: deps.checkLocalRepoProfilesStaleness ?? checkLocalRepoProfilesStaleness,
   }
   const profileExplorer = deps.profileExplorer ?? commanderProfileExplorer
   const nodeService = {
@@ -738,6 +741,18 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
       const items = Array.isArray(body) ? body : body.items
       const updatedByPeerId = Array.isArray(body) ? undefined : body.updatedByPeerId
       const result = await profileService.importRepoProfiles(items, { updatedByPeerId })
+      return c.json(result)
+    } catch (e) {
+      if (e instanceof CommanderError) {
+        return c.json({ error: e.message }, e.status as ContentfulStatusCode)
+      }
+      return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    }
+  })
+
+  routes.post("/profiles/check-stale", async (c) => {
+    try {
+      const result = await profileService.checkLocalRepoProfilesStaleness()
       return c.json(result)
     } catch (e) {
       if (e instanceof CommanderError) {

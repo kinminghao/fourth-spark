@@ -8,6 +8,7 @@ import {
 import { CommanderError } from "./commander-service"
 import { type ClusterNodeInfo, listClusterNodes, normalizeGitUrlForMatch } from "./delegation-service"
 import { getLocalPeerIdentity } from "./peers/identity"
+import { notifyAssetChanged, recordSyncTombstone } from "./peers/sync-engine"
 import { parseQualifiedId } from "./peers/types"
 
 export const DEFAULT_DOMAIN_GROUP = "uncategorized"
@@ -719,7 +720,7 @@ export async function upsertMachineProfile(input: MachineProfileUpdateInput): Pr
 
   const updatedByPeerId = await resolveActorPeerId(input.updatedByPeerId)
 
-  return db.transaction(async (tx) => {
+  const saved = await db.transaction(async (tx) => {
     const [existingRow] = await tx
       .select()
       .from(commanderRepoProfiles)
@@ -792,6 +793,11 @@ export async function upsertMachineProfile(input: MachineProfileUpdateInput): Pr
 
     return merged
   })
+
+  if (saved.status !== "refreshing") {
+    notifyAssetChanged("commander_repo_profile")
+  }
+  return saved
 }
 
 export async function updateHumanProfile(
@@ -841,7 +847,7 @@ export async function updateHumanProfile(
     updatedAt: now,
   })
 
-  return db.transaction(async (tx) => {
+  const saved = await db.transaction(async (tx) => {
     const [existingRow] = await tx
       .select()
       .from(commanderRepoProfiles)
@@ -922,6 +928,9 @@ export async function updateHumanProfile(
 
     return nextRecord
   })
+
+  notifyAssetChanged("commander_repo_profile")
+  return saved
 }
 
 export async function importRepoProfiles(
@@ -1038,6 +1047,10 @@ export async function importRepoProfiles(
     saved.push(nextRecord)
   }
 
+  if (saved.length > 0) {
+    notifyAssetChanged("commander_repo_profile")
+  }
+
   return {
     imported: saved.length,
     created: createdCount,
@@ -1110,6 +1123,9 @@ export async function setProfileStatus(
       })
       .where(eq(commanderRepoProfiles.repoKey, repoKey))
 
+    if (nextRecord.status !== "refreshing") {
+      notifyAssetChanged("commander_repo_profile")
+    }
     return nextRecord
   }
 
@@ -1136,6 +1152,9 @@ export async function setProfileStatus(
   }
 
   await db.insert(commanderRepoProfiles).values(created)
+  if (created.status !== "refreshing") {
+    notifyAssetChanged("commander_repo_profile")
+  }
   return created
 }
 
@@ -1151,7 +1170,10 @@ export async function deleteRepoProfile(identifier: string): Promise<{ deleted: 
     .returning({ repoKey: commanderRepoProfiles.repoKey })
 
   if (deletedRows.length > 0) {
-    return { deleted: true, repoKey: deletedRows[0].repoKey }
+    const deletedKey = deletedRows[0].repoKey
+    await recordSyncTombstone("commander_repo_profile", deletedKey)
+    notifyAssetChanged("commander_repo_profile")
+    return { deleted: true, repoKey: deletedKey }
   }
 
   // Fallback: allow deleting via displayName / repoId / qualifiedRepoId / gitUrl if persisted
@@ -1165,5 +1187,11 @@ export async function deleteRepoProfile(identifier: string): Promise<{ deleted: 
     .where(eq(commanderRepoProfiles.repoKey, matched.repoKey))
     .returning({ repoKey: commanderRepoProfiles.repoKey })
 
-  return { deleted: retryDeleted.length > 0, repoKey: matched.repoKey }
+  if (retryDeleted.length > 0) {
+    await recordSyncTombstone("commander_repo_profile", matched.repoKey)
+    notifyAssetChanged("commander_repo_profile")
+    return { deleted: true, repoKey: matched.repoKey }
+  }
+
+  return { deleted: false, repoKey: matched.repoKey }
 }

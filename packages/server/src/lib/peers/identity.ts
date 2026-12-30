@@ -115,6 +115,8 @@ export function parseSyncScope(raw: string | undefined | null): PeerSyncScope {
       agentsMd: typeof parsed.agentsMd === "boolean" ? parsed.agentsMd : DEFAULT_SYNC_SCOPE.agentsMd,
       settings: typeof parsed.settings === "boolean" ? parsed.settings : DEFAULT_SYNC_SCOPE.settings,
       gitHosts: typeof parsed.gitHosts === "boolean" ? parsed.gitHosts : DEFAULT_SYNC_SCOPE.gitHosts,
+      commanderAssets:
+        typeof parsed.commanderAssets === "boolean" ? parsed.commanderAssets : DEFAULT_SYNC_SCOPE.commanderAssets,
     }
   } catch {
     return { ...DEFAULT_SYNC_SCOPE }

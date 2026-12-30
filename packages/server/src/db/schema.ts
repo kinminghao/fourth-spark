@@ -551,6 +551,7 @@ export type PeerSyncScope = {
   agentsMd: boolean
   settings: boolean
   gitHosts: boolean
+  commanderAssets: boolean
 }
 
 export const peers = pgTable(
@@ -573,7 +574,7 @@ export const peers = pgTable(
 export const syncTombstones = pgTable(
   "sync_tombstones",
   {
-    entityType: text("entity_type").notNull(), // "custom_agent" | "prompt_fragment" | "agent_memory" | "git_host" | "setting"
+    entityType: text("entity_type").notNull(), // "custom_agent" | "prompt_fragment" | "agent_memory" | "git_host" | "setting" | "commander_repo_profile" | "commander_config"
     entityId: text("entity_id").notNull(),
     deletedAt: bigint("deleted_at", { mode: "number" }).notNull(),
     deletedByPeerId: text("deleted_by_peer_id"),

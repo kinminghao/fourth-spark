@@ -25,6 +25,7 @@ const SyncScopePatchSchema = z.object({
   agentsMd: z.boolean().optional(),
   settings: z.boolean().optional(),
   gitHosts: z.boolean().optional(),
+  commanderAssets: z.boolean().optional(),
 })
 
 const UpdateSelfBody = z.object({

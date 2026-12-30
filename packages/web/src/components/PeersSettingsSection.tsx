@@ -30,6 +30,11 @@ const SYNC_ITEMS: Array<{ key: keyof PeerSyncScope; label: string; description: 
   { key: "agentsMd", label: "全局 AGENTS.md / CLAUDE.md", description: "各运行时的全局指令文件" },
   { key: "gitHosts", label: "Git 源站与凭证", description: "GitHub / Gitea / GitLab 地址与访问令牌" },
   { key: "settings", label: "通用配置与运维规则", description: "钉选模型、智能运维参数、命令黑名单等偏好" },
+  {
+    key: "commanderAssets",
+    label: "指挥官画像与配置",
+    description: "仓库画像、人工备注与钉选字段，以及指挥官路由与治理策略",
+  },
 ]
 
 function extractErrorMessage(err: unknown, fallback: string): string {

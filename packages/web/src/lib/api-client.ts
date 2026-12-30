@@ -92,6 +92,7 @@ export interface PeerSyncScope {
   agentsMd: boolean
   settings: boolean
   gitHosts: boolean
+  commanderAssets: boolean
 }
 
 export interface PeerCapabilities {
@@ -131,6 +132,8 @@ export interface PeerSyncSummary {
     gitHosts: number
     settings: number
     agentsMd: number
+    commanderRepoProfiles?: number
+    commanderConfigs?: number
     tombstones: number
   }
 }
@@ -3367,6 +3370,22 @@ export async function deleteCommanderProfile(
       method: "DELETE",
     },
   )
+}
+
+export interface CommanderStaleCheckResult {
+  checked: number
+  markedStale: number
+  staleRepos: Array<{
+    repoKey: string
+    displayName: string
+    reason: string
+  }>
+}
+
+export async function checkCommanderProfilesStale(): Promise<CommanderStaleCheckResult> {
+  return apiFetch<CommanderStaleCheckResult>("/api/commander/profiles/check-stale", {
+    method: "POST",
+  })
 }
 
 export async function refreshCommanderProfiles(
