@@ -218,14 +218,14 @@ async function fetchTodoStats(sessionIds: string[]): Promise<Map<string, { done:
 }
 
 export async function getWorkOverview(): Promise<WorkOverviewResponse> {
-  const allRepos = await db
-    .select({ id: repos.id, name: repos.name, localPath: repos.localPath })
+  const allWorkspaces = await db
+    .select({ id: repos.id, name: repos.name, localPath: repos.localPath, kind: repos.kind })
     .from(repos)
-    .where(eq(repos.kind, "repo"))
     .orderBy(repos.name)
 
-  const repoIds = allRepos.map((r) => r.id)
-  if (repoIds.length === 0) {
+  const allRepos = allWorkspaces.filter((r) => r.kind === "repo")
+  const workspaceIds = allWorkspaces.map((r) => r.id)
+  if (workspaceIds.length === 0) {
     return {
       viewCounts: { running: 0, attention: 0, issues: 0, pulls: 0, recent: 0 },
       projects: [],
@@ -234,7 +234,7 @@ export async function getWorkOverview(): Promise<WorkOverviewResponse> {
 
   const [liveStatuses, sessionRows, issueCountRows, prCountRows, attentionInboxRows, conflictPrRows, orderSettingRow] =
     await Promise.all([
-      collectLiveStatusesAcrossRepos(repoIds),
+      collectLiveStatusesAcrossRepos(workspaceIds),
       db
         .select({ id: sessions.id, repoId: sessions.repoId, completedAt: sessions.completedAt })
         .from(sessions)
@@ -516,7 +516,10 @@ export async function listWorkViewItems(
   const limit = Math.max(1, Math.min(params?.limit ?? 80, 200))
   const offset = Math.max(0, params?.offset ?? 0)
 
-  const allRepos = await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.kind, "repo"))
+  const includeVirtualWorkspaces = viewId === "running" || viewId === "attention" || viewId === "recent"
+  const allRepos = includeVirtualWorkspaces
+    ? await db.select({ id: repos.id, name: repos.name }).from(repos)
+    : await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.kind, "repo"))
   const targetRepoIds = params?.repoId ? [params.repoId] : allRepos.map((r) => r.id)
   if (targetRepoIds.length === 0) return { viewId, items: [], total: 0 }
 
