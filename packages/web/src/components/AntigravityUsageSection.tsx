@@ -3,6 +3,7 @@ import { AlertTriangle, Clock, Gauge, Info, Loader2, RefreshCw } from "lucide-re
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { AntigravityQuotaBucket, AntigravityQuotaGroup, AntigravityUsageResult } from "../lib/api-client"
 import * as api from "../lib/api-client"
+import { IconButton, SectionCard } from "./ui"
 
 let antigravityUsageCache: { data: AntigravityUsageResult; fetchedAt: number } | null = null
 
@@ -173,40 +174,39 @@ export function AntigravityUsageSection({ localOnly = false }: { localOnly?: boo
   }, [])
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/12 text-success ring-1 ring-inset ring-emerald-500/20">
-            <Gauge className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-sm font-semibold text-fg">Antigravity 额度</h2>
-              <span className="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-4">/usage</span>
-              {localOnly && (
-                <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] font-medium text-fg-4">仅本地</span>
-              )}
-            </div>
-            <p className="mt-0.5 text-xs text-fg-4">来自本机 agy CLI 的账号配额余量，登录状态由官方 CLI 管理。</p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
+    <SectionCard
+      title={
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span>Antigravity 额度</span>
+          <span className="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-4">
+            /usage
+          </span>
+          {localOnly && (
+            <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] font-medium text-fg-4">仅本地</span>
+          )}
+        </span>
+      }
+      description="来自本机 agy CLI 的账号配额余量，登录状态由官方 CLI 管理。"
+      icon={<Gauge className="h-4 w-4" />}
+      iconTone="success"
+      actions={
+        <>
           {cachedAt && data?.available && (
             <span className="text-[10px] tabular-nums text-fg-4">{formatElapsed(cachedAt)}</span>
           )}
-          <button
-            type="button"
+          <IconButton
+            size="sm"
             onClick={() => load(true)}
             disabled={loading}
             aria-label="刷新 Antigravity 额度"
-            className="rounded-lg p-1.5 text-fg-4 transition-colors hover:bg-elevated hover:text-fg disabled:opacity-40"
+            title="刷新 Antigravity 额度"
           >
-            <RefreshCw className={clsx("h-4 w-4", loading && "animate-spin")} />
-          </button>
-        </div>
-      </div>
-
-      <div className="mt-4 space-y-2.5">
+            <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} />
+          </IconButton>
+        </>
+      }
+    >
+      <div className="space-y-2.5">
         {loading && !data ? (
           <div className="flex flex-col items-center gap-2.5 py-8 text-fg-4">
             <Loader2 className="h-5 w-5 animate-spin" />
@@ -258,6 +258,6 @@ export function AntigravityUsageSection({ localOnly = false }: { localOnly?: boo
           </div>
         )}
       </div>
-    </section>
+    </SectionCard>
   )
 }

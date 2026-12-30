@@ -1,6 +1,7 @@
 import { Plus, RotateCcw, Save, ShieldAlert, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import * as api from "../lib/api-client"
+import { Button, SectionCard } from "./ui"
 
 export const ANTIGRAVITY_BLACKLIST_SETTING_KEY = "antigravity_command_blacklist"
 
@@ -171,29 +172,24 @@ export function AntigravityBlacklistSection() {
   if (!loaded) return null
 
   return (
-    <section className="fs-card rounded-xl p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-warn ring-1 ring-inset ring-amber-500/20">
-            <ShieldAlert className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-fg">
-              Bypass 高危命令黑名单（Antigravity / Codex / Claude Code）
-            </h2>
-            <p className="mt-0.5 text-xs text-fg-4">
-              在 Antigravity、Codex 或 Claude Code 的 <span className="font-mono text-fg-3">Bypass (免审)</span>{" "}
-              模式下自动放行普通权限，但命中以下规则的命令仍会强制拦截并弹窗确认。支持子串（忽略大小写）和{" "}
-              <span className="font-mono text-fg-3">/regex/i</span> 正则。
-            </p>
-          </div>
-        </div>
+    <SectionCard
+      title="Bypass 高危命令黑名单（Antigravity / Codex / Claude Code）"
+      description={
+        <>
+          在 Antigravity、Codex 或 Claude Code 的 <span className="font-mono text-fg-3">Bypass (免审)</span>{" "}
+          模式下自动放行普通权限，但命中以下规则的命令仍会强制拦截并弹窗确认。支持子串（忽略大小写）和{" "}
+          <span className="font-mono text-fg-3">/regex/i</span> 正则。
+        </>
+      }
+      icon={<ShieldAlert className="h-4 w-4" />}
+      iconTone="warn"
+      actions={
         <span className="shrink-0 rounded-full border border-line bg-base px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-4">
           {isCustom ? "自定义" : "默认"} · {rules.length} 条
         </span>
-      </div>
-
-      <div className="mt-4 flex flex-wrap gap-1.5">
+      }
+    >
+      <div className="flex flex-wrap gap-1.5">
         {rules.length === 0 ? (
           <p className="text-xs text-fg-4">当前黑名单为空，Bypass 模式下将自动放行所有命令。</p>
         ) : (
@@ -232,17 +228,12 @@ export function AntigravityBlacklistSection() {
             }
           }}
           placeholder="输入关键字或正则，如 git push --force 或 /\brm\s+-rf\b/i"
-          className="fs-input flex-1 px-3 py-1.5 font-mono text-xs placeholder:text-fg-5"
+          className="fs-input h-8 flex-1 px-3 font-mono text-xs placeholder:text-fg-5"
         />
-        <button
-          type="button"
-          onClick={handleAdd}
-          disabled={!newRule.trim()}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-base px-3 py-1.5 text-xs font-medium text-fg-2 transition-colors hover:border-line-hard hover:bg-elevated disabled:opacity-40"
-        >
+        <Button variant="secondary" size="md" onClick={handleAdd} disabled={!newRule.trim()}>
           <Plus className="h-3.5 w-3.5" />
           添加
-        </button>
+        </Button>
       </div>
 
       {error && (
@@ -251,25 +242,15 @@ export function AntigravityBlacklistSection() {
       {statusMessage && !error && <p className="mt-2 text-xs text-success">{statusMessage}</p>}
 
       <div className="mt-4 flex items-center justify-between gap-2 border-t border-line/70 pt-3">
-        <button
-          type="button"
-          onClick={() => void handleReset()}
-          disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-base px-3 py-1.5 text-xs font-medium text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg disabled:opacity-50"
-        >
+        <Button variant="secondary" size="sm" onClick={() => void handleReset()} disabled={saving}>
           <RotateCcw className="h-3.5 w-3.5" />
           恢复默认
-        </button>
-        <button
-          type="button"
-          onClick={() => void handleSave()}
-          disabled={saving || !dirty}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-40"
-        >
+        </Button>
+        <Button variant="primary" size="sm" onClick={() => void handleSave()} disabled={saving || !dirty}>
           <Save className="h-3.5 w-3.5" />
           {saving ? "保存中…" : "保存黑名单"}
-        </button>
+        </Button>
       </div>
-    </section>
+    </SectionCard>
   )
 }
