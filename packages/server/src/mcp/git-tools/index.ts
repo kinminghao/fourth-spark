@@ -1,8 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import type { McpToolProvider, ToolContext } from "../../core/types"
+import { isCommanderSession } from "../../lib/commander-service"
 import { listClusterNodes } from "../../lib/delegation-service"
 import { buildMcpInstructions } from "../../lib/repo-discovery"
 import { logger } from "../../middleware/logger"
+import { registerCommanderTools } from "./commander-tools"
 import { registerDelegationTools } from "./delegation-tools"
 import { registerIssueTools } from "./issue-tools"
 import { registerPrTools } from "./pr-tools"
@@ -31,12 +33,15 @@ export async function buildGitMcpServer(
   opts?: BuildGitMcpServerOptions,
 ): Promise<McpServer> {
   let instructions: string | undefined
+  let commanderMode = false
   try {
-    const [catalog, clusterNodes] = await Promise.all([
+    const [catalog, clusterNodes, isCmd] = await Promise.all([
       loadRepoCatalog(repoId, opts?.repoDeps),
       opts?.repoDeps ? Promise.resolve(undefined) : listClusterNodes().catch(() => undefined),
+      opts?.repoDeps ? Promise.resolve(false) : isCommanderSession(sessionId, repoId).catch(() => false),
     ])
-    instructions = buildMcpInstructions(repoId, catalog, clusterNodes)
+    commanderMode = isCmd
+    instructions = buildMcpInstructions(repoId, catalog, clusterNodes, { isCommander: commanderMode })
   } catch (err) {
     logger.warn({ err, repoId }, "MCP: failed to build dynamic repository instructions, falling back to static")
     instructions = buildMcpInstructions(repoId, [])
@@ -60,6 +65,9 @@ export async function buildGitMcpServer(
     registerDelegationTools(server, repoId, sessionId)
   } else {
     gitToolProvider.register(server, { repoId, sessionId })
+    if (commanderMode) {
+      registerCommanderTools(server, repoId, sessionId)
+    }
   }
 
   return server

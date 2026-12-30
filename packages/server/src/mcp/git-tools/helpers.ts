@@ -26,6 +26,7 @@ export async function listAllRepoRecords(): Promise<RepoRecord[]> {
       status: repos.status,
     })
     .from(repos)
+    .where(eq(repos.kind, "repo"))
     .orderBy(asc(repos.name))
 }
 
@@ -124,16 +125,30 @@ export async function resolveSessionId(repoId: string, knownSessionId?: string):
   if (knownSessionId) return knownSessionId
 
   try {
-    const client = runtimeManager.getClient(repoId)
-    if (!client) return null
-    const statuses = await client.getSessionStatus()
-    const busySessions = Object.entries(statuses).filter(([_, status]) => status.type === "busy")
+    const clients = runtimeManager.listClients(repoId)
+    const fallback = runtimeManager.getClient(repoId)
+    if (fallback && !clients.includes(fallback)) clients.push(fallback)
+    if (clients.length === 0) return null
 
-    if (busySessions.length === 1) return busySessions[0][0]
+    const busyIds = new Set<string>()
+    for (const client of clients) {
+      try {
+        const statuses = await client.getSessionStatus()
+        for (const [sid, status] of Object.entries(statuses)) {
+          if (status.type === "busy" || status.type === "retry") {
+            busyIds.add(sid)
+          }
+        }
+      } catch (err) {
+        logger.debug({ err, repoId }, "failed to inspect runtime client during resolveSessionId")
+      }
+    }
 
-    if (busySessions.length > 1) {
+    if (busyIds.size === 1) return [...busyIds][0]
+
+    if (busyIds.size > 1) {
       logger.warn(
-        { repoId, count: busySessions.length },
+        { repoId, count: busyIds.size },
         "multiple busy sessions — skipping auto-link to avoid mis-association",
       )
     }

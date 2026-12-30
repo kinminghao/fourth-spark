@@ -67,6 +67,7 @@ export interface SyncCustomAgentPayload {
   id: string
   name: string
   description: string
+  role?: string
   runtimeType: string | null
   baseAgent: string
   model: string | null
@@ -303,6 +304,7 @@ export async function exportSyncDelta(since = 0, scopeOverride?: PeerSyncScope):
         id: a.id,
         name: a.name,
         description: a.description,
+        role: a.role ?? "worker",
         runtimeType: a.runtimeType,
         baseAgent: a.baseAgent,
         model: a.model,
@@ -469,6 +471,7 @@ export async function applySyncDelta(
           id: ag.id,
           name: ag.name,
           description: ag.description ?? "",
+          role: ag.role === "commander" ? "commander" : "worker",
           runtimeType: ag.runtimeType ?? null,
           baseAgent: ag.baseAgent,
           model: ag.model ?? null,
@@ -505,6 +508,7 @@ export async function applySyncDelta(
             .set({
               name: ag.name,
               description: ag.description ?? "",
+              role: ag.role === "commander" ? "commander" : "worker",
               runtimeType: ag.runtimeType ?? null,
               baseAgent: ag.baseAgent,
               model: ag.model ?? null,

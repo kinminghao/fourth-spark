@@ -29,10 +29,14 @@ const DispatchDelegationBody = z.object({
   agent: z.string().optional(),
   runtimeType: z.enum(["opencode", "claude-code", "antigravity", "codex"]).optional(),
   autoWakeParent: z.boolean().optional(),
+  riskLevel: z.enum(["L0", "L1", "L2", "L3"]).optional(),
+  acceptanceCriteria: z.array(z.string().min(1).max(240)).max(20).optional(),
+  maxRounds: z.number().int().min(1).max(10).optional(),
 })
 
 const FollowupDelegationBody = z.object({
   message: z.string().min(1),
+  force: z.boolean().optional(),
 })
 
 const VALID_STATUSES = new Set<DelegationStatus>(["running", "needs_input", "completed", "failed", "cancelled"])
@@ -269,7 +273,7 @@ delegationRoutes.post("/:id/followup", async (c) => {
   }
 
   try {
-    const updated = await followupDelegatedTask(id, body.message)
+    const updated = await followupDelegatedTask(id, body.message, { force: body.force ?? true })
     return c.json(updated)
   } catch (e) {
     if (e instanceof DelegationError) {

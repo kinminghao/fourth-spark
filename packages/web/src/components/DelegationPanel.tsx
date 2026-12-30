@@ -322,7 +322,9 @@ export function DelegationPanel({
               const meta = statusBadgeMeta(item.status)
               const StatusIcon = meta.icon
               const isExpanded = Boolean(expandedIds[item.id])
-              const hasDetail = Boolean(item.resultSummary || item.error)
+              const hasDetail = Boolean(
+                item.resultSummary || item.error || (item.acceptanceCriteria && item.acceptanceCriteria.length > 0),
+              )
               const canCancel = item.status === "running" || item.status === "needs_input"
               const targetHref = `/run?repo=${encodeURIComponent(item.qualifiedRepoId)}&session=${encodeURIComponent(item.childSessionId)}`
 
@@ -351,6 +353,25 @@ export function DelegationPanel({
                       >
                         {item.title}
                       </button>
+
+                      {item.riskLevel && (
+                        <span className="shrink-0 rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
+                          {item.riskLevel}
+                        </span>
+                      )}
+                      {typeof item.maxRounds === "number" && (
+                        <span
+                          className={clsx(
+                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
+                            (item.followupCount ?? 0) >= item.maxRounds
+                              ? "bg-red-500/12 text-danger"
+                              : "bg-elevated text-fg-4",
+                          )}
+                          title="追问轮次 / 熔断上限"
+                        >
+                          轮次 {item.followupCount ?? 0}/{item.maxRounds}
+                        </span>
+                      )}
 
                       <span className="inline-flex shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
                         <FolderGit2 className="h-2.5 w-2.5 text-fg-4" />
@@ -441,8 +462,20 @@ export function DelegationPanel({
                     </form>
                   )}
 
-                  {isExpanded && (item.error || item.resultSummary) && (
-                    <div className="mt-2 rounded-lg border border-line/80 bg-base/80 p-2.5 text-[11px] leading-relaxed text-fg-2">
+                  {isExpanded && hasDetail && (
+                    <div className="mt-2 space-y-2 rounded-lg border border-line/80 bg-base/80 p-2.5 text-[11px] leading-relaxed text-fg-2">
+                      {item.acceptanceCriteria && item.acceptanceCriteria.length > 0 && (
+                        <div>
+                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-fg-4">
+                            验收标准
+                          </div>
+                          <ul className="space-y-0.5 text-fg-3">
+                            {item.acceptanceCriteria.map((criterion, idx) => (
+                              <li key={idx}>· {criterion}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                       {item.error && (
                         <div className="mb-1.5 flex items-start gap-1.5 text-danger">
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

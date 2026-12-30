@@ -383,6 +383,10 @@ export function InboxPage() {
 
   const handleOpenWorkspace = useCallback(
     (item: InboxItem) => {
+      if (item.repoId === "__commander__") {
+        navigate(`/commander?session=${encodeURIComponent(item.sessionId)}`)
+        return
+      }
       setActiveRepo(item.repoId)
       useSessionStore.setState({ activeSessionId: item.sessionId })
       navigate(`/${encodeURIComponent(item.repoName)}/run`)

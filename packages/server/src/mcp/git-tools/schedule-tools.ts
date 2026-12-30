@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server"
-import { asc, eq } from "drizzle-orm"
+import { asc, eq, lt } from "drizzle-orm"
 import { z } from "zod"
 import { db } from "../../db/index"
 import { customAgents } from "../../db/schema"
@@ -68,18 +68,20 @@ export function registerScheduleTools(server: McpServer, repoId: string, session
             id: customAgents.id,
             name: customAgents.name,
             description: customAgents.description,
+            role: customAgents.role,
             runtimeType: customAgents.runtimeType,
             baseAgent: customAgents.baseAgent,
             isSystem: customAgents.isSystem,
           })
           .from(customAgents)
-          .where(eq(customAgents.isSystem, 0))
+          .where(lt(customAgents.isSystem, 2))
           .orderBy(asc(customAgents.sortOrder), asc(customAgents.name))
         return textResult({
           agents: rows.map((a) => ({
             id: a.id,
             name: a.name,
             description: a.description,
+            role: a.role ?? "worker",
             runtimeType: a.runtimeType,
             baseAgent: a.baseAgent,
           })),

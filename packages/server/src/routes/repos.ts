@@ -176,7 +176,7 @@ repoRoutes.get("/", async (c) => {
   const includeLocal = !peerScope || peerScope === "all" || peerScope === "local" || peerScope === self.peerId
 
   const localResult = includeLocal
-    ? (await db.select().from(repos)).map((r) => ({
+    ? (await db.select().from(repos).where(eq(repos.kind, "repo"))).map((r) => ({
         ...r,
         worktreeEnabled: Boolean(r.worktreeEnabled),
         running: runtimeManager.isRunning(r.id),
@@ -237,6 +237,9 @@ repoRoutes.get("/:id", async (c) => {
 // DELETE /api/repos/:id — stop the opencode process and remove the repo.
 repoRoutes.delete("/:id", async (c) => {
   const id = c.req.param("id")
+  if (id === "__commander__") {
+    return c.json({ error: "系统指挥官控制室不可删除" }, 403)
+  }
   await runtimeManager.stop(id)
   await db.delete(repos).where(eq(repos.id, id))
   return c.json({ ok: true })

@@ -9,6 +9,7 @@ import { AgentDetailPage } from "./pages/AgentDetailPage"
 import { AgentsPage } from "./pages/AgentsPage"
 import { AnalyticsPage } from "./pages/AnalyticsPage"
 import { BoardPage } from "./pages/BoardPage"
+import { CommanderPage } from "./pages/CommanderPage"
 import { DelegationsPage } from "./pages/DelegationsPage"
 import { DevPage } from "./pages/DevPage"
 import { InboxPage } from "./pages/InboxPage"
@@ -139,7 +140,13 @@ function AppInner() {
     )
   }
 
-  if (repoInitialized && repos.length === 0 && !repoLoadError && location.pathname !== "/repos") {
+  if (
+    repoInitialized &&
+    repos.length === 0 &&
+    !repoLoadError &&
+    location.pathname !== "/repos" &&
+    location.pathname !== "/commander"
+  ) {
     return (
       <>
         <Navigate to="/repos" replace />
@@ -153,6 +160,7 @@ function AppInner() {
       <Routes>
         <Route element={<Layout />}>
           <Route path="/inbox" element={guarded(InboxPage)} />
+          <Route path="/commander" element={guarded(CommanderPage)} />
           <Route path="/board" element={guarded(BoardPage)} />
           <Route path="/agents" element={guarded(AgentsPage)} />
           <Route path="/agents/:agentId" element={guarded(AgentDetailPage)} />

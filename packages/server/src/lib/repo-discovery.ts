@@ -531,21 +531,37 @@ export interface ClusterNodeInstructionSummary {
   repos: ReadonlyArray<{ name: string }>
 }
 
+export interface BuildMcpInstructionsOptions {
+  isCommander?: boolean
+}
+
 export function buildMcpInstructions(
   currentRepoId: string,
   catalog: readonly RepoCatalogEntry[],
   clusterNodes?: readonly ClusterNodeInstructionSummary[],
+  opts?: BuildMcpInstructionsOptions,
 ): string {
+  const isCommanderWorkspace = currentRepoId === "__commander__"
+  const isCommander = opts?.isCommander || isCommanderWorkspace
+
   const lines: string[] = [
     "You are connected to Fourth Spark's workspace MCP server (`fourth-spark-git`), which gives you awareness and read/collaboration access across ALL repositories registered in this Fourth Spark instance.",
     "",
   ]
 
+  if (isCommanderWorkspace) {
+    lines.push(
+      "Current workspace: **Commander Control Room** (`__commander__` — isolated global orchestration workspace, NOT bound to any single business repository).",
+      "Do NOT edit business repository files directly from this workspace. Inspect repos read-only, delegate execution via `dispatch_task` (specifying target `repo`, `risk_level`, `acceptance_criteria`, and `max_rounds`), and surface human checkpoints via `request_human_approval`.",
+      "",
+    )
+  }
+
   if (catalog.length === 0) {
     lines.push("No repositories are currently registered. Call `list_repos` to refresh.")
   } else {
     const current = catalog.find((r) => r.id === currentRepoId)
-    if (current) {
+    if (current && !isCommanderWorkspace) {
       lines.push(`Current repository: **${current.name}** (\`${current.localPath}\`)`)
       lines.push("")
     }
@@ -580,7 +596,17 @@ export function buildMcpInstructions(
     "- You can decompose work and delegate sub-tasks to other repositories (on this machine or on online peer machines) or specialized Custom Agents using `dispatch_task`.",
     "- Workflow: call `list_cluster_nodes` (and optionally `list_agents`) to see online nodes, capability tags, and repos -> call `dispatch_task` once per independent sub-task (in parallel!) -> call `wait_for_tasks` to collect all results, or use `list_delegated_tasks` / `get_delegated_task` / `followup_delegated_task` / `cancel_delegated_task`.",
     "- Routing: specify `repo` (name, ID, or git URL) and optionally `peer`, `required_tags` (matched against node tags, platform, and runtimes), or `prefer_remote: true` to offload execution to another device.",
+    "- Contracts & circuit breaking: pass `risk_level` (`L0`–`L3`), `acceptance_criteria` (objective verification checks), and `max_rounds` (followup cap, default 3).",
   )
+
+  if (isCommander) {
+    lines.push(
+      "",
+      "Commander Human Gate & Approval Tools:",
+      "- `request_human_approval`: push a structured decision card (gate_type: `plan` | `escalation` | `merge` | `external`, risk_level: `L0`–`L3`, title, 1-minute summary, objective evidence, risks, optional options) to the human's Commander Inbox and pause until they approve or reject.",
+      "- `list_pending_approvals`: inspect approval requests and recorded human decisions for this session.",
+    )
+  }
 
   if (clusterNodes && clusterNodes.length > 0) {
     lines.push("", `Online cluster nodes (${clusterNodes.length} total):`)

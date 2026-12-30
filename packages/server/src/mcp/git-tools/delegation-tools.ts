@@ -11,7 +11,7 @@ import {
   waitForDelegations,
 } from "../../lib/delegation-service"
 import { logger } from "../../middleware/logger"
-import { errorResult, textResult } from "./helpers"
+import { errorResult, resolveSessionId, textResult } from "./helpers"
 
 export function registerDelegationTools(server: McpServer, repoId: string, sessionId?: string): void {
   // ── list_cluster_nodes ───────────────────────────────────────────────────
@@ -110,15 +110,36 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
           .describe(
             "Whether to notify/wake the parent session automatically when all delegated sub-tasks finish (default true).",
           ),
+        risk_level: z
+          .enum(["L0", "L1", "L2", "L3"])
+          .optional()
+          .describe(
+            "Risk tier for this sub-task: L0=read-only analysis/review, L1=isolated worktree coding/tests (default), L2=low-risk mergeable change, L3=high-risk architecture/UI/DB/security change.",
+          ),
+        acceptance_criteria: z
+          .array(z.string().min(1).max(240))
+          .max(20)
+          .optional()
+          .describe(
+            "Concrete, objective verification checks the worker must satisfy and report evidence for (e.g. 'bun run typecheck passes', 'unit tests cover edge case X', 'PR opened without touching unrelated files').",
+          ),
+        max_rounds: z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("Circuit-breaker cap on followup_delegated_task rounds before escalating to human (default 3)."),
       }),
     },
     async (args) => {
-      if (!sessionId) {
+      const resolvedSessionId = await resolveSessionId(repoId, sessionId)
+      if (!resolvedSessionId) {
         return errorResult("Cannot dispatch delegated tasks outside an active session context.")
       }
       try {
         const created = await dispatchDelegatedTask({
-          parentSessionId: sessionId,
+          parentSessionId: resolvedSessionId,
           parentRepoId: repoId,
           title: args.title,
           prompt: args.prompt,
@@ -129,11 +150,14 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
           agent: args.agent,
           runtimeType: args.runtime_type,
           autoWakeParent: args.auto_wake_parent,
+          riskLevel: args.risk_level,
+          acceptanceCriteria: args.acceptance_criteria,
+          maxRounds: args.max_rounds,
         })
         logger.info(
           {
             delegationId: created.id,
-            parentSessionId: sessionId,
+            parentSessionId: resolvedSessionId,
             targetPeer: created.targetPeerName,
             targetRepo: created.targetRepoName,
           },
@@ -165,11 +189,12 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
     },
     async (args) => {
       try {
-        if (!args.all_sessions && !sessionId) {
+        const resolvedSessionId = args.all_sessions ? undefined : await resolveSessionId(repoId, sessionId)
+        if (!args.all_sessions && !resolvedSessionId) {
           return textResult({ count: 0, tasks: [] })
         }
         const items = await listDelegations({
-          parentSessionId: args.all_sessions ? undefined : sessionId,
+          parentSessionId: args.all_sessions ? undefined : (resolvedSessionId ?? undefined),
           status: args.status,
           refresh: true,
         })

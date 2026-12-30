@@ -19,10 +19,12 @@ import { runtimeManager } from "../lib/process-manager"
 import { MAX_CONTENT_LENGTH, MAX_NAME_LENGTH, parseBody } from "../lib/validation"
 
 const RuntimeTypeSchema = z.enum(["opencode", "antigravity", "claude-code", "codex"])
+const AgentRoleSchema = z.enum(["worker", "commander"])
 
 const CreateCustomAgentBody = z.object({
   name: z.string().min(1).max(MAX_NAME_LENGTH),
   description: z.string().max(MAX_CONTENT_LENGTH).optional(),
+  role: AgentRoleSchema.optional(),
   runtimeType: RuntimeTypeSchema.nullable().optional(),
   baseAgent: z.string().optional(),
   model: z.string().optional(),
@@ -36,6 +38,7 @@ const CreateCustomAgentBody = z.object({
 const UpdateCustomAgentBody = z.object({
   name: z.string().max(MAX_NAME_LENGTH).optional(),
   description: z.string().max(MAX_CONTENT_LENGTH).optional(),
+  role: AgentRoleSchema.optional(),
   runtimeType: RuntimeTypeSchema.nullable().optional(),
   baseAgent: z.string().optional(),
   model: z.string().nullable().optional(),
@@ -57,6 +60,7 @@ const ImportCustomAgentBody = z.object({
   type: z.literal("fourth-spark-custom-agent"),
   agent: z.object({
     name: z.string().min(1).max(MAX_NAME_LENGTH),
+    role: AgentRoleSchema.optional(),
     runtimeType: RuntimeTypeSchema.nullable().optional(),
     baseAgent: z.string().optional(),
     model: z.string().nullable().optional(),
@@ -124,8 +128,8 @@ globalCustomAgents.get("/overview", async (c) => {
     .orderBy(asc(customAgents.sortOrder), asc(customAgents.createdAt))
   const withFragments = await attachFragments(agentRows)
 
-  const repoRows = await db.select({ id: repos.id, name: repos.name }).from(repos)
-  const repoNameMap = new Map(repoRows.map((r) => [r.id, r.name]))
+  const repoRows = await db.select({ id: repos.id, name: repos.name, kind: repos.kind }).from(repos)
+  const repoNameMap = new Map(repoRows.filter((r) => r.kind === "repo").map((r) => [r.id, r.name]))
 
   const liveStatusMap = new Map<string, string>()
   await Promise.all(
@@ -293,6 +297,7 @@ globalCustomAgents.post("/", async (c) => {
     id: crypto.randomUUID(),
     name: body.name.trim(),
     description: body.description?.trim() ?? "",
+    role: body.role ?? "worker",
     runtimeType,
     baseAgent,
     model: body.model?.trim() || null,
@@ -341,6 +346,7 @@ globalCustomAgents.put("/:id", async (c) => {
   } else {
     if (body.name !== undefined) updates.name = body.name.trim()
     if (body.description !== undefined) updates.description = body.description.trim()
+    if (body.role !== undefined) updates.role = body.role
     if (body.runtimeType !== undefined) updates.runtimeType = body.runtimeType
     if (body.baseAgent !== undefined) updates.baseAgent = body.baseAgent.trim()
     if (body.model !== undefined) updates.model = body.model?.trim() || null
@@ -414,6 +420,7 @@ globalCustomAgents.get("/:id/export", async (c) => {
     exportedAt: Date.now(),
     agent: {
       name: withFragments.name,
+      role: withFragments.role ?? "worker",
       runtimeType: withFragments.runtimeType ?? null,
       baseAgent: withFragments.baseAgent,
       model: withFragments.model,
@@ -477,6 +484,7 @@ globalCustomAgents.post("/import", async (c) => {
   const row = {
     id: crypto.randomUUID(),
     name: agentData.name.trim(),
+    role: agentData.role ?? "worker",
     runtimeType: importRuntimeType,
     baseAgent: importBaseAgent,
     model: agentData.model?.trim() || null,
@@ -531,6 +539,7 @@ repoCustomAgents.post("/", async (c) => {
     id: crypto.randomUUID(),
     name: body.name.trim(),
     description: body.description?.trim() ?? "",
+    role: body.role ?? "worker",
     runtimeType,
     baseAgent,
     model: body.model?.trim() || null,

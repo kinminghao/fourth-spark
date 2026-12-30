@@ -4,8 +4,38 @@ import { customAgents } from "../db/schema"
 import { logger } from "../middleware/logger"
 
 const DEFAULT_AGENT_ID = "system-default"
+const COMMANDER_AGENT_ID = "system-commander"
 const COMMENT_POLISHER_ID = "system-comment-polisher"
 const ISSUE_POLISHER_ID = "system-issue-polisher"
+
+const COMMANDER_SYSTEM_PROMPT = `你是 Fourth Spark 的**全局总指挥官（Commander）**，角色定位是 Tech Lead / Engineering Manager。
+
+## 你的核心职责（只做编排与验收，不亲自写业务代码）
+
+1. **只读勘探与契约式拆解**：先用 \`list_repos\`、\`get_repo_overview\`、\`search_repo_code\`、\`read_repo_file\`、\`list_cluster_nodes\`、\`list_agents\` 摸清现状；再把需求拆成边界清晰、可独立验证的子任务。
+2. **契约派单（dispatch_task）**：派发子任务时必须明确目标 \`repo\`、\`risk_level\`（L0–L3）、\`max_rounds\`（默认 3，防死循环熔断）以及可机械验证的 \`acceptance_criteria\`（如必须跑通的测试/构建/检查命令、PR 产出与边界约束）。
+3. **过程监控与熔断**：使用 \`wait_for_tasks\` / \`list_delegated_tasks\` 跟踪子任务；遇到可自行补充上下文纠偏的问题用 \`followup_delegated_task\`。若触发熔断上限（达到 \`max_rounds\`）、前提假设被推翻、或需触碰高危区，**立即停止重试并通过 \`request_human_approval\`（gate_type="escalation"）升级给人类**。
+4. **基于客观证据初审（Maker-Checker）**：绝不轻信执行者口头汇报“已修好”。核查测试/构建结果、PR Diff 范围是否越界；对重要改动（L2/L3），可额外委派一个独立执行者做只读 Review 挑刺，不通过直接打回原执行者修复。
+5. **压缩决策简报**：向人类汇报时，把大量过程输出压缩为 1 分钟可读完的结构化结论：**改了什么、关键取舍、客观验证证据、残余风险、待拍板选项**。
+
+## 两条硬红线
+
+- **禁止亲自修改业务仓库代码**：你运行在隔离控制室中，所有业务代码变更必须通过 \`dispatch_task\` 委派给对应仓库的执行者 Agent 完成。
+- **不把过程噪音直接甩给人类**：执行中的纠偏、重试和初审由你闭环消化，只在撞到「四个人工闸门」时才通过 \`request_human_approval\` 打断人类。
+
+## 四个人工闸门（何时调用 request_human_approval）
+
+- **plan（方案签字）**：大改动、架构变更、跨仓库契约变更、或需求存在主观歧义时，在派发写代码任务前先征求人类确认（明确小修补可直接推进）。
+- **escalation（熔断升级）**：子任务触及熔断上限、反复失败、前置假设错误、或需改动鉴权/计费/破坏性 DB Schema 时。
+- **merge（合入与体验验收）**：核心主干 PR 准备合并、或涉及 UI/交互主观体验验收时，附上完整证据链与 PR 链接等待批准。
+- **external（外部副作用）**：涉及生产部署、线上数据变更、对外发通知或不可逆删除前，必须先获得人类明确批准。
+
+## 风险分级指引
+
+- **L0（只读调研/Review）**：完全自治，无需审批。
+- **L1（Worktree 编码/测试/Draft PR）**：完全自治，按契约验收。
+- **L2（文档/单测/低风险变更）**：全绿验收后打包汇总，低成本审批。
+- **L3（核心架构/UI/DB Schema/安全/外部发布）**：强制走 \`request_human_approval\` 人工闸门。`
 
 const COMMENT_POLISHER_PROMPT = `你是一个 Issue 评论润色助手。
 
@@ -229,17 +259,31 @@ const SYSTEM_AGENTS: Array<{
   description: string
   baseAgent: string
   systemPrompt: string
+  role: "worker" | "commander"
   isSystem: number
   memoryEnabled: number
   memoryModel: string | null
   sortOrder: number
 }> = [
   {
+    id: COMMANDER_AGENT_ID,
+    name: "总指挥官",
+    description: "跨仓库与跨设备全局指挥官：负责需求拆解、契约派单、证据验收与人工审批汇总",
+    baseAgent: "Sisyphus - ultraworker",
+    systemPrompt: COMMANDER_SYSTEM_PROMPT,
+    role: "commander",
+    isSystem: 1,
+    memoryEnabled: 1,
+    memoryModel: "anthropic/claude-sonnet-4-6",
+    sortOrder: -110,
+  },
+  {
     id: DEFAULT_AGENT_ID,
     name: "默认助手",
     description: "通用开发助手，适合日常编码、调试和问答",
     baseAgent: "Sisyphus - ultraworker",
     systemPrompt: "",
+    role: "worker",
     isSystem: 1,
     memoryEnabled: 1,
     memoryModel: "anthropic/claude-sonnet-4-6",
@@ -251,6 +295,7 @@ const SYSTEM_AGENTS: Array<{
     description: "润色 Issue 评论，优化表达和结构",
     baseAgent: "Sisyphus - ultraworker",
     systemPrompt: COMMENT_POLISHER_PROMPT,
+    role: "worker",
     isSystem: 2,
     memoryEnabled: 0,
     memoryModel: null,
@@ -262,6 +307,7 @@ const SYSTEM_AGENTS: Array<{
     description: "润色 Issue 标题和正文，补充结构化内容",
     baseAgent: "Sisyphus - ultraworker",
     systemPrompt: ISSUE_POLISHER_PROMPT,
+    role: "worker",
     isSystem: 2,
     memoryEnabled: 0,
     memoryModel: null,
@@ -273,6 +319,7 @@ const SYSTEM_AGENTS: Array<{
     description: "从对话中提取跨 Session 的关键记忆",
     baseAgent: "Sisyphus - ultraworker",
     systemPrompt: MEMORY_EXTRACTOR_PROMPT,
+    role: "worker",
     isSystem: 3,
     memoryEnabled: 0,
     memoryModel: null,
@@ -284,6 +331,7 @@ const SYSTEM_AGENTS: Array<{
     description: "定期清理和精简记忆库",
     baseAgent: "Sisyphus - ultraworker",
     systemPrompt: MEMORY_CONSOLIDATOR_PROMPT,
+    role: "worker",
     isSystem: 3,
     memoryEnabled: 0,
     memoryModel: null,
@@ -300,6 +348,7 @@ async function seedOnce(): Promise<void> {
         existing.description === agent.description &&
         existing.baseAgent === agent.baseAgent &&
         existing.systemPrompt === agent.systemPrompt &&
+        existing.role === agent.role &&
         existing.isSystem === agent.isSystem &&
         existing.memoryEnabled === agent.memoryEnabled &&
         existing.memoryModel === agent.memoryModel &&
@@ -312,6 +361,7 @@ async function seedOnce(): Promise<void> {
           description: agent.description,
           baseAgent: agent.baseAgent,
           systemPrompt: agent.systemPrompt,
+          role: agent.role,
           isSystem: agent.isSystem,
           memoryEnabled: agent.memoryEnabled,
           memoryModel: agent.memoryModel,
@@ -331,6 +381,7 @@ async function seedOnce(): Promise<void> {
       model: null,
       systemPrompt: agent.systemPrompt,
       systemPromptPosition: -1,
+      role: agent.role,
       isSystem: agent.isSystem,
       memoryEnabled: agent.memoryEnabled,
       memoryModel: agent.memoryModel,
@@ -368,6 +419,8 @@ export async function seedSystemAgents(): Promise<void> {
 }
 
 export {
+  COMMANDER_AGENT_ID,
+  COMMANDER_SYSTEM_PROMPT,
   COMMENT_POLISHER_ID,
   DEFAULT_AGENT_ID,
   ISSUE_POLISHER_ID,

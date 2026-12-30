@@ -29,6 +29,7 @@ import { Button, IconButton, ModalShell, RuntimeBadge, SegmentedControl, StatusP
 import { useAsyncData } from "../hooks/use-async-data"
 import type {
   AgentMemory,
+  AgentRole,
   AgentSession,
   BaseAgentOption,
   ConsolidationStats,
@@ -905,6 +906,7 @@ function ConfigSection({
     variant?: string | null
     mode?: string | null
     memoryModel?: string | null
+    role?: AgentRole
     systemPrompt?: string
     systemPromptPosition?: number
     fragmentIds?: string[]
@@ -914,6 +916,7 @@ function ConfigSection({
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(agent.name)
   const [description, setDescription] = useState(agent.description ?? "")
+  const [role, setRole] = useState<AgentRole>(agent.role ?? "worker")
   const [runtimeType, setRuntimeType] = useState(agent.runtimeType ?? "")
   const [baseAgent, setBaseAgent] = useState(agent.baseAgent)
   const [model, setModel] = useState(agent.model ?? "")
@@ -1025,6 +1028,7 @@ function ConfigSection({
       await onSave({
         name: name.trim(),
         description: description.trim() || undefined,
+        role,
         runtimeType: runtimeType || null,
         baseAgent: usesSessionConfig ? baseAgent.trim() : baseAgent,
         model: model.trim() || null,
@@ -1060,6 +1064,12 @@ function ConfigSection({
           </button>
         </div>
         <div className="mt-3 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="w-20 shrink-0 text-fg-5">角色定位</span>
+            <span className="font-medium text-fg">
+              {agent.role === "commander" ? "指挥官（Commander）" : "执行者（Worker）"}
+            </span>
+          </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-fg-5">执行引擎</span>
             <span className="font-mono text-fg">
@@ -1140,6 +1150,17 @@ function ConfigSection({
                 onChange={(e) => setName(e.target.value)}
                 className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
               />
+            </label>
+            <label className="w-36">
+              <span className="text-xs font-medium text-fg-3">角色定位</span>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as AgentRole)}
+                className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+              >
+                <option value="worker">执行者（Worker）</option>
+                <option value="commander">指挥官（Commander）</option>
+              </select>
             </label>
             <label className="w-36">
               <span className="text-xs font-medium text-fg-3">执行引擎</span>
@@ -1520,6 +1541,7 @@ export function AgentDetailPage() {
   const handleSave = async (data: {
     name: string
     description?: string
+    role?: AgentRole
     runtimeType?: string | null
     baseAgent?: string
     model?: string | null

@@ -405,7 +405,7 @@ export async function syncRepo(repoId: string, gitUrl: string): Promise<void> {
 }
 
 async function runFullSync(): Promise<void> {
-  const allRepos = await db.select({ id: repos.id, gitUrl: repos.gitUrl }).from(repos)
+  const allRepos = await db.select({ id: repos.id, gitUrl: repos.gitUrl }).from(repos).where(eq(repos.kind, "repo"))
   if (allRepos.length === 0) return
 
   logger.info({ repoCount: allRepos.length }, "[sync-scheduler] starting full sync")

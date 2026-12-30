@@ -351,7 +351,7 @@ class PeerManagerImpl {
 
   async buildLocalHeartbeat(): Promise<PeerHeartbeatInfo> {
     const self = await getLocalPeerIdentity()
-    const allRepos = await db.select({ id: reposTable.id }).from(reposTable)
+    const allRepos = await db.select({ id: reposTable.id }).from(reposTable).where(eq(reposTable.kind, "repo"))
     let runningCount = 0
     for (const r of allRepos) {
       if (runtimeManager.isRunning(r.id)) runningCount += 1

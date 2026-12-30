@@ -1353,6 +1353,7 @@ async function searchFiles(
     : await db
         .select({ id: repos.id, name: repos.name, localPath: repos.localPath })
         .from(repos)
+        .where(eq(repos.kind, "repo"))
         .orderBy(desc(repos.updatedAt))
         .limit(MAX_REPOS_FOR_FILE_SEARCH)
 

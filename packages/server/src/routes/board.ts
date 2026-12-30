@@ -252,7 +252,7 @@ boardRoutes.get("/", async (c) => {
   const repoRows = includeLocal
     ? repoIdFilter
       ? await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.id, repoIdFilter))
-      : await db.select({ id: repos.id, name: repos.name }).from(repos)
+      : await db.select({ id: repos.id, name: repos.name }).from(repos).where(eq(repos.kind, "repo"))
     : []
 
   if (repoRows.length > 0) {
