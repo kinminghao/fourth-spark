@@ -1432,7 +1432,7 @@ function DesktopIconRail({
                     expanded={expanded}
                     focused={focused}
                     label="系统设置"
-                    description="账号池与全局偏好"
+                    description="账号与全局偏好"
                     highlight={isActive}
                   />
                 </>

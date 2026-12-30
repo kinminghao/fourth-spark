@@ -717,7 +717,7 @@ export function PeersSettingsSection() {
             <div className="rounded-lg border border-line bg-elevated/40 px-3 py-2 text-[11px] text-fg-4">
               <strong className="font-medium text-fg-3">不同步范围说明：</strong>
               各运行时的账号登录状态与 OAuth 凭证（Claude / OpenAI / OpenCode Go / Codex /
-              Antigravity）以及本机路径、端口与账号池设置仅在本机生效，不会在设备间流动。
+              Antigravity）以及本机路径与端口设置仅在本机生效，不会在设备间流动。
             </div>
           </div>
         )}
