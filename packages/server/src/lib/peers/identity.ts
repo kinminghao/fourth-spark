@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto"
 import { hostname, networkInterfaces, platform } from "node:os"
 import { eq, inArray } from "drizzle-orm"
-import { runtimeDiscovery } from "../../core/runtime-discovery"
+import { type RuntimeCatalogResponse, runtimeDiscovery } from "../../core/runtime-discovery"
 import { db } from "../../db/index"
 import { type PeerCapabilities, type PeerSyncScope, settings } from "../../db/schema"
 import { APP_VERSION, PORT } from "../config"
-import { runtimeManager } from "../process-manager"
+import { runtimeHealthTracker } from "../runtime-health"
 import { DEFAULT_SYNC_SCOPE, normalizePeerUrl, type PeerSelfInfo } from "./types"
 
 export const SETTING_PEER_SELF_ID = "peer_self_id"
@@ -187,10 +187,25 @@ async function ensureIdentityLoaded() {
   return cachedIdentity
 }
 
-export function getLocalCapabilities(): PeerCapabilities {
+export function getLocalCapabilities(catalogOverride?: RuntimeCatalogResponse | null): PeerCapabilities {
+  const catalog = catalogOverride ?? runtimeDiscovery.getCachedCatalog()
+  if (catalog) {
+    const runtimeHealth = runtimeHealthTracker.buildLocalRuntimeHealth(catalog, cachedIdentity?.peerId)
+    const runtimes = catalog.runtimes.filter((r) => r.installed && r.enabled).map((r) => r.id)
+    return {
+      runtimes,
+      runtimeHealth,
+      version: APP_VERSION,
+      hostname: defaultPeerName(),
+      platform: platform(),
+      tags: cachedIdentity ? [...cachedIdentity.tags] : [],
+      description: cachedIdentity?.description ?? "",
+    }
+  }
+
   const discovered = runtimeDiscovery.getCachedAvailableRuntimeIds()
   return {
-    runtimes: discovered ?? runtimeManager.listProviders().map((p) => p.id),
+    runtimes: discovered ?? [],
     version: APP_VERSION,
     hostname: defaultPeerName(),
     platform: platform(),
@@ -200,8 +215,11 @@ export function getLocalCapabilities(): PeerCapabilities {
 }
 
 export async function getLocalPeerIdentity(): Promise<PeerSelfInfo> {
-  const id = await ensureIdentityLoaded()
-  const caps = getLocalCapabilities()
+  const [id, catalog] = await Promise.all([
+    ensureIdentityLoaded(),
+    runtimeDiscovery.getCatalog().catch(() => runtimeDiscovery.getCachedCatalog()),
+  ])
+  const caps = getLocalCapabilities(catalog)
   const detectedUrls = detectTailscaleUrls(PORT)
   return {
     peerId: id.peerId,
@@ -213,6 +231,7 @@ export async function getLocalPeerIdentity(): Promise<PeerSelfInfo> {
     advertisedUrl: id.advertisedUrl ?? detectedUrls[0] ?? null,
     detectedUrls,
     runtimes: caps.runtimes,
+    ...(caps.runtimeHealth ? { runtimeHealth: caps.runtimeHealth } : {}),
     tags: [...id.tags],
     description: id.description,
     syncScope: { ...id.syncScope },

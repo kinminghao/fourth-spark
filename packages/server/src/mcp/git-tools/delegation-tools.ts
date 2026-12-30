@@ -37,6 +37,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
             tags: n.tags,
             description: n.description,
             runtimes: n.runtimes,
+            runtimeHealth: n.runtimeHealth,
             runningCount: n.runningCount,
             latencyMs: n.latencyMs,
             repos: n.repos.map((r) => ({

@@ -522,8 +522,21 @@ export const scheduledTaskRuns = pgTable(
   ],
 )
 
+export type RuntimeHealthLevel = "healthy" | "degraded" | "unavailable"
+
+export type RuntimeHealthEntry = {
+  installed: boolean
+  enabled: boolean
+  version?: string
+  health: RuntimeHealthLevel
+  reason?: string
+  checkedAt: number
+  cooldownUntil?: number
+}
+
 export type PeerCapabilities = {
   runtimes: string[]
+  runtimeHealth?: Record<string, RuntimeHealthEntry>
   version?: string
   hostname?: string
   platform?: string

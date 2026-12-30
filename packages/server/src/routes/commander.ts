@@ -2,9 +2,10 @@ import { asc, desc, eq, inArray, or } from "drizzle-orm"
 import { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { z } from "zod"
+import { type RuntimeCatalogResponse, runtimeDiscovery } from "../core/runtime-discovery"
 import { db } from "../db/index"
 import { fillDerivedSessionTitles } from "../db/query"
-import { customAgents, sessions as sessionsTable } from "../db/schema"
+import { customAgents, type RuntimeHealthEntry, sessions as sessionsTable } from "../db/schema"
 import { DEFAULT_COMMANDER_CONFIG_ID, getCommanderConfig, updateCommanderConfig } from "../lib/commander-config-service"
 import {
   deleteRepoProfile,
@@ -23,8 +24,12 @@ import {
   getCommanderApproval,
   listCommanderApprovals,
 } from "../lib/commander-service"
-import { listClusterNodes, listDelegations } from "../lib/delegation-service"
+import { type ClusterNodeInfo, listClusterNodes, listDelegations } from "../lib/delegation-service"
+import { getLocalPeerIdentity, updateLocalPeerIdentity } from "../lib/peers/identity"
+import { type PeerRow, peerManager } from "../lib/peers/peer-manager"
+import type { PeerInfo } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
+import { LOCAL_NODE_KEY, type NodeHealthSource, runtimeHealthTracker } from "../lib/runtime-health"
 import { launchSession, SessionLaunchError } from "../lib/session-launcher"
 import { COMMANDER_AGENT_ID } from "../lib/system-agents"
 import { parseBody } from "../lib/validation"
@@ -188,6 +193,45 @@ const ImportRepoProfilesBody = z.union([
   z.array(ImportRepoProfileItemSchema).min(1).max(500),
 ])
 
+const UpdateCommanderNodeBody = z.object({
+  tags: z.array(z.string().max(40)).max(20).optional(),
+  description: z.string().max(300).optional(),
+})
+
+const ProbeCommanderNodeBody = z.object({
+  runtimeType: z.string().min(1).max(60).optional(),
+})
+
+export interface CommanderNodeSummary {
+  peerId: string
+  peerName: string
+  isLocal: boolean
+  platform: string
+  tags: string[]
+  description: string
+  runningCount: number
+  repoCount: number
+  latencyMs: number | null
+  runtimes: string[]
+  runtimeHealth: Record<string, RuntimeHealthEntry>
+}
+
+function toCommanderNodeSummary(node: ClusterNodeInfo): CommanderNodeSummary {
+  return {
+    peerId: node.peerId,
+    peerName: node.peerName,
+    isLocal: node.isLocal,
+    platform: node.platform,
+    tags: node.tags,
+    description: node.description,
+    runningCount: node.runningCount,
+    repoCount: node.repoCount,
+    latencyMs: node.latencyMs,
+    runtimes: node.runtimes,
+    runtimeHealth: node.runtimeHealth,
+  }
+}
+
 function decodeRepoKeyParam(raw: string): string {
   try {
     return decodeURIComponent(raw)
@@ -271,6 +315,20 @@ export interface CommanderRouteDeps {
   updateHumanProfile?: typeof updateHumanProfile
   importRepoProfiles?: typeof importRepoProfiles
   deleteRepoProfile?: typeof deleteRepoProfile
+  listClusterNodes?: typeof listClusterNodes
+  getLocalPeerIdentity?: typeof getLocalPeerIdentity
+  updateLocalPeerIdentity?: typeof updateLocalPeerIdentity
+  refreshLocalRuntimeCatalog?: () => Promise<RuntimeCatalogResponse>
+  resetNodeHealth?: (peerId: string, runtimeType?: string) => void
+  buildLocalRuntimeHealth?: (
+    catalog: RuntimeCatalogResponse,
+    localPeerId?: string,
+  ) => Record<string, RuntimeHealthEntry>
+  resolveNodeRuntimeHealth?: (node: NodeHealthSource) => Record<string, RuntimeHealthEntry>
+  getPeerRow?: (peerId: string) => Promise<PeerRow | null>
+  pingPeer?: (peer: PeerRow) => Promise<boolean>
+  toPeerInfo?: (peer: PeerRow) => PeerInfo
+  broadcastPeerChange?: (reason: string) => void
 }
 
 export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
@@ -285,6 +343,29 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
     updateHumanProfile: deps.updateHumanProfile ?? updateHumanProfile,
     importRepoProfiles: deps.importRepoProfiles ?? importRepoProfiles,
     deleteRepoProfile: deps.deleteRepoProfile ?? deleteRepoProfile,
+  }
+  const nodeService = {
+    listClusterNodes: deps.listClusterNodes ?? listClusterNodes,
+    getLocalPeerIdentity: deps.getLocalPeerIdentity ?? getLocalPeerIdentity,
+    updateLocalPeerIdentity: deps.updateLocalPeerIdentity ?? updateLocalPeerIdentity,
+    refreshLocalRuntimeCatalog:
+      deps.refreshLocalRuntimeCatalog ?? (() => runtimeDiscovery.getCatalog({ refresh: true })),
+    resetNodeHealth:
+      deps.resetNodeHealth ??
+      ((peerId: string, runtimeType?: string) => runtimeHealthTracker.resetNodeHealth(peerId, runtimeType)),
+    buildLocalRuntimeHealth:
+      deps.buildLocalRuntimeHealth ??
+      ((catalog: RuntimeCatalogResponse, localPeerId?: string) =>
+        runtimeHealthTracker.buildLocalRuntimeHealth(catalog, localPeerId)),
+    resolveNodeRuntimeHealth:
+      deps.resolveNodeRuntimeHealth ??
+      ((node: NodeHealthSource) => runtimeHealthTracker.resolveNodeRuntimeHealth(node)),
+    getPeerRow: deps.getPeerRow ?? ((peerId: string) => peerManager.getPeerRow(peerId)),
+    pingPeer: deps.pingPeer ?? ((peer: PeerRow) => peerManager.pingPeer(peer)),
+    toPeerInfo: deps.toPeerInfo ?? ((peer: PeerRow) => peerManager.toPeerInfo(peer)),
+    broadcastPeerChange:
+      deps.broadcastPeerChange ??
+      ((reason: string) => peerManager.broadcastChange({ type: "peers.changed", reason, ts: Date.now() })),
   }
 
   routes.get("/bootstrap", async (c) => {
@@ -329,6 +410,8 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
           tags: n.tags,
           runningCount: n.runningCount,
           repoCount: n.repoCount,
+          runtimes: n.runtimes,
+          runtimeHealth: n.runtimeHealth,
         })),
       },
     })
@@ -445,6 +528,164 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
     const refresh = c.req.query("refresh") !== "false"
     const items = await listDelegations({ parentSessionId: sessionId, refresh, limit: 80 })
     return c.json({ items })
+  })
+
+  // ---------------------------------------------------------------------------
+  // Commander Cluster Node Diagnostics & Controls
+  // ---------------------------------------------------------------------------
+
+  routes.get("/nodes", async (c) => {
+    const nodes = await nodeService.listClusterNodes()
+    return c.json({
+      nodes: nodes.map(toCommanderNodeSummary),
+    })
+  })
+
+  routes.post("/nodes/:peerId/probe", async (c) => {
+    const rawPeerId = c.req.param("peerId")?.trim()
+    if (!rawPeerId) {
+      return c.json({ error: "Missing peerId" }, 400)
+    }
+
+    let runtimeType: string | undefined
+    const contentLength = c.req.header("content-length")
+    const contentType = c.req.header("content-type") ?? ""
+    if (contentType.includes("application/json") && contentLength !== "0") {
+      const rawJson = await c.req.json().catch(() => null)
+      if (rawJson !== null && rawJson !== undefined) {
+        const parsed = ProbeCommanderNodeBody.safeParse(rawJson)
+        if (!parsed.success) {
+          return c.json({ error: "Invalid request body" }, 400)
+        }
+        runtimeType = parsed.data.runtimeType
+      }
+    }
+
+    const self = await nodeService.getLocalPeerIdentity()
+    const isLocal = rawPeerId === "local" || rawPeerId === "self" || rawPeerId === self.peerId
+
+    if (isLocal) {
+      nodeService.resetNodeHealth(LOCAL_NODE_KEY, runtimeType)
+      nodeService.resetNodeHealth(self.peerId, runtimeType)
+
+      const catalog = await nodeService.refreshLocalRuntimeCatalog()
+      const clusterNodes = await nodeService.listClusterNodes().catch(() => [] as ClusterNodeInfo[])
+      const foundLocal = clusterNodes.find((n) => n.isLocal)
+      const refreshedHealth = nodeService.buildLocalRuntimeHealth(catalog, self.peerId)
+      const refreshedRuntimes = catalog.runtimes.filter((r) => r.installed && r.enabled).map((r) => r.id)
+
+      const node: CommanderNodeSummary = foundLocal
+        ? {
+            ...toCommanderNodeSummary(foundLocal),
+            runtimes: refreshedRuntimes,
+            runtimeHealth: refreshedHealth,
+          }
+        : {
+            peerId: self.peerId,
+            peerName: self.peerName,
+            isLocal: true,
+            platform: self.platform,
+            tags: self.tags,
+            description: self.description,
+            runningCount: 0,
+            repoCount: 0,
+            latencyMs: 0,
+            runtimes: refreshedRuntimes,
+            runtimeHealth: refreshedHealth,
+          }
+
+      return c.json({ ok: true, online: true, node })
+    }
+
+    const peer = await nodeService.getPeerRow(rawPeerId)
+    if (!peer) {
+      return c.json({ error: `Node not found: ${rawPeerId}` }, 404)
+    }
+
+    nodeService.resetNodeHealth(peer.id, runtimeType)
+    const online = await nodeService.pingPeer(peer)
+    const refreshedPeer = (await nodeService.getPeerRow(rawPeerId)) ?? peer
+    const info = nodeService.toPeerInfo(refreshedPeer)
+    const runtimes = info.capabilities?.runtimes ?? []
+    const runtimeHealth = nodeService.resolveNodeRuntimeHealth({
+      peerId: refreshedPeer.id,
+      isLocal: false,
+      runtimes,
+      runtimeHealth: info.capabilities?.runtimeHealth,
+    })
+
+    const node: CommanderNodeSummary = {
+      peerId: refreshedPeer.id,
+      peerName: info.name,
+      isLocal: false,
+      platform: info.capabilities?.platform ?? "unknown",
+      tags: info.capabilities?.tags ?? [],
+      description: info.capabilities?.description ?? "",
+      runningCount: info.runningCount,
+      repoCount: info.repoCount,
+      latencyMs: info.latencyMs,
+      runtimes,
+      runtimeHealth,
+    }
+
+    return c.json({ ok: online, online, node })
+  })
+
+  routes.patch("/nodes/:peerId", async (c) => {
+    const rawPeerId = c.req.param("peerId")?.trim()
+    if (!rawPeerId) {
+      return c.json({ error: "Missing peerId" }, 400)
+    }
+
+    const [body, err] = await parseBody(c, UpdateCommanderNodeBody)
+    if (err) return err
+
+    const self = await nodeService.getLocalPeerIdentity()
+    const isLocal = rawPeerId === "local" || rawPeerId === "self" || rawPeerId === self.peerId
+
+    if (!isLocal) {
+      const peer = await nodeService.getPeerRow(rawPeerId)
+      if (!peer) {
+        return c.json({ error: `Node not found: ${rawPeerId}` }, 404)
+      }
+      return c.json({ error: "仅支持更新本机节点的 tags 与 description" }, 400)
+    }
+
+    const updatedSelf = await nodeService.updateLocalPeerIdentity({
+      tags: body.tags,
+      description: body.description,
+    })
+    nodeService.broadcastPeerChange("self_updated")
+
+    const clusterNodes = await nodeService.listClusterNodes().catch(() => [] as ClusterNodeInfo[])
+    const foundLocal = clusterNodes.find((n) => n.isLocal)
+
+    const node: CommanderNodeSummary = foundLocal
+      ? {
+          ...toCommanderNodeSummary(foundLocal),
+          tags: updatedSelf.tags,
+          description: updatedSelf.description,
+        }
+      : {
+          peerId: updatedSelf.peerId,
+          peerName: updatedSelf.peerName,
+          isLocal: true,
+          platform: updatedSelf.platform,
+          tags: updatedSelf.tags,
+          description: updatedSelf.description,
+          runningCount: 0,
+          repoCount: 0,
+          latencyMs: 0,
+          runtimes: updatedSelf.runtimes,
+          runtimeHealth: nodeService.resolveNodeRuntimeHealth({
+            peerId: updatedSelf.peerId,
+            isLocal: true,
+            runtimes: updatedSelf.runtimes,
+            runtimeHealth: updatedSelf.runtimeHealth,
+          }),
+        }
+
+    return c.json(node)
   })
 
   // ---------------------------------------------------------------------------

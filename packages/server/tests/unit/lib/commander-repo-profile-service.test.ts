@@ -9,6 +9,7 @@ import {
   normalizeStructuredData,
 } from "../../../src/lib/commander-repo-profile-service"
 import type { ClusterNodeInfo } from "../../../src/lib/delegation-service"
+import { resolveStaticNodeRuntimeHealth } from "../../../src/lib/runtime-health"
 
 function makeProfileRecord(overrides: Partial<CommanderRepoProfileRecord> = {}): CommanderRepoProfileRecord {
   return {
@@ -54,6 +55,10 @@ function makeClusterNodes(): ClusterNodeInfo[] {
       platform: "darwin",
       hostname: "mbp.local",
       runtimes: ["opencode", "claude-code", "antigravity"],
+      runtimeHealth: resolveStaticNodeRuntimeHealth(
+        { peerId: "peer-mac", isLocal: true, runtimes: ["opencode", "claude-code", "antigravity"] },
+        1_700_000_000_000,
+      ),
       tags: ["apple-silicon", "dev"],
       description: "Local workstation",
       latencyMs: 0,
@@ -90,6 +95,10 @@ function makeClusterNodes(): ClusterNodeInfo[] {
       platform: "linux",
       hostname: "gpu-01",
       runtimes: ["codex", "claude-code"],
+      runtimeHealth: resolveStaticNodeRuntimeHealth(
+        { peerId: "peer-gpu", isLocal: false, runtimes: ["codex", "claude-code"] },
+        1_700_000_000_000,
+      ),
       tags: ["cuda", "a100"],
       description: "GPU node",
       latencyMs: 12,

@@ -1,11 +1,17 @@
 import { describe, expect, mock, test } from "bun:test"
+import { RUNTIME_INFO } from "../../../src/core/runtime-capabilities"
+import type { RuntimeCatalogResponse } from "../../../src/core/runtime-discovery"
 import { createDefaultCommanderConfig, mergeCommanderConfigUpdate } from "../../../src/lib/commander-config-service"
 import type {
   CommanderRepoProfileRecord,
   CommanderRepoProfileView,
 } from "../../../src/lib/commander-repo-profile-service"
 import { CommanderError } from "../../../src/lib/commander-service"
-import { createCommanderRoutes } from "../../../src/routes/commander"
+import type { ClusterNodeInfo } from "../../../src/lib/delegation-service"
+import type { PeerRow } from "../../../src/lib/peers/peer-manager"
+import { DEFAULT_SYNC_SCOPE, type PeerInfo, type PeerSelfInfo } from "../../../src/lib/peers/types"
+import { RuntimeHealthTracker } from "../../../src/lib/runtime-health"
+import { type CommanderNodeSummary, createCommanderRoutes } from "../../../src/routes/commander"
 
 function makeSampleProfile(overrides: Partial<CommanderRepoProfileView> = {}): CommanderRepoProfileView {
   return {
@@ -218,5 +224,231 @@ describe("commander config & profile routes", () => {
       body: JSON.stringify({ agentId: "missing-agent" }),
     })
     expect(errRes.status).toBe(404)
+  })
+})
+
+describe("commander node diagnostic routes", () => {
+  function makeCatalog(installedIds: string[]): RuntimeCatalogResponse {
+    const set = new Set(installedIds)
+    return {
+      runtimes: RUNTIME_INFO.map((info) => ({
+        ...info,
+        installed: set.has(info.id),
+        version: set.has(info.id) ? "2.0.0" : undefined,
+        versionSupported: set.has(info.id),
+        enabled: set.has(info.id),
+        userDisabled: false,
+        available: set.has(info.id),
+      })),
+      defaultRuntime: installedIds[0] ?? null,
+      preferredDefaultRuntime: null,
+    }
+  }
+
+  function makeSelf(overrides: Partial<PeerSelfInfo> = {}): PeerSelfInfo {
+    return {
+      peerId: "peer-local",
+      peerName: "MacBook-Pro",
+      hostname: "mbp",
+      platform: "darwin",
+      version: "0.19.4",
+      pairToken: "tok",
+      advertisedUrl: "http://127.0.0.1:3000",
+      detectedUrls: [],
+      runtimes: ["antigravity", "claude-code"],
+      tags: ["macos"],
+      description: "Main dev box",
+      syncScope: { ...DEFAULT_SYNC_SCOPE },
+      ...overrides,
+    }
+  }
+
+  test("GET /nodes returns full cluster diagnostic fields including runtimeHealth", async () => {
+    const tracker = new RuntimeHealthTracker({ now: () => 1_700_000_000_000 })
+    const localHealth = tracker.buildLocalRuntimeHealth(makeCatalog(["antigravity", "claude-code"]))
+    const nodes: ClusterNodeInfo[] = [
+      {
+        peerId: "peer-local",
+        peerName: "MacBook-Pro",
+        isLocal: true,
+        status: "online",
+        platform: "darwin",
+        hostname: "mbp",
+        runtimes: ["antigravity", "claude-code"],
+        runtimeHealth: localHealth,
+        tags: ["macos"],
+        description: "Main dev box",
+        latencyMs: 0,
+        runningCount: 1,
+        repoCount: 3,
+        repos: [],
+      },
+    ]
+
+    const app = createCommanderRoutes({
+      listClusterNodes: mock(async () => nodes),
+    })
+
+    const res = await app.request("/nodes")
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { nodes: CommanderNodeSummary[] }
+    expect(body.nodes).toHaveLength(1)
+    expect(body.nodes[0]).toEqual({
+      peerId: "peer-local",
+      peerName: "MacBook-Pro",
+      isLocal: true,
+      platform: "darwin",
+      tags: ["macos"],
+      description: "Main dev box",
+      runningCount: 1,
+      repoCount: 3,
+      latencyMs: 0,
+      runtimes: ["antigravity", "claude-code"],
+      runtimeHealth: localHealth,
+    })
+  })
+
+  test("POST /nodes/:peerId/probe resets passive circuit breaker and refreshes local or remote node", async () => {
+    let now = 1_700_000_000_000
+    const tracker = new RuntimeHealthTracker({ now: () => now })
+    tracker.recordFailure("local", "claude-code", "Your subscription has ended")
+    tracker.recordFailure("peer-remote", "codex", "Invalid API key")
+
+    const refreshCatalogSpy = mock(async () => makeCatalog(["antigravity", "claude-code"]))
+    const remotePeerRow: PeerRow = {
+      id: "peer-remote",
+      name: "GPU-Box",
+      url: "http://100.64.0.2:3000",
+      authToken: "secret",
+      enabled: 1,
+      capabilities: {
+        runtimes: ["codex"],
+        platform: "linux",
+        tags: ["gpu"],
+        description: "GPU server",
+      },
+      lastSeenAt: now,
+      lastSyncAt: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const pingPeerSpy = mock(async () => true)
+    const toPeerInfo = (row: PeerRow): PeerInfo => ({
+      id: row.id,
+      name: row.name,
+      url: row.url,
+      enabled: row.enabled === 1,
+      status: "online",
+      latencyMs: 9,
+      repoCount: 2,
+      runningCount: 0,
+      capabilities: row.capabilities,
+      lastSeenAt: row.lastSeenAt,
+      lastSyncAt: row.lastSyncAt,
+      lastError: null,
+      lastSyncError: null,
+      lastSyncSummary: null,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    })
+
+    const app = createCommanderRoutes({
+      getLocalPeerIdentity: mock(async () => makeSelf()),
+      refreshLocalRuntimeCatalog: refreshCatalogSpy,
+      resetNodeHealth: (peerId, rt) => tracker.resetNodeHealth(peerId, rt),
+      buildLocalRuntimeHealth: (cat, peerId) => tracker.buildLocalRuntimeHealth(cat, peerId),
+      resolveNodeRuntimeHealth: (node) => tracker.resolveNodeRuntimeHealth(node),
+      listClusterNodes: mock(async () => []),
+      getPeerRow: mock(async (id: string) => (id === "peer-remote" ? remotePeerRow : null)),
+      pingPeer: pingPeerSpy,
+      toPeerInfo,
+    })
+
+    // Local probe resets breaker and refreshes catalog
+    const localRes = await app.request("/nodes/peer-local/probe", { method: "POST" })
+    expect(localRes.status).toBe(200)
+    expect(refreshCatalogSpy).toHaveBeenCalledTimes(1)
+    const localBody = (await localRes.json()) as { ok: boolean; node: CommanderNodeSummary }
+    expect(localBody.ok).toBe(true)
+    expect(localBody.node.runtimeHealth["claude-code"].health).toBe("healthy")
+    expect(localBody.node.runtimeHealth.opencode.health).toBe("unavailable")
+
+    // Remote probe resets breaker and pings peer
+    now += 1_000
+    const remoteRes = await app.request("/nodes/peer-remote/probe", { method: "POST" })
+    expect(remoteRes.status).toBe(200)
+    expect(pingPeerSpy).toHaveBeenCalledTimes(1)
+    const remoteBody = (await remoteRes.json()) as { ok: boolean; online: boolean; node: CommanderNodeSummary }
+    expect(remoteBody.ok).toBe(true)
+    expect(remoteBody.online).toBe(true)
+    expect(remoteBody.node.peerId).toBe("peer-remote")
+    expect(remoteBody.node.runtimeHealth.codex.health).toBe("healthy")
+
+    // Unknown peer returns 404
+    const missingRes = await app.request("/nodes/peer-unknown/probe", { method: "POST" })
+    expect(missingRes.status).toBe(404)
+  })
+
+  test("PATCH /nodes/:peerId updates local tags and description and rejects remote peers", async () => {
+    let self = makeSelf()
+    const broadcastSpy = mock(() => {})
+
+    const app = createCommanderRoutes({
+      getLocalPeerIdentity: mock(async () => self),
+      updateLocalPeerIdentity: mock(async (patch) => {
+        self = {
+          ...self,
+          tags: patch.tags ?? self.tags,
+          description: patch.description ?? self.description,
+        }
+        return self
+      }),
+      broadcastPeerChange: broadcastSpy,
+      listClusterNodes: mock(async () => []),
+      getPeerRow: mock(async (id: string) =>
+        id === "peer-remote"
+          ? {
+              id: "peer-remote",
+              name: "Remote",
+              url: "http://100.64.0.2:3000",
+              authToken: "t",
+              enabled: 1,
+              capabilities: null,
+              lastSeenAt: null,
+              lastSyncAt: null,
+              createdAt: 1,
+              updatedAt: 1,
+            }
+          : null,
+      ),
+    })
+
+    const patchRes = await app.request("/nodes/local", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tags: ["macos", "ios-build"],
+        description: "主力开发机",
+      }),
+    })
+    expect(patchRes.status).toBe(200)
+    const updated = (await patchRes.json()) as CommanderNodeSummary
+    expect(updated.tags).toEqual(["macos", "ios-build"])
+    expect(updated.description).toBe("主力开发机")
+    expect(broadcastSpy).toHaveBeenCalledWith("self_updated")
+
+    const remotePatchRes = await app.request("/nodes/peer-remote", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags: ["gpu"] }),
+    })
+    expect(remotePatchRes.status).toBe(400)
+
+    const missingPatchRes = await app.request("/nodes/peer-missing", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags: ["gpu"] }),
+    })
+    expect(missingPatchRes.status).toBe(404)
   })
 })

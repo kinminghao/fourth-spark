@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto"
 import { eq } from "drizzle-orm"
+import { runtimeDiscovery } from "../../core/runtime-discovery"
 import { db } from "../../db/index"
 import { type PeerCapabilities, peers as peersTable, repos as reposTable } from "../../db/schema"
 import { logger } from "../../middleware/logger"
@@ -350,8 +351,11 @@ class PeerManagerImpl {
   }
 
   async buildLocalHeartbeat(): Promise<PeerHeartbeatInfo> {
-    const self = await getLocalPeerIdentity()
-    const allRepos = await db.select({ id: reposTable.id }).from(reposTable).where(eq(reposTable.kind, "repo"))
+    const [self, allRepos, catalog] = await Promise.all([
+      getLocalPeerIdentity(),
+      db.select({ id: reposTable.id }).from(reposTable).where(eq(reposTable.kind, "repo")),
+      runtimeDiscovery.getCatalog().catch(() => runtimeDiscovery.getCachedCatalog()),
+    ])
     let runningCount = 0
     for (const r of allRepos) {
       if (runtimeManager.isRunning(r.id)) runningCount += 1
@@ -359,7 +363,7 @@ class PeerManagerImpl {
     return {
       peerId: self.peerId,
       peerName: self.peerName,
-      capabilities: getLocalCapabilities(),
+      capabilities: getLocalCapabilities(catalog),
       repoCount: allRepos.length,
       runningCount,
       ts: Date.now(),

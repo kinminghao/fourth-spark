@@ -1,4 +1,6 @@
-import type { PeerCapabilities, PeerSyncScope } from "../../db/schema"
+import type { PeerCapabilities, PeerSyncScope, RuntimeHealthEntry, RuntimeHealthLevel } from "../../db/schema"
+
+export type { PeerCapabilities, PeerSyncScope, RuntimeHealthEntry, RuntimeHealthLevel }
 
 export const PEER_ID_PREFIX = "peer~"
 export const PEER_ID_SEP = "~"
@@ -36,6 +38,7 @@ export interface PeerSelfInfo {
   advertisedUrl: string | null
   detectedUrls: string[]
   runtimes: string[]
+  runtimeHealth?: Record<string, RuntimeHealthEntry>
   tags: string[]
   description: string
   syncScope: PeerSyncScope

@@ -49,6 +49,16 @@ const UpdatePeerBody = z.object({
   enabled: z.boolean().optional(),
 })
 
+const RuntimeHealthEntrySchema = z.object({
+  installed: z.boolean(),
+  enabled: z.boolean(),
+  version: z.string().optional(),
+  health: z.enum(["healthy", "degraded", "unavailable"]),
+  reason: z.string().optional(),
+  checkedAt: z.number(),
+  cooldownUntil: z.number().optional(),
+})
+
 const HandshakeBody = z.object({
   peerId: z.string().min(1),
   peerName: z.string().min(1),
@@ -58,6 +68,7 @@ const HandshakeBody = z.object({
   capabilities: z
     .object({
       runtimes: z.array(z.string()),
+      runtimeHealth: z.record(z.string(), RuntimeHealthEntrySchema).optional(),
       version: z.string().optional(),
       hostname: z.string().optional(),
       platform: z.string().optional(),

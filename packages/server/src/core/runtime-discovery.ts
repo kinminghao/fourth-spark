@@ -223,6 +223,7 @@ export interface RuntimeDiscoveryService {
   setPreferredDefault(runtimeId: string | null): Promise<RuntimeCatalogResponse>
   getAvailableRuntimeIds(options?: { refresh?: boolean }): Promise<string[]>
   getCachedAvailableRuntimeIds(): string[] | null
+  getCachedCatalog(): RuntimeCatalogResponse | null
   invalidateProbeCache(): void
 }
 
@@ -248,6 +249,7 @@ export function createRuntimeDiscoveryService(deps: RuntimeDiscoveryDeps = {}): 
   let cachedProbesAt = 0
   let inflightProbe: Promise<Map<string, RuntimeProbeResult>> | null = null
   let cachedAvailableIds: string[] | null = null
+  let cachedCatalog: RuntimeCatalogResponse | null = null
 
   async function ensureProbes(refresh = false): Promise<Map<string, RuntimeProbeResult>> {
     const now = nowFn()
@@ -282,11 +284,13 @@ export function createRuntimeDiscoveryService(deps: RuntimeDiscoveryDeps = {}): 
     })
     cachedAvailableIds = runtimes.filter((r) => r.available).map((r) => r.id)
     const defaultRuntime = resolveDefaultRuntime(runtimes, snapshot.preferredDefaultRuntime)
-    return {
+    const catalog: RuntimeCatalogResponse = {
       runtimes,
       defaultRuntime,
       preferredDefaultRuntime: snapshot.preferredDefaultRuntime,
     }
+    cachedCatalog = catalog
+    return catalog
   }
 
   return {
@@ -354,9 +358,18 @@ export function createRuntimeDiscoveryService(deps: RuntimeDiscoveryDeps = {}): 
       return cachedAvailableIds ? [...cachedAvailableIds] : null
     },
 
+    getCachedCatalog(): RuntimeCatalogResponse | null {
+      if (!cachedCatalog) return null
+      return {
+        ...cachedCatalog,
+        runtimes: cachedCatalog.runtimes.map((r) => ({ ...r })),
+      }
+    },
+
     invalidateProbeCache(): void {
       cachedProbes = null
       cachedProbesAt = 0
+      cachedCatalog = null
     },
   }
 }
