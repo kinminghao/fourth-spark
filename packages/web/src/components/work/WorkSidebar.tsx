@@ -30,6 +30,7 @@ import {
   ListTodo,
   Loader2,
   MessageSquare,
+  Monitor,
   Plus,
   RefreshCw,
   SlidersHorizontal,
@@ -45,7 +46,6 @@ import {
   type InboxSource,
   type Repo,
   type WorkOverviewResponse,
-  type WorkProjectItemsResponse,
   type WorkProjectSummary,
   type WorkViewId,
 } from "../../lib/api-client"
@@ -245,32 +245,16 @@ function SidebarInboxRow({ item, selected, onSelect }: { item: InboxItem; select
 
 function SortableProjectItem({
   proj,
-  isExpanded,
-  details,
-  loadingProj,
+  selected,
   canAssign,
-  stage,
-  selectedSessionId,
-  onToggleProject,
+  onSelectProject,
   onOpenAssignModal,
-  onOpenProjectGroup,
-  onOpenProjectSession,
-  onOpenProjectIssue,
-  onOpenProjectPr,
 }: {
   proj: WorkProjectSummary
-  isExpanded: boolean
-  details?: WorkProjectItemsResponse
-  loadingProj: boolean
+  selected: boolean
   canAssign: boolean
-  stage: WorkStage
-  selectedSessionId: string | null
-  onToggleProject: (repoId: string) => void
+  onSelectProject: (repoId: string, repoName: string) => void
   onOpenAssignModal: (repoId: string) => void
-  onOpenProjectGroup: (repoId: string, repoName: string, group: "sessions" | "issues" | "pulls") => void
-  onOpenProjectSession: (repoId: string, repoName: string, item: WorkProjectItemsResponse["sessions"][number]) => void
-  onOpenProjectIssue: (repoId: string, repoName: string, item: WorkProjectItemsResponse["issues"][number]) => void
-  onOpenProjectPr: (repoId: string, repoName: string, item: WorkProjectItemsResponse["pulls"][number]) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: proj.repoId })
   const style: React.CSSProperties = {
@@ -278,6 +262,10 @@ function SortableProjectItem({
     transition,
   }
   const totalBadge = proj.openIssueCount + proj.openPrCount + proj.activeSessionCount
+  const isRemote = proj.isLocal === false
+  const tooltip = proj.peerName
+    ? `${proj.repoName} · ${isRemote ? "远端设备" : "本机"}: ${proj.peerName}`
+    : proj.repoName
 
   return (
     <li
@@ -285,32 +273,44 @@ function SortableProjectItem({
       style={style}
       className={clsx(isDragging && "relative z-20 rounded-lg bg-surface/95 shadow-md ring-1 ring-blue-500/40")}
     >
-      <div className="group flex items-center gap-0.5 rounded-lg pr-1 transition-colors hover:bg-elevated/70">
+      <div
+        className={clsx(
+          "group relative flex items-center gap-0.5 rounded-lg pr-1 transition-colors",
+          selected ? "bg-blue-500/12" : "hover:bg-elevated/70",
+        )}
+      >
+        <ActiveIndicator active={selected} />
         <button
           type="button"
           {...attributes}
           {...listeners}
           title="拖拽调整项目顺序"
           aria-label={`拖拽调整 ${shortRepo(proj.repoName)} 的顺序`}
-          className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-fg-5 opacity-0 transition-opacity hover:text-fg-2 focus:opacity-100 group-hover:opacity-100 active:cursor-grabbing"
+          className="flex h-6 w-3.5 shrink-0 cursor-grab items-center justify-center text-fg-5 opacity-0 transition-opacity hover:text-fg-2 focus:opacity-100 group-hover:opacity-100 active:cursor-grabbing"
         >
           <GripVertical className="h-3 w-3" />
         </button>
         <button
           type="button"
-          onClick={() => onToggleProject(proj.repoId)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-1 text-left text-xs text-fg-2 transition-colors hover:text-fg"
-        >
-          {isExpanded ? (
-            <ChevronDown className="h-3 w-3 shrink-0 text-fg-5" />
-          ) : (
-            <ChevronRight className="h-3 w-3 shrink-0 text-fg-5" />
+          onClick={() => onSelectProject(proj.repoId, proj.repoName)}
+          title={tooltip}
+          className={clsx(
+            "flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-1 text-left text-xs transition-colors",
+            selected ? "font-medium text-fg" : "text-fg-2 hover:text-fg",
           )}
-          <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-fg-4" />
-          <span className="min-w-0 flex-1 truncate font-medium" title={proj.repoName}>
-            {shortRepo(proj.repoName)}
-          </span>
-          <PeerBadge peerName={proj.peerName} isLocal={proj.isLocal} />
+        >
+          <FolderGit2
+            className={clsx(
+              "h-3.5 w-3.5 shrink-0",
+              isRemote ? "text-violet-400" : selected ? "text-accent" : "text-fg-4",
+            )}
+          />
+          <span className="min-w-0 flex-1 truncate font-medium">{shortRepo(proj.repoName)}</span>
+          {isRemote && (
+            <span title={`远端设备：${proj.peerName ?? "远端节点"}`} className="shrink-0 text-violet-400/80">
+              <Monitor className="h-3 w-3" aria-hidden="true" />
+            </span>
+          )}
           {proj.runningCount > 0 && (
             <span
               title={`${proj.runningCount} 个任务运行中`}
@@ -339,154 +339,6 @@ function SortableProjectItem({
           </button>
         )}
       </div>
-
-      {isExpanded && (
-        <div className="ml-5 mt-0.5 space-y-2 border-l border-line/80 pl-2 pb-1.5">
-          {loadingProj && !details ? (
-            <div className="flex items-center gap-1.5 px-2 py-2 text-[11px] text-fg-5">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              <span>加载项目动态…</span>
-            </div>
-          ) : (
-            <>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => onOpenProjectGroup(proj.repoId, proj.repoName, "sessions")}
-                  className="flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg-4 transition-colors hover:bg-elevated/60 hover:text-fg-2"
-                >
-                  <MessageSquare className="h-2.5 w-2.5 text-blue-400" />
-                  <span>会话</span>
-                  <span className="ml-auto font-mono tabular-nums text-fg-5">
-                    {details?.sessionsTotal ?? proj.activeSessionCount}
-                  </span>
-                </button>
-                {details && details.sessions.length > 0 ? (
-                  <ul className="mt-0.5 space-y-0.5">
-                    {details.sessions.map((s) => {
-                      const active =
-                        (stage.kind === "session" && stage.sessionId === s.id) ||
-                        (stage.kind === "inbox" && selectedSessionId === s.id)
-                      const isBusy = s.liveStatus === "busy" || s.liveStatus === "retry"
-                      return (
-                        <li key={s.id}>
-                          <button
-                            type="button"
-                            onClick={() => onOpenProjectSession(proj.repoId, proj.repoName, s)}
-                            className={clsx(
-                              "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] transition-colors",
-                              active
-                                ? "bg-blue-500/12 font-medium text-accent"
-                                : "text-fg-3 hover:bg-elevated/60 hover:text-fg",
-                            )}
-                          >
-                            <span
-                              className={clsx(
-                                "h-1.5 w-1.5 shrink-0 rounded-full",
-                                isBusy ? "animate-pulse bg-blue-400" : s.completedAt ? "bg-fg-5" : "bg-emerald-400",
-                              )}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                ) : (
-                  <p className="px-1.5 py-0.5 text-[10px] text-fg-5">暂无会话</p>
-                )}
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => onOpenProjectGroup(proj.repoId, proj.repoName, "issues")}
-                  className="flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg-4 transition-colors hover:bg-elevated/60 hover:text-fg-2"
-                >
-                  <CircleDot className="h-2.5 w-2.5 text-emerald-400" />
-                  <span>Issues</span>
-                  <span className="ml-auto font-mono tabular-nums text-fg-5">
-                    {details?.issuesTotal ?? proj.openIssueCount}
-                  </span>
-                </button>
-                {details && details.issues.length > 0 ? (
-                  <ul className="mt-0.5 space-y-0.5">
-                    {details.issues.map((iss) => {
-                      const active = stage.kind === "issue" && stage.issueId === iss.id
-                      return (
-                        <li key={iss.id}>
-                          <button
-                            type="button"
-                            onClick={() => onOpenProjectIssue(proj.repoId, proj.repoName, iss)}
-                            className={clsx(
-                              "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] transition-colors",
-                              active
-                                ? "bg-blue-500/12 font-medium text-accent"
-                                : "text-fg-3 hover:bg-elevated/60 hover:text-fg",
-                            )}
-                          >
-                            <span className="shrink-0 font-mono text-[10px] text-emerald-400/90">#{iss.number}</span>
-                            <span className="min-w-0 flex-1 truncate">{iss.title}</span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                ) : (
-                  <p className="px-1.5 py-0.5 text-[10px] text-fg-5">暂无开放 Issue</p>
-                )}
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => onOpenProjectGroup(proj.repoId, proj.repoName, "pulls")}
-                  className="flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg-4 transition-colors hover:bg-elevated/60 hover:text-fg-2"
-                >
-                  <GitPullRequest className="h-2.5 w-2.5 text-purple-400" />
-                  <span>PRs</span>
-                  <span className="ml-auto font-mono tabular-nums text-fg-5">
-                    {details?.pullsTotal ?? proj.openPrCount}
-                  </span>
-                </button>
-                {details && details.pulls.length > 0 ? (
-                  <ul className="mt-0.5 space-y-0.5">
-                    {details.pulls.map((pr) => {
-                      const active = stage.kind === "pr" && stage.prId === pr.id
-                      return (
-                        <li key={pr.id}>
-                          <button
-                            type="button"
-                            onClick={() => onOpenProjectPr(proj.repoId, proj.repoName, pr)}
-                            className={clsx(
-                              "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] transition-colors",
-                              active
-                                ? "bg-blue-500/12 font-medium text-accent"
-                                : "text-fg-3 hover:bg-elevated/60 hover:text-fg",
-                            )}
-                          >
-                            <span
-                              className={clsx(
-                                "shrink-0 font-mono text-[10px]",
-                                pr.mergeable === "false" ? "text-red-400" : "text-purple-400/90",
-                              )}
-                            >
-                              #{pr.number}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate">{pr.title}</span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                ) : (
-                  <p className="px-1.5 py-0.5 text-[10px] text-fg-5">暂无开放 PR</p>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      )}
     </li>
   )
 }
@@ -504,9 +356,6 @@ export interface WorkSidebarProps {
   inboxLoaded: boolean
   overview: WorkOverviewResponse | null
   projectOrder: string[]
-  expandedProjects: Record<string, boolean>
-  projectItems: Record<string, WorkProjectItemsResponse>
-  projectLoading: Record<string, boolean>
   stage: WorkStage
   selectedSessionId: string | null
   onChangeBucket: (bucket: InboxBucket) => void
@@ -518,12 +367,8 @@ export interface WorkSidebarProps {
   onOpenAssignModal: (defaultRepoId?: string | null) => void
   onSelectInboxItem: (item: InboxItem) => void
   onSelectView: (viewId: WorkViewId) => void
-  onToggleProject: (repoId: string) => void
+  onSelectProject: (repoId: string, repoName: string) => void
   onReorderProjects: (orderedRepoIds: string[]) => void
-  onOpenProjectGroup: (repoId: string, repoName: string, group: "sessions" | "issues" | "pulls") => void
-  onOpenProjectSession: (repoId: string, repoName: string, item: WorkProjectItemsResponse["sessions"][number]) => void
-  onOpenProjectIssue: (repoId: string, repoName: string, item: WorkProjectItemsResponse["issues"][number]) => void
-  onOpenProjectPr: (repoId: string, repoName: string, item: WorkProjectItemsResponse["pulls"][number]) => void
 }
 
 export function WorkSidebar({
@@ -539,9 +384,6 @@ export function WorkSidebar({
   inboxLoaded,
   overview,
   projectOrder,
-  expandedProjects,
-  projectItems,
-  projectLoading,
   stage,
   selectedSessionId,
   onChangeBucket,
@@ -553,12 +395,8 @@ export function WorkSidebar({
   onOpenAssignModal,
   onSelectInboxItem,
   onSelectView,
-  onToggleProject,
+  onSelectProject,
   onReorderProjects,
-  onOpenProjectGroup,
-  onOpenProjectSession,
-  onOpenProjectIssue,
-  onOpenProjectPr,
 }: WorkSidebarProps) {
   const [inboxSectionOpen, setInboxSectionOpen] = useState(true)
   const [inboxExpandedAll, setInboxExpandedAll] = useState(false)
@@ -1129,7 +967,7 @@ export function WorkSidebar({
 
         <div className="mx-1.5 border-t border-line/70" />
 
-        {/* ── Section 3: 项目 (Repositories with grouped sub-sections) ──── */}
+        {/* ── Section 3: 项目 (Click to open 3-tab project view in main pane) ── */}
         <section>
           <div className="mb-1 flex items-center px-1.5">
             <button
@@ -1156,24 +994,23 @@ export function WorkSidebar({
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleProjectDragEnd}>
                 <SortableContext items={projectIds} strategy={verticalListSortingStrategy}>
                   <ul className="space-y-0.5">
-                    {projects.map((proj) => (
-                      <SortableProjectItem
-                        key={proj.repoId}
-                        proj={proj}
-                        isExpanded={Boolean(expandedProjects[proj.repoId])}
-                        details={projectItems[proj.repoId]}
-                        loadingProj={Boolean(projectLoading[proj.repoId])}
-                        canAssign={collaborators.length > 0}
-                        stage={stage}
-                        selectedSessionId={selectedSessionId}
-                        onToggleProject={onToggleProject}
-                        onOpenAssignModal={(repoId) => onOpenAssignModal(repoId)}
-                        onOpenProjectGroup={onOpenProjectGroup}
-                        onOpenProjectSession={onOpenProjectSession}
-                        onOpenProjectIssue={onOpenProjectIssue}
-                        onOpenProjectPr={onOpenProjectPr}
-                      />
-                    ))}
+                    {projects.map((proj) => {
+                      const isProjectActive =
+                        (stage.kind === "project" && stage.repoId === proj.repoId) ||
+                        ((stage.kind === "session" || stage.kind === "issue" || stage.kind === "pr") &&
+                          stage.from?.kind === "project" &&
+                          stage.from.repoId === proj.repoId)
+                      return (
+                        <SortableProjectItem
+                          key={proj.repoId}
+                          proj={proj}
+                          selected={isProjectActive}
+                          canAssign={collaborators.length > 0}
+                          onSelectProject={onSelectProject}
+                          onOpenAssignModal={(repoId) => onOpenAssignModal(repoId)}
+                        />
+                      )
+                    })}
                   </ul>
                 </SortableContext>
               </DndContext>

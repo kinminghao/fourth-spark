@@ -29,9 +29,10 @@ import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../compo
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
 import { Button, EmptyState, IconButton } from "../components/ui"
+import { WorkProjectView } from "../components/work/WorkProjectView"
 import { WorkSidebar } from "../components/work/WorkSidebar"
 import { WorkViewList } from "../components/work/WorkViewList"
-import type { InboxItem, RuntimeInfo, WorkListItem, WorkProjectItemsResponse, WorkViewId } from "../lib/api-client"
+import type { InboxItem, RuntimeInfo, WorkListItem, WorkViewId } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
 import { deriveDecisionSnapshot, getLatestDeliveryAssistantMessage } from "../lib/decision-summary"
@@ -43,7 +44,7 @@ import { useInboxStore } from "../stores/inbox-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { useRepoStore } from "../stores/repo-store"
 import { useSessionStore } from "../stores/session-store"
-import { useWorkStore, WORK_VIEW_LABELS, type WorkBackTarget } from "../stores/work-store"
+import { PROJECT_TAB_LABELS, useWorkStore, WORK_VIEW_LABELS, type WorkBackTarget } from "../stores/work-store"
 
 function shortRepo(name: string): string {
   const idx = name.lastIndexOf("/")
@@ -159,9 +160,6 @@ export function InboxPage() {
   // Work store
   const overview = useWorkStore((s) => s.overview)
   const projectOrder = useWorkStore((s) => s.projectOrder)
-  const expandedProjects = useWorkStore((s) => s.expandedProjects)
-  const projectItems = useWorkStore((s) => s.projectItems)
-  const projectLoading = useWorkStore((s) => s.projectLoading)
   const stage = useWorkStore((s) => s.stage)
   const viewFilters = useWorkStore((s) => s.viewFilters)
   const viewData = useWorkStore((s) => s.viewData)
@@ -171,8 +169,8 @@ export function InboxPage() {
 
   const loadOverview = useWorkStore((s) => s.loadOverview)
   const reorderProjects = useWorkStore((s) => s.reorderProjects)
-  const toggleProject = useWorkStore((s) => s.toggleProject)
-  const loadProjectItems = useWorkStore((s) => s.loadProjectItems)
+  const openProject = useWorkStore((s) => s.openProject)
+  const switchProjectTab = useWorkStore((s) => s.switchProjectTab)
   const openView = useWorkStore((s) => s.openView)
   const setViewFilters = useWorkStore((s) => s.setViewFilters)
   const refreshActiveView = useWorkStore((s) => s.refreshActiveView)
@@ -397,11 +395,8 @@ export function InboxPage() {
   const handleRefreshAll = useCallback(() => {
     void loadInbox()
     void loadOverview()
-    if (stage.kind === "view") void refreshActiveView()
-    for (const [repoId, expanded] of Object.entries(expandedProjects)) {
-      if (expanded) void loadProjectItems(repoId, { silent: true })
-    }
-  }, [loadInbox, loadOverview, stage.kind, refreshActiveView, expandedProjects, loadProjectItems])
+    if (stage.kind === "view" || stage.kind === "project") void refreshActiveView()
+  }, [loadInbox, loadOverview, stage.kind, refreshActiveView])
 
   const handleOpenAssignModal = useCallback(
     (opts?: { repoId?: string | null; issueId?: string | null; instruction?: string }) => {
@@ -412,75 +407,27 @@ export function InboxPage() {
     [],
   )
 
-  const handleOpenProjectGroup = useCallback(
-    (repoId: string, repoName: string, group: "sessions" | "issues" | "pulls") => {
-      const short = shortRepo(repoName)
-      if (group === "issues") {
-        void openView("issues", { repoId, state: "open", title: `${short} · Issues` })
-      } else if (group === "pulls") {
-        void openView("pulls", { repoId, state: "open", title: `${short} · PRs` })
-      } else {
-        void openView("recent", { repoId, state: "session", title: `${short} · 会话` })
-      }
-    },
-    [openView],
-  )
-
-  const handleOpenProjectSession = useCallback(
-    (repoId: string, repoName: string, item: WorkProjectItemsResponse["sessions"][number]) => {
-      const repo = repos.find((r) => r.id === repoId)
-      void openSessionDetail({
-        repoId,
-        repoName,
-        repoLocalPath: repo?.localPath,
-        sessionId: item.id,
-        title: item.title,
-        agent: item.agent,
-        customAgentId: item.customAgentId,
-        customAgentName: item.customAgentName,
-        runtimeType: item.runtimeType,
-        liveStatus: item.liveStatus,
-        issueId: item.issueId,
-      })
-    },
-    [repos, openSessionDetail],
-  )
-
-  const handleOpenProjectIssue = useCallback(
-    (repoId: string, repoName: string, item: WorkProjectItemsResponse["issues"][number]) => {
-      void openIssueDetail({
-        repoId,
-        repoName,
-        issueId: item.id,
-        issueNumber: item.number,
-      })
-    },
-    [openIssueDetail],
-  )
-
-  const handleOpenProjectPr = useCallback(
-    (repoId: string, repoName: string, item: WorkProjectItemsResponse["pulls"][number]) => {
-      void openPrDetail({
-        repoId,
-        repoName,
-        prId: item.id,
-        prNumber: item.number,
-      })
-    },
-    [openPrDetail],
-  )
-
   const handleSelectViewItem = useCallback(
     (item: WorkListItem) => {
       const currentBack: WorkBackTarget | undefined =
-        stage.kind === "view"
+        stage.kind === "project"
           ? {
-              label: stage.title || WORK_VIEW_LABELS[stage.viewId],
-              viewId: stage.viewId,
-              repoId: viewFilters.repoId,
+              kind: "project",
+              label: `${shortRepo(stage.repoName)} · ${PROJECT_TAB_LABELS[stage.tab]}`,
+              repoId: stage.repoId,
+              repoName: stage.repoName,
+              tab: stage.tab,
               filters: { ...viewFilters },
             }
-          : undefined
+          : stage.kind === "view"
+            ? {
+                kind: "view",
+                label: stage.title || WORK_VIEW_LABELS[stage.viewId],
+                viewId: stage.viewId,
+                repoId: viewFilters.repoId,
+                filters: { ...viewFilters },
+              }
+            : undefined
 
       if (item.kind === "session") {
         const repo = repos.find((r) => r.id === item.repoId)
@@ -547,13 +494,13 @@ export function InboxPage() {
             : null
 
       if (key === "j" || e.key === "ArrowDown") {
-        if (items.length === 0 || stage.kind === "view") return
+        if (items.length === 0 || stage.kind === "view" || stage.kind === "project") return
         e.preventDefault()
         const idx = items.findIndex((i) => i.itemKey === activeKey)
         const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, items.length - 1)
         void openInboxItem(items[nextIdx])
       } else if (key === "k" || e.key === "ArrowUp") {
-        if (items.length === 0 || stage.kind === "view") return
+        if (items.length === 0 || stage.kind === "view" || stage.kind === "project") return
         e.preventDefault()
         const idx = items.findIndex((i) => i.itemKey === activeKey)
         const prevIdx = idx <= 0 ? 0 : idx - 1
@@ -596,6 +543,7 @@ export function InboxPage() {
 
   const hasRightContent =
     stage.kind === "view" ||
+    stage.kind === "project" ||
     stage.kind === "issue" ||
     stage.kind === "pr" ||
     stage.kind === "session" ||
@@ -655,9 +603,6 @@ export function InboxPage() {
         inboxLoaded={loaded}
         overview={overview}
         projectOrder={projectOrder}
-        expandedProjects={expandedProjects}
-        projectItems={projectItems}
-        projectLoading={projectLoading}
         stage={stage}
         selectedSessionId={selectedSessionId}
         onChangeBucket={(next) => {
@@ -672,17 +617,34 @@ export function InboxPage() {
         onOpenAssignModal={(repoId) => handleOpenAssignModal({ repoId })}
         onSelectInboxItem={(item) => void openInboxItem(item)}
         onSelectView={(viewId: WorkViewId) => void openView(viewId)}
-        onToggleProject={toggleProject}
+        onSelectProject={(repoId, repoName) => void openProject(repoId, repoName)}
         onReorderProjects={(orderedRepoIds) => void reorderProjects(orderedRepoIds)}
-        onOpenProjectGroup={handleOpenProjectGroup}
-        onOpenProjectSession={handleOpenProjectSession}
-        onOpenProjectIssue={handleOpenProjectIssue}
-        onOpenProjectPr={handleOpenProjectPr}
       />
 
       {/* Right column: polymorphic workbench canvas */}
       <div className={clsx("flex min-w-0 flex-1 flex-col bg-base", !hasRightContent && "hidden md:flex")}>
-        {stage.kind === "view" ? (
+        {stage.kind === "project" ? (
+          <WorkProjectView
+            repoId={stage.repoId}
+            repoName={stage.repoName}
+            projectSummary={overview?.projects.find((p) => p.repoId === stage.repoId)}
+            tab={stage.tab}
+            filters={viewFilters}
+            data={viewData}
+            loading={viewLoading}
+            collaborators={collaborators}
+            onBackMobile={handleMobileBack}
+            onSwitchTab={(tab) => void switchProjectTab(tab)}
+            onChangeFilters={(patch) => void setViewFilters(patch)}
+            onRefresh={() => void refreshActiveView()}
+            onOpenAssign={handleOpenAssignModal}
+            onOpenWorkspace={() => {
+              setActiveRepo(stage.repoId)
+              navigate(`/${encodeURIComponent(stage.repoName)}/run`)
+            }}
+            onSelectItem={handleSelectViewItem}
+          />
+        ) : stage.kind === "view" ? (
           <WorkViewList
             viewId={stage.viewId}
             title={stage.title}
@@ -885,7 +847,6 @@ export function InboxPage() {
                 repoNameOverride={stage.repoName}
                 onMerged={() => {
                   void loadOverview({ silent: true })
-                  void loadProjectItems(stage.repoId, { silent: true })
                   void openPrDetail({
                     repoId: stage.repoId,
                     repoName: stage.repoName,
@@ -1240,10 +1201,9 @@ export function InboxPage() {
         issueId={assignDefaults.issueId}
         defaultInstruction={assignDefaults.instruction}
         handoff={handoffSource}
-        onDispatched={({ repoId }) => {
+        onDispatched={() => {
           void loadOverview({ silent: true })
-          if (expandedProjects[repoId]) void loadProjectItems(repoId, { silent: true })
-          if (stage.kind === "view") void refreshActiveView()
+          if (stage.kind === "view" || stage.kind === "project") void refreshActiveView()
         }}
       />
     </div>
