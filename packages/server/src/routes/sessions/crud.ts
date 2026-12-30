@@ -106,6 +106,7 @@ export function registerCrudRoutes(app: Hono): void {
         files,
         configOptions: body.configOptions,
         inboxNotifyPolicy: body.inboxNotifyPolicy,
+        isDelegatedTask: body.isDelegatedTask,
       })
 
       return c.json(

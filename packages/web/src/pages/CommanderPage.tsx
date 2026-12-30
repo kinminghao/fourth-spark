@@ -7,6 +7,7 @@ import {
   Compass,
   ExternalLink,
   GitFork,
+  Info,
   Loader2,
   Monitor,
   PanelRight,
@@ -26,17 +27,23 @@ import type {
   CommanderApproval,
   CommanderBootstrapResponse,
   CommanderSessionSummary,
+  CustomAgent,
+  ModelInfo,
+  RuntimeInfo,
   Session,
+  SessionConfig,
   TaskDelegation,
   Todo,
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { COMMANDER_WORKSPACE_ID } from "../lib/api-client"
+import { getConfigControls } from "../lib/session-config"
 import { useLayoutStore } from "../stores/layout-store"
 import { useToastStore } from "../stores/toast-store"
 
 const POLL_ACTIVE_MS = 2_500
 const POLL_IDLE_MS = 8_000
+const SESSION_CONFIG_RUNTIMES = new Set(["codex", "claude-code", "antigravity"])
 
 const QUICK_SCENARIOS = [
   {
@@ -56,14 +63,6 @@ const QUICK_SCENARIOS = [
   },
 ]
 
-const RUNTIME_OPTIONS = [
-  { id: "", label: "跟随指挥官配置" },
-  { id: "opencode", label: "OpenCode" },
-  { id: "claude-code", label: "Claude Code" },
-  { id: "antigravity", label: "Antigravity" },
-  { id: "codex", label: "Codex" },
-]
-
 function formatRelative(ts: number | null | undefined): string {
   if (!ts) return ""
   const diff = Math.max(0, Date.now() - ts)
@@ -75,6 +74,43 @@ function formatRelative(ts: number | null | undefined): string {
   return new Date(ts).toLocaleDateString()
 }
 
+function buildCommanderConfigOverrides(agent: CustomAgent | undefined, runtime: string): Record<string, string> {
+  if (!SESSION_CONFIG_RUNTIMES.has(runtime)) return {}
+  // Commanders run in an isolated control room and govern high-risk actions via Human Approval Gates,
+  // so SessionConfig runtimes default to blacklist-protected `bypass` mode unless overridden.
+  const next: Record<string, string> = { mode: "bypass" }
+  if (agent) {
+    if (agent.runtimeType === runtime) {
+      if (agent.model?.trim()) next.model = agent.model.trim()
+      if (agent.variant?.trim()) next.thought_level = agent.variant.trim()
+      if (agent.mode?.trim()) next.mode = agent.mode.trim()
+    }
+    const perRt = agent.runtimeConfigs?.[runtime]
+    if (perRt) {
+      if (perRt.model?.trim()) next.model = perRt.model.trim()
+      if (perRt.variant?.trim()) next.thought_level = perRt.variant.trim()
+      if (perRt.mode?.trim()) next.mode = perRt.mode.trim()
+    }
+  }
+  return next
+}
+
+function runtimeCapabilityHint(runtime: string): string {
+  if (runtime === "opencode") {
+    return "OpenCode：原生免审执行，支持子任务完成后后台自动唤醒（autoWakeParent）。"
+  }
+  if (runtime === "codex") {
+    return "Codex：指挥官默认开启 Bypass（免审 + 高危命令黑名单）；子任务推荐配合 wait_for_tasks 同步验收或收件箱提醒。"
+  }
+  if (runtime === "claude-code") {
+    return "Claude Code：指挥官默认开启 Bypass（免审 + 高危命令黑名单），支持原生 MCP 与费用统计。"
+  }
+  if (runtime === "antigravity") {
+    return "Antigravity：指挥官默认开启 Bypass（免审 + 高危命令黑名单），支持会话级实时思考档位切换。"
+  }
+  return ""
+}
+
 export function CommanderPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -83,6 +119,7 @@ export function CommanderPage() {
   const setViewMode = useLayoutStore((s) => s.setRunViewMode)
 
   const [bootstrap, setBootstrap] = useState<CommanderBootstrapResponse | null>(null)
+  const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -94,14 +131,24 @@ export function CommanderPage() {
   const [selectedCommanderId, setSelectedCommanderId] = useState<string>("")
   const [selectedRuntime, setSelectedRuntime] = useState<string>("")
 
+  // Pre-launch runtime configuration state
+  const [defaultConfig, setDefaultConfig] = useState<SessionConfig | null>(null)
+  const [defaultConfigLoading, setDefaultConfigLoading] = useState(false)
+  const [configOverrides, setConfigOverrides] = useState<Record<string, string>>({})
+  const [openCodeModels, setOpenCodeModels] = useState<ModelInfo[]>([])
+  const [openCodeModel, setOpenCodeModel] = useState("")
+  const [openCodeVariant, setOpenCodeVariant] = useState("")
+
   // Active conversation state
   const [activeSession, setActiveSession] = useState<Session | null>(null)
+  const [activeSessionConfig, setActiveSessionConfig] = useState<SessionConfig | null>(null)
   const [messages, setMessages] = useState<ApiMessage[]>([])
   const [todos, setTodos] = useState<Todo[]>([])
   const [sessionStatus, setSessionStatus] = useState<string>("idle")
   const [sessionOutcome, setSessionOutcome] = useState<string | undefined>(undefined)
   const [sessionReason, setSessionReason] = useState<string | undefined>(undefined)
   const [loadingMessages, setLoadingMessages] = useState(false)
+  const [updatingConfigId, setUpdatingConfigId] = useState<string | null>(null)
 
   // Composer & UI state
   const [draft, setDraft] = useState("")
@@ -132,16 +179,18 @@ export function CommanderPage() {
     async (manual = false) => {
       if (manual) setRefreshing(true)
       try {
-        const [boot, allApprovals, allDelegations] = await Promise.all([
+        const [boot, allApprovals, allDelegations, runtimeRes] = await Promise.all([
           api.getCommanderBootstrap(),
           api.listCommanderApprovals(),
           api.listCommanderDelegations({ refresh: true }),
+          api.listRuntimes().catch(() => ({ runtimes: [] as RuntimeInfo[], defaultRuntime: "opencode" })),
         ])
         if (!mountedRef.current) return
         setBootstrap(boot)
         setSessions(boot.sessions)
         setApprovals(allApprovals.items)
         setDelegations(allDelegations.items)
+        if (runtimeRes.runtimes.length > 0) setRuntimes(runtimeRes.runtimes)
         setSelectedCommanderId((prev) => prev || boot.defaultCommanderId)
       } catch (err) {
         if (manual) {
@@ -161,6 +210,87 @@ export function CommanderPage() {
     void loadGovernance(false)
   }, [loadGovernance])
 
+  const commanders = bootstrap?.commanders ?? []
+  const selectedCommander = useMemo(
+    () => commanders.find((c) => c.id === selectedCommanderId) ?? commanders[0],
+    [commanders, selectedCommanderId],
+  )
+
+  const availableRuntimes = useMemo(() => runtimes.filter((r) => r.available !== false), [runtimes])
+  const noRuntimeAvailable = runtimes.length > 0 && availableRuntimes.length === 0
+
+  const effectiveRuntime = useMemo(() => {
+    const raw =
+      selectedRuntime ||
+      selectedCommander?.runtimeType ||
+      availableRuntimes[0]?.id ||
+      bootstrap?.workspace.runtimeType ||
+      "opencode"
+    if (availableRuntimes.length > 0 && !availableRuntimes.some((r) => r.id === raw)) {
+      return availableRuntimes[0].id
+    }
+    return raw
+  }, [selectedRuntime, selectedCommander?.runtimeType, availableRuntimes, bootstrap?.workspace.runtimeType])
+
+  const usesSessionConfig = SESSION_CONFIG_RUNTIMES.has(effectiveRuntime)
+
+  // Hydrate pre-launch config options whenever commander or runtime changes
+  useEffect(() => {
+    if (selectedSessionId) return
+    if (!usesSessionConfig) {
+      setDefaultConfig(null)
+      setDefaultConfigLoading(false)
+      setConfigOverrides({})
+      const oc = selectedCommander?.runtimeConfigs?.opencode
+      const fallbackModel =
+        oc?.model ??
+        (selectedCommander?.runtimeType === "opencode" || !selectedCommander?.runtimeType
+          ? (selectedCommander?.model ?? "")
+          : "")
+      const fallbackVariant =
+        oc?.variant ??
+        (selectedCommander?.runtimeType === "opencode" || !selectedCommander?.runtimeType
+          ? (selectedCommander?.variant ?? "")
+          : "")
+      setOpenCodeModel(fallbackModel)
+      setOpenCodeVariant(fallbackVariant)
+
+      let cancelled = false
+      void api
+        .listModels(COMMANDER_WORKSPACE_ID)
+        .then((list) => {
+          if (!cancelled) setOpenCodeModels(list)
+        })
+        .catch(() => {
+          if (!cancelled) setOpenCodeModels([])
+        })
+      return () => {
+        cancelled = true
+      }
+    }
+
+    let cancelled = false
+    setDefaultConfigLoading(true)
+    setConfigOverrides(buildCommanderConfigOverrides(selectedCommander, effectiveRuntime))
+    void api
+      .getDefaultSessionConfig(COMMANDER_WORKSPACE_ID, effectiveRuntime)
+      .then((cfg) => {
+        if (cancelled) return
+        setDefaultConfig(cfg.configOptions.length > 0 ? cfg : null)
+      })
+      .catch(() => {
+        if (!cancelled) setDefaultConfig(null)
+      })
+      .finally(() => {
+        if (!cancelled) setDefaultConfigLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedSessionId, usesSessionConfig, effectiveRuntime, selectedCommander])
+
+  const defaultConfigControls = useMemo(() => (defaultConfig ? getConfigControls(defaultConfig) : []), [defaultConfig])
+
   const activeSessionSummary = useMemo(
     () => sessions.find((s) => s.id === selectedSessionId) ?? null,
     [sessions, selectedSessionId],
@@ -171,12 +301,18 @@ export function CommanderPage() {
   const loadConversation = useCallback(async (sessionId: string, repoId: string, silent = false) => {
     if (!silent) setLoadingMessages(true)
     try {
-      const [snap, msgPage] = await Promise.all([
+      const [snap, msgPage, liveCfg] = await Promise.all([
         api.getSessionSnapshot(repoId, sessionId).catch(() => null),
         api.getMessages(repoId, sessionId, { limit: 120 }),
+        api.getSessionConfig(repoId, sessionId).catch(() => null),
       ])
       if (!mountedRef.current) return
       setMessages(msgPage.messages)
+      if (liveCfg && liveCfg.configOptions.length > 0) {
+        setActiveSessionConfig(liveCfg)
+      } else if (!silent) {
+        setActiveSessionConfig(null)
+      }
       if (snap) {
         setActiveSession(snap.session)
         setTodos(snap.todos)
@@ -203,6 +339,7 @@ export function CommanderPage() {
   useEffect(() => {
     if (!selectedSessionId) {
       setActiveSession(null)
+      setActiveSessionConfig(null)
       setMessages([])
       setTodos([])
       setSessionStatus("idle")
@@ -240,10 +377,18 @@ export function CommanderPage() {
     setSending(true)
     try {
       if (!selectedSessionId) {
+        const configOptions = usesSessionConfig
+          ? Object.entries(configOverrides)
+              .filter(([, v]) => v.trim().length > 0)
+              .map(([configId, value]) => ({ configId, value: value.trim() }))
+          : undefined
         const created = await api.createCommanderSession({
           message: text,
-          customAgentId: selectedCommanderId || undefined,
-          runtimeType: selectedRuntime || undefined,
+          customAgentId: selectedCommander?.id || selectedCommanderId || undefined,
+          runtimeType: effectiveRuntime,
+          ...(!usesSessionConfig && openCodeModel ? { model: openCodeModel } : {}),
+          ...(!usesSessionConfig && openCodeVariant ? { variant: openCodeVariant } : {}),
+          ...(configOptions && configOptions.length > 0 ? { configOptions } : {}),
         })
         setDraft("")
         selectSession(created.id)
@@ -277,6 +422,31 @@ export function CommanderPage() {
     }
   }
 
+  const handleActiveConfigChange = async (configId: string, value: string) => {
+    if (!selectedSessionId || updatingConfigId) return
+    setUpdatingConfigId(configId)
+    try {
+      await api.setSessionConfig(activeRepoId, selectedSessionId, configId, value)
+      const refreshed = await api.getSessionConfig(activeRepoId, selectedSessionId).catch(() => null)
+      if (refreshed && refreshed.configOptions.length > 0) {
+        setActiveSessionConfig(refreshed)
+      }
+      addToast(
+        configId === "mode" && value === "bypass" ? "已切换为 Bypass（免审）模式" : "已更新指挥官会话参数",
+        "success",
+      )
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "更新会话参数失败", "error")
+    } finally {
+      setUpdatingConfigId(null)
+    }
+  }
+
+  const activeConfigControls = useMemo(
+    () => (activeSessionConfig ? getConfigControls(activeSessionConfig) : []),
+    [activeSessionConfig],
+  )
+
   const pendingApprovals = useMemo(() => approvals.filter((a) => a.status === "pending"), [approvals])
   const sessionPendingApprovals = useMemo(
     () => (selectedSessionId ? pendingApprovals.filter((a) => a.sessionId === selectedSessionId) : []),
@@ -299,8 +469,6 @@ export function CommanderPage() {
       </div>
     )
   }
-
-  const commanders = bootstrap?.commanders ?? []
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-base">
@@ -407,7 +575,7 @@ export function CommanderPage() {
               指挥线程 ({sessions.length})
             </span>
           </div>
-          <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          <div className="flex-1 space-y-1 overflow-y-auto p-2">
             {sessions.length === 0 ? (
               <div className="px-2 py-8 text-center text-xs text-fg-5">
                 还没有指挥线程，在右侧下达第一条目标即可启动。
@@ -465,7 +633,7 @@ export function CommanderPage() {
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {!selectedSessionId ? (
             <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
-              <div className="w-full max-w-2xl space-y-6">
+              <div className="w-full max-w-2xl space-y-5">
                 <div className="text-center">
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-400">
                     <Compass className="h-6 w-6" />
@@ -477,36 +645,194 @@ export function CommanderPage() {
                   </p>
                 </div>
 
-                {/* Commander & Runtime selector */}
-                <div className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3.5 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="text-[11px] font-medium text-fg-4">指挥官 Agent</span>
-                    <select
-                      value={selectedCommanderId}
-                      onChange={(e) => setSelectedCommanderId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
-                    >
-                      {commanders.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} {c.runtimeType ? `(${c.runtimeType})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-[11px] font-medium text-fg-4">执行引擎覆盖</span>
-                    <select
-                      value={selectedRuntime}
-                      onChange={(e) => setSelectedRuntime(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
-                    >
-                      {RUNTIME_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                {/* Commander & Runtime + Per-Runtime Parameter Controls */}
+                <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="text-[11px] font-medium text-fg-4">指挥官 Agent</span>
+                      <select
+                        value={selectedCommanderId}
+                        onChange={(e) => {
+                          setSelectedCommanderId(e.target.value)
+                          setSelectedRuntime("")
+                        }}
+                        className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
+                      >
+                        {commanders.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} {c.runtimeType ? `(默认 ${c.runtimeType})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div>
+                      <span className="text-[11px] font-medium text-fg-4">执行引擎</span>
+                      {noRuntimeAvailable ? (
+                        <div className="mt-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-1.5 text-xs text-warn">
+                          <span>暂无可用引擎</span>
+                          <button
+                            type="button"
+                            onClick={() => navigate("/settings?tab=runtimes")}
+                            className="ml-auto font-medium text-accent underline"
+                          >
+                            前往设置 →
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          role="group"
+                          aria-label="选择指挥官执行引擎"
+                          className="mt-1 flex flex-wrap gap-1 rounded-lg border border-line bg-base p-0.5"
+                        >
+                          {(availableRuntimes.length > 0
+                            ? availableRuntimes
+                            : [
+                                { id: "opencode", name: "OpenCode" },
+                                { id: "claude-code", name: "Claude Code" },
+                                { id: "codex", name: "Codex" },
+                                { id: "antigravity", name: "Antigravity" },
+                              ]
+                          ).map((rt) => {
+                            const active = effectiveRuntime === rt.id
+                            return (
+                              <button
+                                key={rt.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => setSelectedRuntime(rt.id)}
+                                className={clsx(
+                                  "flex-1 rounded-md px-2 py-1 font-mono text-[11px] font-medium transition-colors",
+                                  active
+                                    ? "bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30"
+                                    : "text-fg-4 hover:bg-elevated hover:text-fg-2",
+                                )}
+                              >
+                                {rt.name}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Per-runtime parameter controls */}
+                  <div className="flex flex-wrap items-center gap-3 border-t border-line/70 pt-3">
+                    {usesSessionConfig ? (
+                      defaultConfigControls.length > 0 ? (
+                        defaultConfigControls.map((control) => (
+                          <label key={control.id} className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                            <span className="shrink-0">{control.label}</span>
+                            {control.options.length > 0 && control.configId ? (
+                              <select
+                                aria-label={control.label}
+                                value={configOverrides[control.configId] ?? control.value}
+                                onChange={(e) => {
+                                  const cid = control.configId
+                                  if (cid) {
+                                    setConfigOverrides((prev) => ({ ...prev, [cid]: e.target.value }))
+                                  }
+                                }}
+                                className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                              >
+                                {control.options.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[11px] text-fg-3">
+                                {control.value}
+                              </span>
+                            )}
+                          </label>
+                        ))
+                      ) : defaultConfigLoading ? (
+                        <span className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          正在读取 {effectiveRuntime} 模型与权限模式…
+                        </span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-fg-4">
+                          <label className="flex items-center gap-1.5">
+                            <span>权限模式</span>
+                            <select
+                              aria-label="权限模式"
+                              value={configOverrides.mode ?? "bypass"}
+                              onChange={(e) => setConfigOverrides((prev) => ({ ...prev, mode: e.target.value }))}
+                              className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                            >
+                              <option value="bypass">Bypass (免审)</option>
+                              {effectiveRuntime === "codex" ? (
+                                <>
+                                  <option value="on-request">Standard (按需审批)</option>
+                                  <option value="untrusted">Safe (严格审批)</option>
+                                  <option value="read-only">Read Only (只读)</option>
+                                </>
+                              ) : effectiveRuntime === "claude-code" ? (
+                                <>
+                                  <option value="auto">Auto (智能审批)</option>
+                                  <option value="acceptEdits">Accept Edits</option>
+                                  <option value="plan">Plan (规划只读)</option>
+                                  <option value="default">Standard (按需审批)</option>
+                                </>
+                              ) : (
+                                <>
+                                  <option value="auto">Auto</option>
+                                  <option value="accept-edits">Accept Edits</option>
+                                  <option value="plan">Plan</option>
+                                  <option value="default">Default</option>
+                                </>
+                              )}
+                            </select>
+                          </label>
+                        </div>
+                      )
+                    ) : (
+                      <>
+                        <label className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                          <span>模型</span>
+                          <select
+                            aria-label="OpenCode 模型"
+                            value={openCodeModel}
+                            onChange={(e) => setOpenCodeModel(e.target.value)}
+                            className="max-w-[240px] rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                          >
+                            <option value="">默认模型</option>
+                            {openCodeModel && !openCodeModels.some((m) => m.id === openCodeModel) && (
+                              <option value={openCodeModel}>{openCodeModel}</option>
+                            )}
+                            {openCodeModels.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name || m.id}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-[11px] text-fg-4">
+                          <span>思考档位</span>
+                          <select
+                            aria-label="OpenCode Variant"
+                            value={openCodeVariant}
+                            onChange={(e) => setOpenCodeVariant(e.target.value)}
+                            className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                          >
+                            <option value="">默认 (high)</option>
+                            <option value="high">high</option>
+                            <option value="max">max</option>
+                          </select>
+                        </label>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Runtime capability hint */}
+                  <div className="flex items-center gap-1.5 rounded-lg bg-base/80 px-2.5 py-1.5 text-[11px] text-fg-4">
+                    <Info className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                    <span>{runtimeCapabilityHint(effectiveRuntime)}</span>
+                  </div>
                 </div>
 
                 {/* Quick scenario templates */}
@@ -530,8 +856,8 @@ export function CommanderPage() {
             </div>
           ) : (
             <>
-              {/* Active thread header */}
-              <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface/60 px-4 py-2">
+              {/* Active thread header with live SessionConfig controls */}
+              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface/60 px-4 py-2">
                 <span className="min-w-0 truncate text-xs font-semibold text-fg">
                   {activeSessionSummary?.title || activeSession?.title || "指挥线程"}
                 </span>
@@ -542,6 +868,43 @@ export function CommanderPage() {
                   reason={sessionReason}
                 />
                 {activeSessionSummary?.runtimeType && <RuntimeBadge runtimeType={activeSessionSummary.runtimeType} />}
+
+                {activeConfigControls.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeConfigControls.map((control) => {
+                      const canSwitchWhileBusy = control.configId === "mode"
+                      const disabled =
+                        updatingConfigId !== null || (isBusy && !canSwitchWhileBusy) || control.options.length === 0
+                      return control.configId && control.options.length > 0 ? (
+                        <select
+                          key={control.id}
+                          aria-label={control.label}
+                          title={`${control.label}${isBusy && canSwitchWhileBusy ? "（运行中可切 Bypass）" : ""}`}
+                          value={control.value}
+                          disabled={disabled}
+                          onChange={(e) => {
+                            if (control.configId) {
+                              void handleActiveConfigChange(control.configId, e.target.value)
+                            }
+                          }}
+                          className={clsx(
+                            "rounded-md border px-2 py-0.5 font-mono text-[11px] focus:border-blue-500 focus:outline-none disabled:opacity-50",
+                            control.configId === "mode" && control.value === "bypass"
+                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
+                              : "border-line bg-base text-fg-2",
+                          )}
+                        >
+                          {control.options.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null
+                    })}
+                  </div>
+                )}
+
                 <div className="ml-auto flex items-center gap-2">
                   <ViewModeSwitcher mode={viewMode} onChange={setViewMode} />
                   {isBusy && (
@@ -580,7 +943,7 @@ export function CommanderPage() {
 
               {/* Inline pending approval callout for this session */}
               {sessionPendingApprovals.length > 0 && (
-                <div className="shrink-0 space-y-2 border-t border-amber-500/30 bg-amber-500/5 px-4 py-3 max-h-72 overflow-y-auto">
+                <div className="max-h-72 shrink-0 space-y-2 overflow-y-auto border-t border-amber-500/30 bg-amber-500/5 px-4 py-3">
                   {sessionPendingApprovals.map((apr) => (
                     <CommanderApprovalCard
                       key={apr.id}
@@ -620,7 +983,7 @@ export function CommanderPage() {
               />
               <button
                 type="button"
-                disabled={sending || !draft.trim()}
+                disabled={sending || noRuntimeAvailable || !draft.trim()}
                 onClick={() => void handleSend()}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
                 title="发送指令"

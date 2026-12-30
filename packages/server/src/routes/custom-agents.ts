@@ -12,6 +12,7 @@ import {
   repos,
   sessions as sessionsTable,
 } from "../db/schema"
+import { mergeAgentRuntimeConfigs, normalizeRuntimeConfigs } from "../lib/agent-runtime-config"
 import { validateBaseAgent } from "../lib/base-agents"
 import { extractPeerScopeParam, isPeerForwardedRequest, peerManager } from "../lib/peers/peer-manager"
 import { notifyAssetChanged, recordSyncTombstone } from "../lib/peers/sync-engine"
@@ -21,6 +22,13 @@ import { MAX_CONTENT_LENGTH, MAX_NAME_LENGTH, parseBody } from "../lib/validatio
 
 const RuntimeTypeSchema = z.enum(["opencode", "antigravity", "claude-code", "codex"])
 const AgentRoleSchema = z.enum(["worker", "commander"])
+const AgentRuntimeConfigSchema = z.object({
+  baseAgent: z.string().max(120).nullable().optional(),
+  model: z.string().max(200).nullable().optional(),
+  variant: z.string().max(64).nullable().optional(),
+  mode: z.string().max(64).nullable().optional(),
+})
+const AgentRuntimeConfigsSchema = z.record(RuntimeTypeSchema, AgentRuntimeConfigSchema).optional()
 
 const CreateCustomAgentBody = z.object({
   name: z.string().min(1).max(MAX_NAME_LENGTH),
@@ -31,6 +39,7 @@ const CreateCustomAgentBody = z.object({
   model: z.string().optional(),
   variant: z.string().optional(),
   mode: z.string().max(64).nullable().optional(),
+  runtimeConfigs: AgentRuntimeConfigsSchema,
   systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   systemPromptPosition: z.number().int().optional(),
   fragmentIds: z.array(z.string()).optional(),
@@ -45,6 +54,7 @@ const UpdateCustomAgentBody = z.object({
   model: z.string().nullable().optional(),
   variant: z.string().nullable().optional(),
   mode: z.string().max(64).nullable().optional(),
+  runtimeConfigs: AgentRuntimeConfigsSchema,
   memoryModel: z.string().nullable().optional(),
   systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   systemPromptPosition: z.number().int().optional(),
@@ -67,6 +77,7 @@ const ImportCustomAgentBody = z.object({
     model: z.string().nullable().optional(),
     variant: z.string().nullable().optional(),
     mode: z.string().max(64).nullable().optional(),
+    runtimeConfigs: AgentRuntimeConfigsSchema,
     systemPrompt: z.string().max(MAX_CONTENT_LENGTH).optional(),
   }),
   fragments: z
@@ -294,6 +305,14 @@ globalCustomAgents.post("/", async (c) => {
   }
 
   const now = Date.now()
+  const runtimeConfigs = mergeAgentRuntimeConfigs(undefined, {
+    runtimeConfigs: body.runtimeConfigs,
+    runtimeType,
+    baseAgent,
+    model: body.model?.trim() || null,
+    variant: body.variant?.trim() || null,
+    mode: body.mode?.trim() || null,
+  })
   const row = {
     id: crypto.randomUUID(),
     name: body.name.trim(),
@@ -304,6 +323,7 @@ globalCustomAgents.post("/", async (c) => {
     model: body.model?.trim() || null,
     variant: body.variant?.trim() || null,
     mode: body.mode?.trim() || null,
+    runtimeConfigs,
     systemPrompt: body.systemPrompt ?? "",
     systemPromptPosition: body.systemPromptPosition ?? -1,
     repoId: null,
@@ -322,7 +342,11 @@ globalCustomAgents.put("/:id", async (c) => {
   const id = c.req.param("id")
 
   const [existing] = await db
-    .select({ isSystem: customAgents.isSystem, runtimeType: customAgents.runtimeType })
+    .select({
+      isSystem: customAgents.isSystem,
+      runtimeType: customAgents.runtimeType,
+      runtimeConfigs: customAgents.runtimeConfigs,
+    })
     .from(customAgents)
     .where(eq(customAgents.id, id))
   const isSystem = existing?.isSystem === 1
@@ -336,6 +360,23 @@ globalCustomAgents.put("/:id", async (c) => {
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
   }
 
+  const nextRuntimeConfigs =
+    body.runtimeConfigs !== undefined ||
+    body.runtimeType !== undefined ||
+    body.baseAgent !== undefined ||
+    body.model !== undefined ||
+    body.variant !== undefined ||
+    body.mode !== undefined
+      ? mergeAgentRuntimeConfigs(existing?.runtimeConfigs, {
+          runtimeConfigs: body.runtimeConfigs,
+          runtimeType: nextRuntimeType,
+          baseAgent: body.baseAgent,
+          model: body.model,
+          variant: body.variant,
+          mode: body.mode,
+        })
+      : undefined
+
   const updates: Record<string, unknown> = { updatedAt: Date.now() }
   if (isSystem) {
     if (body.runtimeType !== undefined) updates.runtimeType = body.runtimeType
@@ -343,6 +384,7 @@ globalCustomAgents.put("/:id", async (c) => {
     if (body.variant !== undefined) updates.variant = body.variant?.trim() || null
     if (body.mode !== undefined) updates.mode = body.mode?.trim() || null
     if (body.memoryModel !== undefined) updates.memoryModel = body.memoryModel?.trim() || null
+    if (nextRuntimeConfigs !== undefined) updates.runtimeConfigs = nextRuntimeConfigs
     if (Object.keys(updates).length <= 1) return c.json({ error: "empty body" }, 400)
   } else {
     if (body.name !== undefined) updates.name = body.name.trim()
@@ -353,6 +395,7 @@ globalCustomAgents.put("/:id", async (c) => {
     if (body.model !== undefined) updates.model = body.model?.trim() || null
     if (body.variant !== undefined) updates.variant = body.variant?.trim() || null
     if (body.mode !== undefined) updates.mode = body.mode?.trim() || null
+    if (nextRuntimeConfigs !== undefined) updates.runtimeConfigs = nextRuntimeConfigs
     if (body.memoryModel !== undefined) updates.memoryModel = body.memoryModel?.trim() || null
     if (body.systemPrompt !== undefined) updates.systemPrompt = body.systemPrompt
     if (body.systemPromptPosition !== undefined) updates.systemPromptPosition = body.systemPromptPosition
@@ -427,6 +470,7 @@ globalCustomAgents.get("/:id/export", async (c) => {
       model: withFragments.model,
       variant: withFragments.variant,
       mode: withFragments.mode ?? null,
+      runtimeConfigs: normalizeRuntimeConfigs(withFragments.runtimeConfigs),
       systemPrompt: withFragments.systemPrompt,
     },
     fragments: withFragments.fragments.map((f) => ({ name: f.name, content: f.content })),
@@ -491,6 +535,14 @@ globalCustomAgents.post("/import", async (c) => {
     model: agentData.model?.trim() || null,
     variant: agentData.variant?.trim() || null,
     mode: agentData.mode?.trim() || null,
+    runtimeConfigs: mergeAgentRuntimeConfigs(undefined, {
+      runtimeConfigs: agentData.runtimeConfigs,
+      runtimeType: importRuntimeType,
+      baseAgent: importBaseAgent,
+      model: agentData.model?.trim() || null,
+      variant: agentData.variant?.trim() || null,
+      mode: agentData.mode?.trim() || null,
+    }),
     systemPrompt: agentData.systemPrompt ?? "",
     repoId: null,
     sortOrder: 0,
@@ -536,6 +588,14 @@ repoCustomAgents.post("/", async (c) => {
   }
 
   const now = Date.now()
+  const runtimeConfigs = mergeAgentRuntimeConfigs(undefined, {
+    runtimeConfigs: body.runtimeConfigs,
+    runtimeType,
+    baseAgent,
+    model: body.model?.trim() || null,
+    variant: body.variant?.trim() || null,
+    mode: body.mode?.trim() || null,
+  })
   const row = {
     id: crypto.randomUUID(),
     name: body.name.trim(),
@@ -546,6 +606,7 @@ repoCustomAgents.post("/", async (c) => {
     model: body.model?.trim() || null,
     variant: body.variant?.trim() || null,
     mode: body.mode?.trim() || null,
+    runtimeConfigs,
     systemPrompt: body.systemPrompt ?? "",
     systemPromptPosition: body.systemPromptPosition ?? -1,
     repoId: null,
