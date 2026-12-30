@@ -124,6 +124,17 @@ function checkCodex(errors: string[]): void {
   }
 }
 
+function checkClaudeCode(errors: string[]): void {
+  try {
+    execFileSync(process.env.FOURTH_SPARK_CLAUDE_BIN ?? "claude", ["--version"], { stdio: "pipe" })
+  } catch {
+    errors.push(
+      "Claude Code CLI (claude) is not installed (required by a Claude Code repo)\n" +
+        "  Install: https://docs.anthropic.com/en/docs/claude-code/overview",
+    )
+  }
+}
+
 export async function ensureDependencies(options: DependencyCheckOptions = {}): Promise<void> {
   const errors: string[] = []
 
@@ -164,6 +175,7 @@ export async function ensureDependencies(options: DependencyCheckOptions = {}): 
   if (runtimes.includes("opencode")) checkOpenCode(errors)
   if (runtimes.includes("antigravity")) checkAntigravity(errors)
   if (runtimes.includes("codex")) checkCodex(errors)
+  if (runtimes.includes("claude-code")) checkClaudeCode(errors)
 
   if (errors.length > 0) {
     console.error("Cannot start: missing required dependencies\n")

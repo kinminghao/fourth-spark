@@ -69,7 +69,7 @@ describe("AntigravityBlacklistSection", () => {
     const view = render(<AntigravityBlacklistSection />)
     await flushPromises()
 
-    expect(view.container.textContent).toContain("Bypass 高危命令黑名单（Antigravity / Codex）")
+    expect(view.container.textContent).toContain("Bypass 高危命令黑名单（Antigravity / Codex / Claude Code）")
     expect(view.container.textContent).toContain(`默认 · ${DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST.length} 条`)
     expect(view.container.textContent).toContain("git push --force")
 

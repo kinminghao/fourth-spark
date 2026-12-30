@@ -47,18 +47,31 @@ describe("runtime capabilities", () => {
     })
   })
 
+  test("returns the Claude Code capability profile", () => {
+    expect(capabilitiesFor("claude-code")).toMatchObject({
+      todo: true,
+      revert: false,
+      subSessions: false,
+      models: true,
+      mcp: true,
+      customAgents: true,
+      multiSession: true,
+      questions: true,
+      permission: true,
+      systemPrompt: true,
+      automation: false,
+      instructionFile: true,
+      attachments: true,
+      queueing: true,
+      sessionConfig: true,
+      costTracking: true,
+      issueContext: true,
+    })
+  })
+
   test("keeps the existing runtime defaults", () => {
     expect(capabilitiesFor("opencode")).toMatchObject({
       revert: true,
-      automation: true,
-      mcp: true,
-      attachments: true,
-      queueing: true,
-      sessionConfig: false,
-      costTracking: true,
-    })
-    expect(capabilitiesFor("claude-code")).toMatchObject({
-      revert: false,
       automation: true,
       mcp: true,
       attachments: true,

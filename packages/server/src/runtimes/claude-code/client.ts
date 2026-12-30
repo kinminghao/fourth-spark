@@ -1,334 +1,593 @@
-// ---------------------------------------------------------------------------
-// StdioRuntimeClient — RuntimeClient backed by one `claude -p` subprocess per
-// session. Each subprocess speaks the Claude Code CLI stream-json protocol on
-// stdin/stdout; we translate its NDJSON into OpenCode-compatible SSE blocks
-// via ./event-adapter.ts and fan them out to all attached SSE consumers.
-//
-// Session state:
-//   * sessionInfo — durable metadata (id, title, createdAt) so listSessions()
-//     returns a session even after its subprocess exited.
-//   * managed    — subprocess + per-turn state, only alive while a turn is in
-//     flight (or waiting for the next user message on stream-json stdin).
-// ---------------------------------------------------------------------------
-
-import type { Subprocess } from "bun"
-
-import type { RuntimeClient } from "../../core/runtime-client"
+import { execFileSync } from "node:child_process"
+import type { CreateSessionOpts, LoadSessionOpts, RuntimeClient, SessionConfigTarget } from "../../core/runtime-client"
 import {
   type Agent,
+  type ConfigRestoreWarning,
   type Message,
-  type MessagePart,
   type PendingQuestion,
   type PromptFile,
   type PromptOpts,
   type ProviderListResponse,
   RuntimeError,
   type Session,
+  type SessionConfig,
   type SessionStatus,
   type Todo,
+  type TurnOutcome,
 } from "../../core/runtime-types"
-import { childEnv } from "../../lib/child-env"
 import { logger } from "../../middleware/logger"
-
-import { type ClaudeSessionState, claudeEventToSseBlocks, createSessionState } from "./event-adapter"
+import { DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST, matchesCommandBlacklistRule } from "../antigravity/blacklist"
+import {
+  buildClaudeSessionConfig,
+  CLAUDE_AUTO_APPROVE_MODE_ID,
+  CLAUDE_CONFIG_CACHE_TTL_MS,
+  CLAUDE_DEFAULT_MODE_ID,
+  type ClaudeModelEntry,
+  isClaudeConfigCacheFresh,
+  isKnownClaudeMode,
+  mergePersistedClaudeConfig,
+  parseClaudeModels,
+  readClaudeConfigCacheEntry,
+  resolveClaudeModePreset,
+  writeClaudeConfigCache,
+} from "./config-cache"
+import { ClaudeControlProcess, ClaudeProcessError } from "./control-process"
+import {
+  failTurn as adapterFailTurn,
+  finishTurn as adapterFinishTurn,
+  getMessages as adapterMessages,
+  applySessionConfig,
+  beginQueuedTurn,
+  beginTurn,
+  type ClaudeSessionState,
+  claudeEventToSseBlocks,
+  computeMaxTurnIndex,
+  createSessionState,
+  enqueueUserMessage,
+  finishPermission,
+  hydrateMessages,
+  mapResultToOutcome,
+  type PermissionResolution,
+  type QuestionSpec,
+  startPermission,
+  startUserInputQuestions,
+} from "./event-adapter"
 
 const RUNTIME_ID = "claude-code"
-const EVENT_BUFFER_CAP = 1000
+const INITIALIZE_TIMEOUT_MS = 30_000
+const CONTROL_TIMEOUT_MS = 15_000
+const CANCEL_SETTLE_MS = 3_000
+const INTERACTIVE_PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
 
-// ---------------------------------------------------------------------------
-// Session bookkeeping
-// ---------------------------------------------------------------------------
+const PERSISTABLE_SSE_EVENTS = new Set([
+  "session.updated",
+  "session.status",
+  "session.idle",
+  "session.error",
+  "message.updated",
+  "message.part.updated",
+  "todo.updated",
+])
 
-interface SessionInfo {
-  id: string
-  title?: string
-  createdAt: string
-  agent?: string
-}
+export type ClaudeSseSink = (sessionId: string, eventType: string, raw: string) => Promise<void> | void
+export type ClaudeMessageLoader = (sessionId: string) => Promise<Message[]>
+export type ClaudeTodoLoader = (sessionId: string) => Promise<Todo[]>
+export type ClaudeConfigLoader = (sessionId: string) => Promise<SessionConfigTarget | null>
 
-interface ManagedSession {
-  proc: Subprocess<"pipe", "pipe", "pipe">
-  status: SessionStatus["type"]
-  state: ClaudeSessionState
-  eventBuffer: string[]
-  eventListeners: Set<(block: string) => void>
-  messages: Message[]
-  messageIndex: Map<string, number>
-  todos: Todo[]
-  userCounter: number
-  stderrChunks: string[]
-}
+const DEFAULT_MAX_LIVE_PROCESSES = 20
+const DEFAULT_MAX_CONCURRENT_TURNS = 10
+const DEFAULT_MAX_QUEUED_PROMPTS = 20
+const IDLE_REAP_INTERVAL_MIN_MS = 1_000
+const IDLE_REAP_INTERVAL_MAX_MS = 30_000
 
-// ---------------------------------------------------------------------------
-// Helpers — model ID extraction, todo parsing from TodoWrite tool_use input.
-// ---------------------------------------------------------------------------
-
-// Text block MUST stay first: the CLI silently drops image blocks that lead the
-// content array — it echoes them back on --replay-user-messages, model never sees them
-function streamJsonUserMessage(content: string, files: PromptFile[]): string {
-  const message = {
-    role: "user",
-    content: [
-      { type: "text", text: content },
-      ...files.map((f) => ({
-        type: "image",
-        source: { type: "base64", media_type: f.mime, data: f.url.slice(f.url.indexOf(",") + 1) },
-      })),
-    ],
+export type ClaudeCodeClientOptions = {
+  onSseBlock?: ClaudeSseSink
+  loadMessages?: ClaudeMessageLoader
+  loadTodos?: ClaudeTodoLoader
+  loadSessionConfig?: ClaudeConfigLoader
+  maxLiveProcesses?: number
+  maxConcurrentTurns?: number
+  maxQueuedPrompts?: number
+  idleTtlMs?: number
+  allowLruEviction?: boolean
+  configCachePath?: string
+  configCacheTtlMs?: number
+  loadCommandBlacklist?: () => Promise<readonly string[]> | readonly string[]
+  mcpServer?: {
+    name: string
+    urlForSession: (sessionId: string) => string
   }
-  return `${JSON.stringify({ type: "user", message })}\n`
+  binary?: string
+  permissionTimeoutMs?: number
+  cancelSettleMs?: number
 }
 
-function extractClaudeModelId(model: string): string {
-  const slash = model.indexOf("/")
-  return slash > 0 ? model.slice(slash + 1) : model
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined
-}
-
-// ---------------------------------------------------------------------------
-// DB sync callbacks — injected by the provider so the client stays decoupled
-// from the database layer. The SSE blocks we produce already match the format
-// that syncSseEvent() expects, so we just forward them.
-// ---------------------------------------------------------------------------
-
-export type SseBlockSink = (sessionId: string, eventType: string, raw: string) => void
-export type MessageLoader = (sessionId: string) => Promise<Message[]>
-export type TodoLoader = (sessionId: string) => Promise<Todo[]>
-
-export interface DbSyncCallbacks {
-  onSseBlock?: SseBlockSink
-  loadMessages?: MessageLoader
-  loadTodos?: TodoLoader
-}
-
-// ---------------------------------------------------------------------------
-// StdioRuntimeClient
-// ---------------------------------------------------------------------------
-
-export class StdioRuntimeClient implements RuntimeClient {
-  readonly directory: string
-  private readonly sessionInfo = new Map<string, SessionInfo>()
-  private readonly managed = new Map<string, ManagedSession>()
-  private readonly spawnedOnce = new Set<string>()
-  private readonly clientListeners = new Set<(block: string) => void>()
-  private readonly persistentMessages = new Map<
-    string,
-    {
-      messages: Message[]
-      messageIndex: Map<string, number>
-      todos: Todo[]
-      userCounter: number
-      lastMessageCounter: number
-      lastPartCounter: number
+type PendingKind =
+  | {
+      type: "tool"
+      toolName: string
+      command?: string
+      input: Record<string, unknown>
+      permissionSuggestions?: unknown[]
     }
-  >()
-  private readonly dbSync: DbSyncCallbacks
+  | {
+      type: "askUserQuestion"
+      input: Record<string, unknown>
+      questionTexts: string[]
+    }
 
-  constructor(directory: string, dbSync?: DbSyncCallbacks) {
+type PendingInteraction = {
+  key: string
+  requestId: string
+  sessionId: string
+  kind: "permission" | "question"
+  meta: PendingKind
+  questions: QuestionSpec[]
+  messageId: string
+  partId: string
+  resolve: (result: Record<string, unknown>) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+type QueuedPrompt = {
+  content: string
+  files?: PromptFile[]
+  message: Record<string, unknown>
+  turnIndex: number
+  userMessageId: string
+}
+
+type SessionState = {
+  id: string
+  externalId: string
+  title?: string
+  agent?: string
+  createdAt: number
+  updatedAt: number
+  lastActivityAt: number
+  cwd: string
+  process?: ClaudeControlProcess
+  generation: number
+  status: "idle" | "busy" | "error"
+  lastOutcome?: TurnOutcome
+  lastError?: string
+  turnActive: boolean
+  turnErrorEmitted: boolean
+  restoring: boolean
+  autoApprovePermissions: boolean
+  selectedModel?: string
+  selectedEffort?: string
+  selectedMode: string
+  desiredConfig?: SessionConfigTarget
+  promptQueue: QueuedPrompt[]
+  adapter: ClaudeSessionState
+  configRestoreWarnings?: ConfigRestoreWarning[]
+  cancelTimer?: ReturnType<typeof setTimeout>
+  configSwitching?: boolean
+  persistChain: Promise<void>
+  pendingPersistCount: number
+}
+
+export class ClaudeCodeClient implements RuntimeClient {
+  readonly directory: string
+  readonly automationAllowed = false
+  private readonly options: ClaudeCodeClientOptions
+  private readonly maxLiveProcesses: number
+  private readonly maxConcurrentTurns: number
+  private readonly maxQueuedPrompts: number
+  private readonly idleTtlMs: number
+  private readonly allowLruEviction: boolean
+  private readonly sessions = new Map<string, SessionState>()
+  private readonly restoringPromises = new Map<string, Promise<void>>()
+  private readonly pendingInteractions = new Map<string, PendingInteraction>()
+  private readonly listeners = new Set<(block: string) => void>()
+  private idleReapTimer?: ReturnType<typeof setInterval>
+  private modelCatalog: ClaudeModelEntry[] = []
+  private cachedConfig: SessionConfig | null = null
+  private cachedConfigAt = 0
+  private cachedCliVersion?: string
+  private discoveringConfig: Promise<SessionConfig | null> | null = null
+
+  constructor(directory: string, options: ClaudeCodeClientOptions = {}) {
     this.directory = directory
-    this.dbSync = dbSync ?? {}
+    this.options = options
+    this.maxLiveProcesses = resolvePositiveInt(
+      options.maxLiveProcesses,
+      process.env.FOURTH_SPARK_CLAUDE_MAX_PROCESSES,
+      DEFAULT_MAX_LIVE_PROCESSES,
+    )
+    this.maxConcurrentTurns = resolvePositiveInt(
+      options.maxConcurrentTurns,
+      process.env.FOURTH_SPARK_CLAUDE_MAX_CONCURRENT_TURNS,
+      DEFAULT_MAX_CONCURRENT_TURNS,
+    )
+    this.maxQueuedPrompts = resolvePositiveInt(
+      options.maxQueuedPrompts,
+      process.env.FOURTH_SPARK_CLAUDE_MAX_QUEUED_PROMPTS,
+      DEFAULT_MAX_QUEUED_PROMPTS,
+    )
+    this.idleTtlMs = resolveNonNegInt(options.idleTtlMs, process.env.FOURTH_SPARK_CLAUDE_IDLE_TTL_MS, 0)
+    this.allowLruEviction =
+      options.allowLruEviction ?? (process.env.FOURTH_SPARK_CLAUDE_ALLOW_LRU_EVICTION === "1" || this.idleTtlMs > 0)
+    if (this.idleTtlMs > 0) {
+      const intervalMs = Math.min(
+        Math.max(Math.floor(this.idleTtlMs / 2), IDLE_REAP_INTERVAL_MIN_MS),
+        IDLE_REAP_INTERVAL_MAX_MS,
+      )
+      this.idleReapTimer = setInterval(() => {
+        void this.reapIdleSessions()
+      }, intervalMs)
+      this.idleReapTimer.unref?.()
+    }
   }
 
-  withDirectory(directory: string): RuntimeClient {
-    return new StdioRuntimeClient(directory, this.dbSync)
+  get selfPersistsEvents(): boolean {
+    return Boolean(this.options.onSseBlock)
   }
 
-  // -------------------------------------------------------------------------
-  // Session CRUD (in-memory; Claude Code stores its own copy under ~/.claude)
-  // -------------------------------------------------------------------------
+  get liveProcessCount(): number {
+    let count = 0
+    for (const state of this.sessions.values()) {
+      if (state.process?.alive) count += 1
+    }
+    return count
+  }
+
+  get activeTurnCount(): number {
+    let count = 0
+    for (const state of this.sessions.values()) {
+      if (state.status === "busy") count += 1
+    }
+    return count
+  }
+
+  hasLoadedSession(sessionId: string): boolean {
+    const state = this.sessions.get(sessionId)
+    if (!state) return false
+    return Boolean(
+      state.process?.alive ||
+        state.restoring ||
+        state.pendingPersistCount > 0 ||
+        state.status === "busy" ||
+        state.status === "error" ||
+        this.hasPendingInteractions(sessionId),
+    )
+  }
+
+  async flushPersistence(sessionId?: string): Promise<void> {
+    if (sessionId) {
+      await this.sessions.get(sessionId)?.persistChain
+      return
+    }
+    await Promise.all(Array.from(this.sessions.values(), (state) => state.persistChain))
+  }
+
+  async reapIdleSessions(now = Date.now()): Promise<string[]> {
+    if (this.idleTtlMs <= 0) return []
+    const reaped: string[] = []
+    for (const state of this.sessions.values()) {
+      if (!state.process?.alive) continue
+      if (!this.isEvictable(state)) continue
+      if (now - state.lastActivityAt < this.idleTtlMs) continue
+      await this.evictProcess(state)
+      reaped.push(state.id)
+    }
+    return reaped
+  }
+
+  withDirectory(_directory: string): RuntimeClient {
+    return this
+  }
 
   async listSessions(): Promise<Session[]> {
-    return Array.from(this.sessionInfo.values()).map((s) => ({
-      id: s.id,
-      title: s.title,
-      createdAt: s.createdAt,
-    }))
+    return Array.from(this.sessions.values()).map((state) => this.toSession(state))
   }
 
-  async createSession(opts: { agent?: string; title?: string }): Promise<Session> {
+  async createSession(opts: CreateSessionOpts): Promise<Session> {
     const id = crypto.randomUUID()
-    const createdAt = new Date().toISOString()
-    const info: SessionInfo = { id, title: opts.title, createdAt, agent: opts.agent }
-    this.sessionInfo.set(id, info)
+    const cwd = opts.cwd ?? this.directory
+    await this.ensureProcessCapacity(id)
+    const now = Date.now()
+    const defaultPreset = resolveClaudeModePreset(CLAUDE_DEFAULT_MODE_ID)
+    const state: SessionState = {
+      id,
+      externalId: id,
+      title: opts.title,
+      agent: opts.agent?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+      cwd,
+      generation: 1,
+      status: "idle",
+      turnActive: false,
+      turnErrorEmitted: false,
+      restoring: false,
+      autoApprovePermissions: defaultPreset.autoApprove,
+      selectedMode: defaultPreset.id,
+      promptQueue: [],
+      adapter: createSessionState(id),
+      persistChain: Promise.resolve(),
+      pendingPersistCount: 0,
+    }
 
-    this.syncSessionToDb(id, info)
+    const proc = this.spawnProcess(state, false, state.generation)
+    state.process = proc
+    this.sessions.set(id, state)
 
-    return { id, title: info.title, createdAt }
+    try {
+      await this.initializeProcess(proc)
+      state.selectedModel = this.defaultModelId()
+      state.selectedEffort = this.defaultEffortFor(state.selectedModel)
+      state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
+
+      const config = this.buildSessionConfig(state)
+      this.rememberConfig(config)
+      applySessionConfig(state.adapter, config)
+      return this.toSession(state)
+    } catch (err) {
+      proc.kill()
+      this.sessions.delete(id)
+      throw this.normalizeError(err, "Failed to create Claude Code session")
+    }
   }
 
-  private syncSessionToDb(id: string, info: SessionInfo): void {
-    if (!this.dbSync.onSseBlock) return
-    const now = Date.now()
-    const data = {
-      type: "session.updated",
-      properties: {
-        id,
-        title: info.title ?? "",
-        agent: info.agent,
-        directory: this.directory,
-        time: { created: new Date(info.createdAt).getTime() || now, updated: now },
-      },
+  async loadSession(sessionId: string, opts: LoadSessionOpts): Promise<Session> {
+    const existing = this.sessions.get(sessionId)
+    if (existing?.process?.alive) {
+      existing.lastActivityAt = Date.now()
+      return this.toSession(existing)
     }
-    this.dbSync.onSseBlock(id, "session.updated", JSON.stringify(data))
+
+    const inflight = this.restoringPromises.get(sessionId)
+    if (inflight) {
+      await inflight
+      const loaded = this.sessions.get(sessionId)
+      if (!loaded) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} not found`, 404, "")
+      return this.toSession(loaded)
+    }
+
+    const externalId = opts.runtimeSessionId ?? existing?.externalId ?? sessionId
+    const targetCwd = opts.cwd ?? existing?.cwd ?? this.directory
+    const now = Date.now()
+    const created = !existing
+    const state: SessionState = existing ?? {
+      id: sessionId,
+      externalId,
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+      cwd: targetCwd,
+      generation: 0,
+      status: "idle",
+      turnActive: false,
+      turnErrorEmitted: false,
+      restoring: false,
+      autoApprovePermissions: false,
+      selectedMode: CLAUDE_DEFAULT_MODE_ID,
+      promptQueue: [],
+      adapter: createSessionState(sessionId),
+      persistChain: Promise.resolve(),
+      pendingPersistCount: 0,
+    }
+    state.externalId = externalId
+    state.cwd = targetCwd
+    this.sessions.set(sessionId, state)
+
+    const restorePromise = this.restoreSessionProcess(state, externalId, targetCwd, opts.desiredConfig)
+    this.restoringPromises.set(sessionId, restorePromise)
+    try {
+      await restorePromise
+      return this.toSession(state)
+    } catch (err) {
+      if (created) this.sessions.delete(sessionId)
+      throw err
+    } finally {
+      if (this.restoringPromises.get(sessionId) === restorePromise) {
+        this.restoringPromises.delete(sessionId)
+      }
+    }
   }
 
   async getSession(sessionId: string): Promise<Session> {
-    const info = this.sessionInfo.get(sessionId)
-    if (!info) {
-      throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} not found`, 404, "")
-    }
-    return { id: info.id, title: info.title, createdAt: info.createdAt }
+    const state = this.sessions.get(sessionId)
+    if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} not found`, 404, "")
+    return this.toSession(state)
   }
 
   async deleteSession(sessionId: string): Promise<void> {
-    const m = this.managed.get(sessionId)
-    if (m) {
-      try {
-        m.proc.kill()
-      } catch {
-        // already dead
-      }
-      this.managed.delete(sessionId)
-    }
-    this.sessionInfo.delete(sessionId)
-    this.spawnedOnce.delete(sessionId)
+    const state = this.sessions.get(sessionId)
+    if (!state) return
+    state.generation += 1
+    state.promptQueue.length = 0
+    this.clearCancelTimer(state)
+    this.cancelPendingInteractions(sessionId, "deleted")
+    const proc = state.process
+    state.process = undefined
+    proc?.close()
+    this.sessions.delete(sessionId)
   }
 
   async getMessages(sessionId: string): Promise<Message[]> {
-    const p = this.persistentMessages.get(sessionId)
-    if (p && p.messages.length > 0) return p.messages.slice()
-    if (this.dbSync.loadMessages) return this.dbSync.loadMessages(sessionId)
+    const state = this.sessions.get(sessionId)
+    if (state) {
+      const live = adapterMessages(state.adapter)
+      if (live.length > 0) return live
+    }
+    if (this.options.loadMessages) {
+      return this.options.loadMessages(sessionId)
+    }
     return []
   }
 
   async getTodos(sessionId: string): Promise<Todo[]> {
-    const p = this.persistentMessages.get(sessionId)
-    if (p && p.todos.length > 0) return p.todos.slice()
-    if (this.dbSync.loadTodos) return this.dbSync.loadTodos(sessionId)
+    const state = this.sessions.get(sessionId)
+    if (state && state.adapter.todos.length > 0) {
+      return state.adapter.todos.slice()
+    }
+    if (this.options.loadTodos) {
+      return this.options.loadTodos(sessionId)
+    }
     return []
+  }
+
+  getQueuedCount(sessionId: string): number {
+    return this.sessions.get(sessionId)?.promptQueue.length ?? 0
+  }
+
+  async prompt(sessionId: string, content: string, opts?: PromptOpts): Promise<void> {
+    const state = this.sessions.get(sessionId)
+    if (!state) {
+      throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} not found`, 404, "")
+    }
+    if (this.hasPendingInteractions(sessionId)) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        "Claude Code session has a pending permission or question request; answer or dismiss it first",
+        409,
+        "",
+      )
+    }
+    if (state.configSwitching) {
+      throw new RuntimeError(RUNTIME_ID, "A config change is already in progress", 409, "")
+    }
+    if (!state.process?.alive) {
+      await this.loadSession(sessionId, {
+        runtimeSessionId: state.externalId,
+        cwd: state.cwd,
+        desiredConfig: this.currentDesiredConfig(state),
+      })
+    }
+    const proc = state.process
+    if (!proc?.alive) {
+      throw new RuntimeError(RUNTIME_ID, "Claude Code process is not running", 503, "")
+    }
+
+    const userMsg = buildClaudeUserMessage(content, opts?.files)
+    const now = Date.now()
+    if (!state.title && content.trim()) {
+      state.title = deriveTitle(content)
+    }
+    state.updatedAt = now
+    state.lastActivityAt = now
+
+    if (state.status === "busy" || state.turnActive) {
+      if (state.promptQueue.length >= this.maxQueuedPrompts) {
+        throw new RuntimeError(RUNTIME_ID, `Prompt queue limit reached (${this.maxQueuedPrompts})`, 429, "")
+      }
+      const queued = enqueueUserMessage(state.adapter, content, opts?.files)
+      state.promptQueue.push({
+        content,
+        files: opts?.files,
+        message: userMsg,
+        turnIndex: queued.turnIndex,
+        userMessageId: queued.userMessageId,
+      })
+      this.emitBlocks(queued.blocks, state)
+      return
+    }
+
+    if (this.activeTurnCount >= this.maxConcurrentTurns) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        `Too many concurrent Claude Code turns (limit ${this.maxConcurrentTurns})`,
+        429,
+        "",
+      )
+    }
+
+    const started = beginTurn(state.adapter, content, opts?.files)
+    state.status = "busy"
+    state.lastOutcome = undefined
+    state.lastError = undefined
+    state.turnActive = true
+    state.turnErrorEmitted = false
+    this.emitBlocks(started.blocks, state)
+
+    try {
+      proc.sendUserMessage(userMsg)
+    } catch (err) {
+      this.failTurn(state, this.normalizeError(err, "Failed to send prompt to Claude Code"), state.generation)
+    }
+  }
+
+  async abort(sessionId: string): Promise<void> {
+    const state = this.sessions.get(sessionId)
+    if (!state) return
+    state.promptQueue.length = 0
+    this.cancelPendingInteractions(sessionId, "aborted")
+    const proc = state.process
+    if (!proc?.alive || !state.turnActive) {
+      state.status = "idle"
+      state.turnActive = false
+      return
+    }
+
+    const generation = state.generation
+    try {
+      await proc.controlRequest({ subtype: "interrupt" }, 5_000)
+    } catch (err) {
+      logger.warn({ err, sessionId }, "Claude Code interrupt control_request failed; will fall back to process kill")
+    }
+
+    this.clearCancelTimer(state)
+    state.cancelTimer = setTimeout(() => {
+      state.cancelTimer = undefined
+      if (state.generation !== generation || !state.turnActive) return
+      logger.warn({ sessionId }, "Claude Code abort did not settle in time; terminating process")
+      state.generation += 1
+      proc.kill()
+      state.process = undefined
+      state.turnActive = false
+      state.status = "idle"
+      state.lastOutcome = "interrupted"
+      state.lastError = "Claude Code process force-terminated after cancel timeout"
+      state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
+      this.emit(
+        "session.status",
+        {
+          sessionID: sessionId,
+          status: { type: "idle", outcome: "interrupted", reason: state.lastError },
+        },
+        state,
+      )
+      this.emit(
+        "session.idle",
+        {
+          sessionID: sessionId,
+          outcome: "interrupted",
+          reason: state.lastError,
+        },
+        state,
+      )
+    }, this.options.cancelSettleMs ?? CANCEL_SETTLE_MS)
+  }
+
+  async revert(_sessionId: string, _messageID: string, _partID?: string): Promise<Session> {
+    throw new RuntimeError(RUNTIME_ID, "Claude Code does not support session revert", 501, "")
   }
 
   async getSessionStatus(): Promise<Record<string, SessionStatus>> {
     const out: Record<string, SessionStatus> = {}
-    for (const [id, m] of this.managed) {
-      out[id] = { type: m.status }
-    }
-    for (const id of this.sessionInfo.keys()) {
-      if (!(id in out)) out[id] = { type: "idle" }
+    for (const [id, state] of this.sessions) {
+      out[id] = {
+        type: state.status,
+        ...(state.lastOutcome ? { outcome: state.lastOutcome } : {}),
+        ...(state.lastError ? { reason: state.lastError } : {}),
+      }
     }
     return out
   }
 
-  // -------------------------------------------------------------------------
-  // Prompt / abort — the core interaction. First prompt spawns the subprocess
-  // with --session-id; subsequent turns after an abort resume with --resume.
-  // -------------------------------------------------------------------------
-
-  private ensurePersistent(sessionId: string) {
-    let p = this.persistentMessages.get(sessionId)
-    if (!p) {
-      p = {
-        messages: [],
-        messageIndex: new Map(),
-        todos: [],
-        userCounter: 0,
-        lastMessageCounter: 0,
-        lastPartCounter: 0,
-      }
-      this.persistentMessages.set(sessionId, p)
-    }
-    return p
-  }
-
-  async prompt(sessionId: string, content: string, opts?: PromptOpts): Promise<void> {
-    const existing = this.managed.get(sessionId)
-    if (existing) {
-      try {
-        existing.proc.kill()
-      } catch {}
-      this.managed.delete(sessionId)
-    }
-
-    if (!this.sessionInfo.has(sessionId)) {
-      this.sessionInfo.set(sessionId, { id: sessionId, createdAt: new Date().toISOString() })
-    }
-
-    const p = this.ensurePersistent(sessionId)
-    const m = await this.spawnSession(sessionId, content, opts)
-
-    const info = this.sessionInfo.get(sessionId)
-    if (info && !info.title && content.length > 0) {
-      info.title = content.length > 50 ? `${content.slice(0, 50)}…` : content
-    }
-
-    p.userCounter += 1
-    const userMsgId = `claude-${sessionId.slice(0, 8)}-user-${p.userCounter}`
-    const userParts: MessagePart[] = [
-      { type: "text", content },
-      ...(opts?.files ?? []).map((f) => ({ type: "file", mime: f.mime, url: f.url, filename: f.filename })),
-    ]
-    const userMsg: Message = { id: userMsgId, role: "user", parts: userParts }
-    p.messageIndex.set(userMsgId, p.messages.length)
-    p.messages.push(userMsg)
-    m.messages = p.messages
-    m.messageIndex = p.messageIndex
-
-    const userMsgBlock = this.buildSseBlock("message.updated", {
-      sessionID: sessionId,
-      id: userMsgId,
-      role: "user",
-      parts: userParts,
-    })
-    this.emitClientBlock(userMsgBlock)
-    this.syncBlockToDb(sessionId, userMsgBlock)
-    this.emitClientBlock(this.buildSseBlock("session.status", { sessionID: sessionId, type: "busy" }))
-
-    if (info) this.syncSessionToDb(sessionId, info)
-  }
-
-  async abort(sessionId: string): Promise<void> {
-    const m = this.managed.get(sessionId)
-    if (!m) return
-    try {
-      m.proc.kill()
-    } catch {
-      // already dead
-    }
-    m.status = "idle"
-    this.managed.delete(sessionId)
-    this.emitClientBlock(this.buildSseBlock("session.status", { sessionID: sessionId, type: "idle" }))
-  }
-
-  // -------------------------------------------------------------------------
-  // Event stream — a single ReadableStream that emits every SSE block we
-  // produce across every managed session. routes/events.ts filters by
-  // properties.sessionID, so we don't need per-session fan-out here.
-  // -------------------------------------------------------------------------
-
   async eventStream(signal?: AbortSignal): Promise<Response> {
     const encoder = new TextEncoder()
-    const client = this
     let listener: ((block: string) => void) | null = null
     let closed = false
 
     const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const m of client.managed.values()) {
-          for (const block of m.eventBuffer) {
-            try {
-              controller.enqueue(encoder.encode(block))
-            } catch {
-              /* backpressure */
-            }
-          }
-        }
+      start: (controller) => {
         listener = (block: string) => {
           if (closed) return
           try {
@@ -337,12 +596,12 @@ export class StdioRuntimeClient implements RuntimeClient {
             closed = true
           }
         }
-        client.clientListeners.add(listener)
+        this.listeners.add(listener)
       },
-      cancel() {
+      cancel: () => {
         closed = true
         if (listener) {
-          client.clientListeners.delete(listener)
+          this.listeners.delete(listener)
           listener = null
         }
       },
@@ -352,7 +611,7 @@ export class StdioRuntimeClient implements RuntimeClient {
       const onAbort = () => {
         closed = true
         if (listener) {
-          client.clientListeners.delete(listener)
+          this.listeners.delete(listener)
           listener = null
         }
       }
@@ -369,342 +628,1120 @@ export class StdioRuntimeClient implements RuntimeClient {
     })
   }
 
-  // -------------------------------------------------------------------------
-  // Interactive question protocol — Claude Code headless mode doesn't emit
-  // structured questions; we return empty arrays / no-ops so the routes layer
-  // stays uniform across runtimes.
-  // -------------------------------------------------------------------------
-
   async listQuestions(): Promise<PendingQuestion[]> {
-    return []
+    return Array.from(this.pendingInteractions.values()).map((pending) => ({
+      id: pending.key,
+      requestId: pending.requestId,
+      sessionID: pending.sessionId,
+      kind: pending.kind,
+      questions: pending.questions,
+      tool: {
+        messageID: pending.messageId,
+        callID: pending.key,
+      },
+    }))
   }
 
-  async replyQuestion(_requestID: string, _answers: string[][]): Promise<void> {
-    // no-op: Claude Code headless mode has no interactive questions.
+  async replyQuestion(requestID: string, answers: string[][]): Promise<void> {
+    const pending = this.pendingInteractions.get(requestID)
+    if (!pending) {
+      throw new RuntimeError(RUNTIME_ID, "Permission or question request is no longer pending", 409, "")
+    }
+
+    if (pending.meta.type === "askUserQuestion") {
+      const mappedAnswers: Record<string, string> = {}
+      for (let i = 0; i < pending.meta.questionTexts.length; i++) {
+        const qText = pending.meta.questionTexts[i]
+        const ans = Array.isArray(answers[i]) ? answers[i].filter((v): v is string => typeof v === "string") : []
+        mappedAnswers[qText] = ans.join(", ")
+      }
+      const rpcResult = {
+        behavior: "allow",
+        updatedInput: { ...pending.meta.input, answers: mappedAnswers },
+      }
+      this.resolveInteraction(pending.key, rpcResult, "user", { answers: mappedAnswers })
+      return
+    }
+
+    const chosen = answers[0]?.[0] ?? ""
+    const decision = mapApprovalAnswerToDecision(chosen, pending.questions[0]?.options ?? [])
+    const state = this.sessions.get(pending.sessionId)
+
+    if (decision === "decline" || decision === "cancel") {
+      if (state) state.adapter.permissionDenied = true
+      const rpcResult = {
+        behavior: "deny",
+        message: "User denied permission",
+        interrupt: decision === "cancel",
+      }
+      this.resolveInteraction(pending.key, rpcResult, "user", {
+        outcome: { outcome: "selected", optionId: decision },
+        decision,
+      })
+      return
+    }
+
+    const rpcResult: Record<string, unknown> = {
+      behavior: "allow",
+      updatedInput: pending.meta.input,
+    }
+    if (decision === "acceptForSession" && pending.meta.permissionSuggestions?.length) {
+      rpcResult.updatedPermissions = pending.meta.permissionSuggestions
+    }
+    this.resolveInteraction(pending.key, rpcResult, "user", {
+      outcome: { outcome: "selected", optionId: decision },
+      decision,
+    })
   }
 
-  async rejectQuestion(_requestID: string): Promise<void> {
-    // no-op: see replyQuestion.
+  async rejectQuestion(requestID: string): Promise<void> {
+    const pending = this.pendingInteractions.get(requestID)
+    if (!pending) {
+      throw new RuntimeError(RUNTIME_ID, "Permission or question request is no longer pending", 409, "")
+    }
+    const state = this.sessions.get(pending.sessionId)
+    if (state && pending.kind === "permission") {
+      state.adapter.permissionDenied = true
+    }
+    const result = denyInteractionResult()
+    this.resolveInteraction(pending.key, result, "user", {
+      outcome: { outcome: "selected", optionId: "decline" },
+      decision: "decline",
+    })
   }
 
   async listAgents(): Promise<Agent[]> {
     return [{ id: "claude-code", name: "Claude Code" }]
   }
 
-  async revert(_sessionId: string, _messageID: string, _partID?: string): Promise<Session> {
-    throw new RuntimeError(RUNTIME_ID, "Claude Code does not support session revert", 501, "")
-  }
-
   async getProviders(): Promise<ProviderListResponse> {
+    if (this.modelCatalog.length === 0) {
+      await this.discoverDefaultConfig().catch(() => null)
+    }
+    const models: Record<string, { id: string; name?: string; status?: string }> = {}
+    for (const m of this.modelCatalog) {
+      models[m.value] = { id: m.value, name: m.displayName ?? m.value, status: "active" }
+    }
     return {
-      all: [
-        {
-          id: "anthropic",
-          name: "Anthropic",
-          models: {
-            "claude-sonnet-4-20250514": {
-              id: "claude-sonnet-4-20250514",
-              name: "Claude Sonnet 4",
-              status: "active",
-            },
-            "claude-opus-4-20250514": {
-              id: "claude-opus-4-20250514",
-              name: "Claude Opus 4",
-              status: "active",
-            },
-          },
-        },
-      ],
+      all: [{ id: "anthropic", name: "Anthropic (Claude Code)", models }],
       connected: ["anthropic"],
     }
   }
 
+  getDefaultConfig(): SessionConfig | null {
+    return this.cachedConfig
+  }
+
+  async discoverDefaultConfig(): Promise<SessionConfig | null> {
+    const ttlMs = this.options.configCacheTtlMs ?? CLAUDE_CONFIG_CACHE_TTL_MS
+    const currentCliVersion = this.detectCliVersionBestEffort()
+    const now = Date.now()
+
+    if (
+      this.cachedConfig &&
+      this.cachedConfig.configOptions.length > 0 &&
+      isClaudeConfigCacheFresh(
+        { config: this.cachedConfig, updatedAt: this.cachedConfigAt, cliVersion: this.cachedCliVersion },
+        { now, ttlMs, currentCliVersion },
+      )
+    ) {
+      return this.cachedConfig
+    }
+
+    const diskEntry = await readClaudeConfigCacheEntry(this.options.configCachePath)
+    if (diskEntry && isClaudeConfigCacheFresh(diskEntry, { now, ttlMs, currentCliVersion })) {
+      this.cachedConfig = diskEntry.config
+      this.cachedConfigAt = diskEntry.updatedAt
+      this.cachedCliVersion = diskEntry.cliVersion ?? currentCliVersion
+      return diskEntry.config
+    }
+
+    if (this.discoveringConfig) return this.discoveringConfig
+
+    this.discoveringConfig = (async () => {
+      const proc = new ClaudeControlProcess({
+        cwd: this.directory,
+        ...(this.options.binary ? { binary: this.options.binary } : {}),
+        args: [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--permission-prompt-tool",
+          "stdio",
+          "--verbose",
+        ],
+      })
+      try {
+        await proc.start()
+        await this.initializeProcess(proc)
+        if (this.modelCatalog.length > 0) {
+          const cfg = buildClaudeSessionConfig(this.modelCatalog, {})
+          this.rememberConfig(cfg, currentCliVersion)
+          return cfg
+        }
+      } catch (err) {
+        logger.debug({ err }, "Claude Code default config discovery failed")
+      } finally {
+        proc.close()
+      }
+
+      if (diskEntry) {
+        this.cachedConfig = diskEntry.config
+        this.cachedConfigAt = diskEntry.updatedAt
+        this.cachedCliVersion = diskEntry.cliVersion
+        return diskEntry.config
+      }
+      return buildClaudeSessionConfig([], {})
+    })()
+
+    try {
+      return await this.discoveringConfig
+    } finally {
+      this.discoveringConfig = null
+    }
+  }
+
+  async getSessionConfig(sessionId: string): Promise<SessionConfig> {
+    const state = this.sessions.get(sessionId)
+    if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} not found`, 404, "")
+    return {
+      ...this.buildSessionConfig(state),
+      ...(state.configRestoreWarnings?.length ? { configRestoreWarnings: state.configRestoreWarnings } : {}),
+    }
+  }
+
+  async setConfigOption(sessionId: string, configId: string, value: string): Promise<SessionConfig> {
+    const state = this.sessions.get(sessionId)
+    if (!state) throw new RuntimeError(RUNTIME_ID, `Session ${sessionId} not found`, 404, "")
+    const trimmed = value.trim()
+    if (!trimmed) {
+      throw new RuntimeError(RUNTIME_ID, `Config value for ${configId} must be non-empty`, 400, "")
+    }
+
+    if (configId === "mode" && trimmed === CLAUDE_AUTO_APPROVE_MODE_ID) {
+      state.selectedMode = CLAUDE_AUTO_APPROVE_MODE_ID
+      state.autoApprovePermissions = true
+      this.recordDesiredConfig(state, "mode", CLAUDE_AUTO_APPROVE_MODE_ID)
+      this.clearConfigWarning(state, "mode")
+      state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
+      if (state.process?.alive && state.status !== "busy") {
+        await state.process
+          .controlRequest({ subtype: "set_permission_mode", mode: "default" }, CONTROL_TIMEOUT_MS)
+          .catch(() => {})
+      }
+      const config = this.buildSessionConfig(state)
+      this.rememberConfig(config)
+      this.emitBlocks(applySessionConfig(state.adapter, config), state)
+      await this.autoApprovePendingForSession(sessionId)
+      return config
+    }
+
+    if (state.status === "busy" || state.turnActive) {
+      throw new RuntimeError(RUNTIME_ID, "Cannot change config while a turn is running", 409, "")
+    }
+
+    state.configSwitching = true
+    try {
+      if (configId === "model") {
+        const modelId = stripProviderPrefix(trimmed)
+        if (state.process?.alive) {
+          await state.process.controlRequest({ subtype: "set_model", model: modelId }, CONTROL_TIMEOUT_MS)
+        }
+        state.selectedModel = modelId
+        this.recordDesiredConfig(state, "model", modelId)
+        const entry = this.modelCatalog.find((m) => m.value === modelId)
+        if (
+          entry?.supportedEffortLevels?.length &&
+          state.selectedEffort &&
+          !entry.supportedEffortLevels.includes(state.selectedEffort)
+        ) {
+          state.selectedEffort = entry.supportedEffortLevels[0]
+          if (state.selectedEffort) this.recordDesiredConfig(state, "thought_level", state.selectedEffort)
+        }
+      } else if (configId === "thought_level") {
+        state.selectedEffort = trimmed
+        this.recordDesiredConfig(state, "thought_level", trimmed)
+      } else if (configId === "mode") {
+        if (!isKnownClaudeMode(trimmed)) {
+          throw new RuntimeError(RUNTIME_ID, `Unknown Claude Code mode: ${trimmed}`, 400, "")
+        }
+        const preset = resolveClaudeModePreset(trimmed)
+        if (state.process?.alive) {
+          await state.process.controlRequest(
+            { subtype: "set_permission_mode", mode: preset.permissionMode },
+            CONTROL_TIMEOUT_MS,
+          )
+        }
+        state.selectedMode = preset.id
+        state.autoApprovePermissions = preset.autoApprove
+        this.recordDesiredConfig(state, "mode", preset.id)
+      } else {
+        throw new RuntimeError(RUNTIME_ID, `Unsupported Claude Code config option: ${configId}`, 400, "")
+      }
+
+      this.clearConfigWarning(state, configId)
+      state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
+      const config = this.buildSessionConfig(state)
+      this.rememberConfig(config)
+      this.emitBlocks(applySessionConfig(state.adapter, config), state)
+      return config
+    } finally {
+      state.configSwitching = false
+    }
+  }
+
+  killAllSync(): void {
+    if (this.idleReapTimer) {
+      clearInterval(this.idleReapTimer)
+      this.idleReapTimer = undefined
+    }
+    for (const state of this.sessions.values()) {
+      state.generation += 1
+      this.clearCancelTimer(state)
+      this.cancelPendingInteractions(state.id, "process_exit")
+      state.process?.kill()
+      state.process = undefined
+    }
+    this.sessions.clear()
+  }
+
+  killAll(): void {
+    this.killAllSync()
+  }
+
   // -------------------------------------------------------------------------
-  // Subprocess spawn + stdout reader
+  // Internal: process spawning, initialize, restore
   // -------------------------------------------------------------------------
 
-  private async spawnSession(sessionId: string, content: string, opts?: PromptOpts): Promise<ManagedSession> {
-    const files = opts?.files ?? []
+  private spawnProcess(state: SessionState, resume: boolean, generation: number): ClaudeControlProcess {
+    const preset = resolveClaudeModePreset(state.selectedMode)
     const args = [
-      "claude",
       "-p",
+      "--input-format",
+      "stream-json",
       "--output-format",
       "stream-json",
-      "--permission-mode",
-      "bypassPermissions",
+      "--permission-prompt-tool",
+      "stdio",
+      "--include-partial-messages",
       "--verbose",
+      "--permission-mode",
+      preset.permissionMode,
     ]
-    if (files.length > 0) {
-      args.push("--input-format", "stream-json")
-    }
-    if (this.spawnedOnce.has(sessionId)) {
-      args.push("--resume", sessionId)
+    if (resume) {
+      args.push("--resume", state.externalId)
     } else {
-      args.push("--session-id", sessionId)
+      args.push("--session-id", state.externalId)
     }
-    const model = opts?.model
-    if (model) {
-      args.push("--model", extractClaudeModelId(model))
+    if (state.selectedModel && state.selectedModel !== "default") {
+      args.push("--model", state.selectedModel)
+    }
+    if (state.selectedEffort) {
+      args.push("--effort", state.selectedEffort)
+    }
+    if (state.agent && state.agent !== "claude-code") {
+      args.push("--agent", state.agent)
+    }
+    if (this.options.mcpServer) {
+      const mcpConfig = {
+        mcpServers: {
+          [this.options.mcpServer.name]: {
+            type: "http",
+            url: this.options.mcpServer.urlForSession(state.id),
+          },
+        },
+      }
+      args.push("--mcp-config", JSON.stringify(mcpConfig))
     }
 
-    logger.info(
-      { sessionId, cwd: this.directory, model, resume: this.spawnedOnce.has(sessionId) },
-      "spawning claude subprocess",
-    )
+    return new ClaudeControlProcess({
+      cwd: state.cwd,
+      ...(this.options.binary ? { binary: this.options.binary } : {}),
+      args,
+      onEvent: (event) => this.handleEvent(state.id, generation, event),
+      onControlRequest: (reqId, req) => this.handleControlRequest(state.id, generation, reqId, req),
+      onExit: (code) => this.handleProcessExit(state.id, generation, code),
+    })
+  }
 
-    const proc = Bun.spawn(args, {
-      cwd: this.directory,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: childEnv(),
-    }) as Subprocess<"pipe", "pipe", "pipe">
+  private async initializeProcess(proc: ClaudeControlProcess): Promise<void> {
+    if (!proc.alive) {
+      await proc.start()
+    }
+    const res = await proc.controlRequest({ subtype: "initialize" }, INITIALIZE_TIMEOUT_MS)
+    const parsedModels = parseClaudeModels(res.models)
+    if (parsedModels.length > 0) {
+      this.modelCatalog = parsedModels
+    }
+  }
 
-    logger.info(
-      { sessionId, pid: proc.pid, contentLength: content.length, files: files.length },
-      "writing prompt to claude stdin",
-    )
+  private async restoreSessionProcess(
+    state: SessionState,
+    externalId: string,
+    targetCwd: string,
+    desiredConfig?: SessionConfigTarget,
+  ): Promise<void> {
+    state.restoring = true
+    await this.ensureProcessCapacity(state.id)
+    state.generation += 1
+    const generation = state.generation
+
+    let persistedConfig: SessionConfigTarget | null = null
+    if (this.options.loadSessionConfig) {
+      try {
+        persistedConfig = await this.options.loadSessionConfig(state.id)
+      } catch {}
+    }
+    const effectiveDesired = mergeConfigTargets(persistedConfig, state.desiredConfig, desiredConfig)
+    if (effectiveDesired) state.desiredConfig = effectiveDesired
+
+    const preset = resolveClaudeModePreset(effectiveDesired?.mode ?? state.selectedMode)
+    state.selectedMode = preset.id
+    state.autoApprovePermissions = preset.autoApprove
+    if (effectiveDesired?.model) state.selectedModel = stripProviderPrefix(effectiveDesired.model)
+    if (effectiveDesired?.thought_level) state.selectedEffort = effectiveDesired.thought_level
+
+    let baselineMessages: Message[] = adapterMessages(state.adapter)
+    if (this.options.loadMessages) {
+      try {
+        const persisted = await this.options.loadMessages(state.id)
+        if (persisted.length > baselineMessages.length) baselineMessages = persisted
+      } catch {}
+    }
+    if (baselineMessages.length > 0 && adapterMessages(state.adapter).length < baselineMessages.length) {
+      hydrateMessages(state.adapter, baselineMessages)
+    }
+    state.adapter.turnIndex = Math.max(state.adapter.turnIndex, computeMaxTurnIndex(baselineMessages))
+
+    state.externalId = externalId
+    state.cwd = targetCwd
+    const proc = this.spawnProcess(state, true, generation)
+    state.process = proc
+
     try {
-      proc.stdin.write(files.length > 0 ? streamJsonUserMessage(content, files) : content)
-      proc.stdin.flush()
-      proc.stdin.end()
+      await this.initializeProcess(proc)
+      if (state.generation !== generation) {
+        throw new Error("Session generation changed while loading")
+      }
+      const warnings: ConfigRestoreWarning[] = []
+      if (effectiveDesired?.mode && !isKnownClaudeMode(effectiveDesired.mode)) {
+        warnings.push({
+          configId: "mode",
+          desired: effectiveDesired.mode,
+          actual: state.selectedMode,
+          reason: "Requested Claude Code mode is unknown; fell back to default",
+        })
+      }
+      state.selectedModel = state.selectedModel ?? this.defaultModelId()
+      state.selectedEffort = state.selectedEffort ?? this.defaultEffortFor(state.selectedModel)
+      state.configRestoreWarnings = warnings.length > 0 ? warnings : undefined
+      state.status = "idle"
+      state.lastError = undefined
+      state.updatedAt = Date.now()
+      state.lastActivityAt = state.updatedAt
+
+      const config = this.buildSessionConfig(state)
+      this.rememberConfig(config)
+      this.emitBlocks(applySessionConfig(state.adapter, config), state)
     } catch (err) {
-      logger.error({ err, sessionId }, "failed to write to claude subprocess stdin")
-      throw new RuntimeError(RUNTIME_ID, "Failed to write prompt to Claude", 500, String(err))
+      if (state.generation === generation) {
+        proc.kill()
+        state.process = undefined
+        state.status = "idle"
+      }
+      throw this.normalizeError(err, "Failed to restore Claude Code session")
+    } finally {
+      state.restoring = false
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Event & ControlRequest handlers
+  // -------------------------------------------------------------------------
+
+  private handleEvent(sessionId: string, generation: number, event: Record<string, unknown>): void {
+    const state = this.sessions.get(sessionId)
+    if (!state || state.generation !== generation) return
+
+    const blocks = claudeEventToSseBlocks(state.adapter, event)
+    if (blocks.length > 0) {
+      state.lastActivityAt = Date.now()
+      this.emitBlocks(blocks, state)
     }
 
-    const p = this.ensurePersistent(sessionId)
-    const state = createSessionState({ messageCounter: p.lastMessageCounter, partCounter: p.lastPartCounter })
-    const managed: ManagedSession = {
-      proc,
-      status: "busy",
+    if (event.type === "result") {
+      this.handleTurnCompleted(state, event, generation)
+    }
+  }
+
+  private handleTurnCompleted(state: SessionState, resultEvent: Record<string, unknown>, generation: number): void {
+    if (state.generation !== generation) return
+    this.clearCancelTimer(state)
+
+    const { outcome, errorMessage: errMsg } = mapResultToOutcome(resultEvent, state.adapter.permissionDenied)
+    if (outcome === "failed" && errMsg) {
+      this.failTurn(state, new Error(errMsg), generation)
+      return
+    }
+
+    const stopQueue = outcome === "cancelled" || outcome === "interrupted" || outcome === "permission_denied"
+    if (stopQueue) state.promptQueue.length = 0
+
+    const canContinueQueue =
+      !stopQueue &&
+      state.promptQueue.length > 0 &&
+      Boolean(state.process?.alive) &&
+      !this.hasPendingInteractions(state.id)
+
+    if (canContinueQueue) {
+      const next = state.promptQueue.shift()
+      if (next && state.process?.alive) {
+        const flushBlocks = adapterFinishTurn(state.adapter, outcome, { emitIdle: false })
+        this.emitBlocks(flushBlocks, state)
+        const now = Date.now()
+        state.status = "busy"
+        state.lastOutcome = undefined
+        state.lastError = undefined
+        state.turnActive = true
+        state.turnErrorEmitted = false
+        state.updatedAt = now
+        state.lastActivityAt = now
+        beginQueuedTurn(state.adapter, next.turnIndex)
+        try {
+          state.process.sendUserMessage(next.message)
+        } catch (err) {
+          this.failTurn(state, err, generation)
+        }
+        return
+      }
+    }
+
+    state.status = "idle"
+    state.turnActive = false
+    state.lastOutcome = outcome
+    state.updatedAt = Date.now()
+    state.lastActivityAt = state.updatedAt
+    this.emitBlocks(adapterFinishTurn(state.adapter, outcome), state)
+  }
+
+  private failTurn(state: SessionState, err: unknown, generation: number): void {
+    if (state.generation !== generation) return
+    this.clearCancelTimer(state)
+    state.promptQueue.length = 0
+    const msg = errorMessage(err)
+    state.status = "error"
+    state.lastOutcome = "failed"
+    state.lastError = msg
+    state.turnActive = false
+    state.updatedAt = Date.now()
+    state.lastActivityAt = state.updatedAt
+    if (state.turnErrorEmitted) return
+    state.turnErrorEmitted = true
+    logger.warn({ err, sessionId: state.id }, "Claude Code turn failed")
+    this.emitBlocks(adapterFailTurn(state.adapter, msg), state)
+  }
+
+  private async handleControlRequest(
+    sessionId: string,
+    generation: number,
+    requestId: string,
+    request: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | undefined> {
+    const state = this.sessions.get(sessionId)
+    if (!state || state.generation !== generation) {
+      return denyInteractionResult()
+    }
+    if (request.subtype !== "can_use_tool") return undefined
+
+    const toolName = asString(request.tool_name) ?? "tool"
+    const input = isRecord(request.input) ? request.input : {}
+
+    if (toolName === "AskUserQuestion") {
+      return this.handleAskUserQuestion(state, requestId, input)
+    }
+
+    const command = extractBashCommand(toolName, input)
+    let blockedByBlacklistRule: string | undefined
+
+    if (state.autoApprovePermissions) {
+      const rules = await this.getCommandBlacklist()
+      if (state.generation !== generation) return denyInteractionResult()
+      const matchedRule = command ? findMatchingBlacklistRule(command, rules) : undefined
+      if (!matchedRule) {
+        logger.info({ sessionId: state.id, requestId, toolName }, "Auto-approved Claude Code tool in bypass mode")
+        return { behavior: "allow", updatedInput: input }
+      }
+      blockedByBlacklistRule = matchedRule
+      logger.warn(
+        { sessionId: state.id, requestId, rule: matchedRule, command },
+        "Blocked high-risk Claude Code command by blacklist in bypass mode; prompting user",
+      )
+    }
+
+    const summary = summarizeToolRequest(toolName, input)
+    const baseTitle = summary ? `Allow ${toolName}: ${summary}?` : `Allow ${toolName}?`
+    const questionText = blockedByBlacklistRule
+      ? `[高危命令拦截] 命中黑名单规则「${blockedByBlacklistRule}」— ${baseTitle}`
+      : baseTitle
+
+    const suggestions = Array.isArray(request.permission_suggestions) ? request.permission_suggestions : undefined
+    const question: QuestionSpec = {
+      question: questionText,
+      header: "Permission",
+      options: [
+        { id: "accept", label: "允许一次", description: "仅批准本次工具调用", kind: "allow_once" },
+        ...(suggestions?.length && !blockedByBlacklistRule
+          ? [
+              {
+                id: "acceptForSession",
+                label: "本会话始终允许",
+                description: "本会话内同类操作不再询问",
+                kind: "allow_always",
+              },
+            ]
+          : []),
+        { id: "decline", label: "拒绝", description: "拒绝本次操作，继续当前回合", kind: "reject_once" },
+        { id: "cancel", label: "拒绝并停止", description: "拒绝本次操作并中断当前回合", kind: "reject_always" },
+      ],
+      multiple: false,
+      ...(blockedByBlacklistRule ? { blacklistRule: blockedByBlacklistRule } : {}),
+    }
+
+    return this.awaitInteraction(
       state,
-      eventBuffer: [],
-      eventListeners: new Set(),
-      messages: [],
-      messageIndex: new Map(),
-      todos: [],
-      userCounter: 0,
-      stderrChunks: [],
-    }
-    this.managed.set(sessionId, managed)
-    this.spawnedOnce.add(sessionId)
+      requestId,
+      "permission",
+      {
+        type: "tool",
+        toolName,
+        ...(command ? { command } : {}),
+        input,
+        ...(suggestions ? { permissionSuggestions: suggestions } : {}),
+      },
+      [question],
+    )
+  }
 
-    // Background readers — one for stdout (event stream) and one for stderr
-    // (debug logging only). Neither is awaited; both self-terminate on EOF.
-    this.readStdout(sessionId, managed).catch((err) => {
-      logger.error({ err, sessionId }, "claude stdout reader crashed")
-    })
-    this.readStderr(sessionId, managed).catch((err) => {
-      logger.warn({ err, sessionId }, "claude stderr reader crashed")
-    })
-    proc.exited
-      .then((code) => {
-        const still = this.managed.get(sessionId)
-        if (still !== managed) return
-        this.managed.delete(sessionId)
+  private async handleAskUserQuestion(
+    state: SessionState,
+    requestId: string,
+    input: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const rawQuestions = Array.isArray(input.questions) ? input.questions : []
+    const questionTexts: string[] = []
+    const questions: QuestionSpec[] = []
 
-        const stderrText = managed.stderrChunks.join("").trim()
-        if (code !== 0 && code !== null) {
-          const reason = stderrText || `claude exited with code ${code}`
-          this.emitClientBlock(this.buildSseBlock("session.error", { sessionID: sessionId, message: reason }))
-          logger.warn({ sessionId, code, stderr: stderrText.slice(0, 500) }, "claude subprocess exited with error")
-        } else {
-          this.emitClientBlock(this.buildSseBlock("session.status", { sessionID: sessionId, type: "idle" }))
-          logger.info({ sessionId, code }, "claude subprocess exited normally")
-        }
-
-        const exitInfo = this.sessionInfo.get(sessionId)
-        if (exitInfo) this.syncSessionToDb(sessionId, exitInfo)
+    for (const raw of rawQuestions) {
+      if (!isRecord(raw)) continue
+      const qText = asString(raw.question)
+      if (!qText) continue
+      questionTexts.push(qText)
+      const options = Array.isArray(raw.options)
+        ? raw.options.flatMap((opt) => {
+            if (!isRecord(opt)) return []
+            const label = asString(opt.label)
+            if (!label) return []
+            return [
+              { id: label, label, ...(asString(opt.description) ? { description: asString(opt.description) } : {}) },
+            ]
+          })
+        : []
+      questions.push({
+        question: qText,
+        header: asString(raw.header) ?? "Question",
+        options,
+        multiple: raw.multiSelect === true || raw.multiple === true,
       })
-      .catch(() => {})
+    }
 
-    return managed
+    if (questions.length === 0) {
+      return { behavior: "allow", updatedInput: { ...input, answers: {} } }
+    }
+
+    return this.awaitInteraction(
+      state,
+      requestId,
+      "question",
+      { type: "askUserQuestion", input, questionTexts },
+      questions,
+    )
   }
 
-  private async readStdout(sessionId: string, m: ManagedSession): Promise<void> {
-    const reader = m.proc.stdout.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ""
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let idx = buffer.indexOf("\n")
-        while (idx !== -1) {
-          const line = buffer.slice(0, idx)
-          buffer = buffer.slice(idx + 1)
-          this.handleLine(sessionId, m, line)
-          idx = buffer.indexOf("\n")
-        }
+  private awaitInteraction(
+    state: SessionState,
+    requestId: string,
+    kind: "permission" | "question",
+    meta: PendingKind,
+    questions: QuestionSpec[],
+  ): Promise<Record<string, unknown>> {
+    const key = interactionKey(state.id, requestId)
+    const started =
+      kind === "permission"
+        ? startPermission(state.adapter, key, questions[0])
+        : startUserInputQuestions(state.adapter, key, questions)
+    this.emitBlocks(started.blocks, state)
+    const timeoutMs = this.options.permissionTimeoutMs ?? INTERACTIVE_PERMISSION_TIMEOUT_MS
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.resolveInteraction(key, denyInteractionResult(), "timeout", {
+          outcome: { outcome: "selected", optionId: "decline" },
+          decision: "timeout",
+        })
+      }, timeoutMs)
+      this.pendingInteractions.set(key, {
+        key,
+        requestId,
+        sessionId: state.id,
+        kind,
+        meta,
+        questions,
+        messageId: started.messageId,
+        partId: started.partId,
+        resolve,
+        timer,
+      })
+    })
+  }
+
+  private resolveInteraction(
+    key: string,
+    result: Record<string, unknown>,
+    resolution: PermissionResolution = "user",
+    displayOutcome: Record<string, unknown> = result,
+  ): void {
+    const pending = this.pendingInteractions.get(key)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pendingInteractions.delete(key)
+    const state = this.sessions.get(pending.sessionId)
+    if (state) {
+      this.emitBlocks(finishPermission(state.adapter, key, displayOutcome, resolution, pending.kind), state)
+      if (resolution === "user" && state.turnActive && !this.hasPendingInteractions(state.id)) {
+        this.emit("session.status", { sessionID: state.id, status: { type: "busy" } }, state)
       }
-      const tail = buffer + decoder.decode()
-      if (tail.trim()) this.handleLine(sessionId, m, tail)
-    } finally {
-      try {
-        reader.releaseLock()
-      } catch {
-        // ignore
-      }
+    }
+    pending.resolve(result)
+  }
+
+  private cancelPendingInteractions(sessionId: string, resolution: PermissionResolution = "aborted"): void {
+    for (const [key, pending] of Array.from(this.pendingInteractions.entries())) {
+      if (pending.sessionId !== sessionId) continue
+      this.resolveInteraction(key, denyInteractionResult(), resolution, {
+        outcome: { outcome: "cancelled" },
+      })
     }
   }
 
-  private async readStderr(sessionId: string, m: ManagedSession): Promise<void> {
-    const reader = m.proc.stderr.getReader()
-    const decoder = new TextDecoder()
+  private hasPendingInteractions(sessionId: string): boolean {
+    for (const pending of this.pendingInteractions.values()) {
+      if (pending.sessionId === sessionId) return true
+    }
+    return false
+  }
+
+  private async autoApprovePendingForSession(sessionId: string): Promise<void> {
+    const rules = await this.getCommandBlacklist()
+    for (const [key, pending] of Array.from(this.pendingInteractions.entries())) {
+      if (pending.sessionId !== sessionId || pending.kind !== "permission" || pending.meta.type !== "tool") continue
+      if (pending.meta.command && findMatchingBlacklistRule(pending.meta.command, rules)) continue
+      const rpcResult = { behavior: "allow", updatedInput: pending.meta.input }
+      this.resolveInteraction(key, rpcResult, "user", {
+        outcome: { outcome: "selected", optionId: "accept" },
+        decision: "accept",
+        autoApprovedByBypass: true,
+      })
+    }
+  }
+
+  private handleProcessExit(sessionId: string, generation: number, code: number | null): void {
+    const state = this.sessions.get(sessionId)
+    if (!state || state.generation !== generation) return
+    state.promptQueue.length = 0
+    this.cancelPendingInteractions(sessionId, "process_exit")
+    this.clearCancelTimer(state)
+    state.process = undefined
+    const wasRestoring = state.restoring
+    const msg = `Claude Code process exited (code ${code ?? "unknown"})`
+    state.updatedAt = Date.now()
+    state.lastActivityAt = state.updatedAt
+    if (wasRestoring) return
+    if (!state.turnActive) {
+      state.status = "idle"
+      return
+    }
+    state.status = "error"
+    state.lastOutcome = "failed"
+    state.lastError = msg
+    state.turnActive = false
+    if (state.turnErrorEmitted) return
+    state.turnErrorEmitted = true
+    this.emitBlocks(adapterFailTurn(state.adapter, msg), state)
+  }
+
+  // -------------------------------------------------------------------------
+  // Config, eviction, persistence, helpers
+  // -------------------------------------------------------------------------
+
+  private buildSessionConfig(state: SessionState): SessionConfig {
+    return buildClaudeSessionConfig(this.modelCatalog, {
+      model: state.selectedModel,
+      effort: state.selectedEffort,
+      mode: state.selectedMode,
+    })
+  }
+
+  private currentDesiredConfig(state: SessionState): SessionConfigTarget {
+    return {
+      ...(state.selectedModel ? { model: state.selectedModel } : {}),
+      ...(state.selectedEffort ? { thought_level: state.selectedEffort } : {}),
+      ...(state.selectedMode ? { mode: state.selectedMode } : {}),
+    }
+  }
+
+  private defaultModelId(): string {
+    return (this.modelCatalog.find((m) => m.value === "default") ?? this.modelCatalog[0])?.value ?? "default"
+  }
+
+  private defaultEffortFor(modelId?: string): string {
+    const entry = modelId ? this.modelCatalog.find((m) => m.value === modelId) : this.modelCatalog[0]
+    if (entry?.supportedEffortLevels?.includes("high")) return "high"
+    return entry?.supportedEffortLevels?.[0] ?? "high"
+  }
+
+  private detectCliVersionBestEffort(): string | undefined {
+    const binary = this.options.binary ?? process.env.FOURTH_SPARK_CLAUDE_BIN ?? "claude"
     try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        const text = decoder.decode(value, { stream: true })
-        if (text) {
-          m.stderrChunks.push(text)
-          logger.debug({ sessionId, stderr: text.trim() }, "claude stderr")
-        }
-      }
-    } finally {
+      const raw = execFileSync(binary, ["--version"], { stdio: "pipe", timeout: 2_000 }).toString().trim()
+      return raw || undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private rememberConfig(config: SessionConfig, cliVersion?: string): void {
+    if (!config.configOptions.length) return
+    const effectiveVersion = cliVersion ?? this.cachedCliVersion
+    this.cachedConfig = config
+    this.cachedConfigAt = Date.now()
+    if (effectiveVersion) this.cachedCliVersion = effectiveVersion
+    void writeClaudeConfigCache(config, this.options.configCachePath, {
+      ...(effectiveVersion ? { cliVersion: effectiveVersion } : {}),
+    })
+  }
+
+  private recordDesiredConfig(state: SessionState, configId: keyof SessionConfigTarget, value: string): void {
+    state.desiredConfig = { ...(state.desiredConfig ?? {}), [configId]: value }
+  }
+
+  private clearConfigWarning(state: SessionState, configId: string): void {
+    if (!state.configRestoreWarnings?.length) return
+    const remaining = state.configRestoreWarnings.filter((w) => w.configId !== configId)
+    state.configRestoreWarnings = remaining.length > 0 ? remaining : undefined
+  }
+
+  private async getCommandBlacklist(): Promise<readonly string[]> {
+    if (!this.options.loadCommandBlacklist) return DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST
+    try {
+      return await this.options.loadCommandBlacklist()
+    } catch {
+      return DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST
+    }
+  }
+
+  private isEvictable(state: SessionState): boolean {
+    return (
+      !state.turnActive &&
+      !state.restoring &&
+      !state.configSwitching &&
+      state.pendingPersistCount === 0 &&
+      state.status !== "busy" &&
+      state.promptQueue.length === 0 &&
+      !this.hasPendingInteractions(state.id)
+    )
+  }
+
+  private async evictProcess(state: SessionState): Promise<void> {
+    state.generation += 1
+    this.clearCancelTimer(state)
+    const proc = state.process
+    state.process = undefined
+    proc?.close()
+  }
+
+  private async ensureProcessCapacity(excludeSessionId: string): Promise<void> {
+    if (this.liveProcessCount < this.maxLiveProcesses) return
+    if (!this.allowLruEviction) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        `Live Claude Code process limit reached (${this.maxLiveProcesses}). Close idle sessions to continue.`,
+        429,
+        "",
+      )
+    }
+    const candidates = Array.from(this.sessions.values())
+      .filter((s) => s.id !== excludeSessionId && s.process?.alive && this.isEvictable(s))
+      .sort((a, b) => a.lastActivityAt - b.lastActivityAt)
+    if (candidates.length === 0) {
+      throw new RuntimeError(
+        RUNTIME_ID,
+        `Live Claude Code process limit reached (${this.maxLiveProcesses}) and no idle session can be evicted.`,
+        429,
+        "",
+      )
+    }
+    await this.evictProcess(candidates[0])
+  }
+
+  private clearCancelTimer(state: SessionState): void {
+    if (!state.cancelTimer) return
+    clearTimeout(state.cancelTimer)
+    state.cancelTimer = undefined
+  }
+
+  private emit(type: string, properties: Record<string, unknown>, state?: SessionState): void {
+    this.emitBlock(`event: ${type}\ndata: ${JSON.stringify({ type, properties })}\n\n`, state)
+  }
+
+  private emitBlocks(blocks: string[], state?: SessionState): void {
+    for (const block of blocks) this.emitBlock(block, state)
+  }
+
+  private emitBlock(block: string, state?: SessionState): void {
+    if (state) this.enqueuePersist(state, block)
+    for (const listener of this.listeners) {
       try {
-        reader.releaseLock()
+        listener(block)
       } catch {}
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Per-line dispatch — feed the NDJSON line to the adapter, forward blocks
-  // to listeners, sync our in-memory message/todo model, and toggle status.
-  // -------------------------------------------------------------------------
-
-  private handleLine(sessionId: string, m: ManagedSession, line: string): void {
-    const trimmed = line.trim()
-    if (!trimmed) return
-    logger.debug({ sessionId, linePreview: trimmed.slice(0, 300) }, "claude stdout line")
-
-    const blocks = claudeEventToSseBlocks(trimmed, sessionId, m.state)
-    for (const block of blocks) {
-      this.pushBlock(m, block)
-      this.emitClientBlock(block)
-      this.syncBlockToDb(sessionId, block)
-    }
-
-    this.syncFromState(sessionId, m)
-    this.updateStatusFromLine(sessionId, m, trimmed)
-  }
-
-  private syncBlockToDb(sessionId: string, block: string): void {
-    if (!this.dbSync.onSseBlock) return
-    const eventMatch = block.match(/^event: (.+)\n/)
-    const dataMatch = block.match(/\ndata: (.+)\n/)
-    if (eventMatch && dataMatch) {
-      this.dbSync.onSseBlock(sessionId, eventMatch[1], dataMatch[1])
-    }
-  }
-
-  private syncFromState(sessionId: string, m: ManagedSession): void {
-    const id = m.state.ourMessageId
-    if (!id) return
-    const p = this.ensurePersistent(sessionId)
-    p.lastMessageCounter = m.state.messageCounter
-    p.lastPartCounter = m.state.partCounter
-    const message: Message = {
-      id,
-      role: "assistant",
-      parts: m.state.currentParts.slice(),
-    }
-    if (m.state.lastModelId) {
-      message.info = { modelID: m.state.lastModelId, providerID: "anthropic" }
-    }
-    const idx = p.messageIndex.get(id)
-    if (idx === undefined) {
-      p.messageIndex.set(id, p.messages.length)
-      p.messages.push(message)
-    } else {
-      p.messages[idx] = message
-    }
-
-    const todos: Todo[] = []
-    for (const part of m.state.currentParts) {
-      if (part.type !== "tool-invocation" || part.toolName !== "TodoWrite") continue
-      const input = asRecord(part.input)
-      if (!input || !Array.isArray(input.todos)) continue
-      todos.length = 0
-      for (let i = 0; i < input.todos.length; i++) {
-        const rec = asRecord(input.todos[i]) ?? {}
-        todos.push({
-          id: `todo-${i}`,
-          content: asString(rec.content) ?? "",
-          status: asString(rec.status) ?? "pending",
-          ...(asString(rec.priority) ? { priority: asString(rec.priority)! } : {}),
-        })
-      }
-    }
-    p.todos = todos
-  }
-
-  private updateStatusFromLine(sessionId: string, m: ManagedSession, line: string): void {
-    // Cheap prefix check to avoid double-parsing — the adapter has already
-    // parsed the JSON, but we need the top-level type to toggle status.
-    if (line.includes(`"type":"result"`)) {
-      m.status = "idle"
-    } else if (line.includes(`"type":"system"`) || line.includes(`"type":"assistant"`)) {
-      m.status = "busy"
-    }
-    // Suppress unused-var warning while keeping the sessionId parameter for
-    // symmetry with other private helpers.
-    void sessionId
-  }
-
-  private pushBlock(m: ManagedSession, block: string): void {
-    m.eventBuffer.push(block)
-    if (m.eventBuffer.length > EVENT_BUFFER_CAP) {
-      m.eventBuffer.splice(0, m.eventBuffer.length - EVENT_BUFFER_CAP)
-    }
-    for (const listener of m.eventListeners) listener(block)
-  }
-
-  private emitClientBlock(block: string): void {
-    for (const listener of this.clientListeners) {
-      try {
-        listener(block)
-      } catch {
-        // consumer error must not break the reader loop
-      }
-    }
-  }
-
-  private buildSseBlock(eventType: string, properties: Record<string, unknown>): string {
-    const data = { type: eventType, properties }
-    return `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`
-  }
-
-  // -------------------------------------------------------------------------
-  // Internal — used by ClaudeCodeProvider for teardown so it doesn't need to
-  // reach into private fields.
-  // -------------------------------------------------------------------------
-
-  hydrateFromDb(
-    sessions: Array<{ id: string; title?: string; agent?: string; time?: { created?: number; updated?: number } }>,
-  ): void {
-    for (const s of sessions) {
-      if (this.sessionInfo.has(s.id)) continue
-      this.sessionInfo.set(s.id, {
-        id: s.id,
-        title: s.title,
-        createdAt: s.time?.created ? new Date(s.time.created).toISOString() : new Date().toISOString(),
-        agent: s.agent,
+  private enqueuePersist(state: SessionState, block: string): void {
+    const onSseBlock = this.options.onSseBlock
+    if (!onSseBlock) return
+    const parsed = parseSseBlock(block)
+    if (!parsed || !PERSISTABLE_SSE_EVENTS.has(parsed.eventType)) return
+    state.pendingPersistCount += 1
+    state.persistChain = state.persistChain
+      .then(() => onSseBlock(state.id, parsed.eventType, parsed.raw))
+      .catch((err) => {
+        logger.warn({ err, sessionId: state.id, eventType: parsed.eventType }, "claude-code db sync failed")
       })
-      this.spawnedOnce.add(s.id)
+      .finally(() => {
+        state.pendingPersistCount = Math.max(0, state.pendingPersistCount - 1)
+      })
+  }
+
+  private toSession(state: SessionState): Session {
+    const usage = state.adapter.usage
+    return {
+      id: state.id,
+      ...(state.title ? { title: state.title } : {}),
+      directory: state.cwd,
+      createdAt: new Date(state.createdAt).toISOString(),
+      updatedAt: new Date(state.updatedAt).toISOString(),
+      time: { created: state.createdAt, updated: state.updatedAt },
+      ...(state.selectedModel
+        ? {
+            model: {
+              providerID: RUNTIME_ID,
+              modelID: state.selectedModel,
+              ...(state.selectedEffort ? { variant: state.selectedEffort } : {}),
+              mode: state.selectedMode,
+            },
+          }
+        : {}),
+      ...(state.adapter.costUsd !== undefined ? { cost: state.adapter.costUsd } : {}),
+      ...(usage
+        ? {
+            tokens: {
+              input: usage.input,
+              output: usage.output,
+              reasoning: 0,
+              cache: { read: usage.cacheRead, write: usage.cacheWrite },
+            },
+          }
+        : {}),
+      mode: state.selectedMode,
+      runtimeSessionId: state.externalId,
     }
   }
 
-  killAll(): void {
-    for (const [id, m] of this.managed) {
-      try {
-        m.proc.kill()
-      } catch {
-        // already dead
-      }
-      this.managed.delete(id)
+  private normalizeError(err: unknown, fallbackPrefix: string): RuntimeError {
+    if (err instanceof RuntimeError) return err
+    const msg = errorMessage(err)
+    if (err instanceof ClaudeProcessError && msg.startsWith("Failed to start Claude Code CLI")) {
+      return new RuntimeError(RUNTIME_ID, msg, 503, "")
     }
+    if (/not logged in|authentication required|unauthorized|sign in|login required|invalid api key/i.test(msg)) {
+      return new RuntimeError(
+        RUNTIME_ID,
+        "Claude Code CLI is not signed in. Run `claude auth login` or configure `ANTHROPIC_API_KEY` and retry.",
+        401,
+        msg,
+      )
+    }
+    return new RuntimeError(RUNTIME_ID, `${fallbackPrefix}: ${msg}`, 500, msg)
   }
 }
+
+export { ClaudeCodeClient as StdioRuntimeClient }
+
+// ---------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------
+
+// Text block MUST stay first: Claude CLI silently drops leading image blocks
+function buildClaudeUserMessage(content: string, files?: PromptFile[]): Record<string, unknown> {
+  const blocks: Array<Record<string, unknown>> = []
+  const extraNotes: string[] = []
+  const imageBlocks: Array<Record<string, unknown>> = []
+
+  for (const file of files ?? []) {
+    if (file.mime.startsWith("image/")) {
+      const comma = file.url.indexOf(",")
+      const data = comma >= 0 ? file.url.slice(comma + 1) : file.url
+      imageBlocks.push({
+        type: "image",
+        source: { type: "base64", media_type: file.mime, data },
+      })
+    } else if (file.filename) {
+      extraNotes.push(`[Attached file: ${file.filename} (${file.mime})]`)
+    }
+  }
+
+  const combinedText = [content, ...extraNotes].filter((s) => s.length > 0).join("\n\n")
+  blocks.push({ type: "text", text: combinedText })
+  blocks.push(...imageBlocks)
+
+  return { role: "user", content: blocks }
+}
+
+function extractBashCommand(toolName: string, input: Record<string, unknown>): string | undefined {
+  const lower = toolName.toLowerCase()
+  if (lower !== "bash" && lower !== "run_command" && lower !== "shell") return undefined
+  return asString(input.command)
+}
+
+function summarizeToolRequest(toolName: string, input: Record<string, unknown>): string | undefined {
+  const cmd = asString(input.command)
+  if (cmd) return cmd
+  const filePath = asString(input.file_path) ?? asString(input.path)
+  if (filePath) return filePath
+  const url = asString(input.url)
+  if (url) return url
+  const pattern = asString(input.pattern)
+  if (pattern) return pattern
+  if (toolName.includes("mcp__")) return JSON.stringify(input).slice(0, 120)
+  return undefined
+}
+
+function findMatchingBlacklistRule(command: string, rules: readonly string[]): string | undefined {
+  for (const rule of rules) {
+    const trimmed = rule.trim()
+    if (!trimmed || trimmed.startsWith("#")) continue
+    if (matchesCommandBlacklistRule(command, trimmed)) return trimmed
+  }
+  return undefined
+}
+
+function mapApprovalAnswerToDecision(
+  chosen: string,
+  options: Array<{ id?: string; label: string; kind?: string }>,
+): "accept" | "acceptForSession" | "decline" | "cancel" {
+  const normalized = chosen.trim()
+  if (
+    normalized === "accept" ||
+    normalized === "acceptForSession" ||
+    normalized === "decline" ||
+    normalized === "cancel"
+  ) {
+    return normalized
+  }
+  const byLabel = options.find((opt) => opt.label === normalized || opt.id === normalized)
+  if (
+    byLabel?.id === "accept" ||
+    byLabel?.id === "acceptForSession" ||
+    byLabel?.id === "decline" ||
+    byLabel?.id === "cancel"
+  ) {
+    return byLabel.id
+  }
+  if (byLabel?.kind === "allow_always") return "acceptForSession"
+  if (byLabel?.kind === "allow_once") return "accept"
+  if (byLabel?.kind === "reject_always") return "cancel"
+  return "decline"
+}
+
+function denyInteractionResult(): Record<string, unknown> {
+  return { behavior: "deny", message: "User denied permission", interrupt: false }
+}
+
+function mergeConfigTargets(
+  ...targets: Array<SessionConfigTarget | null | undefined>
+): SessionConfigTarget | undefined {
+  const merged: SessionConfigTarget = {}
+  for (const t of targets) {
+    if (!t) continue
+    if (t.model) merged.model = t.model
+    if (t.thought_level) merged.thought_level = t.thought_level
+    if (t.mode) merged.mode = t.mode
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined
+}
+
+function interactionKey(sessionId: string, requestId: string): string {
+  return `claude-req:${sessionId}:${requestId}`
+}
+
+function parseSseBlock(block: string): { eventType: string; raw: string } | null {
+  const eventMatch = /^event:\s*(.+)$/m.exec(block)
+  const dataMatch = /^data:\s*(.+)$/m.exec(block)
+  if (!eventMatch || !dataMatch) return null
+  return { eventType: eventMatch[1].trim(), raw: dataMatch[1].trim() }
+}
+
+function stripProviderPrefix(model: string): string {
+  const slash = model.indexOf("/")
+  return slash > 0 ? model.slice(slash + 1) : model
+}
+
+function deriveTitle(content: string): string {
+  const firstLine = content.trim().split(/\r?\n/)[0] ?? ""
+  return firstLine.length > 50 ? `${firstLine.slice(0, 50)}…` : firstLine
+}
+
+function resolvePositiveInt(explicit: number | undefined, envRaw: string | undefined, fallback: number): number {
+  if (typeof explicit === "number" && Number.isInteger(explicit) && explicit > 0) return explicit
+  if (envRaw) {
+    const parsed = Number(envRaw)
+    if (Number.isInteger(parsed) && parsed > 0) return parsed
+  }
+  return fallback
+}
+
+function resolveNonNegInt(explicit: number | undefined, envRaw: string | undefined, fallback: number): number {
+  if (typeof explicit === "number" && Number.isInteger(explicit) && explicit >= 0) return explicit
+  if (envRaw) {
+    const parsed = Number(envRaw)
+    if (Number.isInteger(parsed) && parsed >= 0) return parsed
+  }
+  return fallback
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+export { CLAUDE_AUTO_APPROVE_MODE_ID, mergePersistedClaudeConfig }
