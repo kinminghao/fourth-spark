@@ -42,7 +42,8 @@ export class ClaudeControlProcess {
   private readonly pending = new Map<string, PendingControlRequest>()
   private nextRequestSeq = 1
   private closed = false
-  private stopping = false
+  private closing = false
+  private killed = false
   private readonly stderrLines: string[] = []
   private readonly binary: string
   private readonly args: string[]
@@ -125,8 +126,8 @@ export class ClaudeControlProcess {
   }
 
   close(): void {
-    if (this.stopping) return
-    this.stopping = true
+    if (this.closing || this.killed) return
+    this.closing = true
     this.closed = true
     this.rejectAll(new ClaudeProcessError(-32000, "Claude Code process closed"))
     try {
@@ -136,8 +137,8 @@ export class ClaudeControlProcess {
   }
 
   kill(): void {
-    if (this.stopping) return
-    this.stopping = true
+    if (this.killed) return
+    this.killed = true
     this.closed = true
     this.rejectAll(new ClaudeProcessError(-32000, "Claude Code process was terminated"))
     this.signalProcessTree("SIGKILL")

@@ -23,6 +23,7 @@ import {
   CLAUDE_CONFIG_CACHE_TTL_MS,
   CLAUDE_DEFAULT_MODE_ID,
   type ClaudeModelEntry,
+  type ClaudePermissionMode,
   isClaudeConfigCacheFresh,
   isKnownClaudeMode,
   mergePersistedClaudeConfig,
@@ -158,6 +159,7 @@ type SessionState = {
   selectedModel?: string
   selectedEffort?: string
   selectedMode: string
+  pendingPermissionModeSync?: ClaudePermissionMode
   desiredConfig?: SessionConfigTarget
   promptQueue: QueuedPrompt[]
   adapter: ClaudeSessionState
@@ -505,6 +507,8 @@ export class ClaudeCodeClient implements RuntimeClient {
     state.turnErrorEmitted = false
     this.emitBlocks(started.blocks, state)
 
+    await this.flushPendingPermissionModeSync(state)
+
     try {
       proc.sendUserMessage(userMsg)
     } catch (err) {
@@ -827,10 +831,18 @@ export class ClaudeCodeClient implements RuntimeClient {
       this.clearConfigWarning(state, "mode")
       state.updatedAt = Date.now()
       state.lastActivityAt = state.updatedAt
-      if (state.process?.alive && state.status !== "busy") {
-        await state.process
-          .controlRequest({ subtype: "set_permission_mode", mode: "default" }, CONTROL_TIMEOUT_MS)
-          .catch(() => {})
+      if (state.process?.alive) {
+        if (state.status !== "busy" && !state.turnActive) {
+          state.pendingPermissionModeSync = undefined
+          await state.process
+            .controlRequest({ subtype: "set_permission_mode", mode: "default" }, CONTROL_TIMEOUT_MS)
+            .catch(() => {
+              state.pendingPermissionModeSync = "default"
+            })
+        } else {
+          // Ensure CLI exits plan/auto/acceptEdits back to default before next turn so our blacklist mediates can_use_tool
+          state.pendingPermissionModeSync = "default"
+        }
       }
       const config = this.buildSessionConfig(state)
       this.rememberConfig(config)
@@ -859,9 +871,25 @@ export class ClaudeCodeClient implements RuntimeClient {
           !entry.supportedEffortLevels.includes(state.selectedEffort)
         ) {
           state.selectedEffort = entry.supportedEffortLevels[0]
-          if (state.selectedEffort) this.recordDesiredConfig(state, "thought_level", state.selectedEffort)
+          if (state.selectedEffort) {
+            this.recordDesiredConfig(state, "thought_level", state.selectedEffort)
+            if (state.process?.alive) {
+              await state.process
+                .controlRequest(
+                  { subtype: "apply_flag_settings", settings: { effortLevel: state.selectedEffort } },
+                  CONTROL_TIMEOUT_MS,
+                )
+                .catch(() => {})
+            }
+          }
         }
       } else if (configId === "thought_level") {
+        if (state.process?.alive) {
+          await state.process.controlRequest(
+            { subtype: "apply_flag_settings", settings: { effortLevel: trimmed } },
+            CONTROL_TIMEOUT_MS,
+          )
+        }
         state.selectedEffort = trimmed
         this.recordDesiredConfig(state, "thought_level", trimmed)
       } else if (configId === "mode") {
@@ -875,6 +903,7 @@ export class ClaudeCodeClient implements RuntimeClient {
             CONTROL_TIMEOUT_MS,
           )
         }
+        state.pendingPermissionModeSync = undefined
         state.selectedMode = preset.id
         state.autoApprovePermissions = preset.autoApprove
         this.recordDesiredConfig(state, "mode", preset.id)
@@ -1067,6 +1096,11 @@ export class ClaudeCodeClient implements RuntimeClient {
     const state = this.sessions.get(sessionId)
     if (!state || state.generation !== generation) return
 
+    if (event.type === "system" && event.subtype === "init") {
+      const realSessionId = asString(event.session_id)
+      if (realSessionId) state.externalId = realSessionId
+    }
+
     const blocks = claudeEventToSseBlocks(state.adapter, event)
     if (blocks.length > 0) {
       state.lastActivityAt = Date.now()
@@ -1075,6 +1109,18 @@ export class ClaudeCodeClient implements RuntimeClient {
 
     if (event.type === "result") {
       this.handleTurnCompleted(state, event, generation)
+    }
+  }
+
+  private async flushPendingPermissionModeSync(state: SessionState): Promise<void> {
+    const pendingMode = state.pendingPermissionModeSync
+    if (!pendingMode || !state.process?.alive) return
+    state.pendingPermissionModeSync = undefined
+    try {
+      await state.process.controlRequest({ subtype: "set_permission_mode", mode: pendingMode }, CONTROL_TIMEOUT_MS)
+    } catch (err) {
+      state.pendingPermissionModeSync = pendingMode
+      logger.warn({ err, sessionId: state.id, mode: pendingMode }, "failed to sync deferred Claude permission mode")
     }
   }
 
@@ -1111,11 +1157,15 @@ export class ClaudeCodeClient implements RuntimeClient {
         state.updatedAt = now
         state.lastActivityAt = now
         beginQueuedTurn(state.adapter, next.turnIndex)
-        try {
-          state.process.sendUserMessage(next.message)
-        } catch (err) {
-          this.failTurn(state, err, generation)
-        }
+        const proc = state.process
+        void this.flushPendingPermissionModeSync(state).finally(() => {
+          if (state.generation !== generation || !proc.alive) return
+          try {
+            proc.sendUserMessage(next.message)
+          } catch (err) {
+            this.failTurn(state, err, generation)
+          }
+        })
         return
       }
     }
@@ -1125,6 +1175,9 @@ export class ClaudeCodeClient implements RuntimeClient {
     state.lastOutcome = outcome
     state.updatedAt = Date.now()
     state.lastActivityAt = state.updatedAt
+    if (state.pendingPermissionModeSync && state.process?.alive) {
+      void this.flushPendingPermissionModeSync(state)
+    }
     this.emitBlocks(adapterFinishTurn(state.adapter, outcome), state)
   }
 
@@ -1614,7 +1667,8 @@ function buildClaudeUserMessage(content: string, files?: PromptFile[]): Record<s
   }
 
   const combinedText = [content, ...extraNotes].filter((s) => s.length > 0).join("\n\n")
-  blocks.push({ type: "text", text: combinedText })
+  const textContent = combinedText || (imageBlocks.length > 0 ? "请查看附带的图片" : "")
+  blocks.push({ type: "text", text: textContent })
   blocks.push(...imageBlocks)
 
   return { role: "user", content: blocks }

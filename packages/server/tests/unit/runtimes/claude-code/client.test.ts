@@ -128,6 +128,12 @@ rl.on("line", (line) => {
       return
     }
 
+    if (subtype === "apply_flag_settings") {
+      appendFileSync(logPath, JSON.stringify({ control: "apply_flag_settings", settings: req.settings }) + "\\n")
+      send({ type: "control_response", response: { subtype: "success", request_id: reqId, response: {} } })
+      return
+    }
+
     if (subtype === "interrupt") {
       appendFileSync(logPath, JSON.stringify({ control: "interrupt" }) + "\\n")
       if (activeTurnTimer) {
@@ -624,6 +630,82 @@ describe("ClaudeCodeClient", () => {
       expect(lruClient.hasLoadedSession(s2.id)).toBe(true)
     } finally {
       lruClient.killAll()
+    }
+  })
+
+  test("syncs thought_level via apply_flag_settings, defers busy bypass permissionMode sync, handles image-only prompt, syncs session_id, and cleans up failed loadSession", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "claude-client-review-"))
+    tempDirs.push(dir)
+    const { scriptPath, logPath } = createFakeClaudeScript(dir)
+    const cachePath = join(dir, "config-cache.json")
+
+    const events: Array<{ sessionId: string; eventType: string }> = []
+    const client = new ClaudeCodeClient(dir, {
+      binary: scriptPath,
+      configCachePath: cachePath,
+      onSseBlock: (sessionId, eventType) => {
+        events.push({ sessionId, eventType })
+      },
+    })
+
+    try {
+      const session = await client.createSession({ title: "Review fixes" })
+
+      // 1. Live thought_level sends apply_flag_settings
+      await client.setConfigOption(session.id, "thought_level", "max")
+      // 2. Switching to sonnet (which only supports low/medium/high) clamps effort and sends apply_flag_settings
+      await client.setConfigOption(session.id, "model", "sonnet")
+
+      const cfgAfterModel = await client.getSessionConfig(session.id)
+      const thoughtAfterModel = (cfgAfterModel.configOptions as Array<{ id: string; currentValue: string }>).find(
+        (o) => o.id === "thought_level",
+      )
+      expect(thoughtAfterModel?.currentValue).toBe("low")
+
+      // 3. Switch to plan mode, start a slow turn, switch to bypass mid-turn -> defers set_permission_mode("default") until turn ends
+      await client.setConfigOption(session.id, "mode", "plan")
+      await client.prompt(session.id, "TRIGGER_SLOW")
+      await waitFor(() => events.some((e) => e.eventType === "message.part.updated"))
+      await client.setConfigOption(session.id, "mode", "bypass")
+      await client.abort(session.id)
+      await waitFor(() => events.some((e) => e.eventType === "session.idle"))
+
+      // 4. Image-only prompt sends non-empty fallback text block + image and syncs CLI session_id
+      await client.prompt(session.id, "", {
+        files: [{ url: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png", filename: "only.png" }],
+      })
+      await waitFor(() => events.filter((e) => e.eventType === "session.idle").length === 2)
+
+      const updated = await client.getSession(session.id)
+      expect(updated.runtimeSessionId?.startsWith("claude-sess-")).toBe(true)
+
+      const logLines = readFileSync(logPath, "utf-8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+
+      const effortControls = logLines.filter((e) => e.control === "apply_flag_settings")
+      expect(effortControls.map((e) => (e.settings as { effortLevel?: string })?.effortLevel)).toEqual(["max", "low"])
+
+      const modeControls = logLines.filter((e) => e.control === "set_permission_mode").map((e) => e.mode)
+      expect(modeControls).toContain("plan")
+      expect(modeControls[modeControls.length - 1]).toBe("default")
+
+      const imagePromptLog = logLines.find((e) => e.hasImage === true)
+      expect(imagePromptLog?.userPrompt).toBe("请查看附带的图片")
+
+      // 5. Failed loadSession cleans up zombie state cleanly
+      process.env.FAKE_CLAUDE_FAIL_RESUME = "1"
+      try {
+        await expect(
+          client.loadSession("missing-sess", { runtimeSessionId: "missing-orig", title: "Missing" }),
+        ).rejects.toThrow()
+        expect(client.hasLoadedSession("missing-sess")).toBe(false)
+      } finally {
+        delete process.env.FAKE_CLAUDE_FAIL_RESUME
+      }
+    } finally {
+      client.killAll()
     }
   })
 })

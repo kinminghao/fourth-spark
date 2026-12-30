@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  applySessionConfig,
   beginTurn,
   claudeEventToSseBlocks,
   createSessionState,
@@ -137,7 +138,7 @@ describe("claude-code event-adapter", () => {
       output: 250,
       cacheRead: 400,
       cacheWrite: 100,
-      total: 1650,
+      total: 1750,
     })
 
     const endBlocks = finishTurn(state, "completed")
@@ -217,5 +218,78 @@ describe("claude-code event-adapter", () => {
     const restored = createSessionState("sess-perm")
     hydrateMessages(restored, getMessages(state))
     expect(restored.turnIndex).toBe(1)
+  })
+
+  test("preserves configured model alias over snapshot name and ignores zero cost", () => {
+    const state = createSessionState("sess-model")
+    applySessionConfig(state, {
+      configOptions: [
+        { id: "model", name: "Model", currentValue: "sonnet", options: [] },
+        { id: "thought_level", name: "Thinking", currentValue: "high", options: [] },
+        { id: "mode", name: "Mode", currentValue: "default", options: [] },
+      ],
+    })
+    expect(state.modelId).toBe("sonnet")
+
+    claudeEventToSseBlocks(state, {
+      type: "system",
+      subtype: "init",
+      session_id: "real-sid",
+      model: "claude-sonnet-4-6",
+    })
+    expect(state.modelId).toBe("sonnet")
+    expect(state.resolvedModelId).toBe("claude-sonnet-4-6")
+
+    claudeEventToSseBlocks(state, {
+      type: "assistant",
+      message: {
+        model: "claude-sonnet-4-6",
+        content: [{ type: "text", text: "Done" }],
+      },
+    })
+    expect(state.modelId).toBe("sonnet")
+
+    claudeEventToSseBlocks(state, {
+      type: "result",
+      subtype: "success",
+      total_cost_usd: 0,
+      usage: { input_tokens: 10, output_tokens: 5 },
+    })
+    expect(state.costUsd).toBeUndefined()
+  })
+
+  test("single-element assistant text event at index 0 never overwrites streamed thinking block", () => {
+    const state = createSessionState("sess-no-collide")
+    beginTurn(state, "Explain briefly")
+
+    claudeEventToSseBlocks(state, {
+      type: "stream_event",
+      event: { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+    })
+    claudeEventToSseBlocks(state, {
+      type: "stream_event",
+      event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Short thought" } },
+    })
+    claudeEventToSseBlocks(state, {
+      type: "stream_event",
+      event: { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+    })
+    claudeEventToSseBlocks(state, {
+      type: "stream_event",
+      event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Much longer final answer" } },
+    })
+
+    // Claude CLI emits per-block assistant messages with a 1-element content array (i = 0)
+    claudeEventToSseBlocks(state, {
+      type: "assistant",
+      message: {
+        content: [{ type: "text", text: "Much longer final answer with punctuation." }],
+      },
+    })
+
+    const messages = getMessages(state)
+    const parts = messages[1].parts ?? []
+    expect(parts.find((p) => p.type === "thinking")?.content).toBe("Short thought")
+    expect(parts.find((p) => p.type === "text")?.content).toBe("Much longer final answer with punctuation.")
   })
 })

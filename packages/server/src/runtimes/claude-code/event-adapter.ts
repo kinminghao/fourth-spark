@@ -23,11 +23,13 @@ export type ClaudeSessionState = {
   messages: Map<string, Message>
   parts: Map<string, MessagePart>
   toolUsePartKeys: Map<string, string>
-  streamBlockKeys: Map<number, string>
+  streamBlockKeys: Map<number, { key: string; type: "text" | "thinking" }>
+  lastStreamKeyByType: { text?: string; thinking?: string }
   todos: Todo[]
   usage?: TurnUsage
   costUsd?: number
   modelId?: string
+  resolvedModelId?: string
   thoughtLevel?: string
   mode?: string
   permissionDenied: boolean
@@ -48,6 +50,7 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
     parts: new Map(),
     toolUsePartKeys: new Map(),
     streamBlockKeys: new Map(),
+    lastStreamKeyByType: {},
     todos: [],
     permissionDenied: false,
     lastFlush: new Map(),
@@ -79,6 +82,7 @@ export function hydrateMessages(state: ClaudeSessionState, existing: readonly Me
   state.parts.clear()
   state.toolUsePartKeys.clear()
   state.streamBlockKeys.clear()
+  state.lastStreamKeyByType = {}
   state.lastFlush.clear()
   state.segmentSeq = 0
   state.activeSegment = null
@@ -148,6 +152,7 @@ function resetTurnStreaming(state: ClaudeSessionState): void {
   state.parts.clear()
   state.toolUsePartKeys.clear()
   state.streamBlockKeys.clear()
+  state.lastStreamKeyByType = {}
   state.lastFlush.clear()
   state.usage = undefined
   state.costUsd = undefined
@@ -238,7 +243,10 @@ export function claudeEventToSseBlocks(state: ClaudeSessionState, event: Record<
     case "system": {
       if (event.subtype === "init") {
         const model = asString(event.model)
-        if (model) state.modelId = model
+        if (model) {
+          state.resolvedModelId = model
+          if (!state.modelId) state.modelId = model
+        }
       }
       return []
     }
@@ -290,6 +298,7 @@ function handleStreamEvent(state: ClaudeSessionState, raw: Record<string, unknow
 
   if (evType === "message_start") {
     state.streamBlockKeys.clear()
+    state.lastStreamKeyByType = {}
     return []
   }
 
@@ -298,7 +307,8 @@ function handleStreamEvent(state: ClaudeSessionState, raw: Record<string, unknow
     if (blockType === "text" || blockType === "thinking") {
       const assistant = ensureAssistant(state)
       const key = allocateSegmentKey(state, blockType)
-      state.streamBlockKeys.set(index, key)
+      state.streamBlockKeys.set(index, { key, type: blockType })
+      state.lastStreamKeyByType[blockType] = key
       const ensured = ensureTextPart(state, assistant.message, key, blockType)
       return [...assistant.blocks, ...ensured.blocks]
     }
@@ -312,11 +322,13 @@ function handleStreamEvent(state: ClaudeSessionState, raw: Record<string, unknow
       if (!delta) return []
       const partType: "text" | "thinking" = deltaType === "text_delta" ? "text" : "thinking"
       const assistant = ensureAssistant(state)
-      let key = state.streamBlockKeys.get(index)
+      const existingEntry = state.streamBlockKeys.get(index)
+      let key = existingEntry?.type === partType ? existingEntry.key : undefined
       if (!key) {
         key = allocateSegmentKey(state, partType)
-        state.streamBlockKeys.set(index, key)
+        state.streamBlockKeys.set(index, { key, type: partType })
       }
+      state.lastStreamKeyByType[partType] = key
       const ensured = ensureTextPart(state, assistant.message, key, partType)
       const out = [...assistant.blocks, ...ensured.blocks]
       ensured.part.content = `${ensured.part.content ?? ""}${delta}`
@@ -333,7 +345,10 @@ function handleAssistantEvent(state: ClaudeSessionState, event: Record<string, u
   const msg = isRecord(event.message) ? event.message : undefined
   if (!msg) return []
   const model = asString(msg.model)
-  if (model) state.modelId = model
+  if (model) {
+    state.resolvedModelId = model
+    if (!state.modelId) state.modelId = model
+  }
   const content = Array.isArray(msg.content) ? msg.content : []
   if (content.length === 0) return []
 
@@ -348,8 +363,9 @@ function handleAssistantEvent(state: ClaudeSessionState, event: Record<string, u
     if (blockType === "text" || blockType === "thinking") {
       const text = blockType === "text" ? (asString(block.text) ?? "") : (asString(block.thinking) ?? "")
       if (!text) continue
-      const streamKey = state.streamBlockKeys.get(i)
-      const key = streamKey ?? allocateSegmentKey(state, blockType)
+      const streamEntry = state.streamBlockKeys.get(i)
+      const matchedStreamKey = streamEntry?.type === blockType ? streamEntry.key : state.lastStreamKeyByType[blockType]
+      const key = matchedStreamKey ?? allocateSegmentKey(state, blockType)
       const ensured = ensureTextPart(state, assistant.message, key, blockType)
       blocks.push(...ensured.blocks)
       if (text.length >= (ensured.part.content?.length ?? 0) && text !== ensured.part.content) {
@@ -358,6 +374,7 @@ function handleAssistantEvent(state: ClaudeSessionState, event: Record<string, u
       }
     } else if (blockType === "tool_use") {
       state.activeSegment = null
+      state.lastStreamKeyByType = {}
       const toolId = asString(block.id) ?? `tool-${state.parts.size + 1}`
       const toolName = asString(block.name) ?? "tool"
       const input = block.input
@@ -430,7 +447,9 @@ function handleResultMetrics(state: ClaudeSessionState, event: Record<string, un
     const cacheRead = numberFrom(usageRec.cache_read_input_tokens)
     const cacheWrite = numberFrom(usageRec.cache_creation_input_tokens)
     const total =
-      input !== undefined || output !== undefined ? (input ?? 0) + (output ?? 0) + (cacheRead ?? 0) : undefined
+      input !== undefined || output !== undefined
+        ? (input ?? 0) + (output ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+        : undefined
     const usage: TurnUsage = {
       ...(input !== undefined ? { input } : {}),
       ...(output !== undefined ? { output } : {}),
@@ -441,7 +460,7 @@ function handleResultMetrics(state: ClaudeSessionState, event: Record<string, un
     if (Object.keys(usage).length > 0) state.usage = usage
   }
   const cost = numberFrom(event.total_cost_usd)
-  if (cost !== undefined) state.costUsd = cost
+  if (cost !== undefined && cost > 0) state.costUsd = cost
   if (state.usage || state.costUsd !== undefined) {
     return [sessionUpdatedBlock(state, state.usage, state.costUsd)]
   }

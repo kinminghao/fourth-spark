@@ -1233,7 +1233,12 @@ function ConfigSection({
           <span className="text-xs font-medium text-fg-3">执行引擎</span>
           <select
             value={runtimeType}
-            onChange={(e) => setRuntimeType(e.target.value)}
+            onChange={(e) => {
+              setRuntimeType(e.target.value)
+              setModel("")
+              setVariant("")
+              setMode("")
+            }}
             className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
           >
             <option value="">跟随仓库默认</option>
