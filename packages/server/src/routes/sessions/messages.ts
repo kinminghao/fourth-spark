@@ -14,6 +14,7 @@ import { getSessionClient, getSessionRuntimeType, requireSessionClient } from ".
 import { parseBody } from "../../lib/validation"
 import { logger } from "../../middleware/logger"
 import { mergePersistedSessionConfig, readAntigravityConfigCache } from "../../runtimes/antigravity/config-cache"
+import { mergePersistedClaudeConfig, readClaudeConfigCache } from "../../runtimes/claude-code/config-cache"
 import { mergePersistedCodexConfig, readCodexConfigCache } from "../../runtimes/codex/config-cache"
 import {
   QuestionRejectBody,
@@ -104,6 +105,16 @@ export function registerMessageRoutes(app: Hono): void {
         (await readCodexConfigCache())
       return c.json({
         ...mergePersistedCodexConfig(persisted, defaults),
+        loaded: false,
+      })
+    }
+    if (rt === "claude-code") {
+      const defaults =
+        (await repoClient?.discoverDefaultConfig?.()) ??
+        repoClient?.getDefaultConfig?.() ??
+        (await readClaudeConfigCache())
+      return c.json({
+        ...mergePersistedClaudeConfig(persisted, defaults),
         loaded: false,
       })
     }

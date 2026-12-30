@@ -118,6 +118,7 @@ const RUNTIME_SWITCH_OPTIONS: Array<{ id: string; shortLabel: string; label: str
   { id: "opencode", shortLabel: "OC", label: "OpenCode" },
   { id: "antigravity", shortLabel: "AGY", label: "Antigravity" },
   { id: "codex", shortLabel: "CDX", label: "Codex" },
+  { id: "claude-code", shortLabel: "CC", label: "Claude Code" },
 ]
 
 function runtimeShortTag(runtimeType: string | null | undefined): string | null {
@@ -164,7 +165,10 @@ function NewSessionInput({
   const effectiveRuntime = runtimeOverride ?? selectedAgent?.runtimeType ?? activeRepo?.runtimeType ?? "opencode"
   const effectiveCapabilities = resolveCapabilities(effectiveRuntime, activeRepo, runtimes) ?? capabilities
   const usesSessionConfig =
-    effectiveCapabilities?.sessionConfig === true || effectiveRuntime === "antigravity" || effectiveRuntime === "codex"
+    effectiveCapabilities?.sessionConfig === true ||
+    effectiveRuntime === "antigravity" ||
+    effectiveRuntime === "codex" ||
+    effectiveRuntime === "claude-code"
   const attachmentsSupported = effectiveCapabilities?.attachments !== false
   const selectedIssueId = useIssueStore((state) => state.selectedIssueId)
   const linkedIssueLabel = useIssueStore((state) => {
@@ -175,7 +179,12 @@ function NewSessionInput({
   const [searchParams, setSearchParams] = useSearchParams()
 
   const buildAgentConfigOverrides = useCallback((agent: typeof selectedAgent, runtime: string) => {
-    if (!agent || (runtime !== "antigravity" && runtime !== "codex") || agent.runtimeType !== runtime) return {}
+    if (
+      !agent ||
+      (runtime !== "antigravity" && runtime !== "codex" && runtime !== "claude-code") ||
+      agent.runtimeType !== runtime
+    )
+      return {}
     const next: Record<string, string> = {}
     if (agent.model?.trim()) next.model = agent.model.trim()
     if (agent.variant?.trim()) next.thought_level = agent.variant.trim()
@@ -616,7 +625,9 @@ function NewSessionInput({
                           ? "bg-base text-success shadow-xs ring-1 ring-line/60"
                           : rt.id === "codex"
                             ? "bg-base text-warn shadow-xs ring-1 ring-line/60"
-                            : "bg-base text-accent shadow-xs ring-1 ring-line/60"
+                            : rt.id === "claude-code"
+                              ? "bg-base text-purple shadow-xs ring-1 ring-line/60"
+                              : "bg-base text-accent shadow-xs ring-1 ring-line/60"
                         : "text-fg-4 hover:text-fg-2",
                     )}
                   >

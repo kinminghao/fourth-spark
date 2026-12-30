@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm"
 import { Hono } from "hono"
 import { z } from "zod"
+import { isSessionConfigRuntime } from "../core/runtime-capabilities"
 import { db } from "../db/index"
 import {
   agentMemories,
@@ -282,7 +283,7 @@ globalCustomAgents.post("/", async (c) => {
 
   const runtimeType = body.runtimeType ?? null
   const baseAgent = body.baseAgent?.trim() ?? ""
-  if (runtimeType !== "antigravity" && runtimeType !== "codex") {
+  if (!isSessionConfigRuntime(runtimeType)) {
     if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
     const baseAgentError = await validateBaseAgent(baseAgent)
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
@@ -325,7 +326,7 @@ globalCustomAgents.put("/:id", async (c) => {
   if (err) return err
 
   const nextRuntimeType = body.runtimeType !== undefined ? body.runtimeType : (existing?.runtimeType ?? null)
-  if (body.baseAgent?.trim() && nextRuntimeType !== "antigravity" && nextRuntimeType !== "codex") {
+  if (body.baseAgent?.trim() && !isSessionConfigRuntime(nextRuntimeType)) {
     const baseAgentError = await validateBaseAgent(body.baseAgent.trim())
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
   }
@@ -436,7 +437,7 @@ globalCustomAgents.post("/import", async (c) => {
   const { agent: agentData, fragments: fragData = [] } = body
   const importRuntimeType = agentData.runtimeType ?? null
   const importBaseAgent = agentData.baseAgent?.trim() ?? ""
-  if (importRuntimeType !== "antigravity" && importRuntimeType !== "codex") {
+  if (!isSessionConfigRuntime(importRuntimeType)) {
     if (!importBaseAgent) return c.json({ error: "baseAgent is required" }, 400)
     const baseAgentError = await validateBaseAgent(importBaseAgent)
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)
@@ -520,7 +521,7 @@ repoCustomAgents.post("/", async (c) => {
 
   const runtimeType = body.runtimeType ?? null
   const baseAgent = body.baseAgent?.trim() ?? ""
-  if (runtimeType !== "antigravity" && runtimeType !== "codex") {
+  if (!isSessionConfigRuntime(runtimeType)) {
     if (!baseAgent) return c.json({ error: "baseAgent is required" }, 400)
     const baseAgentError = await validateBaseAgent(baseAgent)
     if (baseAgentError) return c.json({ error: baseAgentError }, 400)

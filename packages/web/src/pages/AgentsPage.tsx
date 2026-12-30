@@ -129,7 +129,11 @@ function SortableAgentCard({
             <p className="mt-0.5 truncate text-[11px] text-fg-4">
               <span className="font-mono">
                 {agent.baseAgent ||
-                  (agent.runtimeType === "antigravity" || agent.runtimeType === "codex" ? "default" : "")}
+                  (agent.runtimeType === "antigravity" ||
+                  agent.runtimeType === "codex" ||
+                  agent.runtimeType === "claude-code"
+                    ? "default"
+                    : "")}
               </span>
               {agent.mode && <span className="ml-1.5 text-success">· {agent.mode}</span>}
               {agent.model && <span className="ml-1.5 text-fg-4">· {agent.model}</span>}
@@ -251,7 +255,8 @@ function CustomAgentForm({
   >([])
   const isAntigravity = runtimeType === "antigravity"
   const isCodex = runtimeType === "codex"
-  const usesSessionConfig = isAntigravity || isCodex
+  const isClaudeCode = runtimeType === "claude-code"
+  const usesSessionConfig = isAntigravity || isCodex || isClaudeCode
 
   useEffect(() => {
     if (!usesSessionConfig && !baseAgent && baseAgents.length > 0) setBaseAgent(baseAgents[0].name)
@@ -402,7 +407,7 @@ function CustomAgentForm({
               setModel("")
               setVariant("")
               setMode("")
-              if (next === "antigravity" || next === "codex") {
+              if (next === "antigravity" || next === "codex" || next === "claude-code") {
                 setBaseAgent("")
               } else if (!baseAgent && baseAgents.length > 0) {
                 setBaseAgent(baseAgents[0].name)
@@ -417,9 +422,11 @@ function CustomAgentForm({
             <option value="claude-code">Claude Code</option>
           </select>
         </label>
-        {isAntigravity ? (
+        {isAntigravity || isClaudeCode ? (
           <label className="w-36">
-            <span className="text-xs font-medium text-fg-3">AGY Agent（可选）</span>
+            <span className="text-xs font-medium text-fg-3">
+              {isAntigravity ? "AGY Agent（可选）" : "Claude Agent（可选）"}
+            </span>
             <input
               type="text"
               value={baseAgent}
@@ -510,7 +517,7 @@ function CustomAgentForm({
                   )}
                   {sessionConfigThoughtChoices.map((opt) => (
                     <option key={opt.value} value={opt.value}>
-                      {opt.value}
+                      {opt.label || opt.value}
                     </option>
                   ))}
                 </>
@@ -551,6 +558,14 @@ function CustomAgentForm({
                   <option value="on-request">on-request（按需审批）</option>
                   <option value="untrusted">untrusted（严格审批）</option>
                   <option value="read-only">read-only（只读）</option>
+                  <option value="bypass">bypass（免审）</option>
+                </>
+              ) : isClaudeCode ? (
+                <>
+                  <option value="default">default（按需审批）</option>
+                  <option value="acceptEdits">acceptEdits（自动改文件）</option>
+                  <option value="plan">plan（规划只读）</option>
+                  <option value="auto">auto（智能审批）</option>
                   <option value="bypass">bypass（免审）</option>
                 </>
               ) : (

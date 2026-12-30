@@ -377,7 +377,7 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
                 : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "codex"
                   ? "需要本地安装 Codex CLI (codex) 并完成登录"
                   : runtimes.find((runtime) => runtime.id === runtimeType)?.id === "claude-code"
-                    ? "需要本地安装 Claude Code CLI"
+                    ? "需要本地安装 Claude Code CLI (claude) 并完成登录"
                     : "需要本地安装 OpenCode CLI"}
           </span>
           {runtimesError && (

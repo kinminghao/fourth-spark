@@ -105,7 +105,9 @@ export function InputBar({
   const activeSession = sessionProp !== undefined ? (sessionProp ?? undefined) : storeSession
   const usesSessionConfig =
     capabilities?.sessionConfig ??
-    (activeSession?.runtimeType === "antigravity" || activeSession?.runtimeType === "codex")
+    (activeSession?.runtimeType === "antigravity" ||
+      activeSession?.runtimeType === "codex" ||
+      activeSession?.runtimeType === "claude-code")
   const attachmentsSupported = capabilities?.attachments !== false
   const queueingSupported = capabilities?.queueing !== false
   const [sessionConfig, setLoadedSessionConfig] = useState<SessionConfig | null>(null)
