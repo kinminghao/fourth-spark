@@ -7,6 +7,7 @@ import { db } from "../db/index"
 import { fillDerivedSessionTitles } from "../db/query"
 import { customAgents, type RuntimeHealthEntry, sessions as sessionsTable } from "../db/schema"
 import { DEFAULT_COMMANDER_CONFIG_ID, getCommanderConfig, updateCommanderConfig } from "../lib/commander-config-service"
+import { type CommanderProfileExplorer, commanderProfileExplorer } from "../lib/commander-profile-explorer"
 import {
   deleteRepoProfile,
   getRepoProfile,
@@ -202,6 +203,12 @@ const ProbeCommanderNodeBody = z.object({
   runtimeType: z.string().min(1).max(60).optional(),
 })
 
+const RefreshRepoProfilesBody = z.object({
+  mode: z.enum(["single", "missing", "stale", "all"]).optional(),
+  repo: z.string().min(1).max(300).optional(),
+  force: z.boolean().optional(),
+})
+
 export interface CommanderNodeSummary {
   peerId: string
   peerName: string
@@ -315,6 +322,7 @@ export interface CommanderRouteDeps {
   updateHumanProfile?: typeof updateHumanProfile
   importRepoProfiles?: typeof importRepoProfiles
   deleteRepoProfile?: typeof deleteRepoProfile
+  profileExplorer?: Pick<CommanderProfileExplorer, "startRefresh" | "getRefreshJob" | "listRefreshJobs">
   listClusterNodes?: typeof listClusterNodes
   getLocalPeerIdentity?: typeof getLocalPeerIdentity
   updateLocalPeerIdentity?: typeof updateLocalPeerIdentity
@@ -344,6 +352,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
     importRepoProfiles: deps.importRepoProfiles ?? importRepoProfiles,
     deleteRepoProfile: deps.deleteRepoProfile ?? deleteRepoProfile,
   }
+  const profileExplorer = deps.profileExplorer ?? commanderProfileExplorer
   const nodeService = {
     listClusterNodes: deps.listClusterNodes ?? listClusterNodes,
     getLocalPeerIdentity: deps.getLocalPeerIdentity ?? getLocalPeerIdentity,
@@ -744,6 +753,54 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
       }
       return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
     }
+  })
+
+  routes.post("/profiles/refresh", async (c) => {
+    let payload: z.infer<typeof RefreshRepoProfilesBody> = {}
+    const rawText = await c.req.text().catch(() => "")
+    if (rawText.trim().length > 0) {
+      let parsedJson: unknown
+      try {
+        parsedJson = JSON.parse(rawText)
+      } catch {
+        return c.json({ error: "Invalid JSON body" }, 400)
+      }
+      const result = RefreshRepoProfilesBody.safeParse(parsedJson)
+      if (!result.success) {
+        const msg = result.error.issues
+          .map((i) => {
+            const path = i.path.length > 0 ? `${i.path.join(".")}: ` : ""
+            return `${path}${i.message}`
+          })
+          .join("; ")
+        return c.json({ error: msg || "Validation failed" }, 400)
+      }
+      payload = result.data
+    }
+
+    try {
+      const job = await profileExplorer.startRefresh(payload)
+      return c.json(job, 202)
+    } catch (e) {
+      if (e instanceof CommanderError) {
+        return c.json({ error: e.message }, e.status as ContentfulStatusCode)
+      }
+      return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    }
+  })
+
+  routes.get("/profiles/refresh-jobs", (c) => {
+    const items = profileExplorer.listRefreshJobs()
+    return c.json({ items, total: items.length })
+  })
+
+  routes.get("/profiles/refresh-jobs/:jobId", (c) => {
+    const jobId = c.req.param("jobId")
+    const job = profileExplorer.getRefreshJob(jobId)
+    if (!job) {
+      return c.json({ error: "Refresh job not found" }, 404)
+    }
+    return c.json(job)
   })
 
   routes.get("/profiles/:repoKey", async (c) => {

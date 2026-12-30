@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test"
 import { RUNTIME_INFO } from "../../../src/core/runtime-capabilities"
 import type { RuntimeCatalogResponse } from "../../../src/core/runtime-discovery"
 import { createDefaultCommanderConfig, mergeCommanderConfigUpdate } from "../../../src/lib/commander-config-service"
+import type { RefreshJobSnapshot } from "../../../src/lib/commander-profile-explorer"
 import type {
   CommanderRepoProfileRecord,
   CommanderRepoProfileView,
@@ -224,6 +225,107 @@ describe("commander config & profile routes", () => {
       body: JSON.stringify({ agentId: "missing-agent" }),
     })
     expect(errRes.status).toBe(404)
+  })
+
+  test("POST /profiles/refresh and GET /profiles/refresh-jobs(/:jobId) start and inspect async refresh jobs", async () => {
+    const sampleJob: RefreshJobSnapshot = {
+      id: "profjob_abc123",
+      mode: "missing",
+      status: "running",
+      total: 2,
+      completed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+      items: [
+        {
+          repoKey: "github.com/org/repo-a",
+          displayName: "repo-a",
+          targetPeerId: "peer-local",
+          targetPeerName: "MacBook-Pro",
+          targetRepoId: "r-a",
+          status: "queued",
+          delegationId: null,
+          error: null,
+          startedAt: null,
+          finishedAt: null,
+        },
+      ],
+      startedAt: 1_700_000_000_000,
+      finishedAt: null,
+    }
+
+    const startSpy = mock(async (input?: { mode?: string; repo?: string; force?: boolean }) => {
+      if (input?.mode === "single" && input.repo === "unknown-repo") {
+        throw new CommanderError("未找到目标仓库 (unknown-repo)", 404)
+      }
+      return {
+        ...sampleJob,
+        mode: (input?.mode as RefreshJobSnapshot["mode"]) ?? "missing",
+      }
+    })
+    const listJobsSpy = mock(() => [sampleJob])
+    const getJobSpy = mock((jobId: string) => (jobId === sampleJob.id ? sampleJob : null))
+    const getProfileSpy = mock(async () => null)
+
+    const app = createCommanderRoutes({
+      getRepoProfile: getProfileSpy,
+      profileExplorer: {
+        startRefresh: startSpy,
+        listRefreshJobs: listJobsSpy,
+        getRefreshJob: getJobSpy,
+      },
+    })
+
+    // Valid POST with JSON payload returns 202
+    const postRes = await app.request("/profiles/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "stale", force: true }),
+    })
+    expect(postRes.status).toBe(202)
+    const created = (await postRes.json()) as RefreshJobSnapshot
+    expect(created.id).toBe("profjob_abc123")
+    expect(created.mode).toBe("stale")
+    expect(startSpy).toHaveBeenCalledWith({ mode: "stale", force: true })
+
+    // Empty body POST defaults cleanly and returns 202
+    const emptyBodyRes = await app.request("/profiles/refresh", { method: "POST" })
+    expect(emptyBodyRes.status).toBe(202)
+    expect(startSpy).toHaveBeenCalledWith({})
+
+    // Invalid mode rejected with 400
+    const badModeRes = await app.request("/profiles/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "invalid-mode" }),
+    })
+    expect(badModeRes.status).toBe(400)
+
+    // mode: "single" with unknown repo returns 404
+    const notFoundSingleRes = await app.request("/profiles/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "single", repo: "unknown-repo" }),
+    })
+    expect(notFoundSingleRes.status).toBe(404)
+
+    // GET /profiles/refresh-jobs must NOT be shadowed by GET /profiles/:repoKey
+    const listRes = await app.request("/profiles/refresh-jobs")
+    expect(listRes.status).toBe(200)
+    const listBody = (await listRes.json()) as { items: RefreshJobSnapshot[]; total: number }
+    expect(listBody.total).toBe(1)
+    expect(listBody.items[0].id).toBe("profjob_abc123")
+    expect(getProfileSpy).not.toHaveBeenCalled()
+
+    // GET /profiles/refresh-jobs/:jobId returns job or 404
+    const getRes = await app.request("/profiles/refresh-jobs/profjob_abc123")
+    expect(getRes.status).toBe(200)
+    const got = (await getRes.json()) as RefreshJobSnapshot
+    expect(got.id).toBe("profjob_abc123")
+
+    const missingJobRes = await app.request("/profiles/refresh-jobs/profjob_missing")
+    expect(missingJobRes.status).toBe(404)
   })
 })
 
