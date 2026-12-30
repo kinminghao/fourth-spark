@@ -25,6 +25,7 @@ export interface PeerLiveState {
   latencyMs: number | null
   repoCount: number
   runningCount: number
+  consecutiveFailures: number
   lastError: string | null
   lastSyncError: string | null
   lastSyncSummary: PeerSyncSummary | null
@@ -77,7 +78,8 @@ interface PeerWsPool {
 }
 
 const HEARTBEAT_INTERVAL_MS = 15_000
-const PING_TIMEOUT_MS = 3_000
+const PING_TIMEOUT_MS = 5_000
+const PEER_OFFLINE_FAILURE_THRESHOLD = 2
 const FANOUT_TIMEOUT_MS = 3_500
 const WS_RECONNECT_BASE_MS = 2_000
 const WS_RECONNECT_MAX_MS = 30_000
@@ -168,6 +170,7 @@ class PeerManagerImpl {
         latencyMs: null,
         repoCount: 0,
         runningCount: 0,
+        consecutiveFailures: 0,
         lastError: null,
         lastSyncError: null,
         lastSyncSummary: null,
@@ -628,6 +631,7 @@ class PeerManagerImpl {
       live.latencyMs = Math.max(1, now - startTs)
       live.repoCount = hb.repoCount ?? 0
       live.runningCount = hb.runningCount ?? 0
+      live.consecutiveFailures = 0
       live.lastError = null
 
       await db
@@ -663,9 +667,15 @@ class PeerManagerImpl {
       return true
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      live.consecutiveFailures += 1
+      live.lastError = msg
+      // Require consecutive failures before flipping an online peer to offline so single Tailscale
+      // latency spikes never flap the peer offline/online and trigger unnecessary reloads.
+      if (prevStatus === "online" && live.consecutiveFailures < PEER_OFFLINE_FAILURE_THRESHOLD) {
+        return false
+      }
       live.status = "offline"
       live.latencyMs = null
-      live.lastError = msg
       if (prevStatus !== "offline") {
         this.broadcastChange({ type: "peers.changed", reason: "peer_offline", peerId: peer.id, ts: Date.now() })
       }

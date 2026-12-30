@@ -53,22 +53,33 @@ export const usePeerStore = create<PeerState>((set, get) => ({
   init: () => {
     void get().loadPeers()
     let refreshTimer: ReturnType<typeof setTimeout> | null = null
+    let pendingReloadRepos = false
+    let pendingReloadAgents = false
     const scheduleRefresh = (reloadRepos: boolean, reloadAgents: boolean) => {
+      if (reloadRepos) pendingReloadRepos = true
+      if (reloadAgents) pendingReloadAgents = true
       if (refreshTimer) clearTimeout(refreshTimer)
       refreshTimer = setTimeout(() => {
         refreshTimer = null
+        const doRepos = pendingReloadRepos
+        const doAgents = pendingReloadAgents
+        pendingReloadRepos = false
+        pendingReloadAgents = false
         void get().loadPeers()
-        if (reloadRepos) void useRepoStore.getState().loadRepos()
-        if (reloadAgents) void useCustomAgentStore.getState().loadAgents()
+        if (doRepos) void useRepoStore.getState().loadRepos({ silent: true })
+        if (doAgents) void useCustomAgentStore.getState().loadAgents()
       }, 300)
     }
 
     const unsub = eventTransport.subscribe(
       { kind: "peers" },
       {
-        onEvent: (eventName) => {
+        onEvent: (eventName, data) => {
           if (eventName === "peers.changed") {
-            scheduleRefresh(true, false)
+            const reason =
+              data && typeof data === "object" && "reason" in data ? String((data as { reason?: unknown }).reason) : ""
+            const affectsRepos = reason !== "sync_result" && reason !== "self_updated"
+            scheduleRefresh(affectsRepos, false)
           } else if (eventName === "sync.updated") {
             set({ lastSyncedAt: Date.now() })
             scheduleRefresh(false, true)
@@ -124,7 +135,7 @@ export const usePeerStore = create<PeerState>((set, get) => ({
     api.setActivePeerScope(normalized)
     set({ peerScope: normalized })
     // Refresh global cross-device views immediately
-    void useRepoStore.getState().loadRepos()
+    void useRepoStore.getState().loadRepos({ silent: true })
     void useInboxStore.getState().loadInbox()
     void useWorkStore.getState().loadOverview()
     const sessState = useSessionStore.getState()
@@ -150,7 +161,7 @@ export const usePeerStore = create<PeerState>((set, get) => ({
   addPeer: async (payload) => {
     const created = await api.addPeer(payload)
     await get().loadPeers()
-    void useRepoStore.getState().loadRepos()
+    void useRepoStore.getState().loadRepos({ silent: true })
     void useCustomAgentStore.getState().loadAgents()
     return created
   },
@@ -158,7 +169,7 @@ export const usePeerStore = create<PeerState>((set, get) => ({
   updatePeer: async (peerId, patch) => {
     const updated = await api.updatePeer(peerId, patch)
     await get().loadPeers()
-    void useRepoStore.getState().loadRepos()
+    void useRepoStore.getState().loadRepos({ silent: true })
     return updated
   },
 
@@ -169,13 +180,13 @@ export const usePeerStore = create<PeerState>((set, get) => ({
       set({ peerScope: "all" })
     }
     await get().loadPeers()
-    void useRepoStore.getState().loadRepos()
+    void useRepoStore.getState().loadRepos({ silent: true })
   },
 
   pingPeer: async (peerId) => {
     const res = await api.pingPeer(peerId)
     await get().loadPeers()
-    if (res.online) void useRepoStore.getState().loadRepos()
+    if (res.online) void useRepoStore.getState().loadRepos({ silent: true })
     return res.online
   },
 
