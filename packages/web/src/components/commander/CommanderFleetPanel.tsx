@@ -9,11 +9,14 @@ import {
   GitBranch,
   GitCommit,
   Laptop,
+  LayoutGrid,
   Loader2,
   Lock,
   MessageSquareText,
   Monitor,
+  Network,
   RefreshCw,
+  ScanSearch,
   Sparkles,
   X,
 } from "lucide-react"
@@ -26,8 +29,9 @@ import type {
 } from "../../lib/api-client"
 import * as api from "../../lib/api-client"
 import { useToastStore } from "../../stores/toast-store"
-import { Button, CountBadge, EmptyState, SearchInput, SelectInput, StatusPill } from "../ui"
+import { Button, CountBadge, EmptyState, SearchInput, SegmentedControl, SelectInput, StatusPill } from "../ui"
 import { CommanderProfileDrawer } from "./CommanderProfileDrawer"
+import { CommanderTopologyView } from "./CommanderTopologyView"
 import {
   DEFAULT_DOMAIN_GROUP,
   formatDomainGroupLabel,
@@ -79,6 +83,8 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
   const [activeJob, setActiveJob] = useState<CommanderRefreshJobSnapshot | null>(null)
   const [launchingMode, setLaunchingMode] = useState<CommanderProfileRefreshMode | null>(null)
   const [refreshingRepoKey, setRefreshingRepoKey] = useState<string | null>(null)
+  const [checkingStale, setCheckingStale] = useState(false)
+  const [viewMode, setViewMode] = useState<"cards" | "topology">("cards")
 
   // Filters
   const [query, setQuery] = useState("")
@@ -292,6 +298,29 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
       addToast(err instanceof Error ? err.message : "重新生成仓库画像失败", "error")
     } finally {
       setRefreshingRepoKey(null)
+    }
+  }
+
+  const handleCheckStale = async () => {
+    if (checkingStale) return
+    setCheckingStale(true)
+    try {
+      const result = await api.checkCommanderProfilesStale()
+      if (result.markedStale > 0) {
+        addToast(`已检测 ${result.checked} 个本地仓，标记 ${result.markedStale} 个为过期`, "info")
+        await loadData(false)
+      } else {
+        addToast(
+          result.checked > 0
+            ? `已检测 ${result.checked} 个本地仓，全部本地仓画像均保持最新`
+            : "全部本地仓画像均保持最新",
+          "success",
+        )
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "检测本地仓过期状态失败", "error")
+    } finally {
+      setCheckingStale(false)
     }
   }
 
@@ -536,6 +565,41 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
           </SelectInput>
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <SegmentedControl
+              value={viewMode}
+              onChange={setViewMode}
+              ariaLabel="舰队视图切换"
+              options={[
+                {
+                  value: "cards",
+                  label: (
+                    <>
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      卡片列表
+                    </>
+                  ),
+                },
+                {
+                  value: "topology",
+                  label: (
+                    <>
+                      <Network className="h-3.5 w-3.5" />
+                      依赖拓扑
+                    </>
+                  ),
+                },
+              ]}
+            />
+
+            <Button variant="secondary" size="sm" disabled={checkingStale} onClick={() => void handleCheckStale()}>
+              {checkingStale ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ScanSearch className="h-3.5 w-3.5" />
+              )}
+              检测过期
+            </Button>
+
             <Button
               variant="tint"
               size="sm"
@@ -585,8 +649,14 @@ export function CommanderFleetPanel({ onSummaryChange }: CommanderFleetPanelProp
           </div>
         </section>
 
-        {/* Grouped Cards */}
-        {groupedProfiles.length === 0 ? (
+        {/* Main Content: Cards or Dependency Topology */}
+        {viewMode === "topology" ? (
+          <CommanderTopologyView
+            profiles={filteredProfiles}
+            onSelectProfile={(profile) => setSelectedRepoKey(profile.repoKey)}
+            onTriggerRefreshMissing={() => void handleBatchRefresh("missing")}
+          />
+        ) : groupedProfiles.length === 0 ? (
           <div className="rounded-xl border border-line bg-surface py-12">
             <EmptyState
               icon={<Compass className="h-7 w-7 text-fg-4" />}

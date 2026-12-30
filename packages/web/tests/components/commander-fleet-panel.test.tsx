@@ -3,7 +3,9 @@ import { act, type ReactElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
 import { CommanderFleetPanel } from "../../src/components/commander/CommanderFleetPanel"
+import { setMermaidRendererForTest } from "../../src/components/MermaidBlock"
 import type { CommanderRefreshJobSnapshot, CommanderRepoProfile } from "../../src/lib/api-client"
+import { useToastStore } from "../../src/stores/toast-store"
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -38,6 +40,8 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
 }
 
 afterEach(() => {
+  setMermaidRendererForTest(null)
+  useToastStore.setState({ toasts: [] })
   while (mounted.length > 0) {
     const view = mounted.pop()
     if (!view) continue
@@ -322,5 +326,142 @@ describe("CommanderFleetPanel & CommanderProfileDrawer", () => {
     expect(patchBody.humanNotes).toBe("高优核心仓：合入前必须双人复核")
     expect(patchBody.pinnedFields).toContain("domainGroup")
     expect(patchBody.pinnedFields).toContain("summaryOneLiner")
+  })
+
+  test("switches between card list and dependency topology view and opens profile drawer from topology node", async () => {
+    setMermaidRendererForTest(async () => '<svg data-fleet-topology="ok"><rect width="10" height="10" /></svg>')
+    const profiles = makeProfiles()
+
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? "GET"
+      if (url === "/api/commander/profiles" && method === "GET") {
+        return new Response(JSON.stringify({ items: profiles, total: profiles.length }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/commander/profiles/refresh-jobs" && method === "GET") {
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch
+
+    const view = render(<CommanderFleetPanel />)
+    await flushPromises()
+
+    // Initially in card list mode
+    expect(view.container.querySelector('[data-repo-profile="github.com/acme/spark-core"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-testid="commander-topology-view"]')).toBeNull()
+
+    // Switch to dependency topology view
+    const topologyBtn = Array.from(view.container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("依赖拓扑"),
+    )
+    expect(topologyBtn).toBeTruthy()
+    act(() => {
+      topologyBtn?.click()
+    })
+    await flushPromises()
+
+    expect(view.container.querySelector('[data-testid="commander-topology-view"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-testid="mermaid-block"] svg[data-fleet-topology="ok"]')).toBeTruthy()
+
+    // Click repo node in topology view to open profile drawer
+    const nodeBtn = view.container.querySelector(
+      '[data-topology-node="github.com/acme/spark-core"]',
+    ) as HTMLButtonElement | null
+    expect(nodeBtn).toBeTruthy()
+    act(() => {
+      nodeBtn?.click()
+    })
+
+    const dialog = view.container.querySelector('[role="dialog"]')
+    expect(dialog).toBeTruthy()
+    expect(dialog?.textContent).toContain("spark-core")
+
+    // Switch back to card list
+    const cardsBtn = Array.from(view.container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("卡片列表"),
+    )
+    expect(cardsBtn).toBeTruthy()
+    act(() => {
+      cardsBtn?.click()
+    })
+    expect(view.container.querySelector('[data-testid="commander-topology-view"]')).toBeNull()
+    expect(view.container.querySelector('[data-repo-profile="github.com/acme/spark-core"]')).toBeTruthy()
+  })
+
+  test("triggers check-stale action, shows toast, and reloads profiles when stale repos are detected", async () => {
+    let profiles = makeProfiles()
+    let profileFetchCount = 0
+    let staleResponse = {
+      checked: 3,
+      markedStale: 1,
+      staleRepos: [{ repoKey: "github.com/acme/spark-core", displayName: "spark-core", reason: "commits_behind" }],
+    }
+    const requests: Array<{ url: string; method: string }> = []
+
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? "GET"
+      requests.push({ url, method })
+
+      if (url === "/api/commander/profiles" && method === "GET") {
+        profileFetchCount += 1
+        return new Response(JSON.stringify({ items: profiles, total: profiles.length }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/commander/profiles/refresh-jobs" && method === "GET") {
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/commander/profiles/check-stale" && method === "POST") {
+        if (staleResponse.markedStale > 0) {
+          profiles = [{ ...profiles[0], status: "stale" }, profiles[1]]
+        }
+        return new Response(JSON.stringify(staleResponse), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch
+
+    const view = render(<CommanderFleetPanel />)
+    await flushPromises()
+    expect(profileFetchCount).toBe(1)
+
+    // 1. Click "检测过期" when markedStale > 0 -> toast + auto reload
+    const checkStaleBtn = Array.from(view.container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("检测过期"),
+    )
+    expect(checkStaleBtn).toBeTruthy()
+    await act(async () => {
+      checkStaleBtn?.click()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    })
+
+    expect(requests.some((r) => r.method === "POST" && r.url === "/api/commander/profiles/check-stale")).toBe(true)
+    expect(profileFetchCount).toBe(2)
+    expect(useToastStore.getState().toasts.some((t) => t.message === "已检测 3 个本地仓，标记 1 个为过期")).toBe(true)
+
+    // 2. Click "检测过期" when markedStale === 0 -> "全部本地仓画像均保持最新" toast, no unnecessary reload
+    useToastStore.setState({ toasts: [] })
+    staleResponse = { checked: 3, markedStale: 0, staleRepos: [] }
+    await act(async () => {
+      checkStaleBtn?.click()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    })
+
+    expect(profileFetchCount).toBe(2)
+    expect(useToastStore.getState().toasts.some((t) => t.message.includes("全部本地仓画像均保持最新"))).toBe(true)
   })
 })
