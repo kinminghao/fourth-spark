@@ -213,13 +213,35 @@ export function buildCodexSessionConfig(
   }
 }
 
+export const CODEX_CONFIG_CACHE_TTL_MS = 5 * 60_000
+
+export interface CodexConfigCacheEntry {
+  config: SessionConfig
+  updatedAt: number
+  cliVersion?: string
+}
+
 export function resolveCodexConfigCachePath(overridePath?: string): string {
   const explicit = overridePath?.trim() || process.env.FOURTH_SPARK_CODEX_CONFIG_CACHE_PATH?.trim()
   if (explicit) return explicit
   return join(DATA_DIR, "codex-config-cache.json")
 }
 
-export async function readCodexConfigCache(overridePath?: string): Promise<SessionConfig | null> {
+export function isCodexConfigCacheFresh(
+  entry: CodexConfigCacheEntry | null | undefined,
+  options: { now?: number; ttlMs?: number; currentCliVersion?: string } = {},
+): boolean {
+  if (!entry) return false
+  const ttlMs = options.ttlMs ?? CODEX_CONFIG_CACHE_TTL_MS
+  const now = options.now ?? Date.now()
+  if (ttlMs <= 0) return false
+  if (!Number.isFinite(entry.updatedAt) || entry.updatedAt <= 0) return false
+  if (now - entry.updatedAt >= ttlMs) return false
+  if (options.currentCliVersion && entry.cliVersion !== options.currentCliVersion) return false
+  return true
+}
+
+export async function readCodexConfigCacheEntry(overridePath?: string): Promise<CodexConfigCacheEntry | null> {
   const path = resolveCodexConfigCachePath(overridePath)
   try {
     const raw = await readFile(path, "utf8")
@@ -228,23 +250,40 @@ export async function readCodexConfigCache(overridePath?: string): Promise<Sessi
     if (!isRecord(parsed) || !Array.isArray(parsed.configOptions) || parsed.configOptions.length === 0) {
       return null
     }
-    return {
+    const config: SessionConfig = {
       configOptions: parsed.configOptions,
       ...(parsed.models !== undefined ? { models: parsed.models } : {}),
       ...(parsed.modes !== undefined ? { modes: parsed.modes } : {}),
+    }
+    const updatedAt = typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0
+    const cliVersion = asString(parsed.cliVersion)
+    return {
+      config,
+      updatedAt,
+      ...(cliVersion ? { cliVersion } : {}),
     }
   } catch {
     return null
   }
 }
 
-export async function writeCodexConfigCache(config: SessionConfig, overridePath?: string): Promise<void> {
+export async function readCodexConfigCache(overridePath?: string): Promise<SessionConfig | null> {
+  const entry = await readCodexConfigCacheEntry(overridePath)
+  return entry?.config ?? null
+}
+
+export async function writeCodexConfigCache(
+  config: SessionConfig,
+  overridePath?: string,
+  meta?: { cliVersion?: string },
+): Promise<void> {
   if (!Array.isArray(config.configOptions) || config.configOptions.length === 0) return
   const path = resolveCodexConfigCachePath(overridePath)
   const payload = {
     configOptions: config.configOptions,
     ...(config.models !== undefined ? { models: config.models } : {}),
     ...(config.modes !== undefined ? { modes: config.modes } : {}),
+    ...(meta?.cliVersion ? { cliVersion: meta.cliVersion } : {}),
     updatedAt: Date.now(),
   }
   const tmpPath = `${path}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`

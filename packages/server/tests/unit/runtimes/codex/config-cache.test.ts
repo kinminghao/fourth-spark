@@ -5,9 +5,11 @@ import { join } from "node:path"
 import {
   buildCodexSessionConfig,
   CODEX_AUTO_APPROVE_MODE_ID,
+  isCodexConfigCacheFresh,
   mergePersistedCodexConfig,
   parseModelListResponse,
   readCodexConfigCache,
+  readCodexConfigCacheEntry,
   resolveCodexModePreset,
   writeCodexConfigCache,
 } from "../../../../src/runtimes/codex/config-cache"
@@ -137,5 +139,34 @@ describe("codex config-cache", () => {
     expect(byId.get("model")?.currentValue).toBe("gpt-5.5")
     expect(byId.get("thought_level")?.currentValue).toBe("high")
     expect(byId.get("mode")?.currentValue).toBe("bypass")
+  })
+
+  test("validates cache freshness against TTL and CLI version changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-config-ttl-"))
+    tempDirs.push(dir)
+    const cachePath = join(dir, "codex-config-cache.json")
+    const cfg = buildCodexSessionConfig([{ id: "gpt-6.3-astra", model: "gpt-6.3-astra", isDefault: true }], {})
+
+    await writeCodexConfigCache(cfg, cachePath, { cliVersion: "0.180.0" })
+    const entry = await readCodexConfigCacheEntry(cachePath)
+    expect(entry?.cliVersion).toBe("0.180.0")
+    const baseUpdatedAt = entry?.updatedAt ?? 0
+
+    // Fresh when version matches and within TTL
+    expect(
+      isCodexConfigCacheFresh(entry, { now: baseUpdatedAt + 1_000, ttlMs: 60_000, currentCliVersion: "0.180.0" }),
+    ).toBe(true)
+    // Stale when TTL elapsed
+    expect(
+      isCodexConfigCacheFresh(entry, { now: baseUpdatedAt + 60_000, ttlMs: 60_000, currentCliVersion: "0.180.0" }),
+    ).toBe(false)
+    // Stale when CLI version upgraded
+    expect(
+      isCodexConfigCacheFresh(entry, { now: baseUpdatedAt + 1_000, ttlMs: 60_000, currentCliVersion: "0.181.0" }),
+    ).toBe(false)
+    // Legacy cache without cliVersion is stale when currentCliVersion is known
+    const legacyEntry = { config: cfg, updatedAt: Date.now() }
+    expect(isCodexConfigCacheFresh(legacyEntry, { ttlMs: 60_000, currentCliVersion: "0.180.0" })).toBe(false)
+    expect(isCodexConfigCacheFresh(legacyEntry, { ttlMs: 60_000 })).toBe(true)
   })
 })

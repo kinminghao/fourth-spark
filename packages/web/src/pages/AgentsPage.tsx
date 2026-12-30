@@ -246,6 +246,9 @@ function CustomAgentForm({
   const [sessionConfigModelChoices, setSessionConfigModelChoices] = useState<Array<{ value: string; label: string }>>(
     [],
   )
+  const [sessionConfigThoughtChoices, setSessionConfigThoughtChoices] = useState<
+    Array<{ value: string; label: string }>
+  >([])
   const isAntigravity = runtimeType === "antigravity"
   const isCodex = runtimeType === "codex"
   const usesSessionConfig = isAntigravity || isCodex
@@ -257,6 +260,7 @@ function CustomAgentForm({
   useEffect(() => {
     if (!activeRepoId || !usesSessionConfig) {
       setSessionConfigModelChoices([])
+      setSessionConfigThoughtChoices([])
       return
     }
     let cancelled = false
@@ -266,10 +270,15 @@ function CustomAgentForm({
         if (cancelled) return
         const controls = getConfigControls(cfg)
         const modelCtrl = controls.find((c) => c.configId === "model")
+        const thoughtCtrl = controls.find((c) => c.configId === "thought_level")
         setSessionConfigModelChoices(modelCtrl?.options ?? [])
+        setSessionConfigThoughtChoices(thoughtCtrl?.options ?? [])
       })
       .catch(() => {
-        if (!cancelled) setSessionConfigModelChoices([])
+        if (!cancelled) {
+          setSessionConfigModelChoices([])
+          setSessionConfigThoughtChoices([])
+        }
       })
     return () => {
       cancelled = true
@@ -494,13 +503,32 @@ function CustomAgentForm({
           >
             <option value="">默认</option>
             {usesSessionConfig ? (
-              <>
-                <option value="low">low</option>
-                <option value="medium">medium</option>
-                <option value="high">high</option>
-                <option value="xhigh">xhigh</option>
-                {isAntigravity && <option value="max">max</option>}
-              </>
+              sessionConfigThoughtChoices.length > 0 ? (
+                <>
+                  {variant && !sessionConfigThoughtChoices.some((opt) => opt.value === variant) && (
+                    <option value={variant}>{variant}</option>
+                  )}
+                  {sessionConfigThoughtChoices.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.value}
+                    </option>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="xhigh">xhigh</option>
+                  <option value="max">max</option>
+                  {isCodex && (
+                    <>
+                      <option value="ultra">ultra</option>
+                      <option value="persistent">persistent</option>
+                    </>
+                  )}
+                </>
+              )
             ) : (
               <>
                 <option value="max">max</option>
