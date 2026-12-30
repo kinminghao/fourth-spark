@@ -14,6 +14,7 @@ import type { Message as ApiMessage, Session, SessionLinks, Todo } from "../lib/
 import { HIGHLIGHT_DURATION_MS } from "../lib/constants"
 import type { MarkdownFileContext, PreviewFileInfo } from "../lib/markdown-links"
 import type { RunViewMode } from "../stores/layout-store"
+import { DelegationPanel } from "./DelegationPanel"
 import { ExecutionBlock } from "./ExecutionBlock"
 import { SessionDecisionView } from "./SessionDecisionView"
 import { TodoProgressCompact } from "./TodoProgress"
@@ -295,6 +296,7 @@ export function SessionConversationBody({
           }}
           className="h-full overflow-y-auto"
         >
+          {sessionId && <DelegationPanel parentSessionId={sessionId} parentRepoId={repoId} parentStatus={status} />}
           {initialLoading ? (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="h-5 w-5 animate-spin text-fg-5" />

@@ -120,6 +120,13 @@
       "when": 1797200000000,
       "tag": "0016_peers_and_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0017_task_delegations",
+      "breakpoints": true
     }
   ]
 }

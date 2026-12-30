@@ -95,6 +95,8 @@ export function PeersSettingsSection() {
 
   const [peerName, setPeerName] = useState("")
   const [advertisedUrl, setAdvertisedUrl] = useState("")
+  const [tagsInput, setTagsInput] = useState("")
+  const [descriptionInput, setDescriptionInput] = useState("")
   const [showToken, setShowToken] = useState(false)
   const [copiedField, setCopiedField] = useState<string | null>(null)
   const [savingSelf, setSavingSelf] = useState(false)
@@ -119,6 +121,8 @@ export function PeersSettingsSection() {
     if (!self) return
     setPeerName(self.peerName)
     setAdvertisedUrl(self.advertisedUrl ?? self.detectedUrls[0] ?? "")
+    setTagsInput((self.tags ?? []).join(", "))
+    setDescriptionInput(self.description ?? "")
   }, [self])
 
   const copyValue = (key: string, text: string) => {
@@ -132,11 +136,17 @@ export function PeersSettingsSection() {
       addToast("设备名称不能为空", "error")
       return
     }
+    const parsedTags = tagsInput
+      .split(/[,，\s]+/)
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean)
     setSavingSelf(true)
     try {
       await updateSelf({
         peerName: peerName.trim(),
         advertisedUrl: advertisedUrl.trim() || null,
+        tags: [...new Set(parsedTags)],
+        description: descriptionInput.trim(),
       })
       addToast("本机身份信息已保存", "success")
     } catch (err) {
@@ -144,6 +154,15 @@ export function PeersSettingsSection() {
     } finally {
       setSavingSelf(false)
     }
+  }
+
+  const toggleSuggestedTag = (tag: string) => {
+    const current = tagsInput
+      .split(/[,，\s]+/)
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean)
+    const next = current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag]
+    setTagsInput(next.join(", "))
   }
 
   const handleRegenerateToken = async () => {
@@ -395,6 +414,57 @@ export function PeersSettingsSection() {
               </div>
             </div>
 
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-fg-3">节点能力标签（供 AI 路由任务）</span>
+                <input
+                  type="text"
+                  value={tagsInput}
+                  onChange={(e) => setTagsInput(e.target.value)}
+                  placeholder="逗号分隔，例如：gpu, docker, linux, ios-build"
+                  className="h-9 w-full rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+                />
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  <span className="text-[10px] text-fg-5">常用：</span>
+                  {["gpu", "docker", "macos", "linux", "ios-build", "high-mem", "prod-vpn"].map((tag) => {
+                    const active = tagsInput
+                      .split(/[,，\s]+/)
+                      .map((t) => t.trim().toLowerCase())
+                      .includes(tag)
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => toggleSuggestedTag(tag)}
+                        className={clsx(
+                          "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                          active
+                            ? "border-violet-500/45 bg-violet-500/15 text-violet-300"
+                            : "border-line bg-base text-fg-4 hover:border-line-hard hover:text-fg",
+                        )}
+                      >
+                        {tag}
+                      </button>
+                    )
+                  })}
+                </div>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-fg-3">节点角色说明（可选）</span>
+                <input
+                  type="text"
+                  value={descriptionInput}
+                  onChange={(e) => setDescriptionInput(e.target.value)}
+                  placeholder="例如：公司主力机，可访问内网数据库与 GPU 集群"
+                  className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-blue-500"
+                />
+                <p className="text-[10px] text-fg-5">
+                  AI 拆解并分发跨设备任务时会读取此说明与标签，自动挑选最合适的执行节点。
+                </p>
+              </label>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[11px] text-fg-4">
                 <Laptop className="h-3.5 w-3.5" />
@@ -527,9 +597,22 @@ export function PeersSettingsSection() {
                         <span>上次同步：{formatRelative(peer.lastSyncAt)}</span>
                       </div>
 
-                      {peer.capabilities?.runtimes && peer.capabilities.runtimes.length > 0 && (
+                      {peer.capabilities?.description && (
+                        <p className="text-[11px] text-fg-3">{peer.capabilities.description}</p>
+                      )}
+
+                      {((peer.capabilities?.tags && peer.capabilities.tags.length > 0) ||
+                        (peer.capabilities?.runtimes && peer.capabilities.runtimes.length > 0)) && (
                         <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                          {peer.capabilities.runtimes.map((rt) => (
+                          {peer.capabilities?.tags?.map((tag) => (
+                            <span
+                              key={`tag-${tag}`}
+                              className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 ring-1 ring-inset ring-violet-500/20"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                          {peer.capabilities?.runtimes?.map((rt) => (
                             <span
                               key={rt}
                               className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3"

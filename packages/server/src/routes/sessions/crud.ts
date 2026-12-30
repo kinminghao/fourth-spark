@@ -105,6 +105,7 @@ export function registerCrudRoutes(app: Hono): void {
         runtimeType: body.runtimeType,
         files,
         configOptions: body.configOptions,
+        inboxNotifyPolicy: body.inboxNotifyPolicy,
       })
 
       return c.json(
@@ -280,13 +281,20 @@ export function registerCrudRoutes(app: Hono): void {
     const liveSessionPromise = client ? client.getSession(sessionId).catch(() => null) : Promise.resolve(null)
     const statusPromise = resolveLiveSessionStatus(repoId, sessionId, client)
     const liveTodosPromise = client ? client.getTodos(sessionId).catch(() => null) : Promise.resolve(null)
+    const liveQuestionsPromise = client
+      ? client
+          .listQuestions()
+          .then((qs) => qs.filter((q) => q.sessionID === sessionId))
+          .catch(() => [])
+      : Promise.resolve([])
 
-    const [dbSession, liveSession, liveTodos, status, links] = await Promise.all([
+    const [dbSession, liveSession, liveTodos, status, links, pendingQuestions] = await Promise.all([
       getSessionFromDB(sessionId),
       liveSessionPromise,
       liveTodosPromise,
       statusPromise,
       getSessionLinksFromDB(sessionId),
+      liveQuestionsPromise,
     ])
 
     const session = liveSession
@@ -311,7 +319,7 @@ export function registerCrudRoutes(app: Hono): void {
     }
     const todos = liveTodos ?? (await getTodosFromDB(sessionId))
 
-    return c.json({ session: sessionWithTitle, todos, status, links })
+    return c.json({ session: sessionWithTitle, todos, status, links, pendingQuestions })
   })
 
   app.get("/config-defaults", async (c) => {

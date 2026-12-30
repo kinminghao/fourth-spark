@@ -6,6 +6,7 @@ import { Hono } from "hono"
 import { initRegistry } from "./core/registry"
 import { runMigrations } from "./db/migrate"
 import { BIND_HOST, HTTPS_PORT, initWorkerConfig, isAccountPoolMaster, PORT } from "./lib/config"
+import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
 import { acquireInstanceLock } from "./lib/instance-lock"
 import { qualifyRemoteRepoPayload } from "./lib/peers/federation"
 import { isPeerForwardedRequest, peerManager, shouldBypassLanHttpsRedirect } from "./lib/peers/peer-manager"
@@ -29,6 +30,7 @@ import { baseAgents } from "./routes/base-agents"
 import { boardRoutes } from "./routes/board"
 import { cloudRoutes } from "./routes/cloud"
 import { globalCustomAgents, repoCustomAgents } from "./routes/custom-agents"
+import { delegationRoutes } from "./routes/delegations"
 import { devRoutes } from "./routes/dev"
 import { events, globalEvents } from "./routes/events"
 import { eventWsHub, type WsClientData } from "./routes/events-ws"
@@ -133,6 +135,7 @@ app.get(
 // ---------------------------------------------------------------------------
 app.route("/api/repos", repoRoutes)
 app.route("/api/peers", peerRoutes)
+app.route("/api/delegations", delegationRoutes)
 app.route("/api/runtimes", runtimeRoutes)
 app.route("/api/fs", fsRoutes)
 app.route("/api/settings", settingsRoutes)
@@ -301,6 +304,7 @@ async function startup() {
 
   startSyncScheduler()
   startScheduledTaskEngine()
+  startDelegationMonitor()
   initAssetSyncHooks()
   await peerManager.start()
 
@@ -394,6 +398,7 @@ async function gracefulShutdown(signal: string) {
   logger.info({ signal }, "shutting down — stopping all opencode processes")
   stopSyncScheduler()
   stopScheduledTaskEngine()
+  stopDelegationMonitor()
   peerManager.stop()
   eventWsHub.closeAll()
   await Promise.race([runtimeManager.stopAll(), new Promise<void>((resolve) => setTimeout(resolve, 10_000))])

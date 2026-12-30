@@ -32,6 +32,8 @@ const UpdateSelfBody = z.object({
   advertisedUrl: z.string().max(300).nullable().optional(),
   regenerateToken: z.boolean().optional(),
   syncScope: SyncScopePatchSchema.optional(),
+  tags: z.array(z.string().max(40)).max(20).optional(),
+  description: z.string().max(300).optional(),
 })
 
 const AddPeerBody = z.object({
@@ -59,6 +61,8 @@ const HandshakeBody = z.object({
       version: z.string().optional(),
       hostname: z.string().optional(),
       platform: z.string().optional(),
+      tags: z.array(z.string().max(40)).max(20).optional(),
+      description: z.string().max(300).optional(),
     })
     .optional(),
 })

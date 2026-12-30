@@ -12,6 +12,8 @@ export const SETTING_PEER_SELF_NAME = "peer_self_name"
 export const SETTING_PEER_PAIR_TOKEN = "peer_pair_token"
 export const SETTING_PEER_ADVERTISED_URL = "peer_advertised_url"
 export const SETTING_PEER_SYNC_SCOPE = "peer_sync_scope"
+export const SETTING_PEER_SELF_TAGS = "peer_self_tags"
+export const SETTING_PEER_SELF_DESCRIPTION = "peer_self_description"
 
 const IDENTITY_KEYS = [
   SETTING_PEER_SELF_ID,
@@ -19,7 +21,34 @@ const IDENTITY_KEYS = [
   SETTING_PEER_PAIR_TOKEN,
   SETTING_PEER_ADVERTISED_URL,
   SETTING_PEER_SYNC_SCOPE,
+  SETTING_PEER_SELF_TAGS,
+  SETTING_PEER_SELF_DESCRIPTION,
 ] as const
+
+export function normalizePeerTags(raw: readonly string[] | null | undefined): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of raw) {
+    if (typeof item !== "string") continue
+    const cleaned = item.trim().toLowerCase().slice(0, 40)
+    if (!cleaned || seen.has(cleaned)) continue
+    seen.add(cleaned)
+    result.push(cleaned)
+    if (result.length >= 20) break
+  }
+  return result
+}
+
+function parsePeerTags(raw: string | undefined | null): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? normalizePeerTags(parsed) : []
+  } catch {
+    return []
+  }
+}
 
 function defaultPeerName(): string {
   const raw = hostname() || "fourth-spark"
@@ -105,6 +134,8 @@ let cachedIdentity: {
   pairToken: string
   advertisedUrl: string | null
   syncScope: PeerSyncScope
+  tags: string[]
+  description: string
 } | null = null
 
 export function invalidateIdentityCache(): void {
@@ -140,6 +171,8 @@ async function ensureIdentityLoaded() {
 
   const advertisedUrl = map.get(SETTING_PEER_ADVERTISED_URL)?.trim() || null
   const syncScope = parseSyncScope(map.get(SETTING_PEER_SYNC_SCOPE))
+  const tags = parsePeerTags(map.get(SETTING_PEER_SELF_TAGS))
+  const description = map.get(SETTING_PEER_SELF_DESCRIPTION)?.trim() ?? ""
 
   cachedIdentity = {
     peerId,
@@ -147,6 +180,8 @@ async function ensureIdentityLoaded() {
     pairToken,
     advertisedUrl,
     syncScope,
+    tags,
+    description,
   }
   return cachedIdentity
 }
@@ -157,6 +192,8 @@ export function getLocalCapabilities(): PeerCapabilities {
     version: APP_VERSION,
     hostname: defaultPeerName(),
     platform: platform(),
+    tags: cachedIdentity ? [...cachedIdentity.tags] : [],
+    description: cachedIdentity?.description ?? "",
   }
 }
 
@@ -174,6 +211,8 @@ export async function getLocalPeerIdentity(): Promise<PeerSelfInfo> {
     advertisedUrl: id.advertisedUrl ?? detectedUrls[0] ?? null,
     detectedUrls,
     runtimes: caps.runtimes,
+    tags: [...id.tags],
+    description: id.description,
     syncScope: { ...id.syncScope },
   }
 }
@@ -188,6 +227,8 @@ export async function updateLocalPeerIdentity(patch: {
   advertisedUrl?: string | null
   regenerateToken?: boolean
   syncScope?: Partial<PeerSyncScope>
+  tags?: string[]
+  description?: string
 }): Promise<PeerSelfInfo> {
   const current = await ensureIdentityLoaded()
 
@@ -222,6 +263,18 @@ export async function updateLocalPeerIdentity(patch: {
     }
     await upsertSetting(SETTING_PEER_SYNC_SCOPE, JSON.stringify(merged))
     current.syncScope = merged
+  }
+
+  if (patch.tags !== undefined) {
+    const normalizedTags = normalizePeerTags(patch.tags)
+    await upsertSetting(SETTING_PEER_SELF_TAGS, JSON.stringify(normalizedTags))
+    current.tags = normalizedTags
+  }
+
+  if (patch.description !== undefined) {
+    const cleanedDesc = patch.description.trim().slice(0, 300)
+    await upsertSetting(SETTING_PEER_SELF_DESCRIPTION, cleanedDesc)
+    current.description = cleanedDesc
   }
 
   return getLocalPeerIdentity()
