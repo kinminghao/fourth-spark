@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import type {
-  InboxItem,
-  WorkOverviewResponse,
-  WorkProjectItemsResponse,
-  WorkViewResponse,
-} from "../../src/lib/api-client"
+import type { InboxItem, WorkOverviewResponse, WorkViewResponse } from "../../src/lib/api-client"
 import { useInboxStore } from "../../src/stores/inbox-store"
 import { applyRepoOrder, useWorkStore } from "../../src/stores/work-store"
 
@@ -17,9 +12,6 @@ describe("useWorkStore", () => {
       overviewLoading: false,
       overviewLoaded: false,
       projectOrder: [],
-      expandedProjects: {},
-      projectItems: {},
-      projectLoading: {},
       stage: { kind: "inbox" },
       viewFilters: { repoId: null, agentId: null, q: "", state: "open" },
       viewData: null,
@@ -44,7 +36,7 @@ describe("useWorkStore", () => {
     globalThis.fetch = originalFetch
   })
 
-  test("loads overview, lazily expands project items, and preserves view filters across detail navigation", async () => {
+  test("loads overview, opens 3-tab project view defaulting to sessions, and preserves filters across back navigation", async () => {
     const calls: string[] = []
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString()
@@ -69,16 +61,31 @@ describe("useWorkStore", () => {
         return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } })
       }
 
-      if (url.startsWith("/api/work/projects/r1/items")) {
-        const res: WorkProjectItemsResponse = {
-          repoId: "r1",
-          repoName: "org/sdk",
-          sessions: [],
-          sessionsTotal: 2,
-          issues: [],
-          issuesTotal: 5,
-          pulls: [],
-          pullsTotal: 3,
+      if (url.startsWith("/api/work/views/recent")) {
+        const res: WorkViewResponse = {
+          viewId: "recent",
+          total: 1,
+          items: [
+            {
+              kind: "session",
+              id: "s1",
+              repoId: "r1",
+              repoName: "org/sdk",
+              title: "Fix build pipeline",
+              agent: "Coder",
+              customAgentId: null,
+              customAgentName: null,
+              runtimeType: "opencode",
+              liveStatus: "busy",
+              eventType: "running",
+              previewText: "",
+              todoDone: 0,
+              todoTotal: 0,
+              issueId: null,
+              completedAt: null,
+              updatedAt: 2000,
+            },
+          ],
         }
         return new Response(JSON.stringify(res), { status: 200, headers: { "Content-Type": "application/json" } })
       }
@@ -136,12 +143,22 @@ describe("useWorkStore", () => {
     await useWorkStore.getState().loadOverview()
     expect(useWorkStore.getState().overview?.viewCounts.issues).toBe(5)
 
-    useWorkStore.getState().toggleProject("r1")
-    expect(useWorkStore.getState().expandedProjects.r1).toBe(true)
-    await useWorkStore.getState().loadProjectItems("r1")
-    expect(useWorkStore.getState().projectItems.r1?.issuesTotal).toBe(5)
+    // Clicking a project defaults directly to sessions tab
+    await useWorkStore.getState().openProject("r1", "org/sdk")
+    expect(useWorkStore.getState().stage).toEqual({
+      kind: "project",
+      repoId: "r1",
+      repoName: "org/sdk",
+      tab: "sessions",
+    })
+    expect(
+      calls.some(
+        (u) => u.startsWith("/api/work/views/recent") && u.includes("repoId=r1") && u.includes("state=session"),
+      ),
+    ).toBe(true)
 
-    await useWorkStore.getState().openView("issues")
+    // Switching to issues tab and filtering preserves filters across detail back-navigation
+    await useWorkStore.getState().switchProjectTab("issues")
     await useWorkStore.getState().setViewFilters({ q: "USB" })
     expect(useWorkStore.getState().viewFilters.q).toBe("USB")
 
@@ -151,9 +168,11 @@ describe("useWorkStore", () => {
       issueId: "r1_42",
       issueNumber: 42,
       from: {
-        label: "全部 Issues",
-        viewId: "issues",
-        repoId: null,
+        kind: "project",
+        label: "sdk · Issues",
+        repoId: "r1",
+        repoName: "org/sdk",
+        tab: "issues",
         filters: { ...useWorkStore.getState().viewFilters },
       },
     })
@@ -161,7 +180,12 @@ describe("useWorkStore", () => {
     expect(useWorkStore.getState().issueDetail.issue?.number).toBe(42)
 
     await useWorkStore.getState().goBack()
-    expect(useWorkStore.getState().stage.kind).toBe("view")
+    expect(useWorkStore.getState().stage).toEqual({
+      kind: "project",
+      repoId: "r1",
+      repoName: "org/sdk",
+      tab: "issues",
+    })
     expect(useWorkStore.getState().viewFilters.q).toBe("USB")
     expect(calls.some((u) => u.includes("q=USB"))).toBe(true)
   })

@@ -54,7 +54,15 @@ function ViewIcon({ viewId }: { viewId: WorkViewId }) {
   }
 }
 
-function SessionListRow({ item, onSelect }: { item: WorkSessionItem; onSelect: () => void }) {
+export function SessionListRow({
+  item,
+  hideRepoBadge = false,
+  onSelect,
+}: {
+  item: WorkSessionItem
+  hideRepoBadge?: boolean
+  onSelect: () => void
+}) {
   const isBusy = item.liveStatus === "busy" || item.liveStatus === "retry"
   const agentLabel = item.customAgentName ?? item.agent
 
@@ -78,6 +86,10 @@ function SessionListRow({ item, onSelect }: { item: WorkSessionItem; onSelect: (
             <StatusPill tone="danger" icon={<AlertTriangle className="h-2.5 w-2.5" />}>
               出错
             </StatusPill>
+          ) : item.completedAt ? (
+            <StatusPill tone="neutral" icon={<CheckCircle2 className="h-2.5 w-2.5" />}>
+              已完成
+            </StatusPill>
           ) : (
             <StatusPill tone="success" icon={<CheckCircle2 className="h-2.5 w-2.5" />}>
               会话
@@ -90,11 +102,15 @@ function SessionListRow({ item, onSelect }: { item: WorkSessionItem; onSelect: (
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-fg-4">
-          <span className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
-            <Box className="h-2.5 w-2.5" />
-            {shortRepo(item.repoName)}
-          </span>
-          <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
+          {!hideRepoBadge && (
+            <>
+              <span className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                <Box className="h-2.5 w-2.5" />
+                {shortRepo(item.repoName)}
+              </span>
+              <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
+            </>
+          )}
           {agentLabel && (
             <AgentBadge name={agentLabel} agentId={item.customAgentId} size="xs" running={isBusy} clickable={false} />
           )}
@@ -111,14 +127,16 @@ function SessionListRow({ item, onSelect }: { item: WorkSessionItem; onSelect: (
   )
 }
 
-function IssueListRow({
+export function IssueListRow({
   item,
   canAssign,
+  hideRepoBadge = false,
   onSelect,
   onQuickAssign,
 }: {
   item: WorkIssueItem
   canAssign: boolean
+  hideRepoBadge?: boolean
   onSelect: () => void
   onQuickAssign: () => void
 }) {
@@ -164,11 +182,15 @@ function IssueListRow({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-4">
-          <span className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
-            <Box className="h-2.5 w-2.5" />
-            {shortRepo(item.repoName)}
-          </span>
-          <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
+          {!hideRepoBadge && (
+            <>
+              <span className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                <Box className="h-2.5 w-2.5" />
+                {shortRepo(item.repoName)}
+              </span>
+              <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
+            </>
+          )}
           {item.activeAgentName && (
             <AgentBadge name={item.activeAgentName} size="xs" running={item.activeAgentRunning} clickable={false} />
           )}
@@ -202,7 +224,15 @@ function IssueListRow({
   )
 }
 
-function PrListRow({ item, onSelect }: { item: WorkPrItem; onSelect: () => void }) {
+export function PrListRow({
+  item,
+  hideRepoBadge = false,
+  onSelect,
+}: {
+  item: WorkPrItem
+  hideRepoBadge?: boolean
+  onSelect: () => void
+}) {
   const isConflict = item.state === "open" && item.mergeable === "false"
   return (
     <li>
@@ -237,11 +267,15 @@ function PrListRow({ item, onSelect }: { item: WorkPrItem; onSelect: () => void 
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-fg-4">
-          <span className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
-            <Box className="h-2.5 w-2.5" />
-            {shortRepo(item.repoName)}
-          </span>
-          <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
+          {!hideRepoBadge && (
+            <>
+              <span className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-base px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                <Box className="h-2.5 w-2.5" />
+                {shortRepo(item.repoName)}
+              </span>
+              <PeerBadge peerName={item.peerName} isLocal={item.isLocal} />
+            </>
+          )}
           <span className="truncate font-mono text-[10px] text-fg-5">
             {item.headBranch} → {item.baseBranch}
           </span>

@@ -5,14 +5,12 @@ import type {
   Milestone,
   PersistentPullRequest,
   WorkOverviewResponse,
-  WorkProjectItemsResponse,
   WorkViewId,
   WorkViewResponse,
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { useInboxStore } from "./inbox-store"
 
-const EXPANDED_STORAGE_KEY = "fourth-spark:work-expanded-projects"
 const PROJECT_ORDER_STORAGE_KEY = "fourth-spark:work-project-order"
 
 function loadProjectOrderFromStorage(): string[] {
@@ -73,27 +71,23 @@ export function applyRepoOrder<T extends { id: string; name: string }>(
   })
 }
 
-function loadExpandedFromStorage(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(EXPANDED_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    const result: Record<string, boolean> = {}
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === "boolean") result[k] = v
-    }
-    return result
-  } catch {
-    return {}
-  }
+export type ProjectWorkTab = "sessions" | "issues" | "pulls"
+
+export const PROJECT_TAB_LABELS: Record<ProjectWorkTab, string> = {
+  sessions: "会话",
+  issues: "Issues",
+  pulls: "PRs",
 }
 
-function saveExpandedToStorage(map: Record<string, boolean>): void {
-  try {
-    localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Ignore quota/private mode errors
-  }
+function viewIdForProjectTab(tab: ProjectWorkTab): WorkViewId {
+  if (tab === "issues") return "issues"
+  if (tab === "pulls") return "pulls"
+  return "recent"
+}
+
+function defaultStateForProjectTab(tab: ProjectWorkTab): string {
+  if (tab === "sessions") return "session"
+  return "open"
 }
 
 export interface WorkViewFilters {
@@ -103,16 +97,27 @@ export interface WorkViewFilters {
   state: string
 }
 
-export interface WorkBackTarget {
-  label: string
-  viewId: WorkViewId
-  repoId: string | null
-  filters: WorkViewFilters
-}
+export type WorkBackTarget =
+  | {
+      kind?: "view"
+      label: string
+      viewId: WorkViewId
+      repoId: string | null
+      filters: WorkViewFilters
+    }
+  | {
+      kind: "project"
+      label: string
+      repoId: string
+      repoName: string
+      tab: ProjectWorkTab
+      filters: WorkViewFilters
+    }
 
 export type WorkStage =
   | { kind: "inbox"; itemKey?: string | null }
   | { kind: "view"; viewId: WorkViewId; repoId: string | null; title?: string }
+  | { kind: "project"; repoId: string; repoName: string; tab: ProjectWorkTab }
   | {
       kind: "session"
       repoId: string
@@ -172,10 +177,6 @@ interface WorkStoreState {
   overviewLoaded: boolean
   projectOrder: string[]
 
-  expandedProjects: Record<string, boolean>
-  projectItems: Record<string, WorkProjectItemsResponse>
-  projectLoading: Record<string, boolean>
-
   stage: WorkStage
   viewFilters: WorkViewFilters
   viewData: WorkViewResponse | null
@@ -186,8 +187,13 @@ interface WorkStoreState {
 
   loadOverview: (opts?: { silent?: boolean }) => Promise<void>
   reorderProjects: (orderedRepoIds: string[]) => Promise<void>
-  toggleProject: (repoId: string) => void
-  loadProjectItems: (repoId: string, opts?: { silent?: boolean }) => Promise<void>
+
+  openProject: (
+    repoId: string,
+    repoName: string,
+    opts?: { tab?: ProjectWorkTab; state?: string; preserveFilters?: boolean },
+  ) => Promise<void>
+  switchProjectTab: (tab: ProjectWorkTab) => Promise<void>
 
   openView: (
     viewId: WorkViewId,
@@ -248,10 +254,6 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
   overviewLoaded: false,
   projectOrder: loadProjectOrderFromStorage(),
 
-  expandedProjects: loadExpandedFromStorage(),
-  projectItems: {},
-  projectLoading: {},
-
   stage: { kind: "inbox" },
   viewFilters: EMPTY_FILTERS,
   viewData: null,
@@ -267,14 +269,6 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
       const serverOrder = overview.projects.map((p) => p.repoId)
       saveProjectOrderToStorage(serverOrder)
       set({ overview, projectOrder: serverOrder, overviewLoading: false, overviewLoaded: true })
-
-      // Refresh any already-expanded project trees silently so counts/items stay fresh.
-      const expanded = get().expandedProjects
-      for (const proj of overview.projects) {
-        if (expanded[proj.repoId] && !get().projectItems[proj.repoId]) {
-          void get().loadProjectItems(proj.repoId, { silent: true })
-        }
-      }
     } catch {
       set({ overviewLoading: false, overviewLoaded: true })
     }
@@ -299,31 +293,48 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
     }
   },
 
-  toggleProject(repoId) {
-    const next = !get().expandedProjects[repoId]
-    const updated = { ...get().expandedProjects, [repoId]: next }
-    saveExpandedToStorage(updated)
-    set({ expandedProjects: updated })
-    if (next) {
-      void get().loadProjectItems(repoId, { silent: Boolean(get().projectItems[repoId]) })
+  async openProject(repoId, repoName, opts) {
+    const tab: ProjectWorkTab = opts?.tab ?? "sessions"
+    const viewId = viewIdForProjectTab(tab)
+    const nextFilters: WorkViewFilters = opts?.preserveFilters
+      ? {
+          ...get().viewFilters,
+          repoId,
+          ...(opts.state !== undefined ? { state: opts.state } : {}),
+        }
+      : {
+          repoId,
+          agentId: null,
+          q: "",
+          state: opts?.state ?? defaultStateForProjectTab(tab),
+        }
+
+    const version = ++viewRequestVersion
+    set({
+      stage: { kind: "project", repoId, repoName, tab },
+      viewFilters: nextFilters,
+      viewLoading: true,
+    })
+
+    try {
+      const data = await api.listWorkViewItems(viewId, {
+        repoId,
+        agentId: nextFilters.agentId ?? undefined,
+        q: nextFilters.q.trim() || undefined,
+        state: nextFilters.state || undefined,
+      })
+      if (version !== viewRequestVersion) return
+      set({ viewData: data, viewLoading: false })
+    } catch {
+      if (version !== viewRequestVersion) return
+      set({ viewData: { viewId, items: [], total: 0 }, viewLoading: false })
     }
   },
 
-  async loadProjectItems(repoId, opts) {
-    if (!opts?.silent) {
-      set((state) => ({ projectLoading: { ...state.projectLoading, [repoId]: true } }))
-    }
-    try {
-      const data = await api.getWorkProjectItems(repoId, 5)
-      set((state) => ({
-        projectItems: { ...state.projectItems, [repoId]: data },
-        projectLoading: { ...state.projectLoading, [repoId]: false },
-      }))
-    } catch {
-      set((state) => ({
-        projectLoading: { ...state.projectLoading, [repoId]: false },
-      }))
-    }
+  async switchProjectTab(tab) {
+    const stage = get().stage
+    if (stage.kind !== "project") return
+    await get().openProject(stage.repoId, stage.repoName, { tab })
   },
 
   async openView(viewId, opts) {
@@ -364,16 +375,20 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
 
   async setViewFilters(patch) {
     const stage = get().stage
-    if (stage.kind !== "view") return
-    const nextFilters = { ...get().viewFilters, ...patch }
+    if (stage.kind !== "view" && stage.kind !== "project") return
+    const nextFilters =
+      stage.kind === "project"
+        ? { ...get().viewFilters, ...patch, repoId: stage.repoId }
+        : { ...get().viewFilters, ...patch }
+    const viewId = stage.kind === "project" ? viewIdForProjectTab(stage.tab) : stage.viewId
     const version = ++viewRequestVersion
     set({
-      stage: { ...stage, repoId: nextFilters.repoId },
+      stage: stage.kind === "view" ? { ...stage, repoId: nextFilters.repoId } : stage,
       viewFilters: nextFilters,
       viewLoading: true,
     })
     try {
-      const data = await api.listWorkViewItems(stage.viewId, {
+      const data = await api.listWorkViewItems(viewId, {
         repoId: nextFilters.repoId ?? undefined,
         agentId: nextFilters.agentId ?? undefined,
         q: nextFilters.q.trim() || undefined,
@@ -389,11 +404,12 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
 
   async refreshActiveView() {
     const stage = get().stage
-    if (stage.kind !== "view") return
+    if (stage.kind !== "view" && stage.kind !== "project") return
     const filters = get().viewFilters
+    const viewId = stage.kind === "project" ? viewIdForProjectTab(stage.tab) : stage.viewId
     const version = ++viewRequestVersion
     try {
-      const data = await api.listWorkViewItems(stage.viewId, {
+      const data = await api.listWorkViewItems(viewId, {
         repoId: filters.repoId ?? undefined,
         agentId: filters.agentId ?? undefined,
         q: filters.q.trim() || undefined,
@@ -525,6 +541,12 @@ export const useWorkStore = create<WorkStoreState>((set, get) => ({
   async goBack() {
     const stage = get().stage
     if ((stage.kind === "session" || stage.kind === "issue" || stage.kind === "pr") && stage.from) {
+      if (stage.from.kind === "project") {
+        const { repoId, repoName, tab, filters } = stage.from
+        set({ viewFilters: filters })
+        await get().openProject(repoId, repoName, { tab, preserveFilters: true })
+        return
+      }
       const { viewId, repoId, filters, label } = stage.from
       set({ viewFilters: filters })
       await get().openView(viewId, { repoId, title: label, preserveFilters: true })

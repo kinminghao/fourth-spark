@@ -888,59 +888,66 @@ export async function listWorkViewItems(
   }
 
   // `recent` — unified cross-repo feed of recent sessions + open issues + open PRs
+  const stateKind = params?.state // optional: "session" | "issue" | "pr" | "all"
+  const needIssues = !stateKind || stateKind === "all" || stateKind === "issue"
+  const needPrs = !stateKind || stateKind === "all" || stateKind === "pr"
+
   const [recentIssues, recentPrs] = await Promise.all([
-    db
-      .select({
-        id: issues.id,
-        repoId: issues.repoId,
-        repoName: repos.name,
-        number: issues.number,
-        title: issues.title,
-        state: issues.state,
-        labels: issues.labels,
-        milestoneTitle: milestones.title,
-        authorLogin: issues.authorLogin,
-        commentCount: issues.commentCount,
-        updatedAt: issues.updatedAt,
-      })
-      .from(issues)
-      .innerJoin(repos, eq(issues.repoId, repos.id))
-      .leftJoin(milestones, eq(issues.milestoneId, milestones.id))
-      .where(and(inArray(issues.repoId, targetRepoIds), eq(issues.state, "open")))
-      .orderBy(desc(issues.updatedAt))
-      .limit(80),
-    db
-      .select({
-        id: pullRequests.id,
-        repoId: pullRequests.repoId,
-        repoName: repos.name,
-        number: pullRequests.number,
-        title: pullRequests.title,
-        state: pullRequests.state,
-        headBranch: pullRequests.headBranch,
-        baseBranch: pullRequests.baseBranch,
-        mergeable: pullRequests.mergeable,
-        draft: pullRequests.draft,
-        additions: pullRequests.additions,
-        deletions: pullRequests.deletions,
-        changedFilesCount: pullRequests.changedFilesCount,
-        commentCount: pullRequests.commentCount,
-        authorLogin: pullRequests.authorLogin,
-        updatedAt: pullRequests.updatedAt,
-      })
-      .from(pullRequests)
-      .innerJoin(repos, eq(pullRequests.repoId, repos.id))
-      .where(and(inArray(pullRequests.repoId, targetRepoIds), eq(pullRequests.state, "open")))
-      .orderBy(desc(pullRequests.updatedAt))
-      .limit(80),
+    needIssues
+      ? db
+          .select({
+            id: issues.id,
+            repoId: issues.repoId,
+            repoName: repos.name,
+            number: issues.number,
+            title: issues.title,
+            state: issues.state,
+            labels: issues.labels,
+            milestoneTitle: milestones.title,
+            authorLogin: issues.authorLogin,
+            commentCount: issues.commentCount,
+            updatedAt: issues.updatedAt,
+          })
+          .from(issues)
+          .innerJoin(repos, eq(issues.repoId, repos.id))
+          .leftJoin(milestones, eq(issues.milestoneId, milestones.id))
+          .where(and(inArray(issues.repoId, targetRepoIds), eq(issues.state, "open")))
+          .orderBy(desc(issues.updatedAt))
+          .limit(80)
+      : Promise.resolve([]),
+    needPrs
+      ? db
+          .select({
+            id: pullRequests.id,
+            repoId: pullRequests.repoId,
+            repoName: repos.name,
+            number: pullRequests.number,
+            title: pullRequests.title,
+            state: pullRequests.state,
+            headBranch: pullRequests.headBranch,
+            baseBranch: pullRequests.baseBranch,
+            mergeable: pullRequests.mergeable,
+            draft: pullRequests.draft,
+            additions: pullRequests.additions,
+            deletions: pullRequests.deletions,
+            changedFilesCount: pullRequests.changedFilesCount,
+            commentCount: pullRequests.commentCount,
+            authorLogin: pullRequests.authorLogin,
+            updatedAt: pullRequests.updatedAt,
+          })
+          .from(pullRequests)
+          .innerJoin(repos, eq(pullRequests.repoId, repos.id))
+          .where(and(inArray(pullRequests.repoId, targetRepoIds), eq(pullRequests.state, "open")))
+          .orderBy(desc(pullRequests.updatedAt))
+          .limit(80)
+      : Promise.resolve([]),
   ])
 
-  const stateKind = params?.state // optional: "session" | "issue" | "pr" | "all"
   let combined: WorkListItem[] = []
   if (!stateKind || stateKind === "all" || stateKind === "session") {
     combined.push(...sessionRows.slice(0, 100).map(toWorkSession))
   }
-  if (!stateKind || stateKind === "all" || stateKind === "issue") {
+  if (needIssues) {
     combined.push(
       ...recentIssues.map(
         (r): WorkIssueItem => ({
@@ -963,7 +970,7 @@ export async function listWorkViewItems(
       ),
     )
   }
-  if (!stateKind || stateKind === "all" || stateKind === "pr") {
+  if (needPrs) {
     combined.push(
       ...recentPrs.map(
         (r): WorkPrItem => ({
@@ -1011,6 +1018,15 @@ export async function listWorkViewItems(
     })
   }
 
-  combined.sort((a, b) => b.updatedAt - a.updatedAt)
+  if (stateKind === "session") {
+    combined.sort((a, b) => {
+      const ar = a.kind === "session" && isRunningStatus(a.liveStatus) ? 0 : 1
+      const br = b.kind === "session" && isRunningStatus(b.liveStatus) ? 0 : 1
+      if (ar !== br) return ar - br
+      return b.updatedAt - a.updatedAt
+    })
+  } else {
+    combined.sort((a, b) => b.updatedAt - a.updatedAt)
+  }
   return { viewId, total: combined.length, items: combined.slice(offset, offset + limit) }
 }
