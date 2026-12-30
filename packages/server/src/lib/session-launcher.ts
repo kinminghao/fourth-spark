@@ -228,12 +228,20 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
       directory: cwd,
       runtimeType,
       runtimeSessionId: session.runtimeSessionId ?? session.id,
+      inboxNotifyPolicy: params.inboxNotifyPolicy ?? null,
       timeCreated: now,
       timeUpdated: now,
     })
     .onConflictDoUpdate({
       target: sessionsTable.id,
-      set: { repoId, workspaceId, issueId: params.issueId ?? null, customAgentId, timeUpdated: now },
+      set: {
+        repoId,
+        workspaceId,
+        issueId: params.issueId ?? null,
+        customAgentId,
+        ...(params.inboxNotifyPolicy ? { inboxNotifyPolicy: params.inboxNotifyPolicy } : {}),
+        timeUpdated: now,
+      },
     })
 
   // Merge resolved per-runtime Custom Agent / role defaults with explicit request overrides

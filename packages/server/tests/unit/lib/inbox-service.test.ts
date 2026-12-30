@@ -10,9 +10,11 @@ import {
   type InboxStateRecord,
   isInboxItemActivelyRunning,
   isSnoozeExpired,
+  parseExplicitInboxNotifyPolicy,
   parseInboxSources,
   resolveInboxItemKey,
   resolveInboxItemSource,
+  shouldSuppressSessionInboxEvent,
   sortInboxItems,
   subscribeInboxEvents,
   truncatePreview,
@@ -419,5 +421,49 @@ describe("inbox-service pure state machine", () => {
       snoozed: 0,
       archived: 0,
     })
+  })
+
+  test("parseExplicitInboxNotifyPolicy preserves null for regular user sessions", () => {
+    expect(parseExplicitInboxNotifyPolicy(null)).toBeNull()
+    expect(parseExplicitInboxNotifyPolicy(undefined)).toBeNull()
+    expect(parseExplicitInboxNotifyPolicy("unknown")).toBeNull()
+    expect(parseExplicitInboxNotifyPolicy("never")).toBe("never")
+    expect(parseExplicitInboxNotifyPolicy("errors_only")).toBe("errors_only")
+    expect(parseExplicitInboxNotifyPolicy("always")).toBe("always")
+  })
+
+  test("shouldSuppressSessionInboxEvent enforces never/errors_only/always/null semantics", () => {
+    // Normal user sessions (policy=null): never suppressed
+    expect(shouldSuppressSessionInboxEvent({ policy: null, eventType: "running", hasExistingRow: false })).toBe(false)
+    expect(shouldSuppressSessionInboxEvent({ policy: null, eventType: "completed", hasExistingRow: false })).toBe(false)
+
+    // Commander-dispatched child sessions (policy="never"): ALWAYS suppressed, even if row existed
+    for (const eventType of ["running", "completed", "error", "needs_input"] as const) {
+      expect(shouldSuppressSessionInboxEvent({ policy: "never", eventType, hasExistingRow: false })).toBe(true)
+      expect(shouldSuppressSessionInboxEvent({ policy: "never", eventType, hasExistingRow: true })).toBe(true)
+    }
+
+    // Non-commander delegated / default scheduled tasks (policy="errors_only"):
+    // suppress new running/completed, allow error/needs_input, and allow updates once already in inbox
+    expect(
+      shouldSuppressSessionInboxEvent({ policy: "errors_only", eventType: "running", hasExistingRow: false }),
+    ).toBe(true)
+    expect(
+      shouldSuppressSessionInboxEvent({ policy: "errors_only", eventType: "completed", hasExistingRow: false }),
+    ).toBe(true)
+    expect(shouldSuppressSessionInboxEvent({ policy: "errors_only", eventType: "error", hasExistingRow: false })).toBe(
+      false,
+    )
+    expect(
+      shouldSuppressSessionInboxEvent({ policy: "errors_only", eventType: "needs_input", hasExistingRow: false }),
+    ).toBe(false)
+    expect(
+      shouldSuppressSessionInboxEvent({ policy: "errors_only", eventType: "completed", hasExistingRow: true }),
+    ).toBe(false)
+
+    // Explicit always: never suppressed
+    expect(shouldSuppressSessionInboxEvent({ policy: "always", eventType: "completed", hasExistingRow: false })).toBe(
+      false,
+    )
   })
 })
