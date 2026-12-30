@@ -772,4 +772,101 @@ describe("CommanderProfileExplorer", () => {
     expect(explorer.getRefreshJob(createdIds[0])).toBeNull()
     expect(explorer.getRefreshJob(createdIds[54])?.status).toBe("completed")
   })
+
+  test("cancels timed-out child delegation before releasing node concurrency slot and ignores cancel errors", async () => {
+    const nodeLocal = makeNode("peer-local", "MacBook-Pro", true, [
+      {
+        id: "r-timeout-1",
+        remoteRepoId: "r-timeout-1",
+        name: "repo-timeout-1",
+        gitUrl: "https://github.com/org/repo-timeout-1.git",
+        localPath: "/repos/timeout-1",
+        status: "idle",
+        runtimeType: "claude-code",
+        worktreeEnabled: false,
+      },
+      {
+        id: "r-after-timeout",
+        remoteRepoId: "r-after-timeout",
+        name: "repo-after-timeout",
+        gitUrl: "https://github.com/org/repo-after-timeout.git",
+        localPath: "/repos/after-timeout",
+        status: "idle",
+        runtimeType: "claude-code",
+        worktreeEnabled: false,
+      },
+    ])
+
+    const profiles: CommanderRepoProfileView[] = [
+      makeProfileView({ repoKey: "github.com/org/repo-timeout-1", displayName: "repo-timeout-1", status: "empty" }),
+      makeProfileView({
+        repoKey: "github.com/org/repo-after-timeout",
+        displayName: "repo-after-timeout",
+        status: "empty",
+      }),
+    ]
+
+    const events: string[] = []
+    const cancelledIds: string[] = []
+    const config = createDefaultCommanderConfig()
+    config.routingPolicy.maxConcurrencyPerNode = 1
+
+    const explorer = new CommanderProfileExplorer({
+      listRepoProfiles: mock(async () => profiles),
+      listClusterNodes: mock(async () => [nodeLocal]),
+      getCommanderConfig: mock(async () => config),
+      setProfileStatus: mock(async (repoKey, status) => ({
+        ...makeProfileView({ repoKey, status }),
+        createdAt: 1,
+        updatedAt: 1,
+      })),
+      upsertMachineProfile: mock(async (input) => mergeMachineProfileUpdate(null, input)),
+      dispatchDelegatedTask: mock(async (params) => {
+        const id = `del_${params.repo}`
+        events.push(`dispatch:${params.repo}`)
+        return makeDelegation(id, params)
+      }),
+      waitForDelegations: mock(async (ids) => {
+        const id = ids[0]
+        if (id === "del_r-timeout-1") {
+          events.push("timeout:r-timeout-1")
+          return {
+            tasks: [makeDelegation(id, { parentSessionId: "p", parentRepoId: "__commander__", prompt: "x" })],
+            allDone: false,
+            waitingForHuman: false,
+            timedOut: true,
+          }
+        }
+        return {
+          tasks: [makeDelegation(id, { parentSessionId: "p", parentRepoId: "__commander__", prompt: "x" })],
+          allDone: true,
+          waitingForHuman: false,
+          timedOut: false,
+        }
+      }),
+      cancelDelegatedTask: mock(async (id: string) => {
+        cancelledIds.push(id)
+        events.push(`cancel_start:${id}`)
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        events.push(`cancel_throw:${id}`)
+        // Even if cancel throws, explorer must ignore it, fail the item, and release the slot
+        throw new Error("remote peer unreachable during cancel")
+      }),
+    })
+
+    const job = await explorer.startRefresh({ mode: "all" })
+    const done = await explorer.waitForJob(job.id)
+
+    expect(cancelledIds).toEqual(["del_r-timeout-1"])
+    expect(done?.status).toBe("completed")
+    expect(done?.failed).toBe(1)
+    expect(done?.succeeded).toBe(1)
+    expect(done?.items.find((i) => i.repoKey === "github.com/org/repo-timeout-1")?.error).toContain("超时")
+
+    // Verify cancel completed BEFORE the next queued repo on the same node was dispatched
+    const cancelThrowIdx = events.indexOf("cancel_throw:del_r-timeout-1")
+    const nextDispatchIdx = events.indexOf("dispatch:r-after-timeout")
+    expect(cancelThrowIdx).toBeGreaterThan(-1)
+    expect(nextDispatchIdx).toBeGreaterThan(cancelThrowIdx)
+  })
 })

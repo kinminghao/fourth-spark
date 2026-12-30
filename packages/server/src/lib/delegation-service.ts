@@ -1437,7 +1437,13 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
 
   if (!changed) return row
 
-  await db
+  const isEnteringTerminal = !isTerminalDelegationStatus(row.status) && isTerminalDelegationStatus(derived.status)
+  const whereClause =
+    !force && !isTerminalDelegationStatus(row.status)
+      ? and(eq(taskDelegations.id, row.id), inArray(taskDelegations.status, ["running", "needs_input"]))
+      : eq(taskDelegations.id, row.id)
+
+  const updatedRows = await db
     .update(taskDelegations)
     .set({
       status: derived.status,
@@ -1448,14 +1454,22 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
       finishedAt,
       updatedAt: now,
     })
-    .where(eq(taskDelegations.id, row.id))
+    .where(whereClause)
+    .returning({ id: taskDelegations.id })
 
-  // Passive runtime health feedback on transition to terminal completed/failed state
-  if (derived.status !== row.status && row.runtimeType) {
+  if (updatedRows.length === 0) {
+    const [latestRow] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, row.id))
+    return latestRow ?? row
+  }
+
+  // Passive runtime health feedback only when this update atomically transitioned a live row to terminal state
+  if (isEnteringTerminal && row.runtimeType) {
     const nodeKey = row.targetPeerId ?? LOCAL_NODE_KEY
+    const delegationHealthKey = (row.followupCount ?? 0) > 0 ? `${row.id}#${row.followupCount}` : row.id
     if (derived.status === "failed") {
       runtimeHealthTracker.recordFailure(nodeKey, row.runtimeType, {
         error: derived.error ?? "子任务执行失败",
+        delegationId: delegationHealthKey,
         now,
       })
     } else if (derived.status === "completed") {
@@ -1469,6 +1483,7 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
           runtimeHealthTracker.recordFailure(nodeKey, row.runtimeType, {
             kind: "silent_empty",
             durationMs,
+            delegationId: delegationHealthKey,
             now,
           })
         }

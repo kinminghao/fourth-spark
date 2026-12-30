@@ -6,7 +6,7 @@ import {
   type StartProfileRefreshInput,
 } from "../../lib/commander-profile-explorer"
 import { getRepoProfile, listRepoProfiles, updateHumanProfile } from "../../lib/commander-repo-profile-service"
-import { CommanderError } from "../../lib/commander-service"
+import { COMMANDER_WORKSPACE_ID, CommanderError } from "../../lib/commander-service"
 import { errorResult, textResult } from "./helpers"
 
 export interface CommanderProfileToolDeps {
@@ -25,10 +25,11 @@ const DEFAULT_PROFILE_TOOL_DEPS: CommanderProfileToolDeps = {
 
 export function registerCommanderProfileTools(
   server: McpServer,
-  _repoId: string,
+  repoId: string,
   _sessionId?: string,
   deps: CommanderProfileToolDeps = DEFAULT_PROFILE_TOOL_DEPS,
 ): void {
+  const isCommanderWorkspace = repoId === COMMANDER_WORKSPACE_ID
   // ── list_repo_profiles (Layer 1 compact directory) ───────────────────────
   server.registerTool(
     "list_repo_profiles",
@@ -100,9 +101,10 @@ export function registerCommanderProfileTools(
       try {
         const profile = await deps.getRepoProfile(repo)
         if (!profile) {
-          return errorResult(
-            `Repository profile not found for "${repo}". Call list_repo_profiles to inspect available repositories, or refresh_repo_profile to generate a profile.`,
-          )
+          const hint = isCommanderWorkspace
+            ? "Call list_repo_profiles to inspect available repositories, or refresh_repo_profile to generate a profile."
+            : "Call list_repo_profiles to inspect available repositories."
+          return errorResult(`Repository profile not found for "${repo}". ${hint}`)
         }
         return textResult({
           repoKey: profile.repoKey,
@@ -129,6 +131,12 @@ export function registerCommanderProfileTools(
       }
     },
   )
+
+  // Write-capable profile tools are strictly restricted to the __commander__ workspace
+  // to prevent delegated sub-sessions from bypassing MAX_DELEGATION_DEPTH or mutating profiles.
+  if (!isCommanderWorkspace) {
+    return
+  }
 
   // ── refresh_repo_profile ─────────────────────────────────────────────────
   server.registerTool(

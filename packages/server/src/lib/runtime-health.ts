@@ -16,6 +16,7 @@ export type RecordFailureInput =
       error?: string | null
       kind?: PassiveFailureKind
       durationMs?: number
+      delegationId?: string | null
       now?: number
     }
 
@@ -196,13 +197,25 @@ export interface RuntimeHealthTrackerOptions {
 }
 
 export class RuntimeHealthTracker {
+  private static readonly MAX_RECORDED_DELEGATION_IDS = 2_048
   private readonly cooldownMs: number
   private readonly nowFn: () => number
   private readonly states = new Map<string, Map<string, PassiveRuntimeState>>()
+  private readonly recordedFailureDelegations = new Set<string>()
 
   constructor(options: RuntimeHealthTrackerOptions = {}) {
     this.cooldownMs = options.cooldownMs ?? DEFAULT_RUNTIME_COOLDOWN_MS
     this.nowFn = options.now ?? (() => Date.now())
+  }
+
+  private rememberFailureDelegation(key: string): void {
+    this.recordedFailureDelegations.add(key)
+    if (this.recordedFailureDelegations.size > RuntimeHealthTracker.MAX_RECORDED_DELEGATION_IDS) {
+      const oldest = this.recordedFailureDelegations.values().next().value
+      if (oldest !== undefined) {
+        this.recordedFailureDelegations.delete(oldest)
+      }
+    }
   }
 
   private getActivePassiveState(nodeKey: string, runtimeType: string, now: number): PassiveRuntimeState | null {
@@ -264,6 +277,30 @@ export class RuntimeHealthTracker {
     const opts = typeof input === "string" ? { error: input } : input
     const now = opts.now ?? this.nowFn()
     const prev = this.getActivePassiveState(normalizedNode, rt, now)
+
+    const rawDelegationId = opts.delegationId?.trim()
+    const dedupeKey = rawDelegationId ? `${normalizedNode}:${rt}:${rawDelegationId}` : null
+    if (dedupeKey && this.recordedFailureDelegations.has(dedupeKey)) {
+      if (prev) {
+        return {
+          installed: true,
+          enabled: true,
+          health: prev.health,
+          reason: prev.reason,
+          checkedAt: prev.updatedAt,
+          ...(prev.cooldownUntil !== undefined ? { cooldownUntil: prev.cooldownUntil } : {}),
+        }
+      }
+      return {
+        installed: true,
+        enabled: true,
+        health: "healthy",
+        checkedAt: now,
+      }
+    }
+    if (dedupeKey) {
+      this.rememberFailureDelegation(dedupeKey)
+    }
 
     if (opts.kind === "silent_empty") {
       const consecutiveEmptyCount = (prev?.consecutiveEmptyCount ?? 0) + 1

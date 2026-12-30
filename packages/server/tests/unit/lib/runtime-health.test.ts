@@ -242,6 +242,65 @@ describe("RuntimeHealthTracker", () => {
     expect(resolved.codex.installed).toBe(false)
     expect(resolved.codex.health).toBe("unavailable")
   })
+
+  test("deduplicates repeated failure reports for the same delegationId to prevent false circuit breaking", () => {
+    let now = 1_700_000_000_000
+    const tracker = new RuntimeHealthTracker({ now: () => now })
+
+    // Generic failure: same delegationId reported twice by concurrent pollers -> counted once (degraded, not unavailable)
+    const first = tracker.recordFailure("local", "claude-code", {
+      error: "transient timeout",
+      delegationId: "del_dup_1",
+      now,
+    })
+    expect(first.health).toBe("degraded")
+    expect(first.cooldownUntil).toBeUndefined()
+
+    now += 1_000
+    const duplicate = tracker.recordFailure("local", "claude-code", {
+      error: "transient timeout",
+      delegationId: "del_dup_1",
+      now,
+    })
+    expect(duplicate.health).toBe("degraded")
+    expect(duplicate.cooldownUntil).toBeUndefined()
+
+    // Distinct delegationId triggers the 2nd strike -> unavailable
+    now += 1_000
+    const secondDistinct = tracker.recordFailure("local", "claude-code", {
+      error: "transient timeout",
+      delegationId: "del_dup_2",
+      now,
+    })
+    expect(secondDistinct.health).toBe("unavailable")
+    expect(secondDistinct.cooldownUntil).toBe(now + DEFAULT_RUNTIME_COOLDOWN_MS)
+
+    // Silent empty completion: same delegationId reported twice -> still degraded, not unavailable
+    const empty1 = tracker.recordFailure("peer-1", "antigravity", {
+      kind: "silent_empty",
+      durationMs: 2_500,
+      delegationId: "del_empty_1",
+      now,
+    })
+    expect(empty1.health).toBe("degraded")
+
+    const emptyDup = tracker.recordFailure("peer-1", "antigravity", {
+      kind: "silent_empty",
+      durationMs: 2_500,
+      delegationId: "del_empty_1",
+      now,
+    })
+    expect(emptyDup.health).toBe("degraded")
+    expect(emptyDup.cooldownUntil).toBeUndefined()
+
+    const empty2 = tracker.recordFailure("peer-1", "antigravity", {
+      kind: "silent_empty",
+      durationMs: 2_100,
+      delegationId: "del_empty_2",
+      now,
+    })
+    expect(empty2.health).toBe("unavailable")
+  })
 })
 
 describe("resolveDelegationRuntime (5-tier routing & fallback)", () => {

@@ -239,14 +239,6 @@ function toCommanderNodeSummary(node: ClusterNodeInfo): CommanderNodeSummary {
   }
 }
 
-function decodeRepoKeyParam(raw: string): string {
-  try {
-    return decodeURIComponent(raw)
-  } catch {
-    return raw
-  }
-}
-
 async function listCommanderSessionRows(limit = 50) {
   const commanderAgents = await db
     .select({ id: customAgents.id, name: customAgents.name })
@@ -804,7 +796,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
   })
 
   routes.get("/profiles/:repoKey", async (c) => {
-    const repoKey = decodeRepoKeyParam(c.req.param("repoKey"))
+    const repoKey = c.req.param("repoKey")
     const profile = await profileService.getRepoProfile(repoKey)
     if (!profile) {
       return c.json({ error: "Repository profile not found" }, 404)
@@ -813,7 +805,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
   })
 
   routes.patch("/profiles/:repoKey", async (c) => {
-    const repoKey = decodeRepoKeyParam(c.req.param("repoKey"))
+    const repoKey = c.req.param("repoKey")
     const [body, err] = await parseBody(c, UpdateRepoProfileBody)
     if (err) return err
 
@@ -829,7 +821,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
   })
 
   routes.delete("/profiles/:repoKey", async (c) => {
-    const repoKey = decodeRepoKeyParam(c.req.param("repoKey"))
+    const repoKey = c.req.param("repoKey")
     try {
       const result = await profileService.deleteRepoProfile(repoKey)
       if (!result.deleted) {

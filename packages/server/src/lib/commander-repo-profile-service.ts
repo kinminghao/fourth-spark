@@ -717,34 +717,67 @@ export async function upsertMachineProfile(input: MachineProfileUpdateInput): Pr
     throw new CommanderError("repoKey 不能为空", 400)
   }
 
-  const [existingRow] = await db
-    .select()
-    .from(commanderRepoProfiles)
-    .where(eq(commanderRepoProfiles.repoKey, repoKey))
-    .limit(1)
-
-  const existing = existingRow ? toRepoProfileRecord(existingRow) : null
   const updatedByPeerId = await resolveActorPeerId(input.updatedByPeerId)
-  const merged = mergeMachineProfileUpdate(existing, {
-    ...input,
-    repoKey,
-    updatedByPeerId,
-  })
 
-  await db
-    .insert(commanderRepoProfiles)
-    .values(merged)
-    .onConflictDoUpdate({
-      target: commanderRepoProfiles.repoKey,
-      set: {
+  return db.transaction(async (tx) => {
+    const [existingRow] = await tx
+      .select()
+      .from(commanderRepoProfiles)
+      .where(eq(commanderRepoProfiles.repoKey, repoKey))
+      .limit(1)
+      .for("update")
+
+    if (!existingRow) {
+      const created = mergeMachineProfileUpdate(null, {
+        ...input,
+        repoKey,
+        updatedByPeerId,
+      })
+      const inserted = await tx
+        .insert(commanderRepoProfiles)
+        .values(created)
+        .onConflictDoNothing({ target: commanderRepoProfiles.repoKey })
+        .returning()
+
+      if (inserted.length > 0) {
+        return toRepoProfileRecord(inserted[0])
+      }
+      // Lost concurrent insert race — lock the newly committed row below and merge cleanly
+    }
+
+    const lockedRow =
+      existingRow ??
+      (
+        await tx
+          .select()
+          .from(commanderRepoProfiles)
+          .where(eq(commanderRepoProfiles.repoKey, repoKey))
+          .limit(1)
+          .for("update")
+      )[0]
+
+    const existing = lockedRow ? toRepoProfileRecord(lockedRow) : null
+    const merged = mergeMachineProfileUpdate(existing, {
+      ...input,
+      repoKey,
+      updatedByPeerId,
+    })
+
+    if (!lockedRow) {
+      await tx.insert(commanderRepoProfiles).values(merged)
+      return merged
+    }
+
+    // Never touch humanNotes / pinnedFields on machine refresh updates
+    await tx
+      .update(commanderRepoProfiles)
+      .set({
         displayName: merged.displayName,
         gitUrl: merged.gitUrl,
         domainGroup: merged.domainGroup,
         summaryOneLiner: merged.summaryOneLiner,
         structuredData: merged.structuredData,
         profileMarkdown: merged.profileMarkdown,
-        humanNotes: merged.humanNotes,
-        pinnedFields: merged.pinnedFields,
         status: merged.status,
         analyzedCommitSha: merged.analyzedCommitSha,
         analyzedBranch: merged.analyzedBranch,
@@ -754,10 +787,11 @@ export async function upsertMachineProfile(input: MachineProfileUpdateInput): Pr
         lastError: merged.lastError,
         updatedByPeerId: merged.updatedByPeerId,
         updatedAt: merged.updatedAt,
-      },
-    })
+      })
+      .where(eq(commanderRepoProfiles.repoKey, repoKey))
 
-  return merged
+    return merged
+  })
 }
 
 export async function updateHumanProfile(
@@ -769,52 +803,109 @@ export async function updateHumanProfile(
     throw new CommanderError("repoKey 不能为空", 400)
   }
 
-  let [existingRow] = await db
-    .select()
+  // Resolve target repoKey & optional cluster view before opening DB transaction
+  let targetRepoKey = keyInput
+  let matchedView: CommanderRepoProfileView | null = null
+  const [probeRow] = await db
+    .select({ repoKey: commanderRepoProfiles.repoKey })
     .from(commanderRepoProfiles)
     .where(eq(commanderRepoProfiles.repoKey, keyInput))
     .limit(1)
 
-  let matchedView: CommanderRepoProfileView | null = null
-  if (!existingRow) {
+  if (!probeRow) {
     matchedView = await getRepoProfile(keyInput)
     if (!matchedView) {
       throw new CommanderError(`未找到仓库画像 (${keyInput})`, 404)
     }
-    if (matchedView.persisted) {
-      const [found] = await db
-        .select()
-        .from(commanderRepoProfiles)
-        .where(eq(commanderRepoProfiles.repoKey, matchedView.repoKey))
-        .limit(1)
-      existingRow = found
-    }
+    targetRepoKey = matchedView.repoKey
   }
 
   const now = Date.now()
   const updatedByPeerId = await resolveActorPeerId(patch.updatedByPeerId)
 
-  if (existingRow) {
-    const existing = toRepoProfileRecord(existingRow)
-    const nextRecord: CommanderRepoProfileRecord = {
-      ...existing,
-      displayName: cleanOptionalString(patch.displayName) ?? existing.displayName,
-      domainGroup:
-        patch.domainGroup !== undefined
-          ? (cleanOptionalString(patch.domainGroup) ?? DEFAULT_DOMAIN_GROUP)
-          : existing.domainGroup,
-      summaryOneLiner:
-        patch.summaryOneLiner !== undefined ? cleanNullableString(patch.summaryOneLiner) : existing.summaryOneLiner,
-      humanNotes: patch.humanNotes !== undefined ? patch.humanNotes : existing.humanNotes,
-      pinnedFields: patch.pinnedFields !== undefined ? cleanStringList(patch.pinnedFields) : existing.pinnedFields,
-      profileMarkdown: patch.profileMarkdown !== undefined ? (patch.profileMarkdown ?? null) : existing.profileMarkdown,
-      structuredData:
-        patch.structuredData !== undefined ? normalizeStructuredData(patch.structuredData) : existing.structuredData,
-      updatedByPeerId,
-      updatedAt: now,
+  const applyHumanPatch = (existing: CommanderRepoProfileRecord): CommanderRepoProfileRecord => ({
+    ...existing,
+    displayName: cleanOptionalString(patch.displayName) ?? existing.displayName,
+    domainGroup:
+      patch.domainGroup !== undefined
+        ? (cleanOptionalString(patch.domainGroup) ?? DEFAULT_DOMAIN_GROUP)
+        : existing.domainGroup,
+    summaryOneLiner:
+      patch.summaryOneLiner !== undefined ? cleanNullableString(patch.summaryOneLiner) : existing.summaryOneLiner,
+    humanNotes: patch.humanNotes !== undefined ? patch.humanNotes : existing.humanNotes,
+    pinnedFields: patch.pinnedFields !== undefined ? cleanStringList(patch.pinnedFields) : existing.pinnedFields,
+    profileMarkdown: patch.profileMarkdown !== undefined ? (patch.profileMarkdown ?? null) : existing.profileMarkdown,
+    structuredData:
+      patch.structuredData !== undefined ? normalizeStructuredData(patch.structuredData) : existing.structuredData,
+    updatedByPeerId,
+    updatedAt: now,
+  })
+
+  return db.transaction(async (tx) => {
+    const [existingRow] = await tx
+      .select()
+      .from(commanderRepoProfiles)
+      .where(eq(commanderRepoProfiles.repoKey, targetRepoKey))
+      .limit(1)
+      .for("update")
+
+    if (!existingRow) {
+      // Materialize a cluster repo that hasn't been analyzed yet so humans can annotate/pin it immediately
+      if (!matchedView) {
+        throw new CommanderError(`未找到仓库画像 (${keyInput})`, 404)
+      }
+      const created: CommanderRepoProfileRecord = {
+        repoKey: targetRepoKey,
+        displayName: cleanOptionalString(patch.displayName) ?? matchedView.displayName,
+        gitUrl: matchedView.gitUrl,
+        domainGroup: cleanOptionalString(patch.domainGroup) ?? DEFAULT_DOMAIN_GROUP,
+        summaryOneLiner: patch.summaryOneLiner !== undefined ? cleanNullableString(patch.summaryOneLiner) : null,
+        structuredData: patch.structuredData !== undefined ? normalizeStructuredData(patch.structuredData) : null,
+        profileMarkdown: patch.profileMarkdown !== undefined ? (patch.profileMarkdown ?? null) : null,
+        humanNotes: patch.humanNotes ?? "",
+        pinnedFields: patch.pinnedFields !== undefined ? cleanStringList(patch.pinnedFields) : [],
+        status: "empty",
+        analyzedCommitSha: null,
+        analyzedBranch: null,
+        analyzedPeerId: null,
+        analyzedAt: null,
+        lastDelegationId: null,
+        lastError: null,
+        updatedByPeerId,
+        createdAt: now,
+        updatedAt: now,
+      }
+
+      const inserted = await tx
+        .insert(commanderRepoProfiles)
+        .values(created)
+        .onConflictDoNothing({ target: commanderRepoProfiles.repoKey })
+        .returning()
+
+      if (inserted.length > 0) {
+        return toRepoProfileRecord(inserted[0])
+      }
+      // Lost concurrent insert race — fall through to lock and update the newly inserted row
     }
 
-    await db
+    const lockedRow =
+      existingRow ??
+      (
+        await tx
+          .select()
+          .from(commanderRepoProfiles)
+          .where(eq(commanderRepoProfiles.repoKey, targetRepoKey))
+          .limit(1)
+          .for("update")
+      )[0]
+
+    if (!lockedRow) {
+      throw new CommanderError(`未找到仓库画像 (${keyInput})`, 404)
+    }
+
+    const nextRecord = applyHumanPatch(toRepoProfileRecord(lockedRow))
+
+    await tx
       .update(commanderRepoProfiles)
       .set({
         displayName: nextRecord.displayName,
@@ -827,40 +918,10 @@ export async function updateHumanProfile(
         updatedByPeerId: nextRecord.updatedByPeerId,
         updatedAt: nextRecord.updatedAt,
       })
-      .where(eq(commanderRepoProfiles.repoKey, existing.repoKey))
+      .where(eq(commanderRepoProfiles.repoKey, nextRecord.repoKey))
 
     return nextRecord
-  }
-
-  // Materialize a cluster repo that hasn't been analyzed yet so humans can annotate/pin it immediately
-  if (!matchedView) {
-    throw new CommanderError(`未找到仓库画像 (${keyInput})`, 404)
-  }
-  const repoKey = matchedView.repoKey
-  const created: CommanderRepoProfileRecord = {
-    repoKey,
-    displayName: cleanOptionalString(patch.displayName) ?? matchedView.displayName,
-    gitUrl: matchedView.gitUrl,
-    domainGroup: cleanOptionalString(patch.domainGroup) ?? DEFAULT_DOMAIN_GROUP,
-    summaryOneLiner: patch.summaryOneLiner !== undefined ? cleanNullableString(patch.summaryOneLiner) : null,
-    structuredData: patch.structuredData !== undefined ? normalizeStructuredData(patch.structuredData) : null,
-    profileMarkdown: patch.profileMarkdown !== undefined ? (patch.profileMarkdown ?? null) : null,
-    humanNotes: patch.humanNotes ?? "",
-    pinnedFields: patch.pinnedFields !== undefined ? cleanStringList(patch.pinnedFields) : [],
-    status: "empty",
-    analyzedCommitSha: null,
-    analyzedBranch: null,
-    analyzedPeerId: null,
-    analyzedAt: null,
-    lastDelegationId: null,
-    lastError: null,
-    updatedByPeerId,
-    createdAt: now,
-    updatedAt: now,
-  }
-
-  await db.insert(commanderRepoProfiles).values(created)
-  return created
+  })
 }
 
 export async function importRepoProfiles(

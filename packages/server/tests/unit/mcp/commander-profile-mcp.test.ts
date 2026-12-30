@@ -300,6 +300,9 @@ describe("Layer 0 slim Commander instructions", () => {
     expect(instructions).toContain("request_human_approval")
     expect(instructions).toContain("list_pending_approvals")
     expect(instructions).toContain("acceptance_criteria")
+    // search_workspace is local-only and must not be lumped into peer~ cross-peer inspection tools
+    expect(instructions).toContain("local workspace search: `search_workspace`")
+    expect(instructions).not.toContain("`search_repo_code`, `search_workspace`")
 
     // Must NOT leak per-repo paths, gitUrls, 200-char summaries, or node descriptions
     expect(instructions).not.toContain("/Users/dev/secret-workspace/")
@@ -570,6 +573,61 @@ describe("Commander Profile MCP Tools (Layer 1/2, refresh, human notes)", () => 
       8,
     )
     expect((emptyPatchResp.result as { isError?: boolean }).isError).toBe(true)
+  })
+
+  test("restricts refresh_repo_profile and update_repo_profile_notes exclusively to __commander__ workspace", async () => {
+    const sampleProfiles = makeSampleProfiles()
+    let refreshInvoked = false
+    let updateInvoked = false
+
+    const profileDeps: CommanderProfileToolDeps = {
+      listRepoProfiles: async () => sampleProfiles,
+      getRepoProfile: async (identifier) => sampleProfiles.find((p) => p.repoKey === identifier) ?? null,
+      startRefresh: async () => {
+        refreshInvoked = true
+        throw new Error("should not be called from business repo session")
+      },
+      updateHumanProfile: async () => {
+        updateInvoked = true
+        throw new Error("should not be called from business repo session")
+      },
+    }
+
+    const businessHandler = createMcpHandler(() =>
+      buildGitMcpServer("repo-business-subsession", "sess-sub-depth-2", {
+        repoDeps: { listRepos: async () => [] },
+        profileDeps,
+        isCommander: true,
+      }),
+    )
+
+    await rpc(businessHandler, "initialize", {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "sub-agent", version: "1.0.0" },
+    })
+
+    const toolsResp = await rpc(businessHandler, "tools/list", {}, 2)
+    const toolNames = ((toolsResp.result as { tools: Array<{ name: string }> }).tools ?? []).map((t) => t.name)
+
+    // Read-only profile tools remain available
+    expect(toolNames).toContain("list_repo_profiles")
+    expect(toolNames).toContain("get_repo_profile")
+    // Write-capable profile tools must NOT be registered outside __commander__
+    expect(toolNames).not.toContain("refresh_repo_profile")
+    expect(toolNames).not.toContain("update_repo_profile_notes")
+
+    // Attempting to call unregistered refresh_repo_profile fails without invoking startRefresh
+    const callResp = await rpc(
+      businessHandler,
+      "tools/call",
+      { name: "refresh_repo_profile", arguments: { mode: "all" } },
+      3,
+    )
+    const hasError = Boolean(callResp.error) || Boolean((callResp.result as { isError?: boolean } | undefined)?.isError)
+    expect(hasError).toBe(true)
+    expect(refreshInvoked).toBe(false)
+    expect(updateInvoked).toBe(false)
   })
 })
 

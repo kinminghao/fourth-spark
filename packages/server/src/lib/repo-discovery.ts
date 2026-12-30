@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { isAbsolute, join, relative } from "node:path"
 import { runGit } from "./git-runner"
 import { parseGitUrl } from "./git-url"
 
@@ -78,11 +78,25 @@ const MAX_SUMMARY_LENGTH = 200
 const MAX_DOC_EXCERPT_CHARS = 3_000
 const MAX_READ_BYTES = 64 * 1024
 
-function safeReadHead(filePath: string, maxBytes = MAX_READ_BYTES): string | null {
+function isInsideRepoRoot(repoRoot: string, filePath: string): string | null {
   try {
-    const stat = statSync(filePath)
+    const realRoot = realpathSync(repoRoot)
+    const realTarget = realpathSync(filePath)
+    const rel = relative(realRoot, realTarget)
+    if (rel.startsWith("..") || isAbsolute(rel)) return null
+    return realTarget
+  } catch {
+    return null
+  }
+}
+
+function safeReadHead(filePath: string, repoRoot: string, maxBytes = MAX_READ_BYTES): string | null {
+  try {
+    const realTarget = isInsideRepoRoot(repoRoot, filePath)
+    if (!realTarget) return null
+    const stat = statSync(realTarget)
     if (!stat.isFile()) return null
-    const raw = readFileSync(filePath, "utf-8")
+    const raw = readFileSync(realTarget, "utf-8")
     return raw.length > maxBytes ? raw.slice(0, maxBytes) : raw
   } catch {
     return null
@@ -227,8 +241,8 @@ interface PackageJsonLite {
   devDependencies?: Record<string, string>
 }
 
-function readPackageJson(dir: string): PackageJsonLite | null {
-  const raw = safeReadHead(join(dir, "package.json"), 32 * 1024)
+function readPackageJson(dir: string, repoRoot = dir): PackageJsonLite | null {
+  const raw = safeReadHead(join(dir, "package.json"), repoRoot, 32 * 1024)
   if (!raw) return null
   try {
     return JSON.parse(raw) as PackageJsonLite
@@ -237,8 +251,8 @@ function readPackageJson(dir: string): PackageJsonLite | null {
   }
 }
 
-function readTomlDescription(filePath: string): string | null {
-  const raw = safeReadHead(filePath, 16 * 1024)
+function readTomlDescription(filePath: string, repoRoot: string): string | null {
+  const raw = safeReadHead(filePath, repoRoot, 16 * 1024)
   if (!raw) return null
   const match = raw.match(/^\s*description\s*=\s*"([^"\n]+)"/m)
   const desc = match?.[1]?.trim()
@@ -273,7 +287,7 @@ function discoverSubPackages(localPath: string): RepoPackageInfo[] {
       } catch {
         continue
       }
-      const pkg = readPackageJson(full)
+      const pkg = readPackageJson(full, localPath)
       result.push({
         path: `${container}/${entry}`,
         name: typeof pkg?.name === "string" ? pkg.name : null,
@@ -312,7 +326,7 @@ function detectTechStack(localPath: string, rootPkg: PackageJsonLite | null): st
     // For monorepos, inspect up to 8 direct workspace packages for frameworks
     if (rootPkg.workspaces || existsSync(join(localPath, "packages")) || existsSync(join(localPath, "apps"))) {
       for (const sub of discoverSubPackages(localPath).slice(0, 8)) {
-        collectDeps(readPackageJson(join(localPath, sub.path)))
+        collectDeps(readPackageJson(join(localPath, sub.path), localPath))
       }
     }
   }
@@ -429,18 +443,18 @@ export function extractRepoSummary(localPath: string, opts?: { bypassCache?: boo
     summary = rootPkg.description.trim().slice(0, MAX_SUMMARY_LENGTH)
   }
   if (!summary && readmeFile) {
-    const readmeText = safeReadHead(join(localPath, readmeFile), 32 * 1024)
+    const readmeText = safeReadHead(join(localPath, readmeFile), localPath, 32 * 1024)
     if (readmeText) summary = extractFirstProseParagraph(readmeText)
   }
   if (!summary && agentsMdFile) {
-    const agentsText = safeReadHead(join(localPath, agentsMdFile), 32 * 1024)
+    const agentsText = safeReadHead(join(localPath, agentsMdFile), localPath, 32 * 1024)
     if (agentsText) summary = extractFirstProseParagraph(agentsText)
   }
   if (!summary && existsSync(join(localPath, "Cargo.toml"))) {
-    summary = readTomlDescription(join(localPath, "Cargo.toml"))
+    summary = readTomlDescription(join(localPath, "Cargo.toml"), localPath)
   }
   if (!summary && existsSync(join(localPath, "pyproject.toml"))) {
-    summary = readTomlDescription(join(localPath, "pyproject.toml"))
+    summary = readTomlDescription(join(localPath, "pyproject.toml"), localPath)
   }
 
   const value: RepoSummary = {
@@ -472,10 +486,10 @@ export function extractRepoOverview(localPath: string): RepoOverview {
   }
 
   const readmeExcerpt = base.readmeFile
-    ? truncateExcerpt(safeReadHead(join(localPath, base.readmeFile), MAX_READ_BYTES))
+    ? truncateExcerpt(safeReadHead(join(localPath, base.readmeFile), localPath, MAX_READ_BYTES))
     : null
   const agentsMdExcerpt = base.agentsMdFile
-    ? truncateExcerpt(safeReadHead(join(localPath, base.agentsMdFile), MAX_READ_BYTES))
+    ? truncateExcerpt(safeReadHead(join(localPath, base.agentsMdFile), localPath, MAX_READ_BYTES))
     : null
 
   return {
@@ -645,7 +659,7 @@ function buildCommanderLayer0Instructions(
     "- Maintenance: `refresh_repo_profile` (trigger async L0 exploration), `update_repo_profile_notes` (save redlines/domain/notes in protected human fields).",
     "",
     "Tools:",
-    "- Read-only cross-repo & cross-peer inspection (`peer~<peerId>~<repoId>` supported): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`, `search_workspace`.",
+    "- Read-only cross-repo & cross-peer inspection (`peer~<peerId>~<repoId>` supported): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`; local workspace search: `search_workspace`.",
     "- Delegation & cluster: `list_cluster_nodes`, `list_agents`, `dispatch_task`, `wait_for_tasks`, `list_delegated_tasks`, `get_delegated_task`, `followup_delegated_task`, `cancel_delegated_task`.",
     "- Human Gates: `request_human_approval`, `list_pending_approvals`.",
   ].join("\n")

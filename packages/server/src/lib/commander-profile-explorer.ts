@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { CommanderRepoProfileStructured } from "../db/schema"
 import { logger } from "../middleware/logger"
-import { DEFAULT_ROUTING_POLICY, getCommanderConfig } from "./commander-config-service"
+import { getCommanderConfig } from "./commander-config-service"
 import {
   type CommanderRepoInstance,
   type CommanderRepoProfileView,
@@ -14,10 +14,16 @@ import {
   upsertMachineProfile,
 } from "./commander-repo-profile-service"
 import { COMMANDER_WORKSPACE_ID, CommanderError } from "./commander-service"
-import { type ClusterNodeInfo, dispatchDelegatedTask, listClusterNodes, waitForDelegations } from "./delegation-service"
+import {
+  type ClusterNodeInfo,
+  cancelDelegatedTask,
+  dispatchDelegatedTask,
+  listClusterNodes,
+  waitForDelegations,
+} from "./delegation-service"
 import { resolveStaticNodeRuntimeHealth } from "./runtime-health"
 
-export const DEFAULT_MAX_CONCURRENCY_PER_NODE = DEFAULT_ROUTING_POLICY.maxConcurrencyPerNode
+export const DEFAULT_MAX_CONCURRENCY_PER_NODE = 4
 export const MAX_REFRESH_JOB_HISTORY = 50
 export const DEFAULT_EXPLORATION_WAIT_TIMEOUT_MS = 600_000
 export const DEFAULT_EXPLORATION_WAIT_POLL_MS = 2_500
@@ -81,6 +87,7 @@ export interface CommanderProfileExplorerDeps {
   upsertMachineProfile?: typeof upsertMachineProfile
   dispatchDelegatedTask?: typeof dispatchDelegatedTask
   waitForDelegations?: typeof waitForDelegations
+  cancelDelegatedTask?: typeof cancelDelegatedTask
   now?: () => number
   waitTimeoutMs?: number
   waitPollMs?: number
@@ -1050,6 +1057,7 @@ export class CommanderProfileExplorer {
     upsertMachineProfile: typeof upsertMachineProfile
     dispatchDelegatedTask: typeof dispatchDelegatedTask
     waitForDelegations: typeof waitForDelegations
+    cancelDelegatedTask: typeof cancelDelegatedTask
     now: () => number
   }
   private readonly waitTimeoutMs: number
@@ -1067,6 +1075,7 @@ export class CommanderProfileExplorer {
       upsertMachineProfile: deps.upsertMachineProfile ?? upsertMachineProfile,
       dispatchDelegatedTask: deps.dispatchDelegatedTask ?? dispatchDelegatedTask,
       waitForDelegations: deps.waitForDelegations ?? waitForDelegations,
+      cancelDelegatedTask: deps.cancelDelegatedTask ?? cancelDelegatedTask,
       now: deps.now ?? (() => Date.now()),
     }
     this.waitTimeoutMs = deps.waitTimeoutMs ?? DEFAULT_EXPLORATION_WAIT_TIMEOUT_MS
@@ -1299,6 +1308,14 @@ export class CommanderProfileExplorer {
       })
 
       if (waitResult.timedOut) {
+        try {
+          await this.deps.cancelDelegatedTask(delegation.id)
+        } catch (cancelErr) {
+          logger.warn(
+            { err: cancelErr, delegationId: delegation.id, repoKey: profile.repoKey, jobId: snapshot.id },
+            "Failed to cancel timed-out repo profile exploration delegation",
+          )
+        }
         await failItem("画像探索子任务超时")
         return
       }

@@ -170,6 +170,55 @@ describe("commander config & profile routes", () => {
     expect(delMissingRes.status).toBe(404)
   })
 
+  test("GET / PATCH / DELETE /profiles/:repoKey decode URL-encoded repoKey exactly once without double-decoding", async () => {
+    const literalPercentKey = "github.com/org/repo%20name"
+    const sample = makeSampleProfile({ repoKey: literalPercentKey, displayName: "repo%20name" })
+    const receivedKeys: string[] = []
+
+    const app = createCommanderRoutes({
+      getRepoProfile: mock(async (key: string) => {
+        receivedKeys.push(`GET:${key}`)
+        return key === literalPercentKey ? sample : null
+      }),
+      updateHumanProfile: mock(async (key: string, patch) => {
+        receivedKeys.push(`PATCH:${key}`)
+        return {
+          ...sample,
+          repoKey: key,
+          humanNotes: patch.humanNotes ?? sample.humanNotes,
+          createdAt: sample.createdAt ?? 1,
+          updatedAt: 1_700_000_300_000,
+        }
+      }),
+      deleteRepoProfile: mock(async (key: string) => {
+        receivedKeys.push(`DELETE:${key}`)
+        return { deleted: key === literalPercentKey, repoKey: key }
+      }),
+    })
+
+    const encodedOnce = encodeURIComponent(literalPercentKey)
+    expect(encodedOnce).toBe("github.com%2Forg%2Frepo%2520name")
+
+    const getRes = await app.request(`/profiles/${encodedOnce}`)
+    expect(getRes.status).toBe(200)
+
+    const patchRes = await app.request(`/profiles/${encodedOnce}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ humanNotes: "keep literal percent" }),
+    })
+    expect(patchRes.status).toBe(200)
+
+    const delRes = await app.request(`/profiles/${encodedOnce}`, { method: "DELETE" })
+    expect(delRes.status).toBe(200)
+
+    expect(receivedKeys).toEqual([
+      `GET:${literalPercentKey}`,
+      `PATCH:${literalPercentKey}`,
+      `DELETE:${literalPercentKey}`,
+    ])
+  })
+
   test("POST /profiles/import validates batch items and propagates CommanderError status", async () => {
     const importSpy = mock(async (items: Array<{ repoKey?: string }>) => ({
       imported: items.length,

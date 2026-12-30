@@ -159,4 +159,46 @@ describe("commander_repo_profiles DB persistence", () => {
     expect(del).toEqual({ deleted: true, repoKey: "github.com/org/service-b" })
     expect(await getRepoProfile("github.com/org/service-b")).toBeNull()
   })
+
+  test("preserves humanNotes and pinnedFields when upsertMachineProfile and updateHumanProfile run concurrently", async () => {
+    const repoKey = "github.com/org/concurrent-repo"
+    await upsertMachineProfile({
+      repoKey,
+      displayName: "concurrent-repo",
+      domainGroup: "initial-domain",
+      summaryOneLiner: "Initial summary",
+      status: "ready",
+    })
+
+    // Fire concurrent machine refreshes and human saves against the same row
+    await Promise.all([
+      upsertMachineProfile({
+        repoKey,
+        displayName: "concurrent-repo",
+        domainGroup: "machine-domain-1",
+        summaryOneLiner: "Machine summary 1",
+        profileMarkdown: "# Machine 1",
+        status: "ready",
+      }),
+      updateHumanProfile(repoKey, {
+        domainGroup: "human-pinned-domain",
+        humanNotes: "并发保存的人工红线备注",
+        pinnedFields: ["domainGroup"],
+      }),
+      upsertMachineProfile({
+        repoKey,
+        displayName: "concurrent-repo",
+        domainGroup: "machine-domain-2",
+        summaryOneLiner: "Machine summary 2",
+        profileMarkdown: "# Machine 2",
+        status: "ready",
+      }),
+    ])
+
+    const finalProfile = await getRepoProfile(repoKey)
+    expect(finalProfile).not.toBeNull()
+    expect(finalProfile?.humanNotes).toBe("并发保存的人工红线备注")
+    expect(finalProfile?.pinnedFields).toEqual(["domainGroup"])
+    expect(finalProfile?.domainGroup).toBe("human-pinned-domain")
+  })
 })
