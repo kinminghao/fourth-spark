@@ -117,18 +117,12 @@ export async function upgradeCommand(args: string[]): Promise<void> {
     } catch {}
   }
 
-  console.log("Running database migrations...")
-  try {
-    const { runMigrations } = await import("../db/migrate")
-    const ran = await runMigrations()
-    if (ran) console.log("  Migrations applied")
-    else console.log("  No pending migrations")
-  } catch (_err) {
-    console.log("  Migration skipped (database may not be running)")
-  }
-
   console.log("")
-  console.log(`Upgraded to ${latestVersion}. Restart the server to apply.`)
+  console.log(formatUpgradeCompleteMessage(latestVersion))
+}
+
+export function formatUpgradeCompleteMessage(latestVersion: string): string {
+  return `Upgraded to ${latestVersion}. Restart the server to apply database migrations.`
 }
 
 async function fetchLatestRelease(): Promise<GithubRelease | null> {

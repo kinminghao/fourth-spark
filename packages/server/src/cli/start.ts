@@ -137,9 +137,17 @@ export async function startCommand(args: string[]): Promise<void> {
 
   console.log("→ Running database migrations...")
   try {
-    const { runMigrations } = await import("../db/migrate")
-    const ran = await runMigrations()
-    console.log(ran ? "  Migrations applied" : "  Database up to date")
+    const { DatabaseDowngradeError, runMigrations } = await import("../db/migrate")
+    try {
+      const ran = await runMigrations()
+      console.log(ran ? "  Migrations applied" : "  Database up to date")
+    } catch (err) {
+      if (err instanceof DatabaseDowngradeError) {
+        console.error(`ERROR: ${err.message}`)
+        process.exit(1)
+      }
+      throw err
+    }
   } catch (err) {
     console.error("  Migration failed:", err)
   }

@@ -9,6 +9,18 @@ if [ -n "$TARGET" ]; then
   DIST="$ROOT/dist/$TARGET"
 fi
 
+EMBEDDED_ASSETS_GENERATED=0
+cleanup() {
+  if [ "$EMBEDDED_ASSETS_GENERATED" = "1" ]; then
+    echo "→ Restoring embedded assets stub..."
+    bun run "$ROOT/scripts/generate-embedded-assets.ts" --reset
+  fi
+  rm -f "$ROOT"/.*.bun-build
+}
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap cleanup EXIT
+
 # Extract version from git tag (e.g. v0.4.0 → 0.4.0), fallback to commit hash
 VERSION="$(git -C "$ROOT" describe --tags --always 2>/dev/null | sed 's/^v//')"
 VERSION="${VERSION:-dev}"
@@ -23,6 +35,21 @@ echo "→ Building web (version: $VERSION)..."
 cd "$ROOT/packages/web"
 APP_VERSION="$VERSION" bunx vite build
 
+# Committed SQL migrations in packages/server/drizzle/ are the source of truth
+# (0010+ are hand-authored without drizzle-kit snapshots, so running
+# drizzle-kit generate unconditionally would mint random duplicate migrations
+# and dirty the working tree). Opt in explicitly via RUN_DRIZZLE_GENERATE=1.
+if [ "${RUN_DRIZZLE_GENERATE:-0}" = "1" ]; then
+  echo "→ Generating latest DB migrations (RUN_DRIZZLE_GENERATE=1)..."
+  cd "$ROOT/packages/server"
+  bunx drizzle-kit generate
+fi
+
+echo "→ Generating embedded assets manifest..."
+cd "$ROOT"
+EMBEDDED_ASSETS_GENERATED=1
+bun run "$ROOT/scripts/generate-embedded-assets.ts"
+
 echo "→ Copying static assets..."
 cp -r "$ROOT/packages/web/dist" "$DIST/public"
 
@@ -34,10 +61,6 @@ if [ -n "$TARGET" ]; then
   COMPILE_ARGS+=(--target "$TARGET")
 fi
 bun build "${COMPILE_ARGS[@]}"
-
-echo "→ Generating latest DB migrations..."
-cd "$ROOT/packages/server"
-bunx drizzle-kit generate
 
 echo "→ Copying runtime assets..."
 cp "$ROOT/docker-compose.yml" "$DIST/"
