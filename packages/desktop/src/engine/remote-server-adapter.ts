@@ -33,6 +33,7 @@ export class RemoteServerAdapter implements EngineAdapter {
     canRestart: true,
     canOpenLocalLogs: false,
     canInstallCli: false,
+    canMigrateFromDocker: false,
     supportsPgProgress: false,
   }
 

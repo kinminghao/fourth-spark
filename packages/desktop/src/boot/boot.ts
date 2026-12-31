@@ -28,6 +28,12 @@ const WSL_PHASES: PhaseStepDef[] = [
   ...LOCAL_PHASES,
 ]
 
+const MIGRATION_PHASES: PhaseStepDef[] = [
+  { id: "db_migrating", label: "从旧版 Docker 容器导出并升级数据" },
+  { id: "pg_start", label: "重新启动嵌入式 PostgreSQL 16" },
+  { id: "http_start", label: "重启并恢复 Fourth Spark 工作台" },
+]
+
 interface DiagnosticHint {
   title: string
   advice: string
@@ -138,7 +144,51 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
     title: "同步引擎二进制到 WSL2 失败",
     advice: "无法将内置 fourth-spark 引擎同步到 WSL2 文件系统。请检查 WSL 磁盘剩余空间与 sha256sum 工具后重试。",
   },
+  DOCKER_UNAVAILABLE: {
+    title: "无法连接 Docker 服务",
+    advice:
+      "未检测到可用的 Docker 命令或 Docker Desktop 未启动。请先启动 Docker Desktop 并等待就绪后点击“重试迁移”，或点击“直接启动应用”继续使用。",
+  },
+  CONTAINER_NOT_FOUND: {
+    title: "未找到旧版 Docker 容器",
+    advice:
+      "未找到名为 fourth-spark-db 的旧版 Docker 容器。请确认旧版容器仍存在于本机 Docker 中，或点击“直接启动应用”继续使用。",
+  },
+  CONTAINER_START_FAILED: {
+    title: "无法临时启动旧版 Docker 容器",
+    advice:
+      "检测到旧版容器已停止，但自动临时启动或等待 PostgreSQL 就绪失败。请检查 Docker Desktop 日志与容器状态后重试迁移，或直接启动应用。",
+  },
+  DUMP_FAILED: {
+    title: "导出旧版 Docker 数据失败",
+    advice:
+      "从旧版 Docker 容器导出数据快照时失败。请展开下方错误输出检查数据库状态与磁盘空间后重试迁移，或直接启动应用。",
+  },
+  RESTORE_FAILED: {
+    title: "恢复数据到嵌入式 PostgreSQL 失败",
+    advice:
+      "将旧版快照恢复到内置 PostgreSQL 16 时发生异常（原有内置库已自动留底备份，原 Docker 数据未被改动）。请查看错误输出或日志排查。",
+  },
+  MIGRATION_FAILED: {
+    title: "自动升级旧版数据库表结构失败",
+    advice:
+      "旧版数据迁移或自动升级表结构至当前版本时失败（若旧库版本高于当前应用也会触发保护）。请查看错误输出或日志排查后重试。",
+  },
+  VERIFICATION_FAILED: {
+    title: "数据表完整性校验未通过",
+    advice: "导入完成后检测到部分旧版数据表缺失，已中止自动切换以保障数据安全。请查看下方错误输出与备份目录排查原因。",
+  },
 }
+
+const MIGRATION_ERROR_CODES = new Set([
+  "DOCKER_UNAVAILABLE",
+  "CONTAINER_NOT_FOUND",
+  "CONTAINER_START_FAILED",
+  "DUMP_FAILED",
+  "RESTORE_FAILED",
+  "MIGRATION_FAILED",
+  "VERIFICATION_FAILED",
+])
 
 const WSL_PREFLIGHT_ERROR_CODES = new Set(["WSL_NOT_INSTALLED", "WSL_NO_DISTRO", "WSL_VERSION_1_ONLY"])
 const SAFE_WSL_DISTRO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -192,6 +242,7 @@ function initBootPage(): void {
   const wslCopyCmdBtn = getEl<HTMLButtonElement>("wsl-copy-cmd-btn")
   const wslActionBtn = getEl<HTMLButtonElement>("wsl-action-btn")
   const wslActionFeedback = getEl<HTMLParagraphElement>("wsl-action-feedback")
+  const retryMigrateBtn = getEl<HTMLButtonElement>("retry-migrate-btn")
   const retryBtn = getEl<HTMLButtonElement>("retry-btn")
   const attachExistingBtn = getEl<HTMLButtonElement>("attach-existing-btn")
   const switchRemoteBtn = getEl<HTMLButtonElement>("switch-remote-btn")
@@ -235,7 +286,7 @@ function initBootPage(): void {
   }
 
   const renderPhases = (mode: EngineMode, activePhase?: EngineBootPhase) => {
-    const steps = getPhasesForMode(mode)
+    const steps = activePhase === "db_migrating" ? MIGRATION_PHASES : getPhasesForMode(mode)
     const activeIndex = activePhase ? steps.findIndex((s) => s.id === activePhase) : -1
 
     phaseList.textContent = ""
@@ -292,7 +343,15 @@ function initBootPage(): void {
       }
 
       const isWslPreflight = WSL_PREFLIGHT_ERROR_CODES.has(err.code)
-      retryBtn.textContent = isWslPreflight ? "重新检测 WSL2" : "重试启动"
+      const isMigrationError = MIGRATION_ERROR_CODES.has(err.code)
+      retryMigrateBtn.classList.toggle("hidden", !(isMigrationError && snapshot.capabilities.canMigrateFromDocker))
+      if (isMigrationError) {
+        retryBtn.textContent = "直接启动应用"
+        retryBtn.className = "btn btn-secondary"
+      } else {
+        retryBtn.textContent = isWslPreflight ? "重新检测 WSL2" : "重试启动"
+        retryBtn.className = "btn btn-primary"
+      }
       retryBtn.classList.toggle("hidden", !snapshot.capabilities.canRestart)
       switchLocalBtn.classList.toggle("hidden", snapshot.mode !== "remote")
       errorOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs || isWslPreflight)
@@ -383,8 +442,10 @@ function initBootPage(): void {
       errorAdvice.textContent = "后端服务已就绪，但加载 Web 页面时出现异常。请点击重试或切换模式。"
       errorRawMessage.textContent = loadErrorParam
       wslWizardBox.classList.add("hidden")
+      retryMigrateBtn.classList.add("hidden")
       attachExistingBtn.classList.add("hidden")
       retryBtn.textContent = "重试启动"
+      retryBtn.className = "btn btn-primary"
       retryBtn.classList.toggle("hidden", !snapshot.capabilities.canRestart)
       switchLocalBtn.classList.toggle("hidden", snapshot.mode !== "remote")
       errorOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs)
@@ -396,7 +457,9 @@ function initBootPage(): void {
 
     showOnly("boot")
 
-    if (snapshot.mode === "remote") {
+    if (snapshot.phase === "db_migrating") {
+      bootHeadline.textContent = "正在从旧版 Docker 迁移数据..."
+    } else if (snapshot.mode === "remote") {
       bootHeadline.textContent = "正在连接远程服务器..."
     } else if (snapshot.state === "ready") {
       bootHeadline.textContent = "服务已就绪，正在进入工作台..."
@@ -508,6 +571,14 @@ function initBootPage(): void {
     } finally {
       wslActionBtn.disabled = false
     }
+  })
+
+  retryMigrateBtn.addEventListener("click", () => {
+    showRemotePanel = false
+    showOnly("boot")
+    bootHeadline.textContent = "正在从旧版 Docker 迁移数据..."
+    bootMessage.textContent = "正在重新尝试导出并迁移旧版数据..."
+    void api.migrateFromDocker().catch(() => undefined)
   })
 
   retryBtn.addEventListener("click", () => {

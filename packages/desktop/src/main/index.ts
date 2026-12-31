@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { mkdirSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { app, clipboard, dialog, shell } from "electron"
+import { app, clipboard, dialog, Notification, shell } from "electron"
 import {
   buildMacElevatedSymlinkOsascriptArgs,
   installCliFromBundledBinary,
@@ -70,6 +70,7 @@ function bootstrapDesktopApp(): void {
   let trayManager: TrayManager | null = null
   let cachedWslDistros: WslDistroInfo[] = []
   let cachedActiveWslDistro: string | null = engineManager.getConfig().wslDistro
+  let cachedCanMigrateFromDocker = engineManager.getStatus().capabilities.canMigrateFromDocker
 
   const windowManager = new WindowManager({
     engineManager,
@@ -315,6 +316,61 @@ function bootstrapDesktopApp(): void {
     void engineManager.switchToWsl({ distro }).catch(() => undefined)
   }
 
+  const executeDockerMigration = async (): Promise<void> => {
+    const { migration } = await engineManager.migrateFromDocker()
+    if (Notification.isSupported()) {
+      const report = migration.report
+      const bodyParts = [
+        `已成功导入 ${report.sourceTables.length} 张数据表（当前共 ${report.targetTables.length} 张表）。`,
+      ]
+      if (report.preMigrateBackupPath) {
+        bodyParts.push(`原内置库已备份至：${report.preMigrateBackupPath}`)
+      }
+      new Notification({
+        title: "Fourth Spark 数据迁移完成",
+        body: bodyParts.join("\n"),
+      }).show()
+    }
+  }
+
+  const runDockerMigrationInteractive = async (): Promise<void> => {
+    const status = engineManager.getStatus()
+    if (!status.capabilities.canMigrateFromDocker) return
+
+    if (status.ready?.attachedExisting) {
+      await dialog.showMessageBox({
+        type: "warning",
+        title: "无法在附着模式下迁移",
+        message: "当前连接着外部运行中的 CLI 实例",
+        detail: "请先在终端停止该 CLI（fourth-spark stop），切回桌面内置托管引擎后再点击迁移。",
+        buttons: ["知道了"],
+        defaultId: 0,
+      })
+      return
+    }
+
+    const { response } = await dialog.showMessageBox({
+      type: "question",
+      title: "从旧版 Docker 迁移数据",
+      message: "确定要从旧版 Docker 容器（fourth-spark-db）自动导入数据吗？",
+      detail: [
+        "1. 将从旧版 Docker 容器 fourth-spark-db 自动导出数据（若容器已停止会自动临时启动，导出结束后自动停回原状）。",
+        "2. 当前内置数据库会先自动留底备份，原有的 Docker 容器与数据卷不会被修改或删除。",
+        "3. 迁移期间本地服务会短暂停止并自动升级表结构，完成后将自动重启回到应用。",
+      ].join("\n\n"),
+      buttons: ["开始迁移", "取消"],
+      defaultId: 0,
+      cancelId: 1,
+    })
+
+    if (response !== 0) return
+
+    windowManager.setSuppressAutoNavigate(false)
+    windowManager.showAndFocus()
+    await windowManager.loadBootScreen()
+    await executeDockerMigration().catch(() => undefined)
+  }
+
   const rebuildAppMenu = () => {
     installApplicationMenu({
       showWindow: () => windowManager.showAndFocus(),
@@ -335,6 +391,8 @@ function bootstrapDesktopApp(): void {
         clipboard.writeText(engineManager.buildDiagnosticsReport())
       },
       installCli: () => void runCliInstall({ interactive: true }),
+      canMigrateFromDocker: cachedCanMigrateFromDocker,
+      migrateFromDocker: () => void runDockerMigrationInteractive(),
       quitApp: quitAppAction,
     })
   }
@@ -362,6 +420,7 @@ function bootstrapDesktopApp(): void {
       engineManager,
       windowManager,
       installCli: (options) => runCliInstall({ ...options, interactive: false }),
+      migrateFromDocker: () => executeDockerMigration(),
       onWslStatusDetected: applyDetectedWslStatus,
     })
 
@@ -389,6 +448,7 @@ function bootstrapDesktopApp(): void {
         },
         openLogs: () => void openLogsAction(),
         installCli: () => void runCliInstall({ interactive: true }),
+        migrateFromDocker: () => void runDockerMigrationInteractive(),
         quitApp: quitAppAction,
       },
     })
@@ -397,9 +457,17 @@ function bootstrapDesktopApp(): void {
     windowManager.createMainWindow()
 
     engineManager.onStatus((snapshot) => {
-      if (snapshot.ready?.wslDistro) {
+      let needMenuRebuild = false
+      if (snapshot.ready?.wslDistro && snapshot.ready.wslDistro !== cachedActiveWslDistro) {
         cachedActiveWslDistro = snapshot.ready.wslDistro
         trayManager?.setWslDistros(cachedWslDistros, cachedActiveWslDistro)
+        needMenuRebuild = true
+      }
+      if (snapshot.capabilities.canMigrateFromDocker !== cachedCanMigrateFromDocker) {
+        cachedCanMigrateFromDocker = snapshot.capabilities.canMigrateFromDocker
+        needMenuRebuild = true
+      }
+      if (needMenuRebuild) {
         rebuildAppMenu()
       }
       trayManager?.update(snapshot)

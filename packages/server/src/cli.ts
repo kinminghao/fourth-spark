@@ -111,7 +111,7 @@ Commands:
   status                  Show server, API, and database status [--data-dir DIR]
   upgrade                 Check for updates and upgrade binary [--canary] [--force]
   db migrate-from-docker  Copy data from legacy Docker container into embedded PostgreSQL 16
-                            [--container NAME] [--data-dir DIR]
+                            [--container NAME] [--data-dir DIR] [--from-url URL] [--json]
 
 Options:
   -v, --version           Show version

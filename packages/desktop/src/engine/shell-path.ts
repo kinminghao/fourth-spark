@@ -63,6 +63,32 @@ export function getDefaultFallbackPathEntries(homeDir: string, platform: NodeJS.
   return [...userEntries, "/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 }
 
+export function getDockerPathEntries(homeDir: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === "darwin") {
+    return [
+      "/Applications/Docker.app/Contents/Resources/bin",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      join(homeDir, ".docker", "bin"),
+    ]
+  }
+  if (platform === "linux") {
+    return ["/usr/local/bin", "/usr/bin"]
+  }
+  return []
+}
+
+export function appendDockerBinaryPaths(
+  basePath: string | undefined,
+  options?: { homeDir?: string; platform?: NodeJS.Platform; sep?: ":" | ";" },
+): string {
+  const platform = options?.platform ?? process.platform
+  const homeDir = options?.homeDir ?? homedir()
+  const sep = options?.sep ?? delimiter
+  const dockerEntries = getDockerPathEntries(homeDir, platform)
+  return mergePathLists([basePath, dockerEntries.join(sep)], sep)
+}
+
 export function extractMarkedShellPath(output: string): string | null {
   const firstIdx = output.indexOf(SHELL_PATH_MARKER)
   if (firstIdx === -1) return null

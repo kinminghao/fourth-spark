@@ -22,6 +22,7 @@ export const IPC_CHANNELS = {
   OPEN_LOGS: "desktop:open-logs",
   COPY_DIAGNOSTICS: "desktop:copy-diagnostics",
   INSTALL_CLI: "desktop:install-cli",
+  MIGRATE_FROM_DOCKER: "desktop:migrate-from-docker",
   OPEN_EXTERNAL: "desktop:open-external",
   RETURN_TO_APP: "desktop:return-to-app",
 } as const
@@ -48,6 +49,7 @@ export interface FourthSparkDesktopApi {
   openLogs(): Promise<OpenLogsResult>
   copyDiagnostics(): Promise<void>
   installCliToPath(options?: { target?: "user" | "system" }): Promise<CliInstallResult>
+  migrateFromDocker(): Promise<void>
   openExternal(url: string): Promise<boolean>
   returnToApp(): Promise<boolean>
 }

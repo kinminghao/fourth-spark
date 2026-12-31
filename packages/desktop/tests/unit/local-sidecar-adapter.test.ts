@@ -262,6 +262,7 @@ process.exit(1)
       canRestart: true,
       canOpenLocalLogs: true,
       canInstallCli: true,
+      canMigrateFromDocker: true,
       supportsPgProgress: true,
     })
 
@@ -273,5 +274,92 @@ process.exit(1)
     await expect(startPromise).rejects.toThrow(/取消/)
     expect(spawnCalls).toBe(0)
     expect(adapter.getStatus().state).toBe("stopped")
+  })
+
+  test("migrateFromDocker injects macOS Docker PATH, streams NDJSON progress, and handles error frames", async () => {
+    const root = makeTempDir()
+    const capturedPathFile = join(root, "captured-path.txt")
+    const capturedArgsFile = join(root, "captured-args.txt")
+    const script = writeFakeSidecar(
+      root,
+      "migrate-sidecar.ts",
+      `
+import { writeFileSync } from "node:fs"
+writeFileSync(${JSON.stringify(capturedPathFile)}, process.env.PATH ?? "")
+writeFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(process.argv.slice(2)))
+const emit = (ev: unknown) => process.stdout.write("__FOURTH_SPARK_MIGRATE__ " + JSON.stringify({ protocol: 1, ...ev }) + "\\n")
+emit({ type: "progress", step: "docker_start", message: "正在临时启动容器..." })
+emit({ type: "progress", step: "pg_restore", message: "正在还原数据..." })
+emit({
+  type: "done",
+  step: "done",
+  message: "迁移完成",
+  report: {
+    container: "fourth-spark-db",
+    dumpPath: "/tmp/docker-migrate.dump",
+    sourceTables: ["projects", "users"],
+    targetTables: ["projects", "users", "new_table"],
+    missingTables: [],
+    autoStartedContainer: true,
+    migrationsApplied: true,
+  },
+})
+`,
+    )
+
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: script,
+      platform: "darwin",
+      env: { ...process.env, HOME: "/Users/tester" },
+      resolvePathFn: async () => "/usr/bin:/bin",
+    })
+
+    const progressMessages: string[] = []
+    const result = await adapter.migrateFromDocker((ev) => progressMessages.push(ev.message), {
+      dataDir: join(root, "data"),
+    })
+
+    expect(result.report.sourceTables).toEqual(["projects", "users"])
+    expect(result.report.autoStartedContainer).toBe(true)
+    expect(progressMessages).toEqual(["正在临时启动容器...", "正在还原数据...", "迁移完成"])
+
+    const capturedPath = await Bun.file(capturedPathFile).text()
+    expect(capturedPath).toContain("/Applications/Docker.app/Contents/Resources/bin")
+    expect(capturedPath).toContain("/opt/homebrew/bin")
+    expect(capturedPath).toContain("/usr/local/bin")
+    expect(capturedPath).toContain("/Users/tester/.docker/bin")
+
+    const capturedArgs = JSON.parse(await Bun.file(capturedArgsFile).text()) as string[]
+    expect(capturedArgs.slice(0, 3)).toEqual(["db", "migrate-from-docker", "--json"])
+
+    // Now test structured error frame propagation
+    const failScript = writeFakeSidecar(
+      root,
+      "migrate-fail-sidecar.ts",
+      `
+process.stderr.write("Cannot connect to Docker daemon\\n")
+process.stdout.write("__FOURTH_SPARK_MIGRATE__ " + JSON.stringify({
+  protocol: 1,
+  type: "error",
+  errorCode: "DOCKER_UNAVAILABLE",
+  message: "Docker 未运行，请先打开 Docker Desktop",
+}) + "\\n")
+process.exit(1)
+`,
+    )
+
+    const failAdapter = new LocalSidecarAdapter({
+      binaryPath: failScript,
+      resolvePathFn: async () => process.env.PATH ?? "",
+    })
+
+    await expect(failAdapter.migrateFromDocker(undefined, { dataDir: join(root, "data") })).rejects.toThrow(
+      /Docker 未运行/,
+    )
+    const errSnap = failAdapter.getStatus()
+    expect(errSnap.state).toBe("error")
+    expect(errSnap.phase).toBe("db_migrating")
+    expect(errSnap.error?.code).toBe("DOCKER_UNAVAILABLE")
+    expect(errSnap.error?.stderrTail).toContain("Cannot connect to Docker daemon")
   })
 })

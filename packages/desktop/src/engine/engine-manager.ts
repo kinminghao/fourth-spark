@@ -1,8 +1,10 @@
 import type {
   CliInstallResult,
   DesktopPublicConfig,
+  DockerMigrationResult,
   EngineAdapter,
   EngineAdapterEvent,
+  EngineErrorInfo,
   EngineLogLocation,
   EngineMode,
   EngineReadyInfo,
@@ -52,6 +54,7 @@ export class EngineManager {
   private readonly logListeners = new Set<(event: { stream: "stderr" | "stdout"; line: string }) => void>()
   private opQueue: Promise<unknown> = Promise.resolve()
   private generation = 0
+  private statusOverride: EngineStatusSnapshot | null = null
 
   constructor(options: EngineManagerOptions = {}) {
     this.env = options.env ?? process.env
@@ -95,6 +98,13 @@ export class EngineManager {
   }
 
   getStatus(): EngineStatusSnapshot {
+    if (this.statusOverride) {
+      return {
+        ...this.statusOverride,
+        capabilities: { ...this.statusOverride.capabilities },
+        ...(this.statusOverride.error ? { error: { ...this.statusOverride.error } } : {}),
+      }
+    }
     return this.adapter.getStatus()
   }
 
@@ -122,6 +132,7 @@ export class EngineManager {
 
   start(options?: { attachIfRunning?: boolean }): Promise<EngineReadyInfo> {
     const gen = ++this.generation
+    this.statusOverride = null
     return this.enqueue(async () => {
       if (gen !== this.generation) {
         throw createAbortedError()
@@ -132,6 +143,7 @@ export class EngineManager {
 
   restart(options?: { attachIfRunning?: boolean }): Promise<EngineReadyInfo> {
     const gen = ++this.generation
+    this.statusOverride = null
     // P1-2: Preempt any in-flight start() immediately before queueing the restart
     const preempted = this.adapter
     const preemptPromise = this.preemptAdapter(preempted, "RESTART")
@@ -147,8 +159,97 @@ export class EngineManager {
     })
   }
 
+  migrateFromDocker(): Promise<{ ready: EngineReadyInfo; migration: DockerMigrationResult }> {
+    const currentStatus = this.getStatus()
+    if (!this.adapter.capabilities.canMigrateFromDocker || typeof this.adapter.migrateFromDocker !== "function") {
+      const err = new Error("当前运行模式不支持从旧版 Docker 迁移数据")
+      ;(err as Error & { code?: string }).code = "MIGRATION_UNSUPPORTED"
+      return Promise.reject(err)
+    }
+    if (currentStatus.ready?.attachedExisting) {
+      const err = new Error("当前连接着外部运行中的 CLI 实例，请先停止该 CLI（fourth-spark stop）后再迁移")
+      ;(err as Error & { code?: string }).code = "INSTANCE_LOCKED"
+      return Promise.reject(err)
+    }
+
+    const gen = ++this.generation
+    const preempted = this.adapter
+    this.setMigrationStatusOverride("starting", "正在停止当前服务以准备迁移...")
+    const preemptPromise = this.preemptAdapter(preempted, "DOCKER_MIGRATION")
+
+    return this.enqueue(async () => {
+      await preemptPromise
+      if (this.adapter !== preempted) {
+        await this.adapter.stop("DOCKER_MIGRATION")
+      }
+      if (gen !== this.generation) {
+        throw createAbortedError()
+      }
+
+      const activeAdapter = this.adapter
+      if (!activeAdapter.capabilities.canMigrateFromDocker || typeof activeAdapter.migrateFromDocker !== "function") {
+        const error: EngineErrorInfo = {
+          code: "MIGRATION_UNSUPPORTED",
+          message: "当前运行模式不支持从旧版 Docker 迁移数据",
+          fatal: true,
+        }
+        this.setMigrationStatusOverride("error", error.message, error)
+        const err = new Error(error.message)
+        ;(err as Error & { code?: string; engineError?: EngineErrorInfo }).code = error.code
+        ;(err as Error & { code?: string; engineError?: EngineErrorInfo }).engineError = error
+        throw err
+      }
+
+      this.setMigrationStatusOverride("starting", "当前服务已停止，正在连接旧版 Docker 容器...")
+
+      let migration: DockerMigrationResult
+      try {
+        migration = await activeAdapter.migrateFromDocker(
+          (ev) => {
+            if (gen === this.generation) {
+              this.setMigrationStatusOverride("starting", ev.message)
+            }
+          },
+          {
+            ...(this.config.mode === "wsl" && this.config.wslDistro ? { wslDistro: this.config.wslDistro } : {}),
+          },
+        )
+      } catch (err) {
+        if (gen !== this.generation) {
+          this.statusOverride = null
+          throw createAbortedError()
+        }
+        const adapterSnap = activeAdapter.getStatus()
+        if (adapterSnap.state === "error" && adapterSnap.error) {
+          this.statusOverride = null
+          this.broadcastStatus(adapterSnap)
+        } else {
+          const errObj = err as Error & { code?: string; engineError?: EngineErrorInfo }
+          const errorInfo: EngineErrorInfo = errObj.engineError ?? {
+            code: errObj.code ?? "MIGRATION_FAILED",
+            message: err instanceof Error ? err.message : String(err),
+            fatal: true,
+          }
+          this.setMigrationStatusOverride("error", errorInfo.message, errorInfo)
+        }
+        throw err
+      }
+
+      if (gen !== this.generation) {
+        this.statusOverride = null
+        throw createAbortedError()
+      }
+
+      this.setMigrationStatusOverride("starting", "数据迁移完成，正在重新启动服务...")
+      this.statusOverride = null
+      const ready = await this.startCurrentAdapter()
+      return { ready, migration }
+    })
+  }
+
   switchToLocal(options?: { attachIfRunning?: boolean; preferredPort?: number }): Promise<EngineReadyInfo> {
     const gen = ++this.generation
+    this.statusOverride = null
     // P1-2: Preempt any in-flight start() (e.g. remote connect or slow boot) immediately
     const preempted = this.adapter
     const preemptPromise = this.preemptAdapter(preempted, "SWITCH_MODE")
@@ -177,6 +278,7 @@ export class EngineManager {
     preferredPort?: number
   }): Promise<EngineReadyInfo> {
     const gen = ++this.generation
+    this.statusOverride = null
     const preempted = this.adapter
     const preemptPromise = this.preemptAdapter(preempted, "SWITCH_MODE")
     return this.enqueue(async () => {
@@ -243,6 +345,7 @@ export class EngineManager {
   switchToRemote(remoteUrl: string): Promise<EngineReadyInfo> {
     const normalized = normalizeRemoteServerUrl(remoteUrl)
     const gen = ++this.generation
+    this.statusOverride = null
     // P1-2: Preempt any in-flight local pg_download / start() immediately
     const preempted = this.adapter
     const preemptPromise = this.preemptAdapter(preempted, "SWITCH_MODE")
@@ -267,6 +370,7 @@ export class EngineManager {
 
   stop(reason = "DESKTOP_SHUTDOWN"): Promise<void> {
     ++this.generation
+    this.statusOverride = null
     // P1-2: Interrupt an in-flight start() immediately so app quit never blocks on pg_download
     const preempted = this.adapter
     const preemptPromise = this.preemptAdapter(preempted, reason)
@@ -363,6 +467,17 @@ export class EngineManager {
     const next = this.createAdapter(mode)
     this.unsubscribeAdapter = next.onEvent((event: EngineAdapterEvent) => {
       if (event.type === "status") {
+        // Keep synthetic db_migrating status while stop() transitions through "stopped"
+        if (
+          this.statusOverride?.phase === "db_migrating" &&
+          this.statusOverride.state === "starting" &&
+          (event.snapshot.state === "stopping" || event.snapshot.state === "stopped")
+        ) {
+          return
+        }
+        if (this.statusOverride && event.snapshot.phase !== "db_migrating") {
+          this.statusOverride = null
+        }
         this.broadcastStatus(event.snapshot)
       } else if (event.type === "log") {
         for (const listener of this.logListeners) {
@@ -376,6 +491,20 @@ export class EngineManager {
     })
     this.broadcastStatus(next.getStatus())
     return next
+  }
+
+  private setMigrationStatusOverride(state: "starting" | "error", message: string, error?: EngineErrorInfo): void {
+    const snapshot: EngineStatusSnapshot = {
+      mode: this.adapter.mode,
+      state,
+      phase: "db_migrating",
+      capabilities: { ...this.adapter.capabilities },
+      message,
+      ...(error ? { error } : {}),
+      updatedAt: Date.now(),
+    }
+    this.statusOverride = snapshot
+    this.broadcastStatus(snapshot)
   }
 
   private broadcastStatus(snapshot: EngineStatusSnapshot): void {

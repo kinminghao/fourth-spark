@@ -5,8 +5,11 @@ import {
   type DesktopEventEnvelope,
   DesktopProtocolLineParser,
   formatDesktopShutdownCommand,
+  MigrateProtocolLineParser,
 } from "../shared/desktop-protocol"
 import type {
+  DockerMigrationProgress,
+  DockerMigrationResult,
   EngineAdapter,
   EngineAdapterEvent,
   EngineCapabilities,
@@ -19,7 +22,7 @@ import type {
 import { DEFAULT_PREFERRED_PORT, getDesktopDataDir } from "./desktop-config"
 import { pickLocalPort } from "./port-picker"
 import { type ProbedLocalInstance, probeExistingLocalInstance } from "./runtime-probe"
-import { resolveShellPath } from "./shell-path"
+import { appendDockerBinaryPaths, resolveShellPath } from "./shell-path"
 
 export const MAX_STDERR_TAIL_LINES = 80
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 12_000
@@ -121,6 +124,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
     canRestart: true,
     canOpenLocalLogs: true,
     canInstallCli: true,
+    canMigrateFromDocker: true,
     supportsPgProgress: true,
   }
 
@@ -134,6 +138,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
   private stoppingIntentionally = false
   private attachedExisting = false
   private startSeq = 0
+  private activeMigrationAbort: (() => void) | null = null
   private activeDataDir: string
   private stderrTail: string[] = []
   private stderrBuffer = ""
@@ -428,8 +433,17 @@ export class LocalSidecarAdapter implements EngineAdapter {
   }
 
   async stop(reason = "DESKTOP_SHUTDOWN"): Promise<void> {
-    // P1-2: Invalidate any in-flight pre-spawn start() immediately
+    // P1-2: Invalidate any in-flight pre-spawn start() or migration immediately
     this.startSeq++
+    if (this.activeMigrationAbort) {
+      const abort = this.activeMigrationAbort
+      this.activeMigrationAbort = null
+      try {
+        abort()
+      } catch {
+        // ignore
+      }
+    }
 
     if (this.stopInFlight) {
       return this.stopInFlight
@@ -516,6 +530,219 @@ export class LocalSidecarAdapter implements EngineAdapter {
     })()
 
     return this.stopInFlight
+  }
+
+  async migrateFromDocker(
+    onProgress?: (event: DockerMigrationProgress) => void,
+    options?: { dataDir?: string },
+  ): Promise<DockerMigrationResult> {
+    const seq = ++this.startSeq
+    const assertNotAborted = () => {
+      if (seq !== this.startSeq) {
+        const err = new Error("数据迁移已取消")
+        ;(err as Error & { code?: string }).code = "START_ABORTED"
+        throw err
+      }
+    }
+
+    const baseEnv = this.options.env ?? process.env
+    const dataDir = options?.dataDir ? resolve(options.dataDir) : getDesktopDataDir(baseEnv)
+    this.activeDataDir = dataDir
+    this.stderrTail = []
+    this.stderrBuffer = ""
+
+    this.updateStatus({
+      mode: "local",
+      state: "starting",
+      phase: "db_migrating",
+      message: "正在准备从旧版 Docker 容器迁移数据...",
+    })
+
+    const sidecar = resolveSidecarCommand({
+      binaryPath: this.options.binaryPath,
+      resourcesPath: this.options.resourcesPath,
+      devRepoRoot: this.options.devRepoRoot,
+      env: baseEnv,
+      platform: this.options.platform,
+    })
+
+    if (!sidecar) {
+      const error: EngineErrorInfo = {
+        code: "SIDECAR_NOT_FOUND",
+        message: "未找到内置 fourth-spark 引擎二进制文件，请重新安装 Fourth Spark 桌面版。",
+        fatal: true,
+      }
+      this.updateStatus({ mode: "local", state: "error", phase: "db_migrating", error })
+      throw createLocalEngineError(error)
+    }
+
+    const basePath = this.options.resolvePathFn
+      ? await this.options.resolvePathFn()
+      : await resolveShellPath({ env: baseEnv, platform: this.options.platform })
+    assertNotAborted()
+
+    const dockerPath = appendDockerBinaryPaths(basePath, {
+      homeDir: baseEnv.HOME,
+      platform: this.options.platform,
+    })
+
+    const args = [...sidecar.argsPrefix, "db", "migrate-from-docker", "--json", "--data-dir", dataDir]
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...baseEnv,
+      PATH: dockerPath,
+      FOURTH_SPARK_DATA_DIR: dataDir,
+      FOURTH_SPARK_MANAGED_BY_DESKTOP: "1",
+      FOURTH_SPARK_NO_UPDATE_CHECK: "1",
+    }
+
+    const spawnFn = this.options.spawnFn ?? spawn
+
+    return new Promise<DockerMigrationResult>((resolveMigrate, rejectMigrate) => {
+      let settled = false
+      let aborted = false
+      let doneResult: DockerMigrationResult | null = null
+      let lastMigrateError: EngineErrorInfo | null = null
+
+      const cleanupAbort = () => {
+        if (this.activeMigrationAbort === abortMigration) {
+          this.activeMigrationAbort = null
+        }
+      }
+
+      const fail = (error: EngineErrorInfo) => {
+        if (settled) return
+        settled = true
+        cleanupAbort()
+        if (error.code !== "START_ABORTED") {
+          this.updateStatus({ mode: "local", state: "error", phase: "db_migrating", error })
+        }
+        rejectMigrate(createLocalEngineError(error))
+      }
+
+      const succeed = (result: DockerMigrationResult) => {
+        if (settled) return
+        settled = true
+        cleanupAbort()
+        resolveMigrate(result)
+      }
+
+      let child: ChildProcess
+      try {
+        child = spawnFn(sidecar.command, args, {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: spawnEnv,
+          windowsHide: true,
+        })
+      } catch (err) {
+        fail({
+          code: "MIGRATION_FAILED",
+          message: err instanceof Error ? err.message : String(err),
+          fatal: true,
+        })
+        return
+      }
+
+      const abortMigration = () => {
+        aborted = true
+        try {
+          child.kill("SIGTERM")
+        } catch {
+          // ignore
+        }
+        fail({
+          code: "START_ABORTED",
+          message: "数据迁移已取消",
+          fatal: false,
+        })
+      }
+      this.activeMigrationAbort = abortMigration
+
+      const parser = new MigrateProtocolLineParser({
+        onEvent: (event) => {
+          if (event.type === "progress") {
+            this.updateStatus({
+              mode: "local",
+              state: "starting",
+              phase: "db_migrating",
+              message: event.message,
+            })
+            onProgress?.({ step: event.step, message: event.message })
+          } else if (event.type === "done" && event.report) {
+            doneResult = { report: event.report, message: event.message }
+            this.updateStatus({
+              mode: "local",
+              state: "starting",
+              phase: "db_migrating",
+              message: event.message,
+            })
+            onProgress?.({ step: "done", message: event.message })
+          } else if (event.type === "error") {
+            lastMigrateError = {
+              code: event.errorCode ?? "MIGRATION_FAILED",
+              message: event.message,
+              fatal: true,
+            }
+          }
+        },
+        onNoiseLine: (line) => {
+          this.emit({ type: "log", stream: "stdout", line })
+        },
+      })
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        parser.feed(typeof chunk === "string" ? chunk : chunk.toString("utf-8"))
+      })
+
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        this.appendStderr(typeof chunk === "string" ? chunk : chunk.toString("utf-8"))
+      })
+
+      child.on("error", (err) => {
+        if (aborted) return
+        fail({
+          code: "MIGRATION_FAILED",
+          message: err.message,
+          fatal: true,
+          stderrTail: this.getStderrTail(),
+        })
+      })
+
+      child.on("close", (code, signal) => {
+        parser.flush()
+        this.flushStderr()
+
+        if (aborted || seq !== this.startSeq) {
+          fail({
+            code: "START_ABORTED",
+            message: "数据迁移已取消",
+            fatal: false,
+          })
+          return
+        }
+
+        const tail = this.getStderrTail()
+        if (code === 0 && doneResult) {
+          succeed(doneResult)
+          return
+        }
+
+        if (lastMigrateError) {
+          fail({
+            ...lastMigrateError,
+            ...(tail.length > 0 ? { stderrTail: tail } : {}),
+          })
+          return
+        }
+
+        const detail = signal ? `信号 ${signal}` : `退出码 ${code ?? "unknown"}`
+        fail({
+          code: "MIGRATION_FAILED",
+          message: `从旧版 Docker 迁移数据失败（${detail}）`,
+          fatal: true,
+          ...(tail.length > 0 ? { stderrTail: tail } : {}),
+        })
+      })
+    })
   }
 
   private async handleProtocolEvent(
@@ -661,6 +888,13 @@ export class LocalSidecarAdapter implements EngineAdapter {
       }
     }
   }
+}
+
+function createLocalEngineError(error: EngineErrorInfo): Error {
+  const err = new Error(error.message)
+  ;(err as Error & { code?: string; engineError?: EngineErrorInfo }).code = error.code
+  ;(err as Error & { code?: string; engineError?: EngineErrorInfo }).engineError = error
+  return err
 }
 
 function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<boolean> {

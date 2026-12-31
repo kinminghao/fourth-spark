@@ -16,6 +16,7 @@ export interface IpcHandlersDeps {
   engineManager: EngineManager
   windowManager: WindowManager
   installCli: (options?: { target?: "user" | "system" }) => Promise<CliInstallResult>
+  migrateFromDocker?: () => Promise<void>
   onWslStatusDetected?: (result: WslPreflightResult) => void
 }
 
@@ -159,6 +160,21 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   ipcMain.handle(IPC_CHANNELS.INSTALL_CLI, async (event, options?: { target?: "user" | "system" }) => {
     assertTrustedSender(event)
     return installCli(options)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MIGRATE_FROM_DOCKER, async (event) => {
+    assertTrustedSender(event)
+    if (engineManager.getStatus().ready?.attachedExisting) {
+      const err = new Error("当前连接着外部运行中的 CLI 实例，请先停止该 CLI（fourth-spark stop）后再迁移")
+      ;(err as Error & { code?: string }).code = "INSTANCE_LOCKED"
+      throw err
+    }
+    windowManager.setSuppressAutoNavigate(false)
+    if (deps.migrateFromDocker) {
+      await deps.migrateFromDocker()
+      return
+    }
+    await engineManager.migrateFromDocker()
   })
 
   ipcMain.handle(IPC_CHANNELS.OPEN_EXTERNAL, async (event, url: unknown): Promise<boolean> => {
