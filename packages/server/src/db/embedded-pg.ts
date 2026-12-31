@@ -63,6 +63,7 @@ export type EmbeddedPgErrorCode =
   | "PGDATA_LOCKED"
   | "START_TIMEOUT"
   | "START_FAILED"
+  | "START_ABORTED"
 
 export class EmbeddedPgError extends Error {
   readonly code: EmbeddedPgErrorCode
@@ -95,6 +96,7 @@ export interface StartEmbeddedPostgresOptions {
   fastShutdownTimeoutMs?: number
   immediateShutdownTimeoutMs?: number
   onProgress?: (event: EmbeddedPgProgressEvent) => void
+  signal?: AbortSignal
 }
 
 export interface EmbeddedPostgresHandle {
@@ -339,10 +341,15 @@ async function downloadFileWithProgress(
   destPath: string,
   onProgress?: (event: EmbeddedPgProgressEvent) => void,
   fetchFn: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    throw new EmbeddedPgError("START_ABORTED", "Embedded PostgreSQL download aborted during shutdown")
+  }
   const res = await fetchFn(url, {
     headers: { "User-Agent": "fourth-spark-embedded-pg" },
     redirect: "follow",
+    ...(signal ? { signal } : {}),
   })
   if (!res.ok || !res.body) {
     throw new EmbeddedPgError(
@@ -422,6 +429,7 @@ export interface EnsureRuntimeOptions {
   linuxAbi?: LinuxAbiInfo
   onProgress?: (event: EmbeddedPgProgressEvent) => void
   fetchFn?: typeof fetch
+  signal?: AbortSignal
 }
 
 /**
@@ -467,7 +475,11 @@ export async function ensureEmbeddedPgRuntime(options: EnsureRuntimeOptions = {}
 
   try {
     logger.info({ target, version: EMBEDDED_PG_VERSION, url: downloadUrl }, "downloading embedded PostgreSQL runtime")
-    await downloadFileWithProgress(downloadUrl, downloadingArchive, options.onProgress, options.fetchFn)
+    await downloadFileWithProgress(downloadUrl, downloadingArchive, options.onProgress, options.fetchFn, options.signal)
+
+    if (options.signal?.aborted) {
+      throw new EmbeddedPgError("START_ABORTED", "Embedded PostgreSQL setup aborted during shutdown")
+    }
 
     await verifyFileSha256(downloadingArchive, expectedSha256)
 
@@ -681,8 +693,9 @@ async function waitForPostgresReady(opts: {
   proc: ManagedPgProcess
   logFile: string
   timeoutMs: number
+  signal?: AbortSignal
 }): Promise<void> {
-  const { binDir, port, proc, logFile, timeoutMs } = opts
+  const { binDir, port, proc, logFile, timeoutMs, signal } = opts
   const pgIsReadyBin = join(binDir, "pg_isready")
   const hasPgIsReady = existsSync(pgIsReadyBin)
   const adminUrl = `postgresql://${PG_DEFAULT_USER}@127.0.0.1:${port}/postgres`
@@ -696,6 +709,9 @@ async function waitForPostgresReady(opts: {
 
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      throw new EmbeddedPgError("START_ABORTED", "Embedded PostgreSQL startup aborted during shutdown")
+    }
     if (exitedEarly) {
       const tail = readLogTail(logFile)
       throw new EmbeddedPgError(
@@ -845,16 +861,27 @@ export async function startEmbeddedPostgres(
   const logDir = getLogDir({ ...env, FOURTH_SPARK_DATA_DIR: dataDir })
   const logFile = join(logDir, "postgres.log")
 
+  const checkAborted = () => {
+    if (options.signal?.aborted) {
+      throw new EmbeddedPgError("START_ABORTED", "Embedded PostgreSQL startup aborted during shutdown")
+    }
+  }
+
+  checkAborted()
   const { binDir } = await ensureEmbeddedPgRuntime({
     dataDir,
     env,
     onProgress: options.onProgress,
+    signal: options.signal,
   })
 
+  checkAborted()
   initPgDataDirIfNeeded(binDir, pgDataDir, options.onProgress)
+  checkAborted()
   inspectAndCleanPostmasterPid(pgDataDir)
 
   const port = options.port ?? (await allocateFreeLocalPort())
+  checkAborted()
   mkdirSync(logDir, { recursive: true })
   const logFd = openSync(logFile, "a")
 
@@ -921,8 +948,11 @@ export async function startEmbeddedPostgres(
       proc: managedProc,
       logFile,
       timeoutMs: options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS,
+      signal: options.signal,
     })
+    checkAborted()
     await ensureDefaultDatabaseExists(port)
+    checkAborted()
   } catch (err) {
     await stop().catch(() => undefined)
     throw err

@@ -1,20 +1,25 @@
-import { execSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
   createReadStream,
+  createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   realpathSync,
   renameSync,
   rmSync,
   unlinkSync,
 } from "node:fs"
-import type { IncomingMessage } from "node:http"
+import http, { type IncomingMessage } from "node:http"
+import https from "node:https"
 import { dirname, join } from "node:path"
 import { APP_VERSION } from "../lib/version"
 
 const REPO = "kinminghao/fourth-spark"
+export const MAX_DOWNLOAD_REDIRECTS = 10
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 60_000
 
 const PLATFORM_MAP: Record<string, string> = {
   "darwin-x64": "fourth-spark-darwin-x64",
@@ -100,6 +105,72 @@ export async function verifyArchiveChecksum(
   return { verified: true, expected, actual }
 }
 
+/**
+ * Validate archive path entries (from `tar -tzf`) and optional verbose mode
+ * listing (from `tar -tvzf`) to reject Zip Slip (`..`), absolute paths, and
+ * symlink / hardlink entries before extraction.
+ */
+export function validateTarArchiveEntries(pathsOutput: string, verboseOutput?: string): void {
+  const paths = pathsOutput
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  for (const entryPath of paths) {
+    if (entryPath.includes("\0")) {
+      throw new Error(`Refusing unsafe archive entry containing NUL byte`)
+    }
+    if (entryPath.startsWith("/") || entryPath.startsWith("\\") || /^[A-Za-z]:/.test(entryPath)) {
+      throw new Error(`Refusing unsafe absolute archive path: ${entryPath}`)
+    }
+    const segments = entryPath.split(/[\\/]+/)
+    if (segments.includes("..")) {
+      throw new Error(`Refusing unsafe path-traversal archive entry: ${entryPath}`)
+    }
+  }
+
+  if (verboseOutput) {
+    for (const rawLine of verboseOutput.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line) continue
+      const typeChar = line[0]
+      if (typeChar === "l" || typeChar === "h") {
+        throw new Error(`Refusing unsafe symlink/hardlink archive entry: ${line}`)
+      }
+    }
+  }
+}
+
+function validateTarArchiveFile(archivePath: string): void {
+  const pathsOut = execFileSync("tar", ["-tzf", archivePath], {
+    stdio: "pipe",
+    encoding: "utf-8",
+    timeout: 30_000,
+  })
+  const verboseOut = execFileSync("tar", ["-tvzf", archivePath], {
+    stdio: "pipe",
+    encoding: "utf-8",
+    timeout: 30_000,
+  })
+  validateTarArchiveEntries(pathsOut, verboseOut)
+}
+
+/**
+ * Resolve and validate a redirect target URL, forbidding HTTPS -> HTTP
+ * downgrades and non-HTTP(S) schemes.
+ */
+export function validateRedirectUrl(fromUrl: string, location: string): string {
+  const source = new URL(fromUrl)
+  const target = new URL(location, source)
+  if (target.protocol !== "https:" && target.protocol !== "http:") {
+    throw new Error(`Refusing redirect to unsupported protocol: ${target.protocol}`)
+  }
+  if (source.protocol === "https:" && target.protocol !== "https:") {
+    throw new Error(`Refusing insecure HTTPS -> HTTP redirect downgrade: ${target.toString()}`)
+  }
+  return target.toString()
+}
+
 export async function upgradeCommand(args: string[]): Promise<void> {
   const force = args.includes("--force")
   const canary = args.includes("--canary")
@@ -133,7 +204,7 @@ export async function upgradeCommand(args: string[]): Promise<void> {
     console.log("Updating via npm...")
     console.log("")
     try {
-      execSync("npm update -g fourth-spark", { stdio: "inherit" })
+      execFileSync("npm", ["update", "-g", "fourth-spark"], { stdio: "inherit" })
     } catch (_err) {
       console.error("npm update failed. You may need to run with sudo:")
       console.error("")
@@ -183,15 +254,27 @@ export async function upgradeCommand(args: string[]): Promise<void> {
     console.log("Replacing binary...")
     mkdirSync(extractDir, { recursive: true })
     if (isWindows) {
-      execSync(`powershell -Command "Expand-Archive -Path '${tmpFile}' -DestinationPath '${extractDir}' -Force"`)
+      execFileSync(
+        "powershell",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force",
+          tmpFile,
+          extractDir,
+        ],
+        { stdio: "pipe", timeout: 60_000 },
+      )
     } else {
-      execSync(`tar xzf "${tmpFile}" -C "${extractDir}"`, { stdio: "pipe" })
+      validateTarArchiveFile(tmpFile)
+      execFileSync("tar", ["xzf", tmpFile, "-C", extractDir], { stdio: "pipe", timeout: 60_000 })
     }
 
     const binName = isWindows ? "fourth-spark.exe" : "fourth-spark"
     const extractedBin = join(extractDir, binName)
-    if (!existsSync(extractedBin)) {
-      throw new Error(`Extracted archive does not contain ${binName}`)
+    if (!existsSync(extractedBin) || !lstatSync(extractedBin).isFile()) {
+      throw new Error(`Extracted archive does not contain a regular ${binName} file`)
     }
     if (!isWindows) {
       chmodSync(extractedBin, 0o755)
@@ -270,13 +353,65 @@ async function fetchLatestPreRelease(): Promise<GithubRelease | null> {
   }
 }
 
+interface ParsedSemver {
+  major: number
+  minor: number
+  patch: number
+  prerelease: string[]
+}
+
+function parseSemver(raw: string): ParsedSemver | null {
+  const cleaned = raw.trim().replace(/^v/i, "")
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(cleaned)
+  if (!match) return null
+  return {
+    major: Number.parseInt(match[1], 10),
+    minor: Number.parseInt(match[2], 10),
+    patch: Number.parseInt(match[3], 10),
+    prerelease: match[4] ? match[4].split(".") : [],
+  }
+}
+
+function comparePrerelease(a: string[], b: string[]): number {
+  if (a.length === 0 && b.length === 0) return 0
+  if (a.length === 0) return 1 // Stable > pre-release
+  if (b.length === 0) return -1 // Pre-release < stable
+
+  const len = Math.max(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    const segA = a[i]
+    const segB = b[i]
+    if (segA === undefined) return -1
+    if (segB === undefined) return 1
+    if (segA === segB) continue
+
+    const aNum = /^\d+$/.test(segA)
+    const bNum = /^\d+$/.test(segB)
+    if (aNum && bNum) {
+      return Number.parseInt(segA, 10) > Number.parseInt(segB, 10) ? 1 : -1
+    }
+    if (aNum !== bNum) {
+      return aNum ? -1 : 1
+    }
+    return segA > segB ? 1 : -1
+  }
+  return 0
+}
+
+/**
+ * SemVer 2.0.0 comparison (including `-canary.N` pre-release identifiers).
+ * Dev / git-hash builds always treat any valid release version as newer.
+ */
 export function isNewer(latest: string, current: string): boolean {
-  if (current === "dev" || !current.includes(".")) return true
-  const [aMaj = 0, aMin = 0, aPat = 0] = latest.split(".").map(Number)
-  const [bMaj = 0, bMin = 0, bPat = 0] = current.split(".").map(Number)
-  if (aMaj !== bMaj) return aMaj > bMaj
-  if (aMin !== bMin) return aMin > bMin
-  return aPat > bPat
+  const parsedLatest = parseSemver(latest)
+  const parsedCurrent = parseSemver(current)
+  if (!parsedCurrent) return true
+  if (!parsedLatest) return false
+
+  if (parsedLatest.major !== parsedCurrent.major) return parsedLatest.major > parsedCurrent.major
+  if (parsedLatest.minor !== parsedCurrent.minor) return parsedLatest.minor > parsedCurrent.minor
+  if (parsedLatest.patch !== parsedCurrent.patch) return parsedLatest.patch > parsedCurrent.patch
+  return comparePrerelease(parsedLatest.prerelease, parsedCurrent.prerelease) > 0
 }
 
 export function detectInstallMethod(
@@ -291,33 +426,112 @@ export function detectInstallMethod(
   return "manual"
 }
 
-function downloadFile(url: string, dest: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const follow = (href: string) => {
-      const mod = href.startsWith("https") ? require("node:https") : require("node:http")
-      mod
-        .get(href, { headers: { "User-Agent": "fourth-spark-upgrade" } }, (res: IncomingMessage) => {
-          const status = res.statusCode ?? 0
-          if (status >= 300 && status < 400 && res.headers.location) {
-            follow(res.headers.location)
-            return
-          }
-          if (status !== 200) {
-            reject(new Error(`HTTP ${status}`))
-            return
-          }
-          const { createWriteStream } = require("node:fs")
-          const file = createWriteStream(dest)
-          res.pipe(file)
-          file.on("finish", () => {
-            file.close()
-            resolve()
-          })
-          file.on("error", reject)
-        })
-        .on("error", reject)
+export interface DownloadFileOptions {
+  maxRedirects?: number
+  timeoutMs?: number
+}
+
+export function downloadFile(url: string, dest: string, options: DownloadFileOptions = {}): Promise<void> {
+  const maxRedirects = options.maxRedirects ?? MAX_DOWNLOAD_REDIRECTS
+  const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS
+
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false
+    let activeReq: ReturnType<typeof https.get> | null = null
+    let activeFile: ReturnType<typeof createWriteStream> | null = null
+
+    const finishReject = (err: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(overallTimer)
+      activeReq?.destroy()
+      activeFile?.destroy()
+      try {
+        rmSync(dest, { force: true })
+      } catch {}
+      rejectPromise(err)
     }
-    follow(url)
+
+    const finishResolve = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(overallTimer)
+      resolvePromise()
+    }
+
+    const overallTimer = setTimeout(() => {
+      finishReject(new Error(`Download timed out after ${timeoutMs}ms`))
+    }, timeoutMs)
+
+    const follow = (href: string, redirectCount: number) => {
+      if (settled) return
+      let parsedUrl: URL
+      try {
+        parsedUrl = new URL(href)
+      } catch (err) {
+        finishReject(err instanceof Error ? err : new Error(String(err)))
+        return
+      }
+      if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+        finishReject(new Error(`Unsupported download protocol: ${parsedUrl.protocol}`))
+        return
+      }
+
+      const mod = parsedUrl.protocol === "https:" ? https : http
+      const req = mod.get(href, { headers: { "User-Agent": "fourth-spark-upgrade" } }, (res: IncomingMessage) => {
+        const status = res.statusCode ?? 0
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume()
+          if (redirectCount >= maxRedirects) {
+            finishReject(new Error(`Too many redirects (exceeded ${maxRedirects})`))
+            return
+          }
+          let nextUrl: string
+          try {
+            nextUrl = validateRedirectUrl(href, res.headers.location)
+          } catch (err) {
+            finishReject(err instanceof Error ? err : new Error(String(err)))
+            return
+          }
+          follow(nextUrl, redirectCount + 1)
+          return
+        }
+
+        if (status !== 200) {
+          res.resume()
+          finishReject(new Error(`HTTP ${status}`))
+          return
+        }
+
+        const file = createWriteStream(dest)
+        activeFile = file
+
+        res.on("error", (err) => {
+          finishReject(err instanceof Error ? err : new Error(String(err)))
+        })
+        file.on("error", (err) => {
+          finishReject(err instanceof Error ? err : new Error(String(err)))
+        })
+        file.on("finish", () => {
+          file.close((closeErr) => {
+            if (closeErr) finishReject(closeErr)
+            else finishResolve()
+          })
+        })
+
+        res.pipe(file)
+      })
+
+      activeReq = req
+      req.setTimeout(timeoutMs, () => {
+        finishReject(new Error(`Download socket timed out after ${timeoutMs}ms`))
+      })
+      req.on("error", (err) => {
+        finishReject(err instanceof Error ? err : new Error(String(err)))
+      })
+    }
+
+    follow(url, 0)
   })
 }
 

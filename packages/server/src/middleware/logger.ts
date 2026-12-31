@@ -1,6 +1,6 @@
 import { Writable } from "node:stream"
 import type { MiddlewareHandler } from "hono"
-import { pino } from "pino"
+import { type Logger, pino } from "pino"
 import { getLogFile } from "../cli/log-path"
 import { closeRotatingLog, getRotatingLogPath, initRotatingLog, writeRotatingLog } from "../lib/log-rotate"
 
@@ -42,7 +42,7 @@ function createLazyDestination(): Writable {
   })
 }
 
-function createLogger() {
+function createLogger(): Logger {
   const level = process.env.LOG_LEVEL ?? "info"
   if (process.env.LOG_PRETTY === "1" && !isManagedByDesktop()) {
     return pino({
@@ -53,15 +53,25 @@ function createLogger() {
   return pino({ level }, createLazyDestination())
 }
 
+let activeLogger: Logger = createLogger()
+
 /**
- * Close any open rotating log descriptor so the next log write binds to the
- * updated `FOURTH_SPARK_DATA_DIR` / `FOURTH_SPARK_LOG_FILE`.
+ * Close any open rotating log descriptor and rebuild the underlying pino
+ * instance so runtime changes to `FOURTH_SPARK_DATA_DIR`,
+ * `FOURTH_SPARK_LOG_FILE`, or `FOURTH_SPARK_MANAGED_BY_DESKTOP` take effect
+ * immediately — even if `logger.ts` was imported while `LOG_PRETTY=1`.
  */
 export function reconfigureLogger(): void {
   closeRotatingLog()
+  activeLogger = createLogger()
 }
 
-export const logger = createLogger()
+export const logger: Logger = new Proxy({} as Logger, {
+  get(_target, prop, _receiver) {
+    const value = Reflect.get(activeLogger, prop, activeLogger)
+    return typeof value === "function" ? value.bind(activeLogger) : value
+  },
+})
 
 // Logs method, path, status, and duration for every request as structured JSON.
 export const requestLogger: MiddlewareHandler = async (c, next) => {

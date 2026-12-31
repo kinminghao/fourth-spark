@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import {
   computeFileSha256,
   detectInstallMethod,
+  downloadFile,
   formatUpgradeCompleteMessage,
+  isNewer,
   parseSha256Sums,
+  validateRedirectUrl,
+  validateTarArchiveEntries,
   verifyArchiveChecksum,
 } from "../../../src/cli/upgrade"
 
@@ -18,14 +22,17 @@ describe("cli upgrade post-replace migration contract", () => {
     )
   })
 
-  test("upgrade.ts does not invoke runMigrations in the old process (avoids stale $bunfs manifest)", () => {
+  test("upgrade.ts does not invoke runMigrations in the old process and avoids execSync string interpolation", () => {
     const upgradeSource = readFileSync(resolve(import.meta.dir, "../../../src/cli/upgrade.ts"), "utf-8")
     expect(upgradeSource).not.toContain("runMigrations")
     expect(upgradeSource).not.toContain("../db/migrate")
+    expect(upgradeSource).not.toContain("execSync(")
+    expect(upgradeSource).toContain("execFileSync(")
+    expect(upgradeSource).toContain("lstatSync(")
   })
 })
 
-describe("cli upgrade SHA-256 verification and install detection", () => {
+describe("cli upgrade SHA-256 verification, security guards, and semver", () => {
   let tempDir: string
 
   beforeEach(() => {
@@ -103,6 +110,74 @@ describe("cli upgrade SHA-256 verification and install detection", () => {
     expect(result).toEqual({ verified: false })
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain("SHA256SUMS.txt")
+  })
+
+  test("P1 validateRedirectUrl blocks HTTPS -> HTTP downgrade and non-HTTP schemes", () => {
+    expect(validateRedirectUrl("https://github.com/a/b", "https://objects.githubusercontent.com/c")).toBe(
+      "https://objects.githubusercontent.com/c",
+    )
+    expect(validateRedirectUrl("https://github.com/a/b", "/other/path")).toBe("https://github.com/other/path")
+
+    expect(() => validateRedirectUrl("https://github.com/a/b", "http://evil.example/c")).toThrow(
+      "Refusing insecure HTTPS -> HTTP redirect downgrade",
+    )
+    expect(() => validateRedirectUrl("https://github.com/a/b", "file:///etc/passwd")).toThrow("unsupported protocol")
+  })
+
+  test("P1 validateTarArchiveEntries rejects path traversal, absolute paths, and symlinks", () => {
+    expect(() =>
+      validateTarArchiveEntries("./fourth-spark\n./public/index.html\n", "-rwxr-xr-x 0/0 123 ./fourth-spark\n"),
+    ).not.toThrow()
+
+    expect(() => validateTarArchiveEntries("../outside\n")).toThrow("path-traversal")
+    expect(() => validateTarArchiveEntries("/etc/passwd\n")).toThrow("absolute")
+    expect(() => validateTarArchiveEntries("C:\\Windows\\evil.exe\n")).toThrow("absolute")
+    expect(() => validateTarArchiveEntries("./fourth-spark\n", "lrwxr-xr-x 0/0 0 ./fourth-spark -> /bin/sh\n")).toThrow(
+      "symlink/hardlink",
+    )
+    expect(() =>
+      validateTarArchiveEntries("./fourth-spark\n", "hrw-r--r-- 0/0 0 ./fourth-spark link to /etc/passwd\n"),
+    ).toThrow("symlink/hardlink")
+  })
+
+  test("P1 isNewer handles SemVer pre-release (-canary.N) comparisons accurately", () => {
+    expect(isNewer("0.21.0-canary.10", "0.21.0-canary.2")).toBe(true)
+    expect(isNewer("0.21.0-canary.2", "0.21.0-canary.10")).toBe(false)
+    expect(isNewer("0.21.0", "0.21.0-canary.5")).toBe(true)
+    expect(isNewer("0.21.0-canary.5", "0.21.0")).toBe(false)
+    expect(isNewer("0.21.0", "0.21.0")).toBe(false)
+    expect(isNewer("0.21.1", "0.21.0")).toBe(true)
+    expect(isNewer("0.20.9", "0.21.0")).toBe(false)
+    expect(isNewer("0.21.0", "dev")).toBe(true)
+    expect(isNewer("0.21.0-canary.1", "0.20.4-5-ga801ea4")).toBe(true)
+  })
+
+  test("P1 downloadFile enforces maxRedirects and removes partial dest file on failure", async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === "/loop") {
+          return new Response(null, { status: 302, headers: { location: "/loop" } })
+        }
+        return new Response("hello-upgrade-payload", { status: 200 })
+      },
+    })
+
+    try {
+      const okDest = join(tempDir, "ok.bin")
+      await downloadFile(`http://127.0.0.1:${server.port}/ok`, okDest)
+      expect(readFileSync(okDest, "utf-8")).toBe("hello-upgrade-payload")
+
+      const failDest = join(tempDir, "loop.bin")
+      await expect(downloadFile(`http://127.0.0.1:${server.port}/loop`, failDest, { maxRedirects: 2 })).rejects.toThrow(
+        "Too many redirects",
+      )
+      expect(existsSync(failDest)).toBe(false)
+    } finally {
+      server.stop(true)
+    }
   })
 
   test("detectInstallMethod distinguishes npm vs standalone manual install", () => {

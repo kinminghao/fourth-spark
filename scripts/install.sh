@@ -9,10 +9,19 @@
 set -eu
 
 REPO="${FOURTH_SPARK_REPO:-kinminghao/fourth-spark}"
-INSTALL_DIR="${FOURTH_SPARK_INSTALL_DIR:-$HOME/.fourth-spark/bin}"
+DEFAULT_INSTALL_DIR="${HOME}/.fourth-spark/bin"
+CUSTOM_DIR_SPECIFIED=0
+if [ -n "${FOURTH_SPARK_INSTALL_DIR:-}" ]; then
+  INSTALL_DIR="${FOURTH_SPARK_INSTALL_DIR}"
+  CUSTOM_DIR_SPECIFIED=1
+else
+  INSTALL_DIR="${DEFAULT_INSTALL_DIR}"
+fi
 CHANNEL="stable"
 REQUESTED_VERSION=""
 DRY_RUN=0
+TMP_DIR=""
+STAGED_BIN=""
 
 print_usage() {
   cat <<'EOF'
@@ -24,7 +33,7 @@ Usage:
 Options:
   --version <v>   Install a specific release version (e.g. 0.5.0 or v0.5.0)
   --canary        Install the latest pre-release (canary) build
-  --dir <dir>     Install directory (default: ~/.fourth-spark/bin)
+  --dir <dir>     Install directory (default: ~/.fourth-spark/bin; skips ~/.local/bin symlink)
   --dry-run       Print detected platform, URLs, and target paths without installing
   -h, --help      Show this help message
 
@@ -66,10 +75,12 @@ while [ "$#" -gt 0 ]; do
         exit 1
       fi
       INSTALL_DIR="$2"
+      CUSTOM_DIR_SPECIFIED=1
       shift 2
       ;;
     --dir=*)
       INSTALL_DIR="${1#--dir=}"
+      CUSTOM_DIR_SPECIFIED=1
       shift
       ;;
     --dry-run)
@@ -177,6 +188,7 @@ lookup_expected_sha256() {
   sums_file="$1"
   asset="$2"
   awk -v target="$asset" '
+    { sub(/\r$/, "") }
     /^[[:space:]]*#/ || NF < 2 { next }
     {
       hash = tolower($1)
@@ -191,6 +203,42 @@ lookup_expected_sha256() {
   ' "$sums_file"
 }
 
+validate_tar_paths() {
+  archive="$1"
+  unsafe="$(tar -tzf "$archive" | awk '
+    {
+      sub(/\r$/, "")
+      if ($0 ~ /^\// || $0 ~ /^\\/ || $0 ~ /^[A-Za-z]:/ || $0 ~ /(^|\/)\.\.(\/|$)/) {
+        print $0
+        exit 0
+      }
+    }
+  ')"
+  if [ -n "$unsafe" ]; then
+    log_err "Refusing to extract archive with unsafe path entry: ${unsafe}"
+    exit 1
+  fi
+}
+
+# Parse first prerelease tag_name from GitHub Releases JSON (handles both
+# single-line minified JSON and pretty-printed JSON without greedy regex bugs).
+extract_first_canary_tag() {
+  sed 's/"tag_name"/\n"tag_name"/g; s/"prerelease"/\n"prerelease"/g' | awk '
+    /^"tag_name"[[:space:]]*:/ {
+      t = $0
+      sub(/^"tag_name"[[:space:]]*:[[:space:]]*"/, "", t)
+      sub(/".*$/, "", t)
+      current_tag = t
+    }
+    /^"prerelease"[[:space:]]*:[[:space:]]*true/ {
+      if (current_tag != "") {
+        print current_tag
+        exit 0
+      }
+    }
+  '
+}
+
 resolve_release_tag() {
   if [ -n "$REQUESTED_VERSION" ]; then
     cleaned="${REQUESTED_VERSION#v}"
@@ -198,60 +246,33 @@ resolve_release_tag() {
     return
   fi
 
-  if [ "$DRY_RUN" -eq 1 ]; then
-    if [ "$CHANNEL" = "canary" ]; then
-      printf '<latest-canary>'
-    else
-      printf '<latest>'
-    fi
+  if [ "$CHANNEL" = "stable" ]; then
+    # Use GitHub's releases/latest/download redirect directly to avoid the
+    # 60 req/hr unauthenticated REST API rate limit.
+    printf 'latest'
     return
   fi
 
-  if [ "$CHANNEL" = "canary" ]; then
-    api_url="https://api.github.com/repos/${REPO}/releases?per_page=20"
-    json="$(http_get_text "$api_url")"
-    tag="$(printf '%s\n' "$json" | awk '
-      /"tag_name"[[:space:]]*:/ {
-        t = $0
-        sub(/^.*"tag_name"[[:space:]]*:[[:space:]]*"/, "", t)
-        sub(/".*$/, "", t)
-        current_tag = t
-      }
-      /"prerelease"[[:space:]]*:[[:space:]]*true/ {
-        if (current_tag != "") {
-          print current_tag
-          exit 0
-        }
-      }
-    ')"
-    if [ -z "$tag" ]; then
-      log_err "Could not find a canary pre-release in ${REPO}."
-      exit 1
-    fi
-    printf '%s' "$tag"
-  else
-    api_url="https://api.github.com/repos/${REPO}/releases/latest"
-    json="$(http_get_text "$api_url")"
-    tag="$(printf '%s\n' "$json" | awk '
-      /"tag_name"[[:space:]]*:/ {
-        t = $0
-        sub(/^.*"tag_name"[[:space:]]*:[[:space:]]*"/, "", t)
-        sub(/".*$/, "", t)
-        print t
-        exit 0
-      }
-    ')"
-    if [ -z "$tag" ]; then
-      log_err "Could not resolve latest release tag from ${REPO}."
-      exit 1
-    fi
-    printf '%s' "$tag"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '<latest-canary>'
+    return
   fi
+
+  api_url="https://api.github.com/repos/${REPO}/releases?per_page=20"
+  json="$(http_get_text "$api_url")"
+  tag="$(printf '%s\n' "$json" | extract_first_canary_tag)"
+  if [ -z "$tag" ]; then
+    log_err "Could not find a canary pre-release in ${REPO}."
+    exit 1
+  fi
+  printf '%s' "$tag"
 }
 
 RELEASE_TAG="$(resolve_release_tag)"
 
-if [ "$RELEASE_TAG" = "<latest>" ]; then
+if [ -n "${FOURTH_SPARK_DOWNLOAD_BASE_URL:-}" ]; then
+  BASE_DOWNLOAD_URL="${FOURTH_SPARK_DOWNLOAD_BASE_URL%/}"
+elif [ "$RELEASE_TAG" = "latest" ]; then
   BASE_DOWNLOAD_URL="https://github.com/${REPO}/releases/latest/download"
 else
   BASE_DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}"
@@ -270,6 +291,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
   log_info "  Archive URL:  ${ARCHIVE_URL}"
   log_info "  Checksums:    ${CHECKSUMS_URL}"
   log_info "  Install path: ${TARGET_BIN}"
+  if [ "$CUSTOM_DIR_SPECIFIED" -eq 1 ]; then
+    log_info "  Symlink:      skipped (custom install directory)"
+  fi
   exit 0
 fi
 
@@ -278,7 +302,12 @@ fi
 # ---------------------------------------------------------------------------
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fourth-spark-install.XXXXXX")"
 cleanup() {
-  rm -rf "$TMP_DIR"
+  if [ -n "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
+  fi
+  if [ -n "$STAGED_BIN" ]; then
+    rm -f "$STAGED_BIN"
+  fi
 }
 trap cleanup EXIT INT TERM
 
@@ -286,7 +315,7 @@ ARCHIVE_FILE="${TMP_DIR}/${ASSET_NAME}"
 CHECKSUMS_FILE="${TMP_DIR}/SHA256SUMS.txt"
 EXTRACT_DIR="${TMP_DIR}/extract"
 
-log_info "Installing Fourth Spark ${RELEASE_TAG} (${PLATFORM})..."
+log_info "Installing Fourth Spark (${RELEASE_TAG}, ${PLATFORM})..."
 log_info "→ Downloading ${ASSET_NAME}..."
 http_download "$ARCHIVE_URL" "$ARCHIVE_FILE"
 
@@ -312,18 +341,22 @@ fi
 log_info "  SHA-256 verified (${ACTUAL_SHA})"
 
 log_info "→ Extracting binary..."
+validate_tar_paths "$ARCHIVE_FILE"
 mkdir -p "$EXTRACT_DIR" "$INSTALL_DIR"
+INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd)"
+TARGET_BIN="${INSTALL_DIR}/fourth-spark"
+
 tar xzf "$ARCHIVE_FILE" -C "$EXTRACT_DIR"
 
 EXTRACTED_BIN=""
-if [ -f "${EXTRACT_DIR}/fourth-spark" ]; then
+if [ -f "${EXTRACT_DIR}/fourth-spark" ] && [ ! -L "${EXTRACT_DIR}/fourth-spark" ]; then
   EXTRACTED_BIN="${EXTRACT_DIR}/fourth-spark"
 else
   EXTRACTED_BIN="$(find "$EXTRACT_DIR" -maxdepth 2 -type f -name 'fourth-spark' | head -n 1 || true)"
 fi
 
-if [ -z "$EXTRACTED_BIN" ] || [ ! -s "$EXTRACTED_BIN" ]; then
-  log_err "Downloaded archive did not contain a valid 'fourth-spark' binary."
+if [ -z "$EXTRACTED_BIN" ] || [ ! -f "$EXTRACTED_BIN" ] || [ -L "$EXTRACTED_BIN" ] || [ ! -s "$EXTRACTED_BIN" ]; then
+  log_err "Downloaded archive did not contain a valid regular 'fourth-spark' binary."
   exit 1
 fi
 
@@ -332,10 +365,11 @@ STAGED_BIN="${INSTALL_DIR}/.fourth-spark.new.$$"
 cp "$EXTRACTED_BIN" "$STAGED_BIN"
 chmod 755 "$STAGED_BIN"
 mv -f "$STAGED_BIN" "$TARGET_BIN"
+STAGED_BIN=""
 
 SYMLINK_PATH=""
 LOCAL_BIN="${HOME}/.local/bin"
-if [ "$INSTALL_DIR" != "$LOCAL_BIN" ] && [ -d "$LOCAL_BIN" ] && [ -w "$LOCAL_BIN" ]; then
+if [ "$CUSTOM_DIR_SPECIFIED" -eq 0 ] && [ "$INSTALL_DIR" != "$LOCAL_BIN" ] && [ -d "$LOCAL_BIN" ] && [ -w "$LOCAL_BIN" ]; then
   if [ ! -e "${LOCAL_BIN}/fourth-spark" ] || [ -L "${LOCAL_BIN}/fourth-spark" ]; then
     ln -sf "$TARGET_BIN" "${LOCAL_BIN}/fourth-spark"
     SYMLINK_PATH="${LOCAL_BIN}/fourth-spark"

@@ -28,7 +28,7 @@ export interface StartCliOptions {
   noUpdateCheck: boolean
 }
 
-export function parseStartArgs(args: string[]): StartCliOptions {
+export function parseStartArgs(args: string[], env: Record<string, string | undefined> = process.env): StartCliOptions {
   let port: number | null = null
   let host: string | undefined
   let dataDir: string | undefined
@@ -53,6 +53,17 @@ export function parseStartArgs(args: string[]): StartCliOptions {
     } else if (arg === "--no-update-check") {
       noUpdateCheck = true
     }
+  }
+
+  if (port === null && env.PORT?.trim()) {
+    const parsedEnvPort = Number(env.PORT.trim())
+    if (Number.isInteger(parsedEnvPort) && parsedEnvPort >= 0 && parsedEnvPort <= 65535) {
+      port = parsedEnvPort
+    }
+  }
+
+  if (!host && env.FOURTH_SPARK_HOST?.trim()) {
+    host = env.FOURTH_SPARK_HOST.trim()
   }
 
   return { port, host, dataDir, noUpdateCheck }

@@ -1,7 +1,12 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { PassThrough } from "node:stream"
-import { EmbeddedPgError } from "../../../src/db/embedded-pg"
+import { getRuntimeStatePath } from "../../../src/cli/runtime-state"
+import { EmbeddedPgError, type EmbeddedPostgresHandle } from "../../../src/db/embedded-pg"
 import { DatabaseDowngradeError } from "../../../src/db/migrate"
+import { startServer } from "../../../src/index"
 import {
   attachDesktopStdinController,
   classifyDesktopErrorCode,
@@ -14,8 +19,32 @@ import {
   parseDesktopEventLine,
 } from "../../../src/lib/desktop-protocol"
 import { InstanceLockError } from "../../../src/lib/instance-lock"
+import { logger, reconfigureLogger } from "../../../src/middleware/logger"
 
 describe("desktop handshake protocol", () => {
+  const tempDirs: string[] = []
+  const savedEnv: Record<string, string | undefined> = {}
+
+  function trackEnv(keys: string[]): void {
+    for (const key of keys) {
+      if (!(key in savedEnv)) {
+        savedEnv[key] = process.env[key]
+      }
+    }
+  }
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+      delete savedEnv[key]
+    }
+    reconfigureLogger()
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("formats, emits, and parses phase/ready/error/stopping frames", () => {
     const emitted: string[] = []
     const writer = (line: string) => emitted.push(line)
@@ -156,5 +185,140 @@ describe("desktop handshake protocol", () => {
     await new Promise((r) => setTimeout(r, 20))
 
     expect(reasons).toEqual([])
+  })
+
+  test("P1 startup shutdown race: shutdown during PG startup emits stopping without error frame and stops late PG", async () => {
+    trackEnv([
+      "FOURTH_SPARK_DATA_DIR",
+      "FOURTH_SPARK_MANAGED_BY_DESKTOP",
+      "FOURTH_SPARK_NO_UPDATE_CHECK",
+      "DATABASE_URL",
+    ])
+    delete process.env.DATABASE_URL
+
+    const dataDir = mkdtempSync(join(tmpdir(), "fs-startup-race-test-"))
+    tempDirs.push(dataDir)
+
+    const stdin = new PassThrough()
+    const emitted: string[] = []
+    let latePgStopCalls = 0
+    let abortObserved = false
+
+    const server = await startServer({
+      port: 0,
+      host: "127.0.0.1",
+      dataDir,
+      managedByDesktop: true,
+      skipSignalHandlers: true,
+      desktopStdin: stdin,
+      desktopStdout: (line) => emitted.push(line),
+      startEmbeddedPostgresFn: async (opts) => {
+        // Trigger desktop shutdown while embedded PG is still starting up
+        opts?.signal?.addEventListener("abort", () => {
+          abortObserved = true
+        })
+        stdin.write('{"type":"shutdown"}\n')
+        await new Promise((r) => setTimeout(r, 30))
+
+        // Even if a handle resolves late after shutdown began, startServer must stop it!
+        const fakeHandle: EmbeddedPostgresHandle = {
+          pid: 999999,
+          port: 54399,
+          host: "127.0.0.1",
+          user: "fourth_spark",
+          database: "fourth_spark",
+          version: "16.16.0",
+          binDir: "/tmp/fake-pg/bin",
+          pgDataDir: join(dataDir, "pg", "data", "16"),
+          logFile: join(dataDir, "logs", "postgres.log"),
+          connectionUrl: "postgresql://fourth_spark@127.0.0.1:54399/fourth_spark",
+          stop: async () => {
+            latePgStopCalls += 1
+          },
+        }
+        return fakeHandle
+      },
+    })
+
+    expect(server.port).toBe(0)
+    expect(abortObserved).toBe(true)
+    expect(latePgStopCalls).toBeGreaterThanOrEqual(1)
+
+    const frames = emitted.map((line) => parseDesktopEventLine(line))
+    expect(frames.some((f) => f?.type === "stopping" && f.reason === "DESKTOP_SHUTDOWN")).toBe(true)
+    expect(frames.some((f) => f?.type === "error")).toBe(false)
+    expect(frames.some((f) => f?.type === "ready")).toBe(false)
+    expect(existsSync(getRuntimeStatePath({ FOURTH_SPARK_DATA_DIR: dataDir }))).toBe(false)
+  })
+
+  test("P1 startup shutdown race: aborted PG startup throwing START_ABORTED never emits error frame after stopping", async () => {
+    trackEnv([
+      "FOURTH_SPARK_DATA_DIR",
+      "FOURTH_SPARK_MANAGED_BY_DESKTOP",
+      "FOURTH_SPARK_NO_UPDATE_CHECK",
+      "DATABASE_URL",
+    ])
+    delete process.env.DATABASE_URL
+
+    const dataDir = mkdtempSync(join(tmpdir(), "fs-startup-abort-test-"))
+    tempDirs.push(dataDir)
+
+    const stdin = new PassThrough()
+    const emitted: string[] = []
+
+    const server = await startServer({
+      port: 0,
+      host: "127.0.0.1",
+      dataDir,
+      managedByDesktop: true,
+      skipSignalHandlers: true,
+      desktopStdin: stdin,
+      desktopStdout: (line) => emitted.push(line),
+      startEmbeddedPostgresFn: async (opts) => {
+        return new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            reject(new EmbeddedPgError("START_ABORTED", "aborted"))
+          })
+          // Simulate parent process disconnecting mid-startup
+          stdin.end()
+        })
+      },
+    })
+
+    expect(server.port).toBe(0)
+    const frames = emitted.map((line) => parseDesktopEventLine(line))
+    expect(frames.some((f) => f?.type === "stopping" && f.reason === "PARENT_DISCONNECTED")).toBe(true)
+    expect(frames.some((f) => f?.type === "error")).toBe(false)
+  })
+
+  test("P2 logger reconfigureLogger dynamically switches away from stdout when desktop mode activates with LOG_PRETTY=1", () => {
+    trackEnv(["FOURTH_SPARK_DATA_DIR", "FOURTH_SPARK_MANAGED_BY_DESKTOP", "LOG_PRETTY"])
+    const dataDir = mkdtempSync(join(tmpdir(), "fs-logger-reconfig-test-"))
+    tempDirs.push(dataDir)
+
+    process.env.FOURTH_SPARK_DATA_DIR = dataDir
+    process.env.LOG_PRETTY = "1"
+    process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = "1"
+    reconfigureLogger()
+
+    const stdoutChunks: string[] = []
+    const origStdoutWrite = process.stdout.write.bind(process.stdout)
+    const origStderrWrite = process.stderr.write.bind(process.stderr)
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      stdoutChunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf-8"))
+      return true
+    }) as typeof process.stdout.write
+    process.stderr.write = (() => true) as typeof process.stderr.write
+
+    try {
+      logger.info({ test: true }, "desktop-mode-log-check")
+    } finally {
+      process.stdout.write = origStdoutWrite
+      process.stderr.write = origStderrWrite
+    }
+
+    expect(stdoutChunks).toEqual([])
+    const logContent = readFileSync(join(dataDir, "logs", "server.log"), "utf-8")
+    expect(logContent).toContain("desktop-mode-log-check")
   })
 })

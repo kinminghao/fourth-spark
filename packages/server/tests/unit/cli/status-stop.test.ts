@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseServeCliArgs } from "../../../src/cli"
 import { getRuntimeStatePath, writeRuntimeState } from "../../../src/cli/runtime-state"
 import { buildServeSpawnCommand, parseStartArgs } from "../../../src/cli/start"
 import { collectStatus, formatStatusReport } from "../../../src/cli/status"
-import { stopServerInstance } from "../../../src/cli/stop"
+import { isFourthSparkServerCommand, isOwnedEmbeddedPostgresCommand, stopServerInstance } from "../../../src/cli/stop"
 
 describe("cli status / stop / arg parsing", () => {
   let tempDir: string
@@ -20,6 +20,13 @@ describe("cli status / stop / arg parsing", () => {
   afterEach(() => {
     rmSync(tempDir, { recursive: true, force: true })
   })
+
+  function writePostmasterPid(pid: number): string {
+    const pgDataDir = join(tempDir, "pg", "data", "16")
+    mkdirSync(pgDataDir, { recursive: true })
+    writeFileSync(join(pgDataDir, "postmaster.pid"), `${pid}\n${pgDataDir}\n1735620000\n54321\n/tmp\n127.0.0.1\n`)
+    return pgDataDir
+  }
 
   test("parseServeCliArgs parses --port 0, --host, --data-dir, --managed-by-desktop, --no-update-check", () => {
     const parsed = parseServeCliArgs([
@@ -43,10 +50,22 @@ describe("cli status / stop / arg parsing", () => {
     })
   })
 
-  test("parseStartArgs supports --port 0 and buildServeSpawnCommand distinguishes bun dev vs compiled binary", () => {
-    expect(parseStartArgs(["--port", "0", "--host", "127.0.0.1", "--data-dir=/tmp/d"])).toEqual({
-      port: 0,
+  test("parseStartArgs respects PORT / FOURTH_SPARK_HOST env fallbacks and CLI overrides", () => {
+    expect(parseStartArgs([], { PORT: "4100", FOURTH_SPARK_HOST: "127.0.0.1" })).toEqual({
+      port: 4100,
       host: "127.0.0.1",
+      dataDir: undefined,
+      noUpdateCheck: false,
+    })
+
+    expect(
+      parseStartArgs(["--port", "0", "--host", "0.0.0.0", "--data-dir=/tmp/d"], {
+        PORT: "4100",
+        FOURTH_SPARK_HOST: "127.0.0.1",
+      }),
+    ).toEqual({
+      port: 0,
+      host: "0.0.0.0",
       dataDir: "/tmp/d",
       noUpdateCheck: false,
     })
@@ -147,7 +166,25 @@ describe("cli status / stop / arg parsing", () => {
     expect(report.database.detail).toBe("external (connected, port 5432)")
   })
 
-  test("stopServerInstance sends SIGTERM, cleans orphan pgPid via SIGINT, and skips docker for embedded mode", async () => {
+  test("command-line ownership matchers identify fourth-spark and owned embedded postgres accurately", () => {
+    expect(isFourthSparkServerCommand("/Users/test/.fourth-spark/bin/fourth-spark serve --port 3000")).toBe(true)
+    expect(isFourthSparkServerCommand("/opt/homebrew/bin/bun run packages/server/src/cli.ts serve")).toBe(true)
+    expect(isFourthSparkServerCommand("/usr/bin/vim /tmp/notes.txt")).toBe(false)
+    expect(isFourthSparkServerCommand("postgres -D /var/lib/postgresql/data")).toBe(false)
+
+    const pgDataDir = join(tempDir, "pg", "data", "16")
+    mkdirSync(pgDataDir, { recursive: true })
+    expect(
+      isOwnedEmbeddedPostgresCommand(`/opt/pg/bin/postgres -D ${pgDataDir} -h 127.0.0.1 -p 54321`, pgDataDir),
+    ).toBe(true)
+    expect(isOwnedEmbeddedPostgresCommand("/opt/pg/bin/postgres -D /var/lib/other/pgdata -p 5432", pgDataDir)).toBe(
+      false,
+    )
+    expect(isOwnedEmbeddedPostgresCommand(`/usr/bin/tail -f ${pgDataDir}/postmaster.pid`, pgDataDir)).toBe(false)
+  })
+
+  test("stopServerInstance sends SIGTERM and SIGINT only when PID ownership checks pass", async () => {
+    const pgDataDir = writePostmasterPid(5002)
     writeRuntimeState(
       {
         pid: 5001,
@@ -169,6 +206,11 @@ describe("cli status / stop / arg parsing", () => {
     const result = await stopServerInstance({
       env,
       isAlive: (pid) => alive.has(pid),
+      getProcessCommand: (pid) => {
+        if (pid === 5001) return "/Users/test/.fourth-spark/bin/fourth-spark serve --port 0"
+        if (pid === 5002) return `/Users/test/.fourth-spark/pg/runtime/16.16.0/bin/postgres -D ${pgDataDir} -p 54321`
+        return null
+      },
       sendSignal: (pid, signal) => {
         signals.push({ pid, signal })
         if (pid === 5001 && signal === "SIGTERM") alive.delete(5001)
@@ -189,12 +231,126 @@ describe("cli status / stop / arg parsing", () => {
       { pid: 5002, signal: "SIGINT" },
     ])
     expect(result.serverStopped).toBe(true)
+    expect(result.serverPidMismatch).toBe(false)
     expect(result.serverForceKilled).toBe(false)
     expect(result.orphanPgPid).toBe(5002)
     expect(result.orphanPgStopped).toBe(true)
+    expect(result.orphanPgSkipped).toBe(false)
     expect(result.dockerDownRan).toBe(false)
+    expect(result.failed).toBe(false)
     expect(dockerDownCalled).toBe(false)
     expect(existsSync(getRuntimeStatePath(env))).toBe(false)
+  })
+
+  test("P0 PID reuse guard: never signals unrelated processes when serverPid or pgPid was reused", async () => {
+    writeRuntimeState(
+      {
+        pid: 7001,
+        port: 41000,
+        host: "127.0.0.1",
+        version: "0.9.5",
+        dbMode: "embedded",
+        pgPort: 54321,
+        pgPid: 7002,
+        startedAt: Date.now(),
+      },
+      env,
+    )
+    // Intentionally omit postmaster.pid (and return unrelated commands)
+
+    const signals: Array<{ pid: number; signal: NodeJS.Signals }> = []
+    const result = await stopServerInstance({
+      env,
+      isAlive: (pid) => pid === 7001 || pid === 7002,
+      getProcessCommand: (pid) => {
+        if (pid === 7001) return "/usr/bin/python3 unrelated-service.py"
+        if (pid === 7002) return "/usr/bin/postgres -D /var/lib/someone-elses-db"
+        return null
+      },
+      sendSignal: (pid, signal) => {
+        signals.push({ pid, signal })
+      },
+      sleep: async () => {},
+      log: () => {},
+    })
+
+    expect(signals).toEqual([])
+    expect(result.serverPidMismatch).toBe(true)
+    expect(result.serverStopped).toBe(false)
+    expect(result.orphanPgSkipped).toBe(true)
+    expect(result.orphanPgStopped).toBe(false)
+    expect(result.failed).toBe(false)
+    // Stale runtime.json cleaned because neither PID belongs to fourth-spark
+    expect(existsSync(getRuntimeStatePath(env))).toBe(false)
+  })
+
+  test("P0 pgPid guard: refuses to signal pgPid if postmaster.pid mismatches or dbMode is not embedded", async () => {
+    writePostmasterPid(9999) // Different PID than runtime.json's pgPid 8002
+    writeRuntimeState(
+      {
+        pid: 8001,
+        port: 41000,
+        host: "127.0.0.1",
+        version: "0.9.5",
+        dbMode: "embedded",
+        pgPort: 54321,
+        pgPid: 8002,
+        startedAt: Date.now(),
+      },
+      env,
+    )
+
+    const pgDataDir = join(tempDir, "pg", "data", "16")
+    const signals: Array<{ pid: number; signal: NodeJS.Signals }> = []
+    const result = await stopServerInstance({
+      env,
+      isAlive: (pid) => pid === 8002,
+      getProcessCommand: () => `/opt/pg/bin/postgres -D ${pgDataDir} -p 54321`,
+      sendSignal: (pid, signal) => {
+        signals.push({ pid, signal })
+      },
+      sleep: async () => {},
+      log: () => {},
+    })
+
+    expect(signals).toEqual([])
+    expect(result.orphanPgSkipped).toBe(true)
+  })
+
+  test("P0 EPERM handling: preserves runtime.json and reports failure when signaling fails", async () => {
+    writeRuntimeState(
+      {
+        pid: 9001,
+        port: 41000,
+        host: "127.0.0.1",
+        version: "0.9.5",
+        dbMode: "embedded",
+        pgPort: 54321,
+        pgPid: null,
+        startedAt: Date.now(),
+      },
+      env,
+    )
+
+    const logs: string[] = []
+    const result = await stopServerInstance({
+      env,
+      isAlive: (pid) => pid === 9001,
+      getProcessCommand: () => "/usr/local/bin/fourth-spark serve",
+      sendSignal: () => {
+        const err = new Error("Operation not permitted") as NodeJS.ErrnoException
+        err.code = "EPERM"
+        throw err
+      },
+      sleep: async () => {},
+      log: (msg) => logs.push(msg),
+    })
+
+    expect(result.failed).toBe(true)
+    expect(result.serverStopped).toBe(false)
+    expect(logs.join("\n")).not.toContain("Server stopped")
+    expect(logs.join("\n")).not.toContain("All services stopped")
+    expect(existsSync(getRuntimeStatePath(env))).toBe(true)
   })
 
   test("stopServerInstance escalates to SIGKILL on timeout and invokes docker down only in docker mode", async () => {
@@ -219,6 +375,7 @@ describe("cli status / stop / arg parsing", () => {
     const result = await stopServerInstance({
       env,
       isAlive: (pid) => alive.has(pid),
+      getProcessCommand: () => "/usr/local/bin/fourth-spark serve",
       sendSignal: (pid, signal) => {
         signals.push({ pid, signal })
         if (signal === "SIGKILL") alive.delete(pid)
@@ -241,6 +398,7 @@ describe("cli status / stop / arg parsing", () => {
     expect(result.serverForceKilled).toBe(true)
     expect(result.serverStopped).toBe(true)
     expect(result.dockerDownRan).toBe(true)
+    expect(result.failed).toBe(false)
     expect(dockerDownCalled).toBe(true)
   })
 })

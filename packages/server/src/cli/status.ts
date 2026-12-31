@@ -112,9 +112,15 @@ export async function collectStatus(deps: StatusDependencies = {}): Promise<Stat
   }
 
   const serverRunning = serverPid !== null && isAlive(serverPid)
-  const rawHost = runtimeState?.host ?? getBindHost() ?? "127.0.0.1"
+  const rawHost = runtimeState?.host ?? env.FOURTH_SPARK_HOST?.trim() ?? getBindHost() ?? "127.0.0.1"
   const connectHost = resolveConnectHost(rawHost)
-  const port = runtimeState?.port ?? getServerPort()
+  const envPortRaw = env.PORT?.trim()
+  const envPort =
+    envPortRaw !== undefined && envPortRaw !== "" && Number.isInteger(Number(envPortRaw))
+      ? Number(envPortRaw)
+      : undefined
+  const port =
+    runtimeState?.port ?? (envPort !== undefined && envPort >= 0 && envPort <= 65535 ? envPort : getServerPort())
   const url = `http://${connectHost}:${port}`
 
   let apiReachable = false
