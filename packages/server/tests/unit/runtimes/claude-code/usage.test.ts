@@ -115,7 +115,7 @@ describe("Claude Code /usage parser and collector", () => {
     expect(getClaudeKeychainAccountName({}, "bob")).toBe("bob")
   })
 
-  test("readKeychainCredential queries with -a <account> first and falls back without -a when needed", async () => {
+  test("readKeychainCredential strictly requires -a <account> and never falls back to account-less query", async () => {
     const callsWithAccountHit: string[][] = []
     const hit = await readKeychainCredential("Claude Code-credentials-12345678", "alice", async (args) => {
       callsWithAccountHit.push(args)
@@ -129,22 +129,25 @@ describe("Claude Code /usage parser and collector", () => {
       ["find-generic-password", "-a", "alice", "-s", "Claude Code-credentials-12345678", "-w"],
     ])
 
-    const callsWithFallback: string[][] = []
-    const fallback = await readKeychainCredential("Claude Code-credentials-12345678", "alice", async (args) => {
-      callsWithFallback.push(args)
-      if (args.includes("-a")) {
-        return { exitCode: 44, stdout: "" } as ClaudeKeychainQueryResult
-      }
-      return {
-        exitCode: 0,
-        stdout: JSON.stringify({ claudeAiOauth: { accessToken: "tok-fallback", expiresAt: 1_900_000_000_000 } }),
-      }
+    // When -a <account> misses, MUST NOT retry without -a (prevents cross-account mixing under same service)
+    const callsOnMiss: string[][] = []
+    const miss = await readKeychainCredential("Claude Code-credentials-12345678", "alice", async (args) => {
+      callsOnMiss.push(args)
+      return { exitCode: 44, stdout: "" } as ClaudeKeychainQueryResult
     })
-    expect(fallback?.accessToken).toBe("tok-fallback")
-    expect(callsWithFallback).toEqual([
+    expect(miss).toBeNull()
+    expect(callsOnMiss).toEqual([
       ["find-generic-password", "-a", "alice", "-s", "Claude Code-credentials-12345678", "-w"],
-      ["find-generic-password", "-s", "Claude Code-credentials-12345678", "-w"],
     ])
+
+    // When accountName is missing, returns null without querying Keychain
+    let invokedWithoutAccount = false
+    const noAccount = await readKeychainCredential("Claude Code-credentials-12345678", undefined, async () => {
+      invokedWithoutAccount = true
+      return { exitCode: 0, stdout: "" }
+    })
+    expect(noAccount).toBeNull()
+    expect(invokedWithoutAccount).toBe(false)
   })
 
   test("normalizes expiresAt across Unix seconds, milliseconds, 0, negative, and NaN", () => {
@@ -561,6 +564,101 @@ describe("Claude Code /usage parser and collector", () => {
     expect(cachedAfter.groups[0].buckets[0].remainingPercent).toBe(80)
   })
 
+  test("clears cached success when latest request confirms auth/install invalidation", async () => {
+    const nowMs = 1_700_000_000_000
+    const statusOk = async (): Promise<ClaudeStatusCommandOutput> => ({
+      exitCode: 0,
+      stdout: LOGGED_IN_STATUS,
+      stderr: "",
+    })
+    const credOk = async () => ({ accessToken: "valid-token", expiresAt: nowMs + 3_600_000 })
+    const usageOk = async () => ({ ok: true, status: 200, body: FULL_USAGE_PAYLOAD })
+
+    const invalidationCases: Array<{
+      name: string
+      expectedCode: string
+      opts: Parameters<typeof collectClaudeCodeUsage>[0]
+    }> = [
+      {
+        name: "not_authenticated",
+        expectedCode: "not_authenticated",
+        opts: {
+          statusRunner: async () => ({
+            exitCode: 1,
+            stdout: JSON.stringify({ loggedIn: false, authMethod: "none" }),
+            stderr: "",
+          }),
+        },
+      },
+      {
+        name: "token_expired",
+        expectedCode: "token_expired",
+        opts: {
+          statusRunner: statusOk,
+          credentialReader: async () => ({ accessToken: "old", expiresAt: nowMs - 1000 }),
+        },
+      },
+      {
+        name: "unsupported_auth",
+        expectedCode: "unsupported_auth",
+        opts: {
+          statusRunner: async () => ({
+            exitCode: 0,
+            stdout: JSON.stringify({ loggedIn: true, authMethod: "api_key" }),
+            stderr: "",
+          }),
+        },
+      },
+      {
+        name: "not_installed",
+        expectedCode: "not_installed",
+        opts: {
+          statusRunner: async () => ({
+            exitCode: null,
+            stdout: "",
+            stderr: "",
+            spawnErrorCode: "ENOENT",
+            spawnErrorMessage: "ENOENT",
+          }),
+        },
+      },
+    ]
+
+    for (const c of invalidationCases) {
+      clearClaudeCodeUsageCache()
+      // 1. Seed valid cache
+      const initial = await collectClaudeCodeUsage({
+        now: () => nowMs,
+        statusRunner: statusOk,
+        credentialReader: credOk,
+        usageFetcher: usageOk,
+      })
+      expect(initial.available).toBe(true)
+
+      // 2. Force refresh observes terminal invalidation -> must clear cache
+      const invalidated = await collectClaudeCodeUsage({
+        now: () => nowMs + 1000,
+        forceRefresh: true,
+        ...c.opts,
+      })
+      expect(invalidated.available).toBe(false)
+      expect(invalidated.errorCode).toBe(c.expectedCode)
+
+      // 3. Subsequent normal request within TTL MUST NOT return stale cached success
+      let rechecked = 0
+      const followUp = await collectClaudeCodeUsage({
+        now: () => nowMs + 2000,
+        ttlMs: 30_000,
+        statusRunner: async () => {
+          rechecked += 1
+          return { exitCode: 1, stdout: JSON.stringify({ loggedIn: false, authMethod: "none" }), stderr: "" }
+        },
+      })
+      expect(rechecked).toBe(1)
+      expect(followUp.available).toBe(false)
+    }
+  })
+
   test("does not cache error results", async () => {
     let calls = 0
     const statusRunner = async (): Promise<ClaudeStatusCommandOutput> => {
@@ -603,6 +701,26 @@ describe("Claude Code /usage parser and collector", () => {
       expect(capturedHeaders["content-type"]).toBe("application/json")
     } finally {
       globalThis.fetch = originalFetch
+    }
+  })
+
+  test("hard-times out hanging claude CLI subprocess without waiting for pipe EOF", async () => {
+    const scriptPath = `/tmp/fourth-spark-hang-claude-${process.pid}.sh`
+    await Bun.write(scriptPath, "#!/bin/sh\nsleep 10 &\nwait\n")
+    const chmod = Bun.spawnSync(["chmod", "+x", scriptPath])
+    expect(chmod.exitCode).toBe(0)
+    process.env.FOURTH_SPARK_CLAUDE_BIN = scriptPath
+    const started = Date.now()
+    try {
+      const res = await collectClaudeCodeUsage({ forceRefresh: true, timeoutMs: 120 })
+      const elapsed = Date.now() - started
+      expect(res.available).toBe(false)
+      expect(res.errorCode).toBe("timeout")
+      expect(elapsed).toBeLessThan(2000)
+    } finally {
+      try {
+        await Bun.file(scriptPath).delete()
+      } catch {}
     }
   })
 

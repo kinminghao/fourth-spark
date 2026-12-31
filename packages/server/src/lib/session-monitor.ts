@@ -115,9 +115,22 @@ function extractMessageProviderId(msg: Message | undefined): string | undefined 
 export async function resolveSessionProviderId(client: RuntimeClient, sessionId: string): Promise<string | undefined> {
   try {
     const messages = await client.getMessages(sessionId)
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const providerId = extractMessageProviderId(messages[i])
-      if (providerId) return providerId
+    if (messages.length > 0) {
+      // Only inspect the current turn (from the latest user message onward, or
+      // the latest message when no user message exists). Never walk back into
+      // previous turns, because the user may have switched models/providers.
+      let lastUserIdx = -1
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === "user") {
+          lastUserIdx = i
+          break
+        }
+      }
+      const turnStart = lastUserIdx >= 0 ? lastUserIdx : messages.length - 1
+      for (let i = messages.length - 1; i >= turnStart; i--) {
+        const providerId = extractMessageProviderId(messages[i])
+        if (providerId) return providerId
+      }
     }
   } catch {
     // Fall back to session metadata below

@@ -114,6 +114,12 @@ const USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage"
 const OAUTH_BETA_HEADER = "oauth-2025-04-20"
 const KEYCHAIN_SERVICE_BASE = "Claude Code-credentials"
 const UNIX_MS_THRESHOLD = 1e12
+const CACHE_INVALIDATING_ERRORS = new Set<ClaudeCodeUsageErrorCode>([
+  "not_installed",
+  "not_authenticated",
+  "unsupported_auth",
+  "token_expired",
+])
 const AUTH_ERROR_RE =
   /authentication required|not signed in|unauthenticated|please sign in|login required|not logged in|unauthorized/i
 
@@ -184,7 +190,7 @@ function extractJsonObject(raw: string): unknown {
 export function resolveClaudeSecureConfigDir(
   env: Record<string, string | undefined> = process.env,
 ): string | undefined {
-  if (Object.prototype.hasOwnProperty.call(env, "CLAUDE_SECURESTORAGE_CONFIG_DIR")) {
+  if (Object.hasOwn(env, "CLAUDE_SECURESTORAGE_CONFIG_DIR")) {
     const override = env.CLAUDE_SECURESTORAGE_CONFIG_DIR
     if (override !== undefined) {
       return override.length > 0 ? override.normalize("NFC") : undefined
@@ -375,6 +381,38 @@ export function parseClaudeCodeUsageResponse(
   }
 }
 
+async function awaitProcessWithHardTimeout(
+  proc: Subprocess<"ignore", "pipe", "pipe">,
+  timeoutMs: number,
+): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  const stdoutPromise = (proc.stdout ? new Response(proc.stdout).text() : Promise.resolve("")).catch(() => "")
+  const stderrPromise = (proc.stderr ? new Response(proc.stderr).text() : Promise.resolve("")).catch(() => "")
+  const exitedPromise = proc.exited.catch(() => null)
+  const completedPromise = Promise.all([exitedPromise, stdoutPromise, stderrPromise]).then(
+    ([exitCode, stdout, stderr]) => ({ exitCode, stdout, stderr, timedOut: false }),
+  )
+  // Swallow late rejections if timeout wins the race.
+  completedPromise.catch(() => {})
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeoutPromise = new Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>(
+    (resolve) => {
+      timer = setTimeout(() => {
+        try {
+          proc.kill("SIGKILL")
+        } catch {}
+        resolve({ exitCode: null, stdout: "", stderr: "", timedOut: true })
+      }, timeoutMs)
+    },
+  )
+
+  try {
+    return await Promise.race([completedPromise, timeoutPromise])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 async function runClaudeAuthStatusCommand(timeoutMs: number): Promise<ClaudeStatusCommandOutput> {
   const binary = process.env.FOURTH_SPARK_CLAUDE_BIN ?? "claude"
   let proc: Subprocess<"ignore", "pipe", "pipe">
@@ -396,22 +434,7 @@ async function runClaudeAuthStatusCommand(timeoutMs: number): Promise<ClaudeStat
     }
   }
 
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    try {
-      proc.kill()
-    } catch {}
-  }, timeoutMs)
-
-  try {
-    const stdoutPromise = proc.stdout ? new Response(proc.stdout).text() : Promise.resolve("")
-    const stderrPromise = proc.stderr ? new Response(proc.stderr).text() : Promise.resolve("")
-    const [exitCode, stdout, stderr] = await Promise.all([proc.exited, stdoutPromise, stderrPromise])
-    return { exitCode, stdout, stderr, timedOut }
-  } finally {
-    clearTimeout(timer)
-  }
+  return awaitProcessWithHardTimeout(proc, timeoutMs)
 }
 
 async function defaultKeychainRunner(args: string[], timeoutMs: number): Promise<ClaudeKeychainQueryResult> {
@@ -427,47 +450,23 @@ async function defaultKeychainRunner(args: string[], timeoutMs: number): Promise
     return { exitCode: null, stdout: "" }
   }
 
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    try {
-      proc.kill()
-    } catch {}
-  }, timeoutMs)
-
-  try {
-    const stdoutPromise = proc.stdout ? new Response(proc.stdout).text() : Promise.resolve("")
-    const stderrPromise = proc.stderr ? new Response(proc.stderr).text() : Promise.resolve("")
-    const [exitCode, stdout] = await Promise.all([proc.exited, stdoutPromise, stderrPromise])
-    return { exitCode, stdout, timedOut }
-  } catch {
-    return { exitCode: null, stdout: "", timedOut }
-  } finally {
-    clearTimeout(timer)
-  }
+  const { exitCode, stdout, timedOut } = await awaitProcessWithHardTimeout(proc, timeoutMs)
+  return { exitCode, stdout, timedOut }
 }
 
 export async function readKeychainCredential(
   serviceName: string,
-  accountName?: string,
+  accountName: string | undefined,
   runner: ClaudeKeychainRunner = defaultKeychainRunner,
 ): Promise<ClaudeStoredCredential | null> {
-  const queries: string[][] = accountName
-    ? [
-        ["find-generic-password", "-a", accountName, "-s", serviceName, "-w"],
-        ["find-generic-password", "-s", serviceName, "-w"],
-      ]
-    : [["find-generic-password", "-s", serviceName, "-w"]]
-
-  for (const args of queries) {
-    const output = await runner(args, KEYCHAIN_TIMEOUT_MS)
-    if (output.timedOut) return null
-    if (output.exitCode === 0 && output.stdout.trim()) {
-      const parsed = parseClaudeStoredCredential(output.stdout)
-      if (parsed?.accessToken) return parsed
-    }
-  }
-  return null
+  if (!accountName) return null
+  const output = await runner(
+    ["find-generic-password", "-a", accountName, "-s", serviceName, "-w"],
+    KEYCHAIN_TIMEOUT_MS,
+  )
+  if (output.timedOut || output.exitCode !== 0 || !output.stdout.trim()) return null
+  const parsed = parseClaudeStoredCredential(output.stdout)
+  return parsed?.accessToken ? parsed : null
 }
 
 async function readFileCredential(filePath: string): Promise<ClaudeStoredCredential | null> {
@@ -648,6 +647,13 @@ export async function collectClaudeCodeUsage(
 
   const requestSeq = ++latestRequestSeq
 
+  const maybeInvalidateCache = (result: ClaudeCodeUsageResult): ClaudeCodeUsageResult => {
+    if (requestSeq === latestRequestSeq && result.errorCode && CACHE_INVALIDATING_ERRORS.has(result.errorCode)) {
+      cachedUsage = null
+    }
+    return result
+  }
+
   const execute = async (): Promise<ClaudeCodeUsageResult> => {
     const statusRunner = options.statusRunner ?? runClaudeAuthStatusCommand
     const statusOutput = await statusRunner(timeoutMs)
@@ -656,7 +662,7 @@ export async function collectClaudeCodeUsage(
     const statusEval = evaluateAuthStatus(statusOutput, statusCheckedAt)
     if (!statusEval.ok) {
       logger.debug({ errorCode: statusEval.result.errorCode }, "claude-code-usage: auth status unavailable")
-      return statusEval.result
+      return maybeInvalidateCache(statusEval.result)
     }
 
     const meta: ClaudeAccountMeta = { ...statusEval.meta }
@@ -671,22 +677,26 @@ export async function collectClaudeCodeUsage(
 
     if (!credential?.accessToken) {
       logger.debug({ errorCode: "not_authenticated" }, "claude-code-usage: local credential missing")
-      return failResult(
-        credCheckedAt,
-        "not_authenticated",
-        "未读取到本机 Claude Code 登录凭证，请先在终端运行 `claude auth login` 后刷新。",
-        meta,
+      return maybeInvalidateCache(
+        failResult(
+          credCheckedAt,
+          "not_authenticated",
+          "未读取到本机 Claude Code 登录凭证，请先在终端运行 `claude auth login` 后刷新。",
+          meta,
+        ),
       )
     }
 
     const expiresAtMs = normalizeExpiresAtMs(credential.expiresAt)
     if (expiresAtMs !== undefined && expiresAtMs <= credCheckedAt) {
       logger.debug({ errorCode: "token_expired" }, "claude-code-usage: local access token expired")
-      return failResult(
-        credCheckedAt,
-        "token_expired",
-        "Claude Code 登录凭证已过期，请在终端运行 `claude` 或 `claude auth login` 刷新后重试。",
-        meta,
+      return maybeInvalidateCache(
+        failResult(
+          credCheckedAt,
+          "token_expired",
+          "Claude Code 登录凭证已过期，请在终端运行 `claude` 或 `claude auth login` 刷新后重试。",
+          meta,
+        ),
       )
     }
 
@@ -706,11 +716,13 @@ export async function collectClaudeCodeUsage(
 
     if (fetchOutput.status === 401 || fetchOutput.status === 403) {
       logger.warn({ errorCode: "not_authenticated", status: fetchOutput.status }, "claude-code-usage: auth rejected")
-      return failResult(
-        fetchedAt,
-        "not_authenticated",
-        "Claude Code 登录凭证已失效，请在终端运行 `claude auth login` 重新登录后刷新。",
-        meta,
+      return maybeInvalidateCache(
+        failResult(
+          fetchedAt,
+          "not_authenticated",
+          "Claude Code 登录凭证已失效，请在终端运行 `claude auth login` 重新登录后刷新。",
+          meta,
+        ),
       )
     }
 

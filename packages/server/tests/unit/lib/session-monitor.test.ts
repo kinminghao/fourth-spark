@@ -129,6 +129,57 @@ describe("session-monitor provider-scoped account pool switching", () => {
     expect(await isPooledAccountSession(fromSessionMeta, "ses-1")).toBe(false)
   })
 
+  test("does NOT walk back to previous turn opencode-go messages when current turn lacks provider", async () => {
+    const { pool, calls } = makePoolSpy()
+    initRegistry({ accountPool: pool })
+
+    const prompts: string[] = []
+    const switchedToAnthropicClient = makeStubClient({
+      messages: [
+        // Turn 1 used opencode-go
+        {
+          id: "m1",
+          role: "user",
+          info: { model: { providerID: "opencode-go", modelID: "glm-5" } } as unknown as Message["info"],
+          parts: [{ type: "text", content: "turn 1" }],
+        },
+        { id: "m2", role: "assistant", info: { providerID: "opencode-go", modelID: "glm-5" }, parts: [] },
+        // Turn 2 has no provider on messages, while session model is now anthropic
+        { id: "m3", role: "user", parts: [{ type: "text", content: "turn 2" }] },
+        { id: "m4", role: "assistant", parts: [] },
+      ],
+      session: { id: "ses-cross-turn", model: { providerID: "anthropic", modelID: "claude-sonnet-4" } },
+      onPrompt: (_sid, text) => prompts.push(text),
+    })
+
+    expect(await resolveSessionProviderId(switchedToAnthropicClient, "ses-cross-turn")).toBe("anthropic")
+    expect(await isPooledAccountSession(switchedToAnthropicClient, "ses-cross-turn")).toBe(false)
+
+    const switched = await handleRateLimitRetry(
+      switchedToAnthropicClient,
+      "repo-1",
+      "ses-cross-turn",
+      "rate limit exceeded",
+      { settleMs: 0 },
+    )
+    expect(switched).toBe(false)
+    expect(calls.reportLimit).toBe(0)
+    expect(calls.acquire).toBe(0)
+    expect(prompts).toHaveLength(0)
+
+    // Even when session.model is absent, MUST NOT fall back to previous turn's opencode-go
+    const unknownCurrentTurnClient = makeStubClient({
+      messages: [
+        { id: "m1", role: "user", parts: [{ type: "text", content: "turn 1" }] },
+        { id: "m2", role: "assistant", info: { providerID: "opencode-go", modelID: "glm-5" }, parts: [] },
+        { id: "m3", role: "user", parts: [{ type: "text", content: "turn 2" }] },
+      ],
+      session: { id: "ses-cross-turn-unknown" },
+    })
+    expect(await resolveSessionProviderId(unknownCurrentTurnClient, "ses-cross-turn-unknown")).toBeUndefined()
+    expect(await isPooledAccountSession(unknownCurrentTurnClient, "ses-cross-turn-unknown")).toBe(false)
+  })
+
   test("rate-limit retry switches OpenCode Go account ONLY for opencode-go sessions", async () => {
     const { pool, calls } = makePoolSpy()
     initRegistry({ accountPool: pool })
