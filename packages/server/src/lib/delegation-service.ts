@@ -46,8 +46,10 @@ const DELEGATION_MONITOR_INTERVAL_MS = 4_000
 const DEFAULT_WAIT_TIMEOUT_MS = 600_000
 const MIN_WAIT_TIMEOUT_MS = 5_000
 const MAX_WAIT_TIMEOUT_MS = 1_800_000
+export const MCP_WAIT_DEFAULT_TIMEOUT_SECONDS = 90
+export const MCP_WAIT_MAX_TIMEOUT_SECONDS = 120
 const DEFAULT_WAIT_POLL_MS = 2_500
-const MAX_SUMMARY_LENGTH = 4_000
+export const MAX_SUMMARY_LENGTH = 12_000
 
 export type DelegationStatus = "running" | "needs_input" | "completed" | "failed" | "cancelled"
 
@@ -664,6 +666,20 @@ export function resolveDelegationTarget(nodes: readonly ClusterNodeInfo[], input
   }
 }
 
+export function truncateSummaryPreservingTail(text: string, maxLen = MAX_SUMMARY_LENGTH): string {
+  if (text.length <= maxLen) return text
+  if (maxLen < 400) {
+    return `${text.slice(0, Math.max(0, maxLen - 1))}…`
+  }
+  const probeMarker = `\n\n… [已省略中间 ${text.length} 字符，已保留开头与结尾结论] …\n\n`
+  const available = Math.max(200, maxLen - probeMarker.length)
+  const headLen = Math.floor(available * 0.72)
+  const tailLen = available - headLen
+  const omitted = Math.max(1, text.length - headLen - tailLen)
+  const marker = `\n\n… [已省略中间 ${omitted} 字符，已保留开头与结尾结论] …\n\n`
+  return `${text.slice(0, headLen)}${marker}${text.slice(text.length - tailLen)}`
+}
+
 export function extractAssistantSummary(
   messages: readonly unknown[],
   maxLen = MAX_SUMMARY_LENGTH,
@@ -720,7 +736,7 @@ export function extractAssistantSummary(
 
     if (textChunks.length > 0) {
       const joined = textChunks.join("\n\n").trim()
-      const summary = joined.length > maxLen ? `${joined.slice(0, maxLen - 1)}…` : joined
+      const summary = truncateSummaryPreservingTail(joined, maxLen)
       return { summary, hasAssistantReply: true, errorMessage }
     }
   }

@@ -96,7 +96,7 @@ export type ClaudeCodeClientOptions = {
   loadCommandBlacklist?: () => Promise<readonly string[]> | readonly string[]
   mcpServer?: {
     name: string
-    urlForSession: (sessionId: string) => string
+    urlForSession: (sessionId: string, opts?: { isCommander?: boolean }) => string
   }
   binary?: string
   permissionTimeoutMs?: number
@@ -149,6 +149,7 @@ type SessionState = {
   cwd: string
   process?: ClaudeControlProcess
   generation: number
+  isCommander?: boolean
   status: "idle" | "busy" | "error"
   lastOutcome?: TurnOutcome
   lastError?: string
@@ -301,6 +302,7 @@ export class ClaudeCodeClient implements RuntimeClient {
       lastActivityAt: now,
       cwd,
       generation: 1,
+      isCommander: opts.isCommander,
       status: "idle",
       turnActive: false,
       turnErrorEmitted: false,
@@ -980,7 +982,7 @@ export class ClaudeCodeClient implements RuntimeClient {
         mcpServers: {
           [this.options.mcpServer.name]: {
             type: "http",
-            url: this.options.mcpServer.urlForSession(state.id),
+            url: this.options.mcpServer.urlForSession(state.id, { isCommander: state.isCommander }),
           },
         },
       }

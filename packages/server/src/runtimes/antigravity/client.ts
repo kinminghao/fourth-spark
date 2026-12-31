@@ -109,7 +109,7 @@ export type AntigravityClientOptions = {
   /** Optional HTTP MCP server descriptor injected into ACP session/new and session/load. */
   mcpServer?: {
     name: string
-    urlForSession: (sessionId: string) => string
+    urlForSession: (sessionId: string, opts?: { isCommander?: boolean }) => string
   }
 }
 
@@ -153,6 +153,7 @@ type SessionState = {
   cwd: string
   process?: AcpProcess
   generation: number
+  isCommander?: boolean
   status: "idle" | "busy" | "error"
   lastOutcome?: TurnOutcome
   lastError?: string
@@ -304,6 +305,7 @@ export class AntigravityClient implements RuntimeClient {
       lastActivityAt: now,
       cwd,
       generation: 1,
+      isCommander: opts.isCommander,
       status: "idle",
       turnActive: false,
       turnErrorEmitted: false,
@@ -322,7 +324,7 @@ export class AntigravityClient implements RuntimeClient {
 
     try {
       const { supportsHttpMcp } = await this.initializeProcess(process)
-      const mcpServers = this.buildMcpServers(id, supportsHttpMcp)
+      const mcpServers = this.buildMcpServers(id, supportsHttpMcp, state.isCommander)
       const result = await this.requestSessionWithMcpFallback(
         process,
         "session/new",
@@ -936,13 +938,17 @@ export class AntigravityClient implements RuntimeClient {
     })
   }
 
-  private buildMcpServers(sessionId: string, supportsHttpMcp: boolean): Array<Record<string, unknown>> {
+  private buildMcpServers(
+    sessionId: string,
+    supportsHttpMcp: boolean,
+    isCommander?: boolean,
+  ): Array<Record<string, unknown>> {
     if (!supportsHttpMcp || !this.options.mcpServer) return []
     return [
       {
         type: "http",
         name: this.options.mcpServer.name,
-        url: this.options.mcpServer.urlForSession(sessionId),
+        url: this.options.mcpServer.urlForSession(sessionId, { isCommander }),
         headers: [],
       },
     ]
@@ -1051,7 +1057,7 @@ export class AntigravityClient implements RuntimeClient {
     state.replayingAdapter = replayAdapter
     try {
       const { supportsHttpMcp } = await this.initializeProcess(process)
-      const mcpServers = this.buildMcpServers(state.id, supportsHttpMcp)
+      const mcpServers = this.buildMcpServers(state.id, supportsHttpMcp, state.isCommander)
       let result: unknown
       let restoreMethod: "load" | "resume" = "load"
       try {

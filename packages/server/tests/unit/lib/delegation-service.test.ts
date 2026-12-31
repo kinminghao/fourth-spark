@@ -2,19 +2,25 @@ import { describe, expect, test } from "bun:test"
 import { createMcpHandler } from "@modelcontextprotocol/server"
 import {
   type ClusterNodeInfo,
+  type DelegationApiItem,
   deriveDelegationState,
   extractAssistantSummary,
   MAX_DELEGATION_DEPTH,
+  MAX_SUMMARY_LENGTH,
+  MCP_WAIT_DEFAULT_TIMEOUT_SECONDS,
+  MCP_WAIT_MAX_TIMEOUT_SECONDS,
   nodeMatchesRequiredTags,
   normalizeGitUrlForMatch,
   parseDelegatedDepthFromPrompt,
   resolveDelegationTarget,
+  truncateSummaryPreservingTail,
 } from "../../../src/lib/delegation-service"
 import { normalizePeerTags } from "../../../src/lib/peers/identity"
 import { PEER_HEADER_FORWARDED } from "../../../src/lib/peers/types"
 import { buildMcpInstructions } from "../../../src/lib/repo-discovery"
 import { resolveStaticNodeRuntimeHealth } from "../../../src/lib/runtime-health"
 import { buildGitMcpServer } from "../../../src/mcp/git-tools"
+import { clampMcpWaitTimeoutSeconds, formatDelegationForMcp } from "../../../src/mcp/git-tools/delegation-tools"
 import { delegationRoutes } from "../../../src/routes/delegations"
 
 function makeHealth(runtimes: string[]) {
@@ -469,5 +475,126 @@ describe("MCP instructions & delegation tool registration", () => {
       }),
     )
     expect(res.status).toBe(403)
+  })
+
+  test("truncateSummaryPreservingTail fits 8k reports without truncation and preserves head+tail beyond limit", () => {
+    expect(MAX_SUMMARY_LENGTH).toBe(12_000)
+
+    const mediumReport = "A".repeat(8_000)
+    expect(truncateSummaryPreservingTail(mediumReport)).toBe(mediumReport)
+
+    const hugeReport = `START_HEADER\n${"x".repeat(15_000)}\nFINAL_CHECKLIST_OK`
+    const truncated = truncateSummaryPreservingTail(hugeReport, 1_000)
+    expect(truncated.length).toBeLessThanOrEqual(1_000)
+    expect(truncated).toContain("START_HEADER")
+    expect(truncated).toContain("FINAL_CHECKLIST_OK")
+    expect(truncated).toContain("已省略中间")
+
+    const tiny = truncateSummaryPreservingTail("0123456789abcdef", 10)
+    expect(tiny.length).toBe(10)
+    expect(tiny.endsWith("…")).toBe(true)
+  })
+
+  test("formatDelegationForMcp strips full multi-KB prompt echo while keeping summary and contract metadata", () => {
+    const longPrompt = `Task header\n${"line content ".repeat(700)}END`
+    const item: DelegationApiItem = {
+      id: "del_compact123",
+      parentSessionId: "sess-parent",
+      parentRepoId: "__commander__",
+      targetPeerId: null,
+      targetPeerName: "MacBook-Pro",
+      targetRepoId: "repo-1",
+      qualifiedRepoId: "repo-1",
+      targetRepoName: "fourth-spark",
+      isRemote: false,
+      childSessionId: "sess-child",
+      customAgentId: null,
+      customAgentName: null,
+      runtimeType: "antigravity",
+      title: "L0 research",
+      prompt: longPrompt,
+      depth: 1,
+      status: "completed",
+      riskLevel: "L0",
+      acceptanceCriteria: ["check A", "check B"],
+      maxRounds: 3,
+      followupCount: 0,
+      artifacts: { prUrl: null, branch: null, verificationPassed: true },
+      resultSummary: "Full research report",
+      error: null,
+      todoDone: 2,
+      todoTotal: 2,
+      autoWakeParent: true,
+      parentWokenAt: null,
+      createdAt: 1000,
+      updatedAt: 2000,
+      finishedAt: 2000,
+    }
+    const formatted = formatDelegationForMcp(item)
+    expect("prompt" in formatted).toBe(false)
+    expect(formatted.promptChars).toBe(longPrompt.length)
+    expect(formatted.promptPreview.length).toBeLessThanOrEqual(200)
+    expect(formatted.resultSummary).toBe("Full research report")
+    expect(formatted.acceptanceCriteria).toEqual(["check A", "check B"])
+    expect(formatted.autoWakeParent).toBe(true)
+  })
+
+  test("clampMcpWaitTimeoutSeconds keeps MCP waits safely below transport timeouts", () => {
+    expect(MCP_WAIT_DEFAULT_TIMEOUT_SECONDS).toBe(90)
+    expect(MCP_WAIT_MAX_TIMEOUT_SECONDS).toBe(120)
+    expect(clampMcpWaitTimeoutSeconds(undefined)).toBe(90)
+    expect(clampMcpWaitTimeoutSeconds(600)).toBe(120)
+    expect(clampMcpWaitTimeoutSeconds(1800)).toBe(120)
+    expect(clampMcpWaitTimeoutSeconds(1)).toBe(5)
+    expect(clampMcpWaitTimeoutSeconds(45)).toBe(45)
+  })
+
+  test("buildGitMcpServer registers commander approval tools even on a non-commander repo when isCommander=true", async () => {
+    const handler = createMcpHandler(() =>
+      buildGitMcpServer("repo-photo", "sess-not-in-db-yet", {
+        isCommander: true,
+        repoDeps: {
+          listRepos: async () => [],
+        },
+      }),
+    )
+    const callRpc = async (method: string, params: Record<string, unknown>, id: number) => {
+      const res = await handler.fetch(
+        new Request("http://127.0.0.1:3000/api/repos/repo-photo/mcp/s/sess-not-in-db-yet?commander=1", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        }),
+      )
+      const raw = await res.text()
+      return raw.includes("data:")
+        ? JSON.parse(
+            raw
+              .split("\n")
+              .find((l) => l.startsWith("data:"))
+              ?.slice(5)
+              .trim() ?? "{}",
+          )
+        : JSON.parse(raw)
+    }
+
+    const init = await callRpc(
+      "initialize",
+      {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test-client", version: "1.0.0" },
+      },
+      1,
+    )
+    expect(init.result?.instructions).toContain("request_human_approval")
+
+    const payload = await callRpc("tools/list", {}, 2)
+    const toolNames = ((payload.result?.tools ?? []) as Array<{ name: string }>).map((t) => t.name)
+    expect(toolNames).toContain("request_human_approval")
+    expect(toolNames).toContain("list_pending_approvals")
   })
 })

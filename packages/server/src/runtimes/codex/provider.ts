@@ -48,7 +48,8 @@ export function createCodexProvider(serverPort: number = PORT): RuntimeProvider 
           loadCommandBlacklist: () => getGlobalCommandBlacklist(),
           mcpServer: {
             name: "fourth-spark-git",
-            urlForSession: (sessionId) => `http://127.0.0.1:${serverPort}/api/repos/${repoId}/mcp/s/${sessionId}`,
+            urlForSession: (sessionId, opts) =>
+              `http://127.0.0.1:${serverPort}/api/repos/${repoId}/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
           },
           loadSessionConfig: async (sessionId) => {
             const row = await getSessionFromDB(sessionId)
