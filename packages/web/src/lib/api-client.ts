@@ -1560,40 +1560,6 @@ export async function deleteSetting(key: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Cloud Worker API — /api/cloud
-// ---------------------------------------------------------------------------
-
-export interface CloudStatus {
-  mode: string
-  masterUrl?: string
-  workerId?: string
-  connected?: boolean
-  heldAccount?: { id: string; label: string }
-  defaultWorkerId?: string
-}
-
-export async function getCloudStatus(): Promise<CloudStatus> {
-  return apiFetch<CloudStatus>("/api/cloud/status")
-}
-
-export async function reloadCloudPool(): Promise<CloudStatus> {
-  return apiFetch<CloudStatus>("/api/cloud/reload", { method: "POST" })
-}
-
-export async function testMasterConnection(url: string): Promise<boolean> {
-  try {
-    const res = await apiFetch<{ connected: boolean }>("/api/cloud/test", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    })
-    return res.connected
-  } catch {
-    return false
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Git Host API — /api/git-hosts
 // ---------------------------------------------------------------------------
 
@@ -1623,7 +1589,7 @@ export async function deleteGitHost(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Usage API — /api/usage (Claude subscription quota)
+// Usage API — /api/usage (OpenCode Go & external CLI quotas)
 // ---------------------------------------------------------------------------
 
 export interface UsageWindow {
@@ -1658,6 +1624,53 @@ export interface AccountUsage {
 export interface UsageResult {
   activeId?: string
   accounts: AccountUsage[]
+}
+
+export interface ClaudeCodeQuotaBucket {
+  id: string
+  name: string
+  window: string
+  remainingFraction: number
+  remainingPercent: number
+  usedPercent: number
+  resetTime?: string
+}
+
+export interface ClaudeCodeQuotaGroup {
+  name: string
+  description?: string
+  buckets: ClaudeCodeQuotaBucket[]
+}
+
+export interface ClaudeCodeExtraUsage {
+  isEnabled: boolean
+  monthlyLimit?: number
+  usedCredits?: number
+  utilization?: number
+  currency?: string
+}
+
+export type ClaudeCodeUsageErrorCode =
+  | "not_installed"
+  | "not_authenticated"
+  | "unsupported_auth"
+  | "token_expired"
+  | "rate_limited"
+  | "timeout"
+  | "command_failed"
+  | "parse_failed"
+
+export interface ClaudeCodeUsageResult {
+  available: boolean
+  fetchedAt: number
+  email?: string
+  orgName?: string
+  subscriptionType?: string
+  authMethod?: string
+  groups: ClaudeCodeQuotaGroup[]
+  extraUsage?: ClaudeCodeExtraUsage
+  error?: string
+  errorCode?: ClaudeCodeUsageErrorCode
 }
 
 export interface AntigravityQuotaBucket {
@@ -1730,6 +1743,10 @@ export async function fetchUsage(provider?: string): Promise<UsageResult> {
   return apiFetch<UsageResult>(`/api/usage${provider ? `?provider=${encodeURIComponent(provider)}` : ""}`)
 }
 
+export async function fetchClaudeCodeUsage(options?: { refresh?: boolean }): Promise<ClaudeCodeUsageResult> {
+  return apiFetch<ClaudeCodeUsageResult>(`/api/usage/claude-code${options?.refresh ? "?refresh=1" : ""}`)
+}
+
 export async function fetchAntigravityUsage(options?: { refresh?: boolean }): Promise<AntigravityUsageResult> {
   return apiFetch<AntigravityUsageResult>(`/api/usage/antigravity${options?.refresh ? "?refresh=1" : ""}`)
 }
@@ -1738,87 +1755,10 @@ export async function fetchCodexUsage(options?: { refresh?: boolean }): Promise<
   return apiFetch<CodexUsageResult>(`/api/usage/codex${options?.refresh ? "?refresh=1" : ""}`)
 }
 
-interface OAuthLoginHandle {
-  url: string
-  pendingId: string
-  expiresAt: number
-}
-
-export interface OAuthCallbackLogin extends OAuthLoginHandle {
-  mode: "oauth-callback"
-}
-
-export interface OAuthDeviceLogin extends OAuthLoginHandle {
-  mode: "oauth-device"
-  userCode: string
-  intervalMs: number
-}
-
-export type OAuthLoginStart = OAuthCallbackLogin | OAuthDeviceLogin
-export type OAuthLoginMethod = "callback" | "device"
-
-export type OAuthLoginState = { state: "pending" } | { state: "complete"; result: ExchangeAccountResult }
-
-export async function startOAuthLogin(
-  provider: string,
-  method: OAuthLoginMethod = "callback",
-): Promise<OAuthLoginStart> {
-  return apiFetch<OAuthLoginStart>("/api/usage/oauth/authorize", {
-    method: "POST",
-    body: JSON.stringify({ provider, method }),
-  })
-}
-
-export async function getOAuthLoginState(
-  provider: string,
-  pendingId: string,
-  method: OAuthLoginMethod = "callback",
-): Promise<OAuthLoginState> {
-  const query = method === "device" ? "?method=device" : ""
-  return apiFetch<OAuthLoginState>(
-    `/api/usage/oauth/${encodeURIComponent(provider)}/logins/${encodeURIComponent(pendingId)}${query}`,
-  )
-}
-
-export async function cancelOAuthLogin(
-  provider: string,
-  pendingId: string,
-  method: OAuthLoginMethod = "callback",
-): Promise<void> {
-  const query = method === "device" ? "?method=device" : ""
-  await apiFetch<void>(
-    `/api/usage/oauth/${encodeURIComponent(provider)}/logins/${encodeURIComponent(pendingId)}${query}`,
-    {
-      method: "DELETE",
-    },
-  )
-}
-
 export async function switchUsageAccount(accountId: string, provider?: string): Promise<UsageResult> {
   return apiFetch<UsageResult>("/api/usage/switch", {
     method: "POST",
     body: JSON.stringify({ accountId, ...(provider ? { provider } : {}) }),
-  })
-}
-
-export interface AuthorizeAccountResult {
-  url: string
-  pendingId: string
-  expiresAt: number
-}
-
-export async function authorizeAccount(): Promise<AuthorizeAccountResult> {
-  return apiFetch<AuthorizeAccountResult>("/api/usage/authorize", { method: "POST" })
-}
-
-export type ExchangeAccountResult =
-  | { ok: true; id: string; label: string; existing: boolean }
-  | { ok: false; reason: string; detail?: string; attemptsLeft?: number; retryAfterMs?: number }
-
-export async function exchangeAccount(pendingId: string, code: string): Promise<ExchangeAccountResult> {
-  return apiFetch<ExchangeAccountResult>("/api/usage/exchange", {
-    method: "POST",
-    body: JSON.stringify({ pendingId, code }),
   })
 }
 

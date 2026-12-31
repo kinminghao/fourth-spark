@@ -76,7 +76,7 @@ describe("CodexUsageSection", () => {
       }),
     ) as unknown as typeof fetch
 
-    const view = render(<CodexUsageSection localOnly />)
+    const view = render(<CodexUsageSection />)
     await flushPromises()
     await flushPromises()
 
@@ -87,7 +87,6 @@ describe("CodexUsageSection", () => {
     expect(view.container.textContent).toContain("每周窗口")
     expect(view.container.textContent).toContain("剩余 85%")
     expect(view.container.textContent).toContain("$18.00")
-    expect(view.container.textContent).toContain("仅本地")
   })
 
   test("renders clean hint when codex CLI is not authenticated", async () => {

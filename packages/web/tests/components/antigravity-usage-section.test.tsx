@@ -116,13 +116,12 @@ describe("AntigravityUsageSection component", () => {
       })
     }) as unknown as typeof fetch
 
-    const { container } = render(<AntigravityUsageSection localOnly />)
+    const { container } = render(<AntigravityUsageSection />)
     await flushPromises()
 
     expect(requestedUrls).toEqual(["/api/usage/antigravity"])
     expect(container.textContent).toContain("Antigravity 额度")
     expect(container.textContent).toContain("/usage")
-    expect(container.textContent).toContain("仅本地")
     expect(container.textContent).toContain("Gemini Models")
     expect(container.textContent).toContain("Gemini 4 Neon, Gemini 4 Carbon")
     expect(container.textContent).toContain("每周窗口")

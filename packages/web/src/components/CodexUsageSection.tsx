@@ -97,7 +97,7 @@ function CodexQuotaGroupCard({ group }: { group: CodexQuotaGroup }) {
   )
 }
 
-export function CodexUsageSection({ localOnly = false }: { localOnly?: boolean }) {
+export function CodexUsageSection() {
   const [data, setData] = useState<CodexUsageResult | null>(codexUsageCache?.data ?? null)
   const [loading, setLoading] = useState(!codexUsageCache)
   const [error, setError] = useState<string | null>(null)
@@ -153,9 +153,6 @@ export function CodexUsageSection({ localOnly = false }: { localOnly?: boolean }
             <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 font-mono text-[10px] uppercase text-warn">
               {data.planType}
             </span>
-          )}
-          {localOnly && (
-            <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] font-medium text-fg-4">仅本地</span>
           )}
         </span>
       }
