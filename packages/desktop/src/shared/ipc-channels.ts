@@ -1,4 +1,10 @@
-import type { CliInstallResult, DesktopPublicConfig, EngineStatusSnapshot } from "./engine-types"
+import type {
+  CliInstallResult,
+  DesktopPublicConfig,
+  EngineStatusSnapshot,
+  WslActionResult,
+  WslPreflightResult,
+} from "./engine-types"
 
 export type DesktopPlatform = "darwin" | "linux" | "win32" | (string & {})
 
@@ -8,7 +14,11 @@ export const IPC_CHANNELS = {
   GET_CONFIG: "desktop:get-config",
   RESTART_ENGINE: "desktop:restart-engine",
   SWITCH_TO_LOCAL: "desktop:switch-to-local",
+  SWITCH_TO_WSL: "desktop:switch-to-wsl",
   SWITCH_TO_REMOTE: "desktop:switch-to-remote",
+  GET_WSL_STATUS: "desktop:get-wsl-status",
+  INSTALL_WSL: "desktop:install-wsl",
+  UPGRADE_WSL_DISTRO: "desktop:upgrade-wsl-distro",
   OPEN_LOGS: "desktop:open-logs",
   COPY_DIAGNOSTICS: "desktop:copy-diagnostics",
   INSTALL_CLI: "desktop:install-cli",
@@ -30,7 +40,11 @@ export interface FourthSparkDesktopApi {
   getConfig(): Promise<DesktopPublicConfig>
   restartEngine(): Promise<void>
   switchToLocalMode(options?: { attachIfRunning?: boolean }): Promise<void>
+  switchToWslMode(options?: { distro?: string; attachIfRunning?: boolean }): Promise<void>
   switchToRemoteMode(remoteUrl: string): Promise<void>
+  getWslStatus(): Promise<WslPreflightResult>
+  installWsl(options?: { distro?: string }): Promise<WslActionResult>
+  upgradeWslDistro(distro: string): Promise<WslActionResult>
   openLogs(): Promise<OpenLogsResult>
   copyDiagnostics(): Promise<void>
   installCliToPath(options?: { target?: "user" | "system" }): Promise<CliInstallResult>

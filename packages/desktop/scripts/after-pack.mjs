@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { readBinaryHeader, verifyIcoHeader, verifySidecarBinaryHeader } from "./binary-header.mjs"
 
 const ARCH_NAMES = {
   0: "ia32",
@@ -10,22 +10,11 @@ const ARCH_NAMES = {
   4: "universal",
 }
 
-function expectedFileTokens(platform, arch) {
-  if (platform === "darwin") {
-    if (arch === "arm64") return ["Mach-O", "arm64"]
-    if (arch === "x64") return ["Mach-O", "x86_64"]
-  }
-  if (platform === "linux") {
-    if (arch === "arm64") return ["ELF", "aarch64"]
-    if (arch === "x64") return ["ELF", "x86-64"]
-  }
-  return []
-}
-
 /**
  * electron-builder afterPack hook:
- * Verifies that `bin/fourth-spark` exists inside the packaged app resources,
- * has exact `0755` executable permissions, and matches the target OS/arch.
+ * Verifies that the bundled sidecar binary exists inside the packaged app resources,
+ * has valid magic bytes & architecture (pure 64-byte header check, zero external `file(1)`),
+ * enforces POSIX `0755` permissions on non-Windows hosts, and checks `tray/icon.ico` on win32.
  */
 export default async function afterPack(context) {
   const platform = context.electronPlatformName
@@ -40,7 +29,10 @@ export default async function afterPack(context) {
     resourcesDir = join(context.appOutDir, "resources")
   }
 
-  const sidecarPath = join(resourcesDir, "bin", "fourth-spark")
+  const targetOs = platform === "win32" ? "win" : platform
+  const sidecarFilename = platform === "win32" ? `fourth-spark-linux-${arch}` : "fourth-spark"
+  const sidecarPath = join(resourcesDir, "bin", sidecarFilename)
+
   if (!existsSync(sidecarPath)) {
     throw new Error(`[after-pack] Missing sidecar binary at ${sidecarPath}`)
   }
@@ -50,24 +42,31 @@ export default async function afterPack(context) {
     throw new Error(`[after-pack] Invalid sidecar binary at ${sidecarPath} (size=${initialStat.size})`)
   }
 
-  chmodSync(sidecarPath, 0o755)
-  const finalMode = statSync(sidecarPath).mode & 0o777
-  if (finalMode !== 0o755) {
-    throw new Error(`[after-pack] Expected mode 0755 on ${sidecarPath}, got 0${finalMode.toString(8)}`)
+  let modeLabel = "ntfs"
+  if (process.platform !== "win32") {
+    chmodSync(sidecarPath, 0o755)
+    const finalMode = statSync(sidecarPath).mode & 0o777
+    if (finalMode !== 0o755) {
+      throw new Error(`[after-pack] Expected mode 0755 on ${sidecarPath}, got 0${finalMode.toString(8)}`)
+    }
+    modeLabel = "0755"
   }
 
-  const expectedTokens = expectedFileTokens(platform, arch)
-  if (expectedTokens.length > 0) {
-    const fileOutput = execFileSync("file", ["-b", sidecarPath], { encoding: "utf-8" }).trim()
-    for (const token of expectedTokens) {
-      if (!fileOutput.toLowerCase().includes(token.toLowerCase())) {
-        throw new Error(
-          `[after-pack] Architecture/format mismatch for ${platform}-${arch}: expected "${token}" in "${fileOutput}"`,
-        )
-      }
-    }
-    console.log(`[after-pack] Verified ${sidecarPath} (0755, ${fileOutput})`)
+  if (targetOs === "darwin" || targetOs === "linux" || targetOs === "win") {
+    const header = readBinaryHeader(sidecarPath, 64)
+    const verified = verifySidecarBinaryHeader(header, targetOs, arch)
+    console.log(`[after-pack] Verified ${sidecarPath} (${modeLabel}, ${verified.format} ${verified.arch})`)
   } else {
-    console.log(`[after-pack] Verified ${sidecarPath} (0755)`)
+    console.log(`[after-pack] Verified ${sidecarPath} (${modeLabel})`)
+  }
+
+  if (platform === "win32") {
+    const icoPath = join(resourcesDir, "tray", "icon.ico")
+    if (!existsSync(icoPath)) {
+      throw new Error(`[after-pack] Missing Windows tray icon at ${icoPath}`)
+    }
+    const icoHeader = readBinaryHeader(icoPath, 16)
+    const icoInfo = verifyIcoHeader(icoHeader)
+    console.log(`[after-pack] Verified ${icoPath} (ICO, ${icoInfo.count} images)`)
   }
 }

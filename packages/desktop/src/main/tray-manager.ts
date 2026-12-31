@@ -1,14 +1,16 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { Menu, nativeImage, Tray } from "electron"
+import { Menu, type MenuItemConstructorOptions, nativeImage, Tray } from "electron"
 import { isSafeExternalUrl } from "../engine/url-guard"
-import type { EngineStatusSnapshot } from "../shared/engine-types"
+import type { EngineStatusSnapshot, WslDistroInfo } from "../shared/engine-types"
 
 export interface TrayActions {
   showWindow: () => void
   openInBrowser: (url: string) => void
   switchToRemote: () => void
   switchToLocal: () => void
+  switchToWslDistro?: (distro: string) => void
+  refreshWslDistros?: () => void
   restartLocal: () => void
   openLogs: () => void
   installCli: () => void
@@ -28,6 +30,9 @@ export class TrayManager {
   private readonly devBuildResourcesDir: string
   private readonly actions: TrayActions
   private tray: Tray | null = null
+  private lastSnapshot: EngineStatusSnapshot | null = null
+  private wslDistros: WslDistroInfo[] = []
+  private configuredWslDistro: string | null = null
 
   constructor(options: TrayManagerOptions) {
     this.appVersion = options.appVersion
@@ -73,11 +78,53 @@ export class TrayManager {
     }
   }
 
+  setWslDistros(distros: WslDistroInfo[], configuredWslDistro?: string | null): void {
+    this.wslDistros = [...distros]
+    if (configuredWslDistro !== undefined) {
+      this.configuredWslDistro = configuredWslDistro
+    }
+    if (this.lastSnapshot) {
+      this.update(this.lastSnapshot)
+    }
+  }
+
   update(snapshot: EngineStatusSnapshot): void {
+    this.lastSnapshot = snapshot
     if (!this.tray || this.tray.isDestroyed()) return
 
+    const isWin = process.platform === "win32"
     const readyUrl = snapshot.ready?.url && isSafeExternalUrl(snapshot.ready.url) ? snapshot.ready.url : null
     const statusLabel = formatTrayStatusLabel(this.appVersion, snapshot)
+    const activeWslDistro = snapshot.ready?.wslDistro ?? this.configuredWslDistro
+
+    const wslSubmenu: MenuItemConstructorOptions[] =
+      isWin && this.actions.switchToWslDistro
+        ? [
+            {
+              label: "WSL 发行版",
+              submenu: [
+                ...(this.wslDistros.length > 0
+                  ? this.wslDistros.map<MenuItemConstructorOptions>((d) => ({
+                      label: d.isDefault ? `${d.name} (默认)` : d.name,
+                      type: "radio",
+                      checked: d.name === activeWslDistro,
+                      click: () => this.actions.switchToWslDistro?.(d.name),
+                    }))
+                  : [
+                      {
+                        label: "未检测到可用的 WSL2 发行版",
+                        enabled: false,
+                      },
+                    ]),
+                { type: "separator" },
+                {
+                  label: "重新检测 WSL 发行版",
+                  click: () => this.actions.refreshWslDistros?.(),
+                },
+              ],
+            },
+          ]
+        : []
 
     const menu = Menu.buildFromTemplate([
       {
@@ -104,23 +151,24 @@ export class TrayManager {
       ...(snapshot.mode === "remote"
         ? [
             {
-              label: "切回本地托管引擎",
+              label: isWin ? "切回 WSL2 托管引擎" : "切回本地托管引擎",
               click: () => this.actions.switchToLocal(),
             },
           ]
         : []),
+      ...wslSubmenu,
       {
-        label: snapshot.mode === "remote" ? "重新连接远程服务器" : "重启引擎",
+        label: snapshot.mode === "remote" ? "重新连接远程服务器" : isWin ? "重启 WSL2 引擎" : "重启引擎",
         enabled: snapshot.capabilities.canRestart,
         click: () => this.actions.restartLocal(),
       },
       {
-        label: "查看日志",
+        label: isWin ? "查看 WSL 日志" : "查看日志",
         enabled: snapshot.capabilities.canOpenLocalLogs,
         click: () => this.actions.openLogs(),
       },
       {
-        label: "安装 CLI 到 PATH...",
+        label: isWin ? "在 WSL 中安装 CLI 到 PATH..." : "安装 CLI 到 PATH...",
         enabled: snapshot.capabilities.canInstallCli,
         click: () => this.actions.installCli(),
       },
@@ -143,12 +191,19 @@ export class TrayManager {
   }
 
   private resolveTrayIconPath(): string | null {
-    const filename = process.platform === "darwin" ? "trayTemplate.png" : "tray-linux.png"
+    const filenames =
+      process.platform === "darwin"
+        ? ["trayTemplate.png"]
+        : process.platform === "win32"
+          ? ["icon.ico", "tray-linux.png"]
+          : ["tray-linux.png"]
     const candidates: string[] = []
-    if (this.resourcesPath) {
-      candidates.push(join(this.resourcesPath, "tray", filename))
+    for (const filename of filenames) {
+      if (this.resourcesPath) {
+        candidates.push(join(this.resourcesPath, "tray", filename))
+      }
+      candidates.push(join(this.devBuildResourcesDir, filename))
     }
-    candidates.push(join(this.devBuildResourcesDir, filename))
 
     for (const candidate of candidates) {
       if (existsSync(candidate)) {
@@ -177,18 +232,29 @@ function formatTrayStatusLabel(appVersion: string, snapshot: EngineStatusSnapsho
     return `${ver} · 远程模式`
   }
 
+  const enginePrefix =
+    snapshot.mode === "wsl"
+      ? snapshot.ready?.wslDistro
+        ? `${ver} · WSL2 (${snapshot.ready.wslDistro})`
+        : `${ver} · WSL2`
+      : ver
+
   switch (snapshot.state) {
     case "ready":
-      return snapshot.ready ? `${ver} · 运行中 (${snapshot.ready.host}:${snapshot.ready.port})` : `${ver} · 运行中`
+      return snapshot.ready
+        ? `${enginePrefix} · 运行中 (${snapshot.ready.host}:${snapshot.ready.port})`
+        : `${enginePrefix} · 运行中`
     case "starting":
-      return snapshot.progress !== undefined ? `${ver} · 启动中 (${snapshot.progress}%)` : `${ver} · 启动中...`
+      return snapshot.progress !== undefined
+        ? `${enginePrefix} · 启动中 (${snapshot.progress}%)`
+        : `${enginePrefix} · 启动中...`
     case "stopping":
-      return `${ver} · 正在停止...`
+      return `${enginePrefix} · 正在停止...`
     case "error":
-      return `${ver} · 启动异常 (${snapshot.error?.code ?? "ERROR"})`
+      return `${enginePrefix} · 启动异常 (${snapshot.error?.code ?? "ERROR"})`
     case "stopped":
-      return `${ver} · 已停止`
+      return `${enginePrefix} · 已停止`
     default:
-      return ver
+      return enginePrefix
   }
 }

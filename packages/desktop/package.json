@@ -2,12 +2,13 @@
   "name": "desktop",
   "version": "0.0.0",
   "private": true,
-  "description": "Fourth Spark desktop application (Electron shell for macOS & Linux)",
+  "description": "Fourth Spark desktop application (Electron shell for macOS, Linux & Windows WSL2)",
   "author": "Fourth Spark Contributors",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "bun run scripts/bundle.ts",
     "test": "bun test tests/unit/",
+    "generate:ico": "bun run scripts/generate-win-ico.ts",
     "setup:electron": "ELECTRON_SKIP_BINARY_DOWNLOAD= node ./node_modules/electron/install.js",
     "dev:desktop": "bun run build && bunx electron .",
     "package:mac": "bun run build && bunx electron-builder --mac dmg --publish never",
@@ -15,7 +16,9 @@
     "package:mac:x64": "bun run build && bunx electron-builder --mac dmg --x64 --publish never",
     "package:linux": "bun run build && bunx electron-builder --linux AppImage deb --publish never",
     "package:linux:x64": "bun run build && bunx electron-builder --linux AppImage deb --x64 --publish never",
-    "package:linux:arm64": "bun run build && bunx electron-builder --linux AppImage deb --arm64 --publish never"
+    "package:linux:arm64": "bun run build && bunx electron-builder --linux AppImage deb --arm64 --publish never",
+    "package:win": "bun run build && bunx electron-builder --win nsis --publish never",
+    "package:win:x64": "bun run build && bunx electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {},
   "devDependencies": {

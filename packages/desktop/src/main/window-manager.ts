@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { BrowserWindow, Notification, nativeTheme, screen, session, shell } from "electron"
@@ -16,6 +17,8 @@ export interface WindowManagerOptions {
   engineManager: EngineManager
   appVersion: string
   distDir: string
+  resourcesPath?: string
+  devBuildResourcesDir?: string
   shouldHideOnClose: () => boolean
 }
 
@@ -23,11 +26,13 @@ export class WindowManager {
   private readonly engineManager: EngineManager
   private readonly appVersion: string
   private readonly distDir: string
+  private readonly resourcesPath?: string
+  private readonly devBuildResourcesDir?: string
   private readonly shouldHideOnClose: () => boolean
 
   private mainWindow: BrowserWindow | null = null
   private activeEngineUrl: string | null = null
-  private linuxHiddenNotified = false
+  private trayHiddenNotified = false
   private permissionHandlerInstalled = false
   private suppressAutoNavigateToReady = false
 
@@ -35,6 +40,8 @@ export class WindowManager {
     this.engineManager = options.engineManager
     this.appVersion = options.appVersion
     this.distDir = options.distDir
+    this.resourcesPath = options.resourcesPath
+    this.devBuildResourcesDir = options.devBuildResourcesDir
     this.shouldHideOnClose = options.shouldHideOnClose
   }
 
@@ -72,6 +79,7 @@ export class WindowManager {
 
     const bounds = this.resolveInitialBounds()
     const backgroundColor = nativeTheme.shouldUseDarkColors ? "#09090b" : "#ffffff"
+    const windowIcon = this.resolveWindowIconPath()
 
     const win = new BrowserWindow({
       title: "Fourth Spark",
@@ -79,6 +87,7 @@ export class WindowManager {
       height: bounds.height,
       ...(bounds.x !== undefined ? { x: bounds.x } : {}),
       ...(bounds.y !== undefined ? { y: bounds.y } : {}),
+      ...(windowIcon ? { icon: windowIcon } : {}),
       minWidth: MIN_WIDTH,
       minHeight: MIN_HEIGHT,
       show: false,
@@ -131,8 +140,12 @@ export class WindowManager {
       if (this.shouldHideOnClose()) {
         event.preventDefault()
         win.hide()
-        if (process.platform === "linux" && !this.linuxHiddenNotified && Notification.isSupported()) {
-          this.linuxHiddenNotified = true
+        if (
+          (process.platform === "linux" || process.platform === "win32") &&
+          !this.trayHiddenNotified &&
+          Notification.isSupported()
+        ) {
+          this.trayHiddenNotified = true
           new Notification({
             title: "Fourth Spark",
             body: "Fourth Spark 已最小化到系统托盘继续运行。",
@@ -279,6 +292,28 @@ export class WindowManager {
     }
 
     return { width, height, isMaximized: saved.isMaximized }
+  }
+
+  private resolveWindowIconPath(): string | null {
+    if (process.platform !== "win32" && process.platform !== "linux") {
+      return null
+    }
+    const filenames = process.platform === "win32" ? ["icon.ico", "tray-linux.png"] : ["tray-linux.png"]
+    const candidates: string[] = []
+    for (const filename of filenames) {
+      if (this.resourcesPath) {
+        candidates.push(join(this.resourcesPath, "tray", filename))
+      }
+      if (this.devBuildResourcesDir) {
+        candidates.push(join(this.devBuildResourcesDir, filename))
+      }
+    }
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) {
+        return candidate
+      }
+    }
+    return null
   }
 
   private persistBounds(win: BrowserWindow): void {

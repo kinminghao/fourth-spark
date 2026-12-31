@@ -32,9 +32,9 @@ export function getDesktopConfigPath(env: Record<string, string | undefined> = p
   return join(getDesktopDataDir(env), "desktop.json")
 }
 
-export function createDefaultDesktopConfig(): DesktopConfig {
+export function createDefaultDesktopConfig(platform: NodeJS.Platform = process.platform): DesktopConfig {
   return {
-    mode: "local",
+    mode: platform === "win32" ? "wsl" : "local",
     remoteUrl: null,
     preferredPort: DEFAULT_PREFERRED_PORT,
     wslDistro: null,
@@ -64,8 +64,11 @@ function parseWindowBounds(raw: unknown): WindowBoundsConfig | undefined {
   }
 }
 
-export function loadDesktopConfig(env: Record<string, string | undefined> = process.env): DesktopConfig {
-  const defaults = createDefaultDesktopConfig()
+export function loadDesktopConfig(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): DesktopConfig {
+  const defaults = createDefaultDesktopConfig(platform)
   const configPath = getDesktopConfigPath(env)
   if (!existsSync(configPath)) return defaults
 
@@ -73,10 +76,15 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
     const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, unknown>
     if (typeof parsed !== "object" || parsed === null) return defaults
 
-    const mode =
+    let mode =
       typeof parsed.mode === "string" && VALID_MODES.has(parsed.mode as EngineMode)
         ? (parsed.mode as EngineMode)
         : defaults.mode
+
+    // Phase 3: Embedded PG does not run natively on win32; migrate legacy "local" to "wsl"
+    if (platform === "win32" && mode === "local") {
+      mode = "wsl"
+    }
 
     const remoteUrl = typeof parsed.remoteUrl === "string" && parsed.remoteUrl.trim() ? parsed.remoteUrl.trim() : null
 

@@ -58,10 +58,16 @@ class StubAdapter implements EngineAdapter {
     this.startCalls.push(options)
     const ready: EngineReadyInfo = {
       mode: this.mode,
-      url: options.remoteUrl ?? "http://127.0.0.1:3000",
+      url: options.remoteUrl ?? (this.mode === "wsl" ? "http://172.24.160.15:3000" : "http://127.0.0.1:3000"),
       version: "0.21.0",
-      host: "127.0.0.1",
+      host: this.mode === "wsl" ? "172.24.160.15" : "127.0.0.1",
       port: 3000,
+      ...(this.mode === "wsl"
+        ? {
+            wslDistro: options.wslDistro ?? "Ubuntu-24.04",
+            networkMode: "wsl-eth0-fallback" as const,
+          }
+        : {}),
     }
     this.setStatus({ mode: this.mode, state: "ready", ready })
     return ready
@@ -136,18 +142,52 @@ describe("EngineManager", () => {
     expect(manager.getStatus().state).toBe("stopped")
   })
 
-  test("supports Phase 3 wsl adapter registration slot without throwing on construction", async () => {
+  test("supports win32 default wsl mode, switchToWsl persistence, attachIfRunning passthrough, and WSL diagnostics", async () => {
     const dataDir = makeTempDir()
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+    const created: StubAdapter[] = []
+
     const manager = new EngineManager({
-      env: { FOURTH_SPARK_DATA_DIR: dataDir },
-      initialConfig: { mode: "wsl", remoteUrl: null, preferredPort: 3000, wslDistro: "Ubuntu" },
-      persistConfig: false,
+      env,
+      platform: "win32",
+      appVersion: "0.21.0",
+      createAdapter: (mode) => {
+        const stub = new StubAdapter(mode)
+        created.push(stub)
+        return stub
+      },
     })
 
+    // win32 defaults to wsl mode
     expect(manager.getConfig().mode).toBe("wsl")
-    await expect(manager.start()).rejects.toThrow(/Phase 3/)
-    expect(manager.getStatus().error?.code).toBe("WSL_NOT_IMPLEMENTED")
-    expect(manager.getStatus().capabilities.canOpenLocalLogs).toBe(true)
+
+    const ready = await manager.switchToWsl({ distro: "Debian", attachIfRunning: true, preferredPort: 3010 })
+    expect(ready.mode).toBe("wsl")
+    expect(ready.wslDistro).toBe("Debian")
+    expect(ready.networkMode).toBe("wsl-eth0-fallback")
+
+    const wslAdapter = created[created.length - 1]
+    expect(wslAdapter.startCalls[0]).toEqual({
+      preferredPort: 3010,
+      wslDistro: "Debian",
+      attachIfRunning: true,
+    })
+
+    // Config persisted to desktop.json
+    const persisted = loadDesktopConfig(env, "win32")
+    expect(persisted.mode).toBe("wsl")
+    expect(persisted.wslDistro).toBe("Debian")
+    expect(persisted.preferredPort).toBe(3010)
+
+    // Diagnostics report includes WSL distro, networkMode, and eth0 fallback hint
+    const diag = manager.buildDiagnosticsReport()
+    expect(diag).toContain("Configured WSL Distro: Debian")
+    expect(diag).toContain("WSL Distro: Debian")
+    expect(diag).toContain("WSL Network Mode: wsl-eth0-fallback")
+    expect(diag).toContain("localhostForwarding=true")
+
+    await manager.stop("DESKTOP_SHUTDOWN")
+    expect(manager.getStatus().state).toBe("stopped")
   })
 
   test("P1-2: switchToRemote and stop() preempt an in-flight slow start() immediately without deadlocking opQueue", async () => {

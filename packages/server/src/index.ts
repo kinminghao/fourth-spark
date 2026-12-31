@@ -10,7 +10,7 @@ import { type EmbeddedPgProgressEvent, type EmbeddedPostgresHandle, startEmbedde
 import { closeDb, initDb } from "./db/index"
 import { DatabaseDowngradeError, runMigrations } from "./db/migrate"
 import { ensureCommanderWorkspace } from "./lib/commander-service"
-import { APP_VERSION, getBindHost, getServerPort, setServerPort } from "./lib/config"
+import { APP_VERSION, getBindHost, getServerPort, resetBindHost, setBindHost, setServerPort } from "./lib/config"
 import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
 import {
   attachDesktopStdinController,
@@ -381,6 +381,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       if (httpServer) {
         httpServer.stop(true)
         httpServer = null
+        resetBindHost()
       }
 
       await closeDb().catch((err) => {
@@ -607,6 +608,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
 
     const actualPort = httpServer.port ?? requestedPort
     setServerPort(actualPort)
+    setBindHost(bindHost)
     initRuntimeProviders(actualPort)
     await instanceLock.updateInfo({
       port: actualPort,
