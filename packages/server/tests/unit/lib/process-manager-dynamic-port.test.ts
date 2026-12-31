@@ -3,14 +3,18 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  assertValidDockerContainerName,
   buildDockerDumpArgs,
   buildPgRestoreArgs,
   formatMigrationVerificationReport,
   parseMigrateFromDockerArgs,
 } from "../../../src/cli/db"
 import { getDataDir, getLogDir, getLogFile } from "../../../src/cli/log-path"
+import type { EmbeddedPostgresHandle } from "../../../src/db/embedded-pg"
+import { startServer } from "../../../src/index"
 import { getBindHost, getServerPort, resetServerPort, setServerPort } from "../../../src/lib/config"
 import { closeRotatingLog } from "../../../src/lib/log-rotate"
+import { detectTailscaleUrls } from "../../../src/lib/peers/identity"
 import { initRuntimeProviders, runtimeManager } from "../../../src/lib/process-manager"
 import { isAllowedCorsOrigin } from "../../../src/middleware/cors"
 import { logger, reconfigureLogger } from "../../../src/middleware/logger"
@@ -145,6 +149,89 @@ describe("dynamic config, paths, CORS, and logger", () => {
     const content = readFileSync(expectedLog, "utf-8")
     expect(content).toContain("hello dynamic log dir")
   })
+
+  test("logger emits ZERO stdout bytes when LOG_PRETTY=1 and desktop mode is enabled after import", () => {
+    const dataDir = makeTempDir("fs-logger-desktop-")
+    const scriptPath = join(dataDir, "verify-desktop-logger.ts")
+    const loggerModPath = join(import.meta.dir, "../../../src/middleware/logger.ts")
+
+    writeFileSync(
+      scriptPath,
+      `
+import { logger, reconfigureLogger } from ${JSON.stringify(loggerModPath)}
+// Simulate LOG_PRETTY=1 present before desktop mode flag is applied at startup
+process.env.FOURTH_SPARK_DATA_DIR = ${JSON.stringify(dataDir)}
+process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = "1"
+reconfigureLogger()
+logger.info({ phase: "boot" }, "desktop-safe log line")
+`,
+    )
+
+    const proc = Bun.spawnSync([process.execPath, "run", scriptPath], {
+      env: { ...process.env, LOG_PRETTY: "1", FOURTH_SPARK_DATA_DIR: dataDir },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+
+    expect(proc.exitCode).toBe(0)
+    expect(proc.stdout.toString("utf-8")).toBe("")
+    expect(proc.stderr.toString("utf-8")).toContain("desktop-safe log line")
+    const logContent = readFileSync(join(dataDir, "logs", "server.log"), "utf-8")
+    expect(logContent).toContain("desktop-safe log line")
+  })
+
+  test("detectTailscaleUrls uses dynamic getServerPort() rather than static startup PORT", () => {
+    setServerPort(51987)
+    const urls = detectTailscaleUrls()
+    expect(urls.length).toBeGreaterThan(0)
+    for (const u of urls) {
+      expect(u).toEndWith(":51987")
+    }
+  })
+})
+
+describe("startServer startup rollback cleanup", () => {
+  test("stops embedded PG and releases server.lock when startup fails after PG starts", async () => {
+    const dataDir = makeTempDir("fs-start-rollback-")
+    const prevDbUrl = process.env.DATABASE_URL
+    delete process.env.DATABASE_URL
+
+    let pgStopCount = 0
+    const fakePgHandle: EmbeddedPostgresHandle = {
+      pid: 98765,
+      port: 54999,
+      host: "127.0.0.1",
+      user: "fourth_spark",
+      database: "fourth_spark",
+      version: "16.16.0",
+      binDir: "/tmp/fake-pg-bin",
+      pgDataDir: join(dataDir, "pg", "data", "16"),
+      logFile: join(dataDir, "logs", "postgres.log"),
+      // Empty URL forces initDb("") to throw right after embedded PG starts
+      connectionUrl: "",
+      stop: async () => {
+        pgStopCount++
+      },
+    }
+
+    try {
+      await expect(
+        startServer({
+          dataDir,
+          port: 0,
+          host: "127.0.0.1",
+          skipSignalHandlers: true,
+          startEmbeddedPg: async () => fakePgHandle,
+        }),
+      ).rejects.toThrow("initDb requires a non-empty PostgreSQL connection URL")
+
+      expect(pgStopCount).toBe(1)
+      expect(existsSync(join(dataDir, "server.lock"))).toBe(false)
+    } finally {
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL
+      else process.env.DATABASE_URL = prevDbUrl
+    }
+  })
 })
 
 describe("process-manager dynamic MCP port resolution", () => {
@@ -188,6 +275,15 @@ describe("process-manager dynamic MCP port resolution", () => {
 })
 
 describe("cli/db migrate-from-docker helpers", () => {
+  test("validates Docker container names to prevent option injection", () => {
+    expect(assertValidDockerContainerName("fourth-spark-db")).toBe("fourth-spark-db")
+    expect(assertValidDockerContainerName("pg_16.prod-1")).toBe("pg_16.prod-1")
+    expect(() => assertValidDockerContainerName("--privileged")).toThrow("Invalid Docker container name")
+    expect(() => assertValidDockerContainerName("-it")).toThrow("Invalid Docker container name")
+    expect(() => assertValidDockerContainerName("bad name")).toThrow("Invalid Docker container name")
+    expect(() => parseMigrateFromDockerArgs(["--container", "-bad"])).toThrow("Invalid Docker container name")
+  })
+
   test("parses args, builds docker/pg_restore commands, and formats non-destructive report", () => {
     const parsed = parseMigrateFromDockerArgs(["--container", "custom-pg", "--data-dir", "/tmp/my-data"])
     expect(parsed).toEqual({

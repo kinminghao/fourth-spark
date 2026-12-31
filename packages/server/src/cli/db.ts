@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import postgres from "postgres"
 import { PG_DEFAULT_DB, PG_DEFAULT_USER, startEmbeddedPostgres } from "../db/embedded-pg"
@@ -7,12 +7,26 @@ import { acquireInstanceLock, getDefaultLockPath } from "../lib/instance-lock"
 import { getDataDir } from "./log-path"
 
 const DEFAULT_DOCKER_CONTAINER = "fourth-spark-db"
+const VALID_DOCKER_CONTAINER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
 
 export interface MigrateFromDockerOptions {
   container: string
   dataDir: string
   dockerUser: string
   dockerDb: string
+}
+
+/**
+ * Validate a Docker container name/ID to prevent CLI option injection (e.g. leading `-`).
+ */
+export function assertValidDockerContainerName(container: string): string {
+  const trimmed = container.trim()
+  if (!trimmed || trimmed.startsWith("-") || !VALID_DOCKER_CONTAINER_RE.test(trimmed)) {
+    throw new Error(
+      `Invalid Docker container name "${container}". Container names must start with an alphanumeric character and contain only [a-zA-Z0-9_.-].`,
+    )
+  }
+  return trimmed
 }
 
 export function parseMigrateFromDockerArgs(
@@ -37,11 +51,17 @@ export function parseMigrateFromDockerArgs(
     }
   }
 
-  return { container, dataDir, dockerUser, dockerDb }
+  return {
+    container: assertValidDockerContainerName(container),
+    dataDir,
+    dockerUser,
+    dockerDb,
+  }
 }
 
 export function buildDockerDumpArgs(container: string, user: string, db: string): string[] {
-  return ["exec", container, "pg_dump", "-U", user, "-Fc", db]
+  const safeContainer = assertValidDockerContainerName(container)
+  return ["exec", safeContainer, "pg_dump", "-U", user, "-Fc", db]
 }
 
 export function buildPgRestoreArgs(connectionUrl: string, dumpPath: string): string[] {
@@ -77,31 +97,33 @@ export function formatMigrationVerificationReport(report: MigrationVerificationR
 }
 
 function assertDockerContainerRunning(container: string): void {
+  const safeContainer = assertValidDockerContainerName(container)
   try {
-    const out = execFileSync("docker", ["inspect", "-f", "{{.State.Running}}", container], {
+    const out = execFileSync("docker", ["inspect", "-f", "{{.State.Running}}", safeContainer], {
       stdio: "pipe",
       timeout: 10_000,
     })
       .toString("utf-8")
       .trim()
     if (out !== "true") {
-      throw new Error(`Docker container "${container}" is not running (state: ${out || "unknown"}).`)
+      throw new Error(`Docker container "${safeContainer}" is not running (state: ${out || "unknown"}).`)
     }
   } catch (err) {
     if (err instanceof Error && err.message.includes("is not running")) throw err
     throw new Error(
-      `Could not find running Docker container "${container}". Make sure Docker is running and container "${container}" is started before migrating.`,
+      `Could not find running Docker container "${safeContainer}". Make sure Docker is running and container "${safeContainer}" is started before migrating.`,
       { cause: err },
     )
   }
 }
 
 function listDockerPublicTables(container: string, user: string, db: string): string[] {
+  const safeContainer = assertValidDockerContainerName(container)
   const out = execFileSync(
     "docker",
     [
       "exec",
-      container,
+      safeContainer,
       "psql",
       "-U",
       user,
@@ -139,25 +161,38 @@ export async function migrateFromDockerCommand(args: string[]): Promise<void> {
   console.log(`  Found ${sourceTables.length} public table(s) in Docker database "${opts.dockerDb}"`)
 
   const backupsDir = join(opts.dataDir, "backups")
-  mkdirSync(backupsDir, { recursive: true })
+  mkdirSync(backupsDir, { recursive: true, mode: 0o700 })
+  chmodSync(backupsDir, 0o700)
+
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-")
   const dumpPath = join(backupsDir, `docker-migrate-${timestamp}.dump`)
 
   console.log(`→ Exporting database from Docker container "${opts.container}"...`)
   const dumpArgs = buildDockerDumpArgs(opts.container, opts.dockerUser, opts.dockerDb)
-  const dumpResult = spawnSync("docker", dumpArgs, {
-    maxBuffer: 512 * 1024 * 1024,
-    timeout: 300_000,
-  })
+  const dumpFd = openSync(dumpPath, "w", 0o600)
+  let dumpResult: ReturnType<typeof spawnSync>
+  try {
+    // Stream pg_dump stdout directly to disk (no in-memory maxBuffer limit).
+    dumpResult = spawnSync("docker", dumpArgs, {
+      stdio: ["ignore", dumpFd, "pipe"],
+      timeout: 300_000,
+    })
+  } finally {
+    closeSync(dumpFd)
+  }
+
   if (dumpResult.error) {
+    rmSync(dumpPath, { force: true })
     throw new Error(`Failed to execute docker pg_dump: ${dumpResult.error.message}`)
   }
   if (dumpResult.status !== 0) {
+    rmSync(dumpPath, { force: true })
     const stderr = dumpResult.stderr?.toString("utf-8").trim() ?? ""
     throw new Error(`docker exec pg_dump exited with code ${dumpResult.status}: ${stderr}`)
   }
-  writeFileSync(dumpPath, dumpResult.stdout)
+  chmodSync(dumpPath, 0o600)
   if (!existsSync(dumpPath) || statSync(dumpPath).size === 0) {
+    rmSync(dumpPath, { force: true })
     throw new Error(`Exported dump file "${dumpPath}" is empty`)
   }
   console.log(`  Exported snapshot to ${dumpPath} (${statSync(dumpPath).size} bytes)`)
@@ -210,8 +245,10 @@ export async function migrateFromDockerCommand(args: string[]): Promise<void> {
     }
     console.log(formatMigrationVerificationReport(report))
 
-    if (sourceTables.length > 0 && targetTables.length === 0) {
-      throw new Error("Restore produced 0 tables in embedded PostgreSQL; check pg_restore warnings above.")
+    if (missingTables.length > 0) {
+      throw new Error(
+        `Migration verification failed: ${missingTables.length} table(s) missing in embedded PostgreSQL (${missingTables.join(", ")}). Check pg_restore warnings above.`,
+      )
     }
   } finally {
     if (embeddedPg) {

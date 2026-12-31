@@ -160,7 +160,12 @@ if (import.meta.main) {
     }
     case "db": {
       const { dbCommand } = await import("./cli/db")
-      await dbCommand(args.slice(1))
+      try {
+        await dbCommand(args.slice(1))
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err))
+        process.exit(1)
+      }
       break
     }
     case "serve":

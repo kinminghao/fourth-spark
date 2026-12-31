@@ -4,7 +4,7 @@ import { eq, inArray } from "drizzle-orm"
 import { type RuntimeCatalogResponse, runtimeDiscovery } from "../../core/runtime-discovery"
 import { db } from "../../db/index"
 import { type PeerCapabilities, type PeerSyncScope, settings } from "../../db/schema"
-import { APP_VERSION, PORT } from "../config"
+import { APP_VERSION, getServerPort } from "../config"
 import { runtimeHealthTracker } from "../runtime-health"
 import { DEFAULT_SYNC_SCOPE, normalizePeerUrl, type PeerSelfInfo } from "./types"
 
@@ -63,7 +63,7 @@ export function generatePairToken(): string {
 /**
  * Detect Tailscale IPv4 (100.64.0.0/10 CGNAT range) and local LAN addresses for easy copy-paste pairing.
  */
-export function detectTailscaleUrls(port = PORT): string[] {
+export function detectTailscaleUrls(port = getServerPort()): string[] {
   const tailscaleIps: string[] = []
   const lanIps: string[] = []
   try {
@@ -222,7 +222,7 @@ export async function getLocalPeerIdentity(): Promise<PeerSelfInfo> {
     runtimeDiscovery.getCatalog().catch(() => runtimeDiscovery.getCachedCatalog()),
   ])
   const caps = getLocalCapabilities(catalog)
-  const detectedUrls = detectTailscaleUrls(PORT)
+  const detectedUrls = detectTailscaleUrls(getServerPort())
   return {
     peerId: id.peerId,
     peerName: id.peerName,

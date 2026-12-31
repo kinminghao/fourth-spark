@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -13,6 +13,7 @@ import {
   EMBEDDED_PG_VERSION,
   EmbeddedPgError,
   ensureEmbeddedPgRuntime,
+  initPgDataDirIfNeeded,
   inspectAndCleanPostmasterPid,
   isGlibcBelowMinimum,
   type ManagedPgProcess,
@@ -139,12 +140,27 @@ describe("embedded-pg target selection & Linux ABI detection", () => {
       },
     })
     expect(gnuAbi).toEqual({ isMusl: false, glibcVersion: { major: 2, minor: 35 } })
+
+    // Alpine/musl `ldd --version` prints "musl libc" to stderr and exits non-zero
+    const muslViaLddStderr = detectLinuxAbi({
+      readdirSync: () => [],
+      execFileSync: (file) => {
+        if (file === "ldd") {
+          const err = new Error("Command failed: ldd --version") as Error & { stderr?: string }
+          err.stderr = "musl libc (x86_64)\nVersion 1.2.4\n"
+          throw err
+        }
+        throw new Error("not found")
+      },
+    })
+    expect(muslViaLddStderr).toEqual({ isMusl: true, glibcVersion: null })
   })
 
-  test("buildDownloadUrl supports default mirror and FOURTH_SPARK_PG_MIRROR override", () => {
-    expect(buildDownloadUrl("aarch64-apple-darwin", { env: {} })).toBe(
-      `${DEFAULT_PG_MIRROR}/${EMBEDDED_PG_VERSION}/postgresql-${EMBEDDED_PG_VERSION}-aarch64-apple-darwin.tar.gz`,
-    )
+  test("buildDownloadUrl supports default mirror, empty env fallback, and FOURTH_SPARK_PG_MIRROR override", () => {
+    const defaultUrl = `${DEFAULT_PG_MIRROR}/${EMBEDDED_PG_VERSION}/postgresql-${EMBEDDED_PG_VERSION}-aarch64-apple-darwin.tar.gz`
+    expect(buildDownloadUrl("aarch64-apple-darwin", { env: {} })).toBe(defaultUrl)
+    expect(buildDownloadUrl("aarch64-apple-darwin", { env: { FOURTH_SPARK_PG_MIRROR: "" } })).toBe(defaultUrl)
+    expect(buildDownloadUrl("aarch64-apple-darwin", { env: { FOURTH_SPARK_PG_MIRROR: "   " } })).toBe(defaultUrl)
     expect(
       buildDownloadUrl("x86_64-unknown-linux-gnu", {
         env: { FOURTH_SPARK_PG_MIRROR: "https://mirror.example.com/pg-bins///" },
@@ -203,6 +219,64 @@ describe("embedded-pg SHA-256 verification & binary probing", () => {
     expect(res.source).toBe("env-bin-dir")
     expect(res.binDir).toBe(dir)
     expect(res.versionString).toContain("16.16")
+  })
+
+  test("ensureEmbeddedPgRuntime rejects tampered download with CHECKSUM_MISMATCH and leaves no temp files", async () => {
+    const dataDir = makeTempDir("fs-pg-tamper-")
+    const fakeFetch = (async () =>
+      new Response(Buffer.from("corrupted-tarball-payload"), {
+        status: 200,
+        headers: { "content-length": "25" },
+      })) as unknown as typeof fetch
+
+    let caught: unknown
+    try {
+      await ensureEmbeddedPgRuntime({
+        dataDir,
+        env: {},
+        platform: "darwin",
+        arch: "arm64",
+        fetchFn: fakeFetch,
+      })
+    } catch (err) {
+      caught = err
+    }
+
+    expect(caught).toBeInstanceOf(EmbeddedPgError)
+    expect((caught as EmbeddedPgError).code).toBe("CHECKSUM_MISMATCH")
+
+    const runtimeBaseDir = join(dataDir, "pg", "runtime")
+    const leftovers = existsSync(runtimeBaseDir) ? readdirSync(runtimeBaseDir) : []
+    expect(leftovers.filter((f) => f.includes(".downloading") || f.includes(".extracting"))).toEqual([])
+    expect(existsSync(join(runtimeBaseDir, EMBEDDED_PG_VERSION))).toBe(false)
+  })
+
+  test("initPgDataDirIfNeeded initializes atomically and leaves no dirty dir on failure", () => {
+    const root = makeTempDir("fs-pg-atomic-init-")
+    const fakeBin = join(root, "bin")
+    mkdirSync(fakeBin, { recursive: true })
+
+    // Failing initdb must not leave pgDataDir or .init-* sibling directory
+    writeFileSync(join(fakeBin, "initdb"), "#!/bin/sh\necho 'boom' >&2\nexit 1\n")
+    chmodSync(join(fakeBin, "initdb"), 0o755)
+
+    const pgDataDir = join(root, "pg", "data", "16")
+    expect(() => initPgDataDirIfNeeded(fakeBin, pgDataDir)).toThrow(EmbeddedPgError)
+    expect(existsSync(pgDataDir)).toBe(false)
+    expect(readdirSync(join(root, "pg", "data"))).toEqual([])
+
+    // Succeeding initdb atomically moves initialized dir into place with mode 0700
+    writeFileSync(
+      join(fakeBin, "initdb"),
+      '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "-D" ]; then shift; echo "16" > "$1/PG_VERSION"; fi; shift; done\nexit 0\n',
+    )
+    chmodSync(join(fakeBin, "initdb"), 0o755)
+
+    expect(initPgDataDirIfNeeded(fakeBin, pgDataDir)).toBe(true)
+    expect(existsSync(join(pgDataDir, "PG_VERSION"))).toBe(true)
+    expect(statSync(pgDataDir).mode & 0o777).toBe(0o700)
+    // Second call is a no-op
+    expect(initPgDataDirIfNeeded(fakeBin, pgDataDir)).toBe(false)
   })
 })
 

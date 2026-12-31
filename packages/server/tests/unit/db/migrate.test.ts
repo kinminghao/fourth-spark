@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { EMBEDDED_PG_VERSION } from "../../../src/db/embedded-pg"
@@ -13,6 +23,7 @@ import {
   makeIdempotent,
   parseMigrationSequence,
   prunePreMigrateBackups,
+  redactDatabaseUrlCredentials,
   resolveDatabaseUrl,
   resolvePgDumpBin,
 } from "../../../src/db/migrate"
@@ -353,6 +364,45 @@ describe("pre-migration backup & rolling retention", () => {
     ])
     expect(res.pruned.length).toBe(1)
     expect(readdirSync(backupDir).length).toBe(5)
+    expect(statSync(backupDir).mode & 0o777).toBe(0o700)
+    expect(statSync(res.backupPath!).mode & 0o777).toBe(0o600)
+  })
+
+  test("createPreMigrateBackup redacts DATABASE_URL passwords on pg_dump failure", () => {
+    const dataDir = makeTempDir("fs-mig-redact-")
+    const fakeBin = makeTempDir("fs-mig-redact-bin-")
+    writeFileSync(join(fakeBin, "pg_dump"), "#!/bin/sh\nexit 1\n")
+    chmodSync(join(fakeBin, "pg_dump"), 0o755)
+
+    const secretUrl = "postgresql://admin:Sup3rS3cret!Pass@db.internal:5432/fourth_spark"
+    const res = createPreMigrateBackup(secretUrl, {
+      pgBinDir: fakeBin,
+      dataDir,
+      version: "0.5.0",
+      timestamp: "2026-12-31T12-00-00Z",
+      execFileSyncFn: () => {
+        const err = new Error(`Command failed: pg_dump -Fc ${secretUrl}`) as Error & { stderr?: string }
+        err.stderr = `pg_dump: error: connection to ${secretUrl} failed (password=Sup3rS3cret!Pass)`
+        throw err
+      },
+    })
+
+    expect(res.backupPath).toBeNull()
+    expect(res.warning).toBeDefined()
+    expect(res.warning).not.toContain("Sup3rS3cret!Pass")
+    expect(res.warning).toContain("postgresql://admin:***@db.internal:5432/fourth_spark")
+    expect(res.warning).toContain("password=***")
+    // Partial dump file must be removed
+    expect(readdirSync(join(dataDir, "backups"))).toEqual([])
+  })
+
+  test("redactDatabaseUrlCredentials scrubs postgres/postgresql URLs and keyword passwords", () => {
+    expect(redactDatabaseUrlCredentials("connect postgres://u:my%20pass@127.0.0.1:5432/app failed")).toBe(
+      "connect postgres://u:***@127.0.0.1:5432/app failed",
+    )
+    expect(redactDatabaseUrlCredentials("host=localhost password='secret value' dbname=test")).toBe(
+      "host=localhost password=*** dbname=test",
+    )
   })
 
   test("createPreMigrateBackup warns without blocking when pg_dump is unavailable", () => {
