@@ -3,11 +3,12 @@ import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm"
 import { isSessionConfigRuntime, RUNTIME_IDS } from "../core/runtime-capabilities"
 import type { RuntimeClient } from "../core/runtime-client"
 import { runtimeDiscovery } from "../core/runtime-discovery"
-import { RuntimeError, type SessionStatus } from "../core/runtime-types"
+import { type PendingQuestion, RuntimeError, type SessionStatus } from "../core/runtime-types"
 import { db } from "../db/index"
 import { getMessagesPaginated, getTodosFromDB } from "../db/query"
 import {
   type CommanderRoutingPolicy,
+  commanderApprovals,
   customAgents,
   type DelegationArtifacts,
   messages as messagesTable,
@@ -82,6 +83,16 @@ export interface ClusterNodeInfo {
   repos: ClusterRepoInfo[]
 }
 
+export interface DelegationPendingRequest {
+  requestId: string
+  kind: "permission" | "question"
+  header?: string
+  question: string
+  blacklistRule?: string
+  options: Array<{ id?: string; label: string; description?: string; kind?: string }>
+  multiple?: boolean
+}
+
 export interface DelegationApiItem {
   id: string
   parentSessionId: string
@@ -111,6 +122,7 @@ export interface DelegationApiItem {
   todoTotal: number
   autoWakeParent: boolean
   parentWokenAt: number | null
+  pendingRequests?: DelegationPendingRequest[]
   createdAt: number
   updatedAt: number
   finishedAt: number | null
@@ -914,9 +926,225 @@ export async function listClusterNodes(): Promise<ClusterNodeInfo[]> {
 // Delegation CRUD & lifecycle
 // ---------------------------------------------------------------------------
 
+const BLACKLIST_PROMPT_RE = /命中黑名单规则「([^」]+)」/
+
+/**
+ * Normalize runtime `PendingQuestion` entries (covering both permission gates and
+ * clarifying questions across Antigravity, Codex, Claude Code, and OpenCode) into
+ * compact MCP/API summaries visible to the parent Commander.
+ */
+export function summarizePendingQuestions(
+  questions: readonly PendingQuestion[],
+  sessionId?: string,
+): DelegationPendingRequest[] {
+  const seen = new Set<string>()
+  const out: DelegationPendingRequest[] = []
+  for (const q of questions) {
+    if (!q || typeof q.id !== "string") continue
+    if (sessionId && q.sessionID !== sessionId) continue
+    if (seen.has(q.id)) continue
+    seen.add(q.id)
+
+    const primary = Array.isArray(q.questions) ? q.questions[0] : undefined
+    const questionText = typeof primary?.question === "string" ? primary.question.trim() : ""
+    const header = typeof primary?.header === "string" ? primary.header.trim() : undefined
+    const explicitRule =
+      typeof primary?.blacklistRule === "string" && primary.blacklistRule.trim()
+        ? primary.blacklistRule.trim()
+        : undefined
+    const parsedRule = !explicitRule ? BLACKLIST_PROMPT_RE.exec(questionText)?.[1]?.trim() : undefined
+    const blacklistRule = explicitRule || parsedRule || undefined
+    const kind: "permission" | "question" =
+      q.kind === "permission" || header?.toLowerCase() === "permission" || blacklistRule ? "permission" : "question"
+
+    const options = Array.isArray(primary?.options)
+      ? primary.options.map((o) => ({
+          ...(o.id ? { id: o.id } : {}),
+          label: o.label,
+          ...(o.description ? { description: o.description } : {}),
+          ...(o.kind ? { kind: o.kind } : {}),
+        }))
+      : []
+
+    out.push({
+      requestId: q.id,
+      kind,
+      ...(header ? { header } : {}),
+      question: questionText || "(pending input request)",
+      ...(blacklistRule ? { blacklistRule } : {}),
+      options,
+      ...(primary?.multiple ? { multiple: true } : {}),
+    })
+  }
+  return out
+}
+
+function pendingRequestsFingerprint(requests: readonly DelegationPendingRequest[]): string {
+  return requests
+    .map((r) => r.requestId)
+    .sort()
+    .join(",")
+}
+
+/**
+ * Determines whether a delegation row's `parentWokenAt` marker should be cleared
+ * so the background monitor can wake the parent again:
+ * - When a `needs_input` child resumes `running` (so subsequent completion/failure wakes parent)
+ * - When a child remains in `needs_input` but with a DIFFERENT set of pending request IDs
+ */
+export function shouldResetParentWokenAt(params: {
+  previousStatus: string
+  nextStatus: DelegationStatus
+  lastWokenPendingKey?: string
+  currentPendingKey: string
+}): boolean {
+  if (params.previousStatus === "needs_input" && params.nextStatus === "running") {
+    return true
+  }
+  if (
+    params.nextStatus === "needs_input" &&
+    params.currentPendingKey.length > 0 &&
+    params.lastWokenPendingKey !== undefined &&
+    params.lastWokenPendingKey !== params.currentPendingKey
+  ) {
+    return true
+  }
+  return false
+}
+
+export function selectPermissionApproveOption(
+  request: Pick<DelegationPendingRequest, "options">,
+  explicitOption?: string,
+): string {
+  const cleaned = explicitOption?.trim()
+  if (cleaned) {
+    const matched = request.options.find((o) => o.id === cleaned || o.label.toLowerCase() === cleaned.toLowerCase())
+    if (matched) return matched.id ?? matched.label
+    return cleaned
+  }
+  // Prefer single-use allow_once over persistent allow_always so delegated workers never
+  // mutate global user settings.json or widen session permissions silently.
+  const allowOnce = request.options.find((o) => o.kind === "allow_once")
+  if (allowOnce) return allowOnce.id ?? allowOnce.label
+  const anyAllow = request.options.find((o) => {
+    const k = (o.kind ?? "").toLowerCase()
+    const id = (o.id ?? "").toLowerCase()
+    const label = o.label.toLowerCase()
+    return (
+      (k.includes("allow") && !k.includes("always")) ||
+      id === "allow" ||
+      id === "allow_once" ||
+      id === "accept" ||
+      label === "allow" ||
+      label === "允许一次"
+    )
+  })
+  if (anyAllow) return anyAllow.id ?? anyAllow.label
+  const fallbackAllow = request.options.find((o) => (o.kind ?? "").toLowerCase().includes("allow"))
+  if (fallbackAllow) return fallbackAllow.id ?? fallbackAllow.label
+  return "allow"
+}
+
+export type DelegatedInputAction = "approve" | "reject" | "answer"
+
+export interface DelegatedInputPolicyDecision {
+  allowed: boolean
+  reason?: string
+  resolvedMode: "reject" | "reply"
+  resolvedAnswers?: string[][]
+}
+
+function isRejectOptionSelection(
+  request: Pick<DelegationPendingRequest, "options">,
+  selection: string | undefined,
+): boolean {
+  if (!selection) return false
+  const lower = selection.trim().toLowerCase()
+  if (lower === "deny" || lower === "decline" || lower === "cancel" || lower === "reject" || lower === "拒绝") {
+    return true
+  }
+  const matched = request.options.find((o) => o.id?.toLowerCase() === lower || o.label.toLowerCase() === lower)
+  return Boolean(matched?.kind?.toLowerCase().includes("reject"))
+}
+
+/**
+ * Pure server-side authorization policy for Commander adjudication of child session
+ * permissions and clarifying questions.
+ *
+ * Hard safety invariant:
+ * - `reject` is ALWAYS allowed immediately (even on blacklisted high-risk commands) so
+ *   Commander can block bad worker actions (e.g. `git push --force`, `git rebase`) and
+ *   steer the worker without interrupting the human.
+ * - `approve` (or an allow-style `answer`) on a `blacklistRule`-guarded permission is
+ *   BLOCKED for Commander unless backed by an explicitly approved human gate (`approval_id`).
+ */
+export function evaluateDelegatedInputPolicy(params: {
+  request: DelegationPendingRequest
+  action: DelegatedInputAction
+  option?: string
+  answers?: string[][]
+  callerIsCommander?: boolean
+  hasApprovedHumanGate?: boolean
+}): DelegatedInputPolicyDecision {
+  const { request, action, option, answers, callerIsCommander = true, hasApprovedHumanGate = false } = params
+
+  if (action === "reject") {
+    return { allowed: true, resolvedMode: "reject" }
+  }
+
+  const isBlacklistedPermission = Boolean(request.blacklistRule)
+
+  if (action === "approve") {
+    if (isBlacklistedPermission && callerIsCommander && !hasApprovedHumanGate) {
+      return {
+        allowed: false,
+        resolvedMode: "reply",
+        reason: `高危黑名单拦截（规则「${request.blacklistRule}」）不允许指挥官静默批准。若该命令不合理或存在安全替代方案（如用 git merge + 普通 git push 替代 rebase/force-push），请直接调用 respond_delegated_input(action="reject", followup_message="...") 拒绝并纠偏；若确需执行，请先通过 request_human_approval(gate_type="external") 获得人类批准后，再传入 approval_id 放行。`,
+      }
+    }
+    const chosen = selectPermissionApproveOption(request, option)
+    return { allowed: true, resolvedMode: "reply", resolvedAnswers: [[chosen]] }
+  }
+
+  // action === "answer"
+  const normalizedAnswers =
+    Array.isArray(answers) && answers.length > 0 ? answers : option?.trim() ? [[option.trim()]] : undefined
+  if (!normalizedAnswers || normalizedAnswers.every((group) => group.length === 0)) {
+    return {
+      allowed: false,
+      resolvedMode: "reply",
+      reason: "action='answer' 时必须提供 answers 或 option 参数。",
+    }
+  }
+
+  const firstChoice = normalizedAnswers[0]?.[0]
+  if (
+    isBlacklistedPermission &&
+    callerIsCommander &&
+    !hasApprovedHumanGate &&
+    !isRejectOptionSelection(request, firstChoice)
+  ) {
+    return {
+      allowed: false,
+      resolvedMode: "reply",
+      reason: `高危黑名单拦截（规则「${request.blacklistRule}」）不允许通过 answer 静默放行。请改用 action="reject" 拒绝并纠偏，或先通过 request_human_approval 获人类批准后再传 approval_id。`,
+    }
+  }
+
+  if (request.kind === "permission" && isRejectOptionSelection(request, firstChoice)) {
+    return { allowed: true, resolvedMode: "reject" }
+  }
+
+  return { allowed: true, resolvedMode: "reply", resolvedAnswers: normalizedAnswers }
+}
+
+const pendingRequestsCache = new Map<string, DelegationPendingRequest[]>()
+const lastWokenPendingKey = new Map<string, string>()
+
 type DelegationRow = typeof taskDelegations.$inferSelect
 
 function toApiItem(row: DelegationRow): DelegationApiItem {
+  const pendingRequests = pendingRequestsCache.get(row.id)
   return {
     id: row.id,
     parentSessionId: row.parentSessionId,
@@ -946,6 +1174,7 @@ function toApiItem(row: DelegationRow): DelegationApiItem {
     todoTotal: row.todoTotal,
     autoWakeParent: row.autoWakeParent === 1,
     parentWokenAt: row.parentWokenAt ?? null,
+    ...(pendingRequests && pendingRequests.length > 0 ? { pendingRequests } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     finishedAt: row.finishedAt ?? null,
@@ -1079,6 +1308,7 @@ function buildDelegatedChildPrompt(params: {
     `Risk Level: ${params.riskLevel} | Max Follow-up Rounds: ${params.maxRounds}`,
     "You are executing a delegated sub-task dispatched by a coordinator agent.",
     "Complete the task autonomously in your workspace. Avoid asking clarifying questions unless truly blocked on missing credentials or an ambiguous destructive action.",
+    "Git Safety Redline: NEVER rewrite pushed branch history with `git rebase` or `git push --force` / `-f` / `--force-with-lease`. Always sync upstream branches with `git merge` and push with normal `git push`.",
   ]
   if (params.acceptanceCriteria.length > 0) {
     lines.push("Acceptance Criteria (MUST verify and report objective evidence for each):")
@@ -1371,6 +1601,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
 interface SnapshotProbe {
   liveStatus: { type: string; message?: string; error?: string } | null
   pendingQuestionsCount: number
+  pendingRequests: DelegationPendingRequest[]
   todos: Array<{ status?: string }>
   messages: unknown[]
 }
@@ -1438,7 +1669,7 @@ async function probeLocalChildSession(repoId: string, childSessionId: string): P
   const clients = await collectSessionProbeClients(repoId, childSessionId, primaryClient)
 
   let liveStatus: SessionStatus | null = null
-  const seenQuestionIds = new Set<string>()
+  const collectedQuestions: PendingQuestion[] = []
   let todos: Array<{ status?: string }> = []
   let messages: unknown[] = []
 
@@ -1456,7 +1687,7 @@ async function probeLocalChildSession(repoId: string, childSessionId: string): P
       }
     }
     for (const q of questions) {
-      if (q.sessionID === childSessionId) seenQuestionIds.add(q.id)
+      if (q.sessionID === childSessionId) collectedQuestions.push(q)
     }
     if (todos.length === 0) {
       const liveTodos = await client.getTodos(childSessionId).catch(() => null)
@@ -1476,9 +1707,11 @@ async function probeLocalChildSession(repoId: string, childSessionId: string): P
     messages = paged.messages
   }
 
+  const pendingRequests = summarizePendingQuestions(collectedQuestions, childSessionId)
   return {
     liveStatus: liveStatus as { type: string; message?: string; error?: string } | null,
-    pendingQuestionsCount: seenQuestionIds.size,
+    pendingQuestionsCount: pendingRequests.length,
+    pendingRequests,
     todos,
     messages,
   }
@@ -1499,7 +1732,7 @@ async function probeRemoteChildSession(
     peerManager.fetchPeerJson<{
       status?: { type: string; message?: string; error?: string }
       todos?: Array<{ status?: string }>
-      pendingQuestions?: unknown[]
+      pendingQuestions?: PendingQuestion[]
     }>(peer, `/api/repos/${encodedRepo}/sessions/snapshot/${encodedSession}`, { timeoutMs: 5_000 }),
     peerManager.fetchPeerJson<{ messages?: unknown[] } | unknown[]>(
       peer,
@@ -1511,8 +1744,11 @@ async function probeRemoteChildSession(
   if (!snapRes.ok && !msgRes.ok) return null
 
   const liveStatus = snapRes.ok ? (snapRes.data?.status ?? null) : null
-  const pendingQuestionsCount =
-    snapRes.ok && Array.isArray(snapRes.data?.pendingQuestions) ? snapRes.data.pendingQuestions.length : 0
+  const pendingRequests =
+    snapRes.ok && Array.isArray(snapRes.data?.pendingQuestions)
+      ? summarizePendingQuestions(snapRes.data.pendingQuestions, childSessionId)
+      : []
+  const pendingQuestionsCount = pendingRequests.length
   const todos = snapRes.ok && Array.isArray(snapRes.data?.todos) ? snapRes.data.todos : []
   let messages: unknown[] = []
   if (msgRes.ok) {
@@ -1520,7 +1756,7 @@ async function probeRemoteChildSession(
     else if (Array.isArray(msgRes.data?.messages)) messages = msgRes.data.messages
   }
 
-  return { liveStatus, pendingQuestionsCount, todos, messages }
+  return { liveStatus, pendingQuestionsCount, pendingRequests, todos, messages }
 }
 
 async function refreshDelegationRow(row: DelegationRow, force = false): Promise<DelegationRow> {
@@ -1555,18 +1791,34 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
   const now = Date.now()
   const finishedAt = isTerminalDelegationStatus(derived.status) ? (row.finishedAt ?? now) : null
 
+  if (probe.pendingRequests.length > 0 && !isTerminalDelegationStatus(derived.status)) {
+    pendingRequestsCache.set(row.id, probe.pendingRequests)
+  } else {
+    pendingRequestsCache.delete(row.id)
+    lastWokenPendingKey.delete(row.id)
+  }
+
+  const currentPendingKey = pendingRequestsFingerprint(probe.pendingRequests)
+  const resetWake = shouldResetParentWokenAt({
+    previousStatus: row.status,
+    nextStatus: derived.status,
+    lastWokenPendingKey: lastWokenPendingKey.get(row.id),
+    currentPendingKey,
+  })
+  const nextParentWokenAt = resetWake ? null : row.parentWokenAt
+
   const changed =
     derived.status !== row.status ||
     finalSummary !== row.resultSummary ||
     derived.error !== row.error ||
     todoDone !== row.todoDone ||
     todoTotal !== row.todoTotal ||
-    finishedAt !== row.finishedAt
+    finishedAt !== row.finishedAt ||
+    nextParentWokenAt !== row.parentWokenAt
 
   if (!changed) return row
 
   const isEnteringTerminal = !isTerminalDelegationStatus(row.status) && isTerminalDelegationStatus(derived.status)
-  const isResumingFromNeedsInput = row.status === "needs_input" && derived.status === "running"
   const whereClause =
     !force && !isTerminalDelegationStatus(row.status)
       ? and(eq(taskDelegations.id, row.id), inArray(taskDelegations.status, ["running", "needs_input"]))
@@ -1581,7 +1833,7 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
       todoDone,
       todoTotal,
       finishedAt,
-      ...(isResumingFromNeedsInput ? { parentWokenAt: null } : {}),
+      parentWokenAt: nextParentWokenAt,
       updatedAt: now,
     })
     .where(whereClause)
@@ -1629,7 +1881,7 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
     todoDone,
     todoTotal,
     finishedAt,
-    ...(isResumingFromNeedsInput ? { parentWokenAt: null } : {}),
+    parentWokenAt: nextParentWokenAt,
     updatedAt: now,
   }
 }
@@ -1827,6 +2079,204 @@ export async function followupDelegatedTask(
   })
 }
 
+export interface RespondDelegatedInputParams {
+  id: string
+  requestId?: string
+  action: DelegatedInputAction
+  option?: string
+  answers?: string[][]
+  followupMessage?: string
+  approvalId?: string
+  callerIsCommander?: boolean
+}
+
+export interface RespondDelegatedInputResult {
+  delegation: DelegationApiItem
+  resolvedRequest: DelegationPendingRequest
+  action: DelegatedInputAction
+  followupSent: boolean
+  followupError?: string
+}
+
+/**
+ * Inspect and adjudicate a pending permission gate or clarifying question on a
+ * delegated child session (local or remote peer).
+ */
+export async function respondToDelegatedInput(
+  params: RespondDelegatedInputParams,
+): Promise<RespondDelegatedInputResult> {
+  const [row] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, params.id))
+  if (!row) {
+    throw new DelegationError(`未找到委派任务 (${params.id})`, 404)
+  }
+  if (!row.childSessionId) {
+    throw new DelegationError(`委派任务 (${params.id}) 尚未关联子会话`, 400)
+  }
+
+  let matchedClient: RuntimeClient | null = null
+  let pendingList: PendingQuestion[] = []
+  let remotePeer: Awaited<ReturnType<typeof peerManager.getPeerRow>> = null
+
+  if (!row.targetPeerId) {
+    const primary = await getSessionClient(row.targetRepoId, row.childSessionId, { load: false })
+    const clients = await collectSessionProbeClients(row.targetRepoId, row.childSessionId, primary)
+    for (const c of clients) {
+      const qs = await c.listQuestions().catch(() => [])
+      const own = qs.filter((q) => q.sessionID === row.childSessionId)
+      if (own.length > 0) {
+        matchedClient = c
+        pendingList = own
+        break
+      }
+    }
+  } else {
+    remotePeer = await peerManager.getPeerRow(row.targetPeerId)
+    if (remotePeer?.enabled !== 1) {
+      throw new DelegationError(`目标设备 "${row.targetPeerName}" 当前不可用`, 503)
+    }
+    const snapRes = await peerManager.fetchPeerJson<{ pendingQuestions?: PendingQuestion[] }>(
+      remotePeer,
+      `/api/repos/${encodeURIComponent(row.targetRepoId)}/sessions/snapshot/${encodeURIComponent(row.childSessionId)}`,
+      { timeoutMs: 8_000 },
+    )
+    if (!snapRes.ok) {
+      throw new DelegationError(`获取远程子任务挂起请求失败：${snapRes.error}`, snapRes.status ?? 502)
+    }
+    pendingList = Array.isArray(snapRes.data?.pendingQuestions) ? snapRes.data.pendingQuestions : []
+  }
+
+  const reqId = params.requestId?.trim()
+  const match = reqId
+    ? pendingList.find((q) => q.id === reqId || q.requestId === reqId || q.tool?.callID === reqId)
+    : pendingList.length === 1
+      ? pendingList[0]
+      : undefined
+
+  if (!match) {
+    if (!reqId && pendingList.length > 1) {
+      throw new DelegationError(
+        `子任务当前有 ${pendingList.length} 个挂起请求，请指定 request_id（可先调用 get_delegated_task 查看列表）。`,
+        409,
+      )
+    }
+    throw new DelegationError(`子任务 "${row.title}" (${row.id}) 当前没有待处理的权限或提问请求。`, 404)
+  }
+
+  const summarized = summarizePendingQuestions([match], row.childSessionId)[0]
+  if (!summarized) {
+    throw new DelegationError(`无法解析挂起请求 (${match.id})`, 500)
+  }
+
+  let hasApprovedHumanGate = false
+  if (params.approvalId?.trim()) {
+    const [approval] = await db
+      .select({ id: commanderApprovals.id, sessionId: commanderApprovals.sessionId, status: commanderApprovals.status })
+      .from(commanderApprovals)
+      .where(eq(commanderApprovals.id, params.approvalId.trim()))
+      .limit(1)
+    if (approval && approval.sessionId === row.parentSessionId && approval.status === "approved") {
+      hasApprovedHumanGate = true
+    }
+  }
+
+  const decision = evaluateDelegatedInputPolicy({
+    request: summarized,
+    action: params.action,
+    option: params.option,
+    answers: params.answers,
+    callerIsCommander: params.callerIsCommander,
+    hasApprovedHumanGate,
+  })
+  if (!decision.allowed) {
+    throw new DelegationError(decision.reason ?? "权限裁决被安全策略拒绝", 403)
+  }
+
+  if (!row.targetPeerId) {
+    if (!matchedClient) {
+      throw new DelegationError(`子任务运行实例不可用，无法响应请求 (${match.id})`, 409)
+    }
+    if (decision.resolvedMode === "reject") {
+      await matchedClient.rejectQuestion(match.id)
+    } else {
+      await matchedClient.replyQuestion(match.id, decision.resolvedAnswers ?? [["allow"]])
+    }
+  } else if (remotePeer) {
+    const endpoint =
+      decision.resolvedMode === "reject"
+        ? `/api/repos/${encodeURIComponent(row.targetRepoId)}/sessions/${encodeURIComponent(row.childSessionId)}/questions/reject`
+        : `/api/repos/${encodeURIComponent(row.targetRepoId)}/sessions/${encodeURIComponent(row.childSessionId)}/questions/reply`
+    const payload =
+      decision.resolvedMode === "reject"
+        ? { requestId: match.id }
+        : { requestId: match.id, answers: decision.resolvedAnswers ?? [["allow"]] }
+    const res = await peerManager.fetchPeerJson(remotePeer, endpoint, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      timeoutMs: 15_000,
+    })
+    if (!res.ok) {
+      throw new DelegationError(`响应远程子任务权限/提问失败：${res.error}`, res.status ?? 502)
+    }
+  }
+
+  const remaining = summarizePendingQuestions(
+    pendingList.filter((q) => q.id !== match.id),
+    row.childSessionId,
+  )
+  if (remaining.length > 0) {
+    pendingRequestsCache.set(row.id, remaining)
+  } else {
+    pendingRequestsCache.delete(row.id)
+    lastWokenPendingKey.delete(row.id)
+  }
+
+  const now = Date.now()
+  const nextStatus: DelegationStatus = remaining.length > 0 ? "needs_input" : "running"
+  await db
+    .update(taskDelegations)
+    .set({
+      status: nextStatus,
+      parentWokenAt: null,
+      updatedAt: now,
+    })
+    .where(eq(taskDelegations.id, row.id))
+
+  logger.info(
+    {
+      delegationId: row.id,
+      childSessionId: row.childSessionId,
+      requestId: summarized.requestId,
+      kind: summarized.kind,
+      blacklistRule: summarized.blacklistRule,
+      action: params.action,
+      resolvedMode: decision.resolvedMode,
+    },
+    "Resolved delegated child pending input/permission",
+  )
+
+  let delegationItem = toApiItem({ ...row, status: nextStatus, parentWokenAt: null, updatedAt: now })
+
+  let followupSent = false
+  let followupError: string | undefined
+  const followupText = params.followupMessage?.trim()
+  if (followupText) {
+    try {
+      delegationItem = await followupDelegatedTask(row.id, followupText)
+      followupSent = true
+    } catch (err) {
+      followupError = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  return {
+    delegation: delegationItem,
+    resolvedRequest: summarized,
+    action: params.action,
+    followupSent,
+    ...(followupError ? { followupError } : {}),
+  }
+}
+
 export async function cancelDelegatedTask(id: string): Promise<DelegationApiItem> {
   const [row] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, id))
   if (!row) {
@@ -1909,7 +2359,31 @@ export function selectDelegationsReadyToWake<T extends { status: string }>(rows:
   return { mode: "wait", ready: [], stillRunning }
 }
 
-function formatDelegationWakeDetail(d: Pick<DelegationRow, "status" | "error" | "resultSummary">): string {
+function formatDelegationWakeDetail(
+  d: Pick<DelegationRow, "id" | "status" | "error" | "resultSummary"> & {
+    pendingRequests?: readonly DelegationPendingRequest[]
+  },
+): string {
+  if (d.status === "needs_input" && d.pendingRequests && d.pendingRequests.length > 0) {
+    const reqLines = d.pendingRequests.map((req) => {
+      const optStr =
+        req.options.length > 0
+          ? req.options.map((o) => `${o.id ?? o.label}${o.kind ? ` (${o.kind})` : ""}`).join(", ")
+          : "free-text"
+      const riskBadge = req.blacklistRule ? ` | BLACKLISTED (rule: \`${req.blacklistRule}\`)` : ""
+      const guidance = req.blacklistRule
+        ? `Call \`respond_delegated_input(id="${d.id}", request_id="${req.requestId}", action="reject", followup_message="...")\` to deny and steer the worker; blacklisted commands CANNOT be silently approved — escalate via \`request_human_approval\` if truly required.`
+        : `Review and call \`respond_delegated_input(id="${d.id}", request_id="${req.requestId}", action="approve"|"reject"|"answer", ...)\`.`
+      return [
+        `- request_id: \`${req.requestId}\` | kind: ${req.kind}${riskBadge}`,
+        `  prompt: ${req.question}`,
+        `  options: ${optStr}`,
+        `  action: ${guidance}`,
+      ].join("\n")
+    })
+    const summaryPart = d.resultSummary?.trim() ? `\nLatest output:\n${d.resultSummary.trim()}` : ""
+    return `Pending Input / Permission Requests (${d.pendingRequests.length}):\n${reqLines.join("\n")}${summaryPart}`
+  }
   if (d.status === "failed") {
     const err = d.error?.trim() || "unknown"
     const summary = d.resultSummary?.trim()
@@ -1938,7 +2412,7 @@ export function buildParentWakePrompt(params: {
       | "acceptanceCriteria"
       | "error"
       | "resultSummary"
-    >
+    > & { pendingRequests?: readonly DelegationPendingRequest[] }
   >
   stillRunning?: ReadonlyArray<Pick<DelegationRow, "id" | "title" | "runtimeType" | "targetRepoName">>
 }): string {
@@ -2090,7 +2564,14 @@ export async function wakeParentSessionWithDeps(
   // ALL runtimes (including Antigravity / Codex / Claude Code), matching commander approval wake-ups.
   const client = liveClient ?? (await deps.getSessionClient(parentRepoId, parentSessionId, { load: true }))
   if (client) {
-    const wakePrompt = buildParentWakePrompt({ mode, batch, stillRunning })
+    const enrichedBatch = batch.map((item) => {
+      const pending = pendingRequestsCache.get(item.id)
+      if (item.status === "needs_input" && pending && pending.length > 0) {
+        lastWokenPendingKey.set(item.id, pendingRequestsFingerprint(pending))
+      }
+      return pending && pending.length > 0 ? { ...item, pendingRequests: pending } : item
+    })
+    const wakePrompt = buildParentWakePrompt({ mode, batch: enrichedBatch, stillRunning })
 
     try {
       const runtimeType = await deps.getSessionRuntimeType(parentSessionId)

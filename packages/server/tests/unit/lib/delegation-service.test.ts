@@ -10,6 +10,7 @@ import {
   type ClusterNodeInfo,
   type DelegationApiItem,
   deriveDelegationState,
+  evaluateDelegatedInputPolicy,
   extractAssistantSummary,
   MAX_DELEGATION_DEPTH,
   MAX_SUMMARY_LENGTH,
@@ -21,6 +22,8 @@ import {
   resolveDelegationTarget,
   selectDefaultWorkerAgent,
   selectDelegationsReadyToWake,
+  shouldResetParentWokenAt,
+  summarizePendingQuestions,
   truncateSummaryPreservingTail,
   type WakeParentSessionDeps,
   wakeParentSessionWithDeps,
@@ -867,8 +870,160 @@ describe("MCP instructions & delegation tool registration", () => {
     expect(toolNames).not.toContain("wait_for_tasks")
     expect(toolNames).toContain("dispatch_task")
     expect(toolNames).toContain("followup_delegated_task")
+    expect(toolNames).toContain("respond_delegated_input")
     expect(tools.find((t) => t.name === "dispatch_task")?.description).toContain("END YOUR TURN")
     expect(tools.find((t) => t.name === "dispatch_task")?.description).toContain("NEVER run shell sleep")
+  })
+
+  test("summarizePendingQuestions, evaluateDelegatedInputPolicy, shouldResetParentWokenAt, and wake prompt enforce permission arbitration", () => {
+    const summarized = summarizePendingQuestions(
+      [
+        {
+          id: "sess-1:1",
+          sessionID: "sess-1",
+          kind: "permission",
+          questions: [
+            {
+              header: "Permission",
+              question:
+                "[高危命令拦截] 命中黑名单规则「git push --force」— Allow run_command: git -C /tmp/wt push --force-with-lease origin feat/x?",
+              options: [
+                { id: "allow", label: "Allow", kind: "allow_once" },
+                { id: "deny", label: "Deny", kind: "reject_once" },
+              ],
+            },
+          ],
+        },
+        {
+          id: "sess-other:1",
+          sessionID: "sess-other",
+          kind: "question",
+          questions: [{ question: "Other session question", options: [] }],
+        },
+      ],
+      "sess-1",
+    )
+
+    expect(summarized).toHaveLength(1)
+    expect(summarized[0].requestId).toBe("sess-1:1")
+    expect(summarized[0].kind).toBe("permission")
+    expect(summarized[0].blacklistRule).toBe("git push --force")
+
+    // Commander can ALWAYS reject a blacklisted high-risk command immediately
+    const rejectDecision = evaluateDelegatedInputPolicy({
+      request: summarized[0],
+      action: "reject",
+      callerIsCommander: true,
+    })
+    expect(rejectDecision).toEqual({ allowed: true, resolvedMode: "reject" })
+
+    // Commander CANNOT silently approve a blacklisted high-risk command without human approval
+    const blockedApprove = evaluateDelegatedInputPolicy({
+      request: summarized[0],
+      action: "approve",
+      callerIsCommander: true,
+      hasApprovedHumanGate: false,
+    })
+    expect(blockedApprove.allowed).toBe(false)
+    expect(blockedApprove.reason).toContain("git push --force")
+    expect(blockedApprove.reason).toContain("request_human_approval")
+
+    // Commander CANNOT smuggle an allow via action="answer" on a blacklisted command
+    const smuggledApprove = evaluateDelegatedInputPolicy({
+      request: summarized[0],
+      action: "answer",
+      option: "allow",
+      callerIsCommander: true,
+      hasApprovedHumanGate: false,
+    })
+    expect(smuggledApprove.allowed).toBe(false)
+
+    // With an approved human gate, approve succeeds using allow_once
+    const humanBackedApprove = evaluateDelegatedInputPolicy({
+      request: summarized[0],
+      action: "approve",
+      callerIsCommander: true,
+      hasApprovedHumanGate: true,
+    })
+    expect(humanBackedApprove).toEqual({
+      allowed: true,
+      resolvedMode: "reply",
+      resolvedAnswers: [["allow"]],
+    })
+
+    // Non-blacklisted permission approves directly preferring allow_once over allow_always
+    const normalApprove = evaluateDelegatedInputPolicy({
+      request: {
+        requestId: "sess-1:2",
+        kind: "permission",
+        question: "Allow run_command: bun run test?",
+        options: [
+          { id: "acceptForSession", label: "始终允许", kind: "allow_always" },
+          { id: "accept", label: "允许一次", kind: "allow_once" },
+          { id: "decline", label: "拒绝", kind: "reject_once" },
+        ],
+      },
+      action: "approve",
+      callerIsCommander: true,
+    })
+    expect(normalApprove).toEqual({
+      allowed: true,
+      resolvedMode: "reply",
+      resolvedAnswers: [["accept"]],
+    })
+
+    // Wake prompt includes full pending request details & respond_delegated_input instructions
+    const wakePrompt = buildParentWakePrompt({
+      mode: "urgent_interrupt",
+      batch: [
+        {
+          id: "del_1b",
+          title: "Phase 1B",
+          status: "needs_input",
+          targetRepoName: "fourth-spark",
+          targetPeerName: "MacBook-Pro",
+          runtimeType: "antigravity",
+          riskLevel: "L3",
+          followupCount: 1,
+          maxRounds: 3,
+          acceptanceCriteria: [],
+          error: null,
+          resultSummary: null,
+          pendingRequests: summarized,
+        },
+      ],
+      stillRunning: [],
+    })
+    expect(wakePrompt).toContain("Pending Input / Permission Requests (1)")
+    expect(wakePrompt).toContain("request_id: `sess-1:1`")
+    expect(wakePrompt).toContain("BLACKLISTED (rule: `git push --force`)")
+    expect(wakePrompt).toContain("respond_delegated_input")
+
+    // Re-wake reset rules
+    expect(
+      shouldResetParentWokenAt({
+        previousStatus: "needs_input",
+        nextStatus: "running",
+        lastWokenPendingKey: "sess-1:1",
+        currentPendingKey: "",
+      }),
+    ).toBe(true)
+    expect(
+      shouldResetParentWokenAt({
+        previousStatus: "needs_input",
+        nextStatus: "needs_input",
+        lastWokenPendingKey: "sess-1:1",
+        currentPendingKey: "sess-1:2",
+      }),
+    ).toBe(true)
+    expect(
+      shouldResetParentWokenAt({
+        previousStatus: "needs_input",
+        nextStatus: "needs_input",
+        lastWokenPendingKey: "sess-1:1",
+        currentPendingKey: "sess-1:1",
+      }),
+    ).toBe(false)
   })
 })
 

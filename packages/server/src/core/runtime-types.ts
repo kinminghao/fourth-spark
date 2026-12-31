@@ -139,6 +139,7 @@ export type PendingQuestion = {
     header?: string
     options: Array<{ id?: string; label: string; description?: string; kind?: string }>
     multiple?: boolean
+    blacklistRule?: string
   }>
   tool?: { messageID: string; callID: string }
 }
