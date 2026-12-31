@@ -1,11 +1,18 @@
 import { Writable } from "node:stream"
 import type { MiddlewareHandler } from "hono"
-import { pino } from "pino"
+import { type Logger, pino } from "pino"
 import { getLogFile } from "../cli/log-path"
 import { closeRotatingLog, getRotatingLogPath, initRotatingLog, writeRotatingLog } from "../lib/log-rotate"
 
 function isManagedByDesktop(env: Record<string, string | undefined> = process.env): boolean {
   return env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1"
+}
+
+function getLoggerConfigSignature(env: Record<string, string | undefined> = process.env): string {
+  const level = env.LOG_LEVEL ?? "info"
+  const pretty = env.LOG_PRETTY === "1" ? "1" : "0"
+  const managed = isManagedByDesktop(env) ? "1" : "0"
+  return `${level}|${pretty}|${managed}`
 }
 
 /**
@@ -42,7 +49,7 @@ function createLazyDestination(): Writable {
   })
 }
 
-function createLogger() {
+function buildPinoLogger(): Logger {
   const level = process.env.LOG_LEVEL ?? "info"
   if (process.env.LOG_PRETTY === "1" && !isManagedByDesktop()) {
     return pino({
@@ -53,15 +60,56 @@ function createLogger() {
   return pino({ level }, createLazyDestination())
 }
 
+let activeLogger: Logger | null = null
+let activeSignature: string | null = null
+
+function getActiveLogger(): Logger {
+  const sig = getLoggerConfigSignature()
+  if (!activeLogger || activeSignature !== sig) {
+    activeLogger = buildPinoLogger()
+    activeSignature = sig
+  }
+  return activeLogger
+}
+
 /**
- * Close any open rotating log descriptor so the next log write binds to the
- * updated `FOURTH_SPARK_DATA_DIR` / `FOURTH_SPARK_LOG_FILE`.
+ * Close any open rotating log descriptor and reset the underlying pino instance
+ * so the next log write rebinds cleanly to updated `FOURTH_SPARK_DATA_DIR`,
+ * `FOURTH_SPARK_LOG_FILE`, `FOURTH_SPARK_MANAGED_BY_DESKTOP`, or `LOG_PRETTY`.
  */
 export function reconfigureLogger(): void {
   closeRotatingLog()
+  activeLogger = null
+  activeSignature = null
 }
 
-export const logger = createLogger()
+/**
+ * Dynamic Proxy over the active pino logger.
+ * Ensures changing `FOURTH_SPARK_MANAGED_BY_DESKTOP=1` or calling
+ * `reconfigureLogger()` rebuilds the underlying pino destination so even with
+ * `LOG_PRETTY=1` set in the environment, desktop-managed mode never leaks
+ * ordinary logs to stdout.
+ */
+export const logger: Logger = new Proxy({} as Logger, {
+  get(_target, prop) {
+    if (prop === "then") return undefined
+    const instance = getActiveLogger()
+    const value = Reflect.get(instance, prop, instance)
+    return typeof value === "function" ? value.bind(instance) : value
+  },
+  has(_target, prop) {
+    return Reflect.has(getActiveLogger(), prop)
+  },
+  ownKeys() {
+    return Reflect.ownKeys(getActiveLogger())
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    return Reflect.getOwnPropertyDescriptor(getActiveLogger(), prop)
+  },
+  getPrototypeOf() {
+    return Object.getPrototypeOf(getActiveLogger())
+  },
+})
 
 // Logs method, path, status, and duration for every request as structured JSON.
 export const requestLogger: MiddlewareHandler = async (c, next) => {

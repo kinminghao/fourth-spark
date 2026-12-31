@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { DATA_DIR } from "../../cli/log-path"
+import { getDataDir } from "../../cli/log-path"
 import type { SessionConfig } from "../../core/runtime-types"
 
 export const AUTO_APPROVE_MODE_ID = "bypass"
@@ -62,7 +62,7 @@ export function augmentModeConfigOptions(config: SessionConfig, effectiveMode?: 
 export function resolveAntigravityConfigCachePath(overridePath?: string): string {
   const explicit = overridePath?.trim() || process.env.FOURTH_SPARK_AGY_CONFIG_CACHE_PATH?.trim()
   if (explicit) return explicit
-  return join(DATA_DIR, "antigravity-config-cache.json")
+  return join(getDataDir(), "antigravity-config-cache.json")
 }
 
 export async function readAntigravityConfigCache(overridePath?: string): Promise<SessionConfig | null> {

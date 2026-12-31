@@ -1,7 +1,7 @@
 import { readFile, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { eq } from "drizzle-orm"
-import { DATA_DIR } from "../cli/paths"
+import { getDataDir } from "../cli/paths"
 import { getRegistry } from "../core/registry"
 import type { RuntimeClient } from "../core/runtime-client"
 import type { Message, SessionStatus, Todo } from "../core/runtime-types"
@@ -63,11 +63,10 @@ const entries: ManagedEntry[] = []
 // Memory extraction state
 // ---------------------------------------------------------------------------
 const EXTRACTION_TIMEOUT_MS = 600_000
-const PROMPT_OVERRIDE_DIR = join(DATA_DIR, "prompts")
 
 async function resolvePrompt(filename: string, fallback: string): Promise<string> {
   try {
-    const content = await readFile(join(PROMPT_OVERRIDE_DIR, filename), "utf-8")
+    const content = await readFile(join(getDataDir(), "prompts", filename), "utf-8")
     if (content.trim()) {
       logger.info({ filename }, "using prompt override from file")
       return content.trim()

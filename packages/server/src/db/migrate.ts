@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process"
 import {
   appendFileSync,
+  chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -257,6 +260,16 @@ export interface PreMigrateBackupResult {
 }
 
 /**
+ * Redact PostgreSQL connection URL passwords (`postgresql://user:secret@host`)
+ * and `password=...` connection parameters before logging errors or warnings.
+ */
+export function redactDatabaseUrlCredentials(input: string): string {
+  return input
+    .replace(/(postgres(?:ql)?:\/\/[^:/@\s]+:)([^@\s]+)(@)/gi, "$1***$3")
+    .replace(/(\bpassword\s*=\s*)('(?:\\'|[^'])*'|"(?:\\"|[^"])*"|[^\s;]+)/gi, "$1***")
+}
+
+/**
  * Create a PostgreSQL custom-format (`-Fc`) snapshot prior to applying pending
  * migrations, then prune old snapshots to keep the latest `maxBackups` (default 5).
  * Never throws when `pg_dump` is missing (returns a warning instead).
@@ -283,11 +296,15 @@ export function createPreMigrateBackup(
   }
 
   const backupDir = join(dataDir, "backups")
-  mkdirSync(backupDir, { recursive: true })
+  mkdirSync(backupDir, { recursive: true, mode: 0o700 })
+  chmodSync(backupDir, 0o700)
 
   const safeVersion = (options.version ?? APP_VERSION).replace(/[^a-zA-Z0-9._-]/g, "_") || "unknown"
   const timestamp = options.timestamp ?? new Date().toISOString().replace(/[:.]/g, "-")
   const backupPath = join(backupDir, `pre-migrate-${safeVersion}-${timestamp}.dump`)
+
+  // Pre-create with 0o600 so dump contents are never world-readable even briefly.
+  closeSync(openSync(backupPath, "w", 0o600))
 
   const runDump =
     options.execFileSyncFn ??
@@ -297,13 +314,20 @@ export function createPreMigrateBackup(
 
   try {
     runDump(pgDumpBin, ["-Fc", "-f", backupPath, databaseUrl])
+    chmodSync(backupPath, 0o600)
   } catch (err) {
     rmSync(backupPath, { force: true })
-    const detail = err instanceof Error ? err.message : String(err)
+    const rawDetail =
+      err && typeof err === "object" && "stderr" in err && err.stderr
+        ? `${err instanceof Error ? err.message : String(err)}: ${String((err as { stderr: Buffer | string }).stderr).trim()}`
+        : err instanceof Error
+          ? err.message
+          : String(err)
+    const sanitized = redactDatabaseUrlCredentials(rawDetail)
     return {
       backupPath: null,
       pruned: [],
-      warning: `pre-migration pg_dump failed (${detail}) — continuing without backup`,
+      warning: `pre-migration pg_dump failed (${sanitized}) — continuing without backup`,
     }
   }
 

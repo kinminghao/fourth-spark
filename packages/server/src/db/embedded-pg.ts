@@ -16,7 +16,7 @@ import {
   unlinkSync,
 } from "node:fs"
 import { createServer } from "node:net"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import postgres from "postgres"
 import { getDataDir, getLogDir } from "../cli/log-path"
 import { logger } from "../middleware/logger"
@@ -200,8 +200,19 @@ export function detectLinuxAbi(deps?: {
       return { isMusl: true, glibcVersion: null }
     }
     return { isMusl: false, glibcVersion: parseGlibcVersion(out) }
-  } catch {
-    return { isMusl: false, glibcVersion: null }
+  } catch (err) {
+    // On musl/Alpine, `ldd --version` prints "musl libc (...)" to stderr and exits 1.
+    const parts: string[] = []
+    if (err instanceof Error && err.message) parts.push(err.message)
+    if (err && typeof err === "object") {
+      if ("stderr" in err && err.stderr) parts.push(String((err as { stderr: Buffer | string }).stderr))
+      if ("stdout" in err && err.stdout) parts.push(String((err as { stdout: Buffer | string }).stdout))
+    }
+    const combined = parts.join("\n")
+    if (/musl/i.test(combined)) {
+      return { isMusl: true, glibcVersion: null }
+    }
+    return { isMusl: false, glibcVersion: parseGlibcVersion(combined) }
   }
 }
 
@@ -237,7 +248,7 @@ export function buildDownloadUrl(
 ): string {
   const version = options?.version ?? EMBEDDED_PG_VERSION
   const env = options?.env ?? process.env
-  const rawMirror = (options?.mirror ?? env.FOURTH_SPARK_PG_MIRROR ?? DEFAULT_PG_MIRROR).trim()
+  const rawMirror = options?.mirror?.trim() || env.FOURTH_SPARK_PG_MIRROR?.trim() || DEFAULT_PG_MIRROR
   const base = rawMirror.replace(/\/+$/, "")
   return `${base}/${version}/postgresql-${version}-${target}.tar.gz`
 }
@@ -601,10 +612,8 @@ export function initPgDataDirIfNeeded(
   pgDataDir: string,
   onProgress?: (event: EmbeddedPgProgressEvent) => void,
 ): boolean {
-  mkdirSync(pgDataDir, { recursive: true, mode: 0o700 })
-  chmodSync(pgDataDir, 0o700)
-
   if (existsSync(join(pgDataDir, "PG_VERSION"))) {
+    chmodSync(pgDataDir, 0o700)
     return false
   }
 
@@ -613,13 +622,21 @@ export function initPgDataDirIfNeeded(
     message: "Initializing embedded PostgreSQL data directory...",
   })
 
+  // Initialize atomically in a sibling temp dir and rename into place on success
+  // so an interrupted/failed initdb never leaves a half-initialized pgDataDir.
+  const parentDir = dirname(pgDataDir)
+  mkdirSync(parentDir, { recursive: true })
+  const tmpDataDir = `${pgDataDir}.init-${process.pid}-${Date.now()}`
+  mkdirSync(tmpDataDir, { recursive: true, mode: 0o700 })
+  chmodSync(tmpDataDir, 0o700)
+
   const initdbBin = join(binDir, "initdb")
   try {
     execFileSync(
       initdbBin,
       [
         "-D",
-        pgDataDir,
+        tmpDataDir,
         "--encoding=UTF8",
         "--locale=C",
         `--username=${PG_DEFAULT_USER}`,
@@ -628,10 +645,16 @@ export function initPgDataDirIfNeeded(
       ],
       { stdio: "pipe", timeout: 60_000 },
     )
+    chmodSync(tmpDataDir, 0o700)
+    if (existsSync(pgDataDir) && !existsSync(join(pgDataDir, "PG_VERSION"))) {
+      rmSync(pgDataDir, { recursive: true, force: true })
+    }
+    renameSync(tmpDataDir, pgDataDir)
     chmodSync(pgDataDir, 0o700)
     logger.info({ pgDataDir }, "initialized embedded PostgreSQL data directory")
     return true
   } catch (err) {
+    rmSync(tmpDataDir, { recursive: true, force: true })
     const stderr =
       err && typeof err === "object" && "stderr" in err && err.stderr
         ? String((err as { stderr: Buffer | string }).stderr).trim()
@@ -900,18 +923,20 @@ export async function startEmbeddedPostgres(
     kill: (signal) => proc.kill(signal),
   }
 
-  let stopped = false
-  const stop = async (): Promise<void> => {
-    if (stopped) return
-    stopped = true
-    try {
-      await stopPostgresProcess(managedProc, {
-        fastTimeoutMs: options.fastShutdownTimeoutMs,
-        immediateTimeoutMs: options.immediateShutdownTimeoutMs,
-      })
-    } finally {
-      closeLogFd()
-    }
+  let stopPromise: Promise<void> | null = null
+  const stop = (): Promise<void> => {
+    if (stopPromise) return stopPromise
+    stopPromise = (async () => {
+      try {
+        await stopPostgresProcess(managedProc, {
+          fastTimeoutMs: options.fastShutdownTimeoutMs,
+          immediateTimeoutMs: options.immediateShutdownTimeoutMs,
+        })
+      } finally {
+        closeLogFd()
+      }
+    })()
+    return stopPromise
   }
 
   try {

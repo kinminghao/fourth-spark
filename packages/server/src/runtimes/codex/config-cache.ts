@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { DATA_DIR } from "../../cli/log-path"
+import { getDataDir } from "../../cli/log-path"
 import type { SessionConfig } from "../../core/runtime-types"
 
 export const CODEX_AUTO_APPROVE_MODE_ID = "bypass"
@@ -224,7 +224,7 @@ export interface CodexConfigCacheEntry {
 export function resolveCodexConfigCachePath(overridePath?: string): string {
   const explicit = overridePath?.trim() || process.env.FOURTH_SPARK_CODEX_CONFIG_CACHE_PATH?.trim()
   if (explicit) return explicit
-  return join(DATA_DIR, "codex-config-cache.json")
+  return join(getDataDir(), "codex-config-cache.json")
 }
 
 export function isCodexConfigCacheFresh(

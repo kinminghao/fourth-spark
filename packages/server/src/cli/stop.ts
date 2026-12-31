@@ -1,10 +1,11 @@
 import { execSync } from "node:child_process"
 import { existsSync, readFileSync, unlinkSync } from "node:fs"
-import { findDockerCompose, getDockerComposeCmd, isProcessRunning, PID_FILE } from "./paths"
+import { findDockerCompose, getDockerComposeCmd, getPidFile, isProcessRunning } from "./paths"
 
 export async function stopCommand(): Promise<void> {
-  if (existsSync(PID_FILE)) {
-    const pid = parseInt(readFileSync(PID_FILE, "utf-8").trim(), 10)
+  const pidFile = getPidFile()
+  if (existsSync(pidFile)) {
+    const pid = parseInt(readFileSync(pidFile, "utf-8").trim(), 10)
     if (!Number.isNaN(pid) && isProcessRunning(pid)) {
       console.log(`→ Stopping fourth-spark server (PID ${pid})...`)
       process.kill(pid, "SIGTERM")
@@ -24,7 +25,7 @@ export async function stopCommand(): Promise<void> {
     } else {
       console.log("  Server not running (stale PID file)")
     }
-    unlinkSync(PID_FILE)
+    unlinkSync(pidFile)
   } else {
     try {
       execSync("pgrep -x fourth-spark", { stdio: "pipe" })

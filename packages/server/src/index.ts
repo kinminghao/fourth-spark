@@ -68,6 +68,8 @@ export interface StartServerOptions {
   managedByDesktop?: boolean
   skipSignalHandlers?: boolean
   onPgProgress?: (event: EmbeddedPgProgressEvent) => void
+  /** Optional injection hook for tests to control embedded PG startup/rollback. */
+  startEmbeddedPg?: typeof startEmbeddedPostgres
 }
 
 export interface RunningServer {
@@ -267,21 +269,41 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
 
   let embeddedPg: EmbeddedPostgresHandle | null = null
   let httpServer: ReturnType<typeof Bun.serve<WsClientData>> | null = null
-  let schedulersStarted = false
   let runtimesStarted = false
+  let startupAborted = false
   let shutdownPromise: Promise<void> | null = null
 
+  let onSigInt: (() => void) | null = null
+  let onSigTerm: (() => void) | null = null
+  let onSigHup: (() => void) | null = null
+
+  const detachSignalHandlers = () => {
+    if (onSigInt) {
+      process.off("SIGINT", onSigInt)
+      onSigInt = null
+    }
+    if (onSigTerm) {
+      process.off("SIGTERM", onSigTerm)
+      onSigTerm = null
+    }
+    if (onSigHup) {
+      process.off("SIGHUP", onSigHup)
+      onSigHup = null
+    }
+  }
+
   const stopAll = async (signal = "STOP", keepOpencode = false): Promise<void> => {
+    startupAborted = true
     if (shutdownPromise) return shutdownPromise
     shutdownPromise = (async () => {
+      detachSignalHandlers()
       logger.info({ signal }, "shutting down fourth-spark server")
 
-      if (schedulersStarted) {
-        stopSyncScheduler()
-        stopScheduledTaskEngine()
-        stopDelegationMonitor()
-        peerManager.stop()
-      }
+      // Idempotently stop all schedulers & peer federation even on partial startup failure.
+      stopSyncScheduler()
+      stopScheduledTaskEngine()
+      stopDelegationMonitor()
+      peerManager.stop()
 
       eventWsHub.closeAll()
 
@@ -314,6 +336,24 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     return shutdownPromise
   }
 
+  // Register signal handlers immediately after acquiring instanceLock and BEFORE
+  // starting embedded PostgreSQL so mid-startup SIGINT/SIGTERM never leaks an
+  // orphan postgres process or stale server.lock.
+  if (!options.skipSignalHandlers) {
+    const handleSignal = (signal: string) => {
+      void stopAll(signal).finally(() => process.exit(0))
+    }
+    onSigInt = () => handleSignal("SIGINT")
+    onSigTerm = () => handleSignal("SIGTERM")
+    onSigHup = () => {
+      logger.info("SIGHUP received (bun --watch) — keeping opencode processes alive")
+      void stopAll("SIGHUP", true).finally(() => process.exit(0))
+    }
+    process.once("SIGINT", onSigInt)
+    process.once("SIGTERM", onSigTerm)
+    process.once("SIGHUP", onSigHup)
+  }
+
   try {
     logger.info({ requestedPort, dataDir }, "fourth-spark server starting")
 
@@ -329,10 +369,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       logger.info({ dbMode }, "using external PostgreSQL from DATABASE_URL")
     } else {
       dbMode = "embedded"
-      embeddedPg = await startEmbeddedPostgres({
+      const startPg = options.startEmbeddedPg ?? startEmbeddedPostgres
+      embeddedPg = await startPg({
         dataDir,
         onProgress: options.onPgProgress,
       })
+      if (startupAborted) {
+        await embeddedPg.stop().catch(() => undefined)
+        embeddedPg = null
+        throw new Error("Server startup aborted by signal")
+      }
       pgPort = embeddedPg.port
       effectiveUrl = embeddedPg.connectionUrl
       process.env.DATABASE_URL = effectiveUrl
@@ -420,8 +466,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     logger.info({ port: actualPort, dbMode, ...(pgPort ? { pgPort } : {}) }, "HTTP server ready")
 
     // Step 6: Start runtime processes, schedulers, and peer federation.
-    await runtimeManager.startAll()
+    // Mark runtimesStarted BEFORE startAll() so partial failures still clean up
+    // any runtimes spawned before an error occurred.
     runtimesStarted = true
+    await runtimeManager.startAll()
     logger.info("all repos initialized")
 
     startSyncScheduler()
@@ -429,19 +477,6 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     startDelegationMonitor()
     initAssetSyncHooks()
     await peerManager.start()
-    schedulersStarted = true
-
-    if (!options.skipSignalHandlers) {
-      const handleSignal = (signal: string) => {
-        void stopAll(signal).finally(() => process.exit(0))
-      }
-      process.once("SIGINT", () => handleSignal("SIGINT"))
-      process.once("SIGTERM", () => handleSignal("SIGTERM"))
-      process.once("SIGHUP", () => {
-        logger.info("SIGHUP received (bun --watch) — keeping opencode processes alive")
-        void stopAll("SIGHUP", true).finally(() => process.exit(0))
-      })
-    }
 
     return {
       port: actualPort,

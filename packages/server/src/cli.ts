@@ -1,3 +1,4 @@
+import { resolve } from "node:path"
 import type { StartServerOptions } from "./index"
 import { APP_VERSION } from "./lib/version"
 
@@ -39,6 +40,39 @@ function parseServeOptions(serveArgs: string[]): StartServerOptions {
   return options
 }
 
+/**
+ * Apply CLI overrides to `process.env` BEFORE dynamically importing `./index`
+ * or `./cli/paths`, guaranteeing logger/paths initialize with the right dataDir
+ * and desktop-managed stdout protection from the very first import.
+ */
+function applyPreImportServeEnv(options: StartServerOptions): boolean {
+  if (options.dataDir) {
+    process.env.FOURTH_SPARK_DATA_DIR = resolve(options.dataDir)
+  }
+  if (options.managedByDesktop) {
+    process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = "1"
+  }
+  return options.managedByDesktop === true || process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1"
+}
+
+async function runServe(serveArgs: string[]): Promise<void> {
+  const serveOptions = parseServeOptions(serveArgs)
+  const managedByDesktop = applyPreImportServeEnv(serveOptions)
+  const { ensureDependencies } = await import("./cli/paths")
+  await ensureDependencies({ checkRuntimes: !managedByDesktop })
+  const { startServer } = await import("./index")
+  try {
+    await startServer(serveOptions)
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err))
+    process.exit(1)
+  }
+  if (!managedByDesktop) {
+    const { checkForUpdates } = await import("./cli/upgrade")
+    checkForUpdates()
+  }
+}
+
 switch (command) {
   case "start": {
     const { startCommand } = await import("./cli/start")
@@ -62,46 +96,22 @@ switch (command) {
   }
   case "db": {
     const { dbCommand } = await import("./cli/db")
-    await dbCommand(args.slice(1))
-    break
-  }
-  case "serve":
-  case undefined: {
-    const serveArgs = command === "serve" ? args.slice(1) : args
-    const serveOptions = parseServeOptions(serveArgs)
-    const managedByDesktop = serveOptions.managedByDesktop || process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1"
-    const { ensureDependencies } = await import("./cli/paths")
-    await ensureDependencies({ checkRuntimes: !managedByDesktop })
-    const { startServer } = await import("./index")
     try {
-      await startServer(serveOptions)
+      await dbCommand(args.slice(1))
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err))
       process.exit(1)
     }
-    if (!managedByDesktop) {
-      const { checkForUpdates } = await import("./cli/upgrade")
-      checkForUpdates()
-    }
+    break
+  }
+  case "serve":
+  case undefined: {
+    await runServe(command === "serve" ? args.slice(1) : args)
     break
   }
   default:
     if (command.startsWith("-")) {
-      const serveOptions = parseServeOptions(args)
-      const managedByDesktop = serveOptions.managedByDesktop || process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1"
-      const { ensureDependencies } = await import("./cli/paths")
-      await ensureDependencies({ checkRuntimes: !managedByDesktop })
-      const { startServer } = await import("./index")
-      try {
-        await startServer(serveOptions)
-      } catch (err) {
-        console.error(err instanceof Error ? err.message : String(err))
-        process.exit(1)
-      }
-      if (!managedByDesktop) {
-        const { checkForUpdates } = await import("./cli/upgrade")
-        checkForUpdates()
-      }
+      await runServe(args)
       break
     }
     console.error(`Unknown command: ${command}`)
