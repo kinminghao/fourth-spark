@@ -214,6 +214,8 @@ export interface MigrateReportPayload {
   preMigrateBackupPath?: string | null
   autoStartedContainer?: boolean
   migrationsApplied?: boolean
+  sourceVolume?: string
+  usedEphemeralContainer?: boolean
 }
 
 export interface MigrateEventEnvelope {
@@ -258,6 +260,10 @@ function parseMigrateReportPayload(raw: unknown): MigrateReportPayload | undefin
       : {}),
     ...(typeof obj.autoStartedContainer === "boolean" ? { autoStartedContainer: obj.autoStartedContainer } : {}),
     ...(typeof obj.migrationsApplied === "boolean" ? { migrationsApplied: obj.migrationsApplied } : {}),
+    ...(typeof obj.sourceVolume === "string" && obj.sourceVolume.trim().length > 0
+      ? { sourceVolume: obj.sourceVolume }
+      : {}),
+    ...(typeof obj.usedEphemeralContainer === "boolean" ? { usedEphemeralContainer: obj.usedEphemeralContainer } : {}),
   }
 }
 

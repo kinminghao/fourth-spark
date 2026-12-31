@@ -203,4 +203,61 @@ describe("desktop-protocol", () => {
       ),
     ).toBeNull()
   })
+
+  test("parseMigrateEventLine preserves optional sourceVolume and usedEphemeralContainer fields while staying backward compatible", () => {
+    const withVolume = parseMigrateEventLine(
+      `${MIGRATE_EVENT_PREFIX}${JSON.stringify({
+        protocol: 1,
+        type: "done",
+        step: "done",
+        message: "Done from volume",
+        report: {
+          container: "fourth-spark-migrate-tmp-123-1700000000000",
+          dumpPath: "/tmp/a.dump",
+          sourceTables: ["users", "sessions"],
+          targetTables: ["users", "sessions"],
+          missingTables: [],
+          sourceVolume: "fourth-spark_pgdata",
+          usedEphemeralContainer: true,
+        },
+      })}`,
+    )
+
+    expect(withVolume?.type).toBe("done")
+    expect(withVolume?.report).toEqual({
+      container: "fourth-spark-migrate-tmp-123-1700000000000",
+      dumpPath: "/tmp/a.dump",
+      sourceTables: ["users", "sessions"],
+      targetTables: ["users", "sessions"],
+      missingTables: [],
+      sourceVolume: "fourth-spark_pgdata",
+      usedEphemeralContainer: true,
+    })
+
+    // Invalid optional field types are safely omitted without breaking report parsing
+    const withBadOptionalTypes = parseMigrateEventLine(
+      `${MIGRATE_EVENT_PREFIX}${JSON.stringify({
+        protocol: 1,
+        type: "done",
+        message: "Done legacy",
+        report: {
+          container: "fourth-spark-db",
+          dumpPath: "/tmp/b.dump",
+          sourceTables: ["users"],
+          targetTables: ["users"],
+          missingTables: [],
+          sourceVolume: "",
+          usedEphemeralContainer: "yes",
+        },
+      })}`,
+    )
+    expect(withBadOptionalTypes?.type).toBe("done")
+    expect(withBadOptionalTypes?.report).toEqual({
+      container: "fourth-spark-db",
+      dumpPath: "/tmp/b.dump",
+      sourceTables: ["users"],
+      targetTables: ["users"],
+      missingTables: [],
+    })
+  })
 })

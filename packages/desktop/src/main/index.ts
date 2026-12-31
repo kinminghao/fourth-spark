@@ -365,10 +365,10 @@ function bootstrapDesktopApp(): void {
       const { response } = await dialog.showMessageBox({
         type: "question",
         title: "从旧版 Docker 迁移数据",
-        message: "确定要从旧版 Docker 容器（fourth-spark-db）自动导入数据吗？",
+        message: "确定要从旧版 Docker 自动导入数据吗？",
         detail: [
-          "1. 将从旧版 Docker 容器 fourth-spark-db 自动导出数据（若容器已停止会自动临时启动，导出结束后自动停回原状）。",
-          "2. 当前内置数据库会先自动留底备份，原有的 Docker 容器与数据卷不会被修改或删除。",
+          "1. 支持自动识别旧版容器（fourth-spark-db）或已停止/移除容器后保留的 fourth-spark_pgdata 数据卷，自动导出数据并在完成后恢复原状。",
+          "2. 当前内置数据库会先自动留底备份，原有的 Docker 容器与 fourth-spark_pgdata 数据卷绝不会被修改或删除。",
           "3. 迁移期间本地服务会短暂停止并自动升级表结构，完成后将自动重启回到应用。",
         ].join("\n\n"),
         buttons: ["开始迁移", "取消"],

@@ -150,14 +150,14 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
       "未检测到可用的 Docker 命令或 Docker Desktop 未启动。请先启动 Docker Desktop 并等待就绪后点击“重试迁移”，或点击“直接启动应用”继续使用。",
   },
   CONTAINER_NOT_FOUND: {
-    title: "未找到旧版 Docker 容器",
+    title: "未找到旧版 Docker 容器或数据卷",
     advice:
-      "未找到名为 fourth-spark-db 的旧版 Docker 容器。请确认旧版容器仍存在于本机 Docker 中，或点击“直接启动应用”继续使用。",
+      "未找到 fourth-spark-db 容器或 fourth-spark_pgdata 数据卷。请确认旧版容器或数据卷仍存在于本机 Docker 中，或点击“直接启动应用”继续使用。",
   },
   CONTAINER_START_FAILED: {
     title: "无法临时启动旧版 Docker 容器",
     advice:
-      "检测到旧版容器已停止，但自动临时启动或等待 PostgreSQL 就绪失败。请检查 Docker Desktop 日志与容器状态后重试迁移，或直接启动应用。",
+      "无法临时启动旧版容器或用于导出数据卷的临时 PostgreSQL 16 容器。请检查 Docker Desktop 日志、镜像与容器状态后重试迁移，或直接启动应用。",
   },
   DUMP_FAILED: {
     title: "导出旧版 Docker 数据失败",
