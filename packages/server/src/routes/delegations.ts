@@ -9,6 +9,7 @@ import {
   dispatchDelegatedTask,
   followupDelegatedTask,
   getDelegation,
+  getDelegationOutput,
   listClusterNodes,
   listDelegations,
 } from "../lib/delegation-service"
@@ -29,14 +30,24 @@ const DispatchDelegationBody = z.object({
   agent: z.string().optional(),
   runtimeType: z.enum(["opencode", "claude-code", "antigravity", "codex"]).optional(),
   autoWakeParent: z.boolean().optional(),
+  wakeMode: z.enum(["auto", "batch", "immediate"]).optional(),
   riskLevel: z.enum(["L0", "L1", "L2", "L3"]).optional(),
-  acceptanceCriteria: z.array(z.string().min(1).max(240)).max(20).optional(),
+  acceptanceCriteria: z.array(z.string().min(1).max(600)).max(20).optional(),
   maxRounds: z.number().int().min(1).max(10).optional(),
+  contextFrom: z.array(z.string().min(1)).max(10).optional(),
+  useWorktree: z.boolean().optional(),
 })
 
 const FollowupDelegationBody = z.object({
   message: z.string().min(1),
   force: z.boolean().optional(),
+  newPhase: z.boolean().optional(),
+  title: z.string().min(1).max(160).optional(),
+  riskLevel: z.enum(["L0", "L1", "L2", "L3"]).optional(),
+  acceptanceCriteria: z.array(z.string().min(1).max(600)).max(20).optional(),
+  maxRounds: z.number().int().min(1).max(10).optional(),
+  wakeMode: z.enum(["auto", "batch", "immediate"]).optional(),
+  contextFrom: z.array(z.string().min(1)).max(10).optional(),
 })
 
 const VALID_STATUSES = new Set<DelegationStatus>(["running", "needs_input", "completed", "failed", "cancelled"])
@@ -178,6 +189,12 @@ delegationRoutes.get("/:id", async (c) => {
   const id = c.req.param("id")
   const parentRepoId = c.req.query("parentRepoId")?.trim() || undefined
   const refresh = c.req.query("refresh") !== "false"
+  const full = c.req.query("full") === "1" || c.req.query("full") === "true"
+  const section = c.req.query("section")?.trim() || undefined
+  const rawOffset = c.req.query("offset")
+  const rawLimit = c.req.query("limit")
+  const offset = rawOffset !== undefined ? Number.parseInt(rawOffset, 10) : undefined
+  const limit = rawLimit !== undefined ? Number.parseInt(rawLimit, 10) : undefined
 
   const qualifiedParent = parentRepoId ? parseQualifiedId(parentRepoId) : null
   if (qualifiedParent) {
@@ -188,9 +205,14 @@ delegationRoutes.get("/:id", async (c) => {
     if (peer?.enabled !== 1) {
       return c.json({ error: "Target peer is unavailable" }, 503)
     }
+    const qs = new URLSearchParams({ refresh: refresh ? "true" : "false" })
+    if (full) qs.set("full", "1")
+    if (section) qs.set("section", section)
+    if (Number.isFinite(offset)) qs.set("offset", String(offset))
+    if (Number.isFinite(limit)) qs.set("limit", String(limit))
     const res = await peerManager.fetchPeerJson<DelegationApiItem>(
       peer,
-      `/api/delegations/${encodeURIComponent(id)}?refresh=${refresh ? "true" : "false"}`,
+      `/api/delegations/${encodeURIComponent(id)}?${qs.toString()}`,
       { timeoutMs: 8_000 },
     )
     if (!res.ok) {
@@ -202,6 +224,14 @@ delegationRoutes.get("/:id", async (c) => {
 
   const item = await getDelegation(id, { refresh })
   if (!item) return c.json({ error: "Delegation not found" }, 404)
+  if (full || section) {
+    const fullOutput = await getDelegationOutput(id, {
+      offset: Number.isFinite(offset) ? offset : undefined,
+      limit: Number.isFinite(limit) ? limit : undefined,
+      section,
+    })
+    return c.json({ ...item, fullOutput })
+  }
   return c.json(item)
 })
 
@@ -273,7 +303,16 @@ delegationRoutes.post("/:id/followup", async (c) => {
   }
 
   try {
-    const updated = await followupDelegatedTask(id, body.message, { force: body.force ?? true })
+    const updated = await followupDelegatedTask(id, body.message, {
+      force: body.force ?? true,
+      newPhase: body.newPhase,
+      title: body.title,
+      riskLevel: body.riskLevel,
+      acceptanceCriteria: body.acceptanceCriteria,
+      maxRounds: body.maxRounds,
+      wakeMode: body.wakeMode,
+      contextFrom: body.contextFrom,
+    })
     return c.json(updated)
   } catch (e) {
     if (e instanceof DelegationError) {

@@ -10,7 +10,13 @@ import { logger } from "../../middleware/logger"
 
 const MCP_SERVER_KEY = "fourth-spark-git"
 
-export function injectMcpConfig(localPath: string, repoId: string, serverPort: number, sessionId?: string): void {
+export function injectMcpConfig(
+  localPath: string,
+  repoId: string,
+  serverPort: number,
+  sessionId?: string,
+  opts?: { isCommander?: boolean },
+): void {
   const configPath = join(localPath, "opencode.json")
   let config: Record<string, unknown> = {}
   try {
@@ -21,7 +27,10 @@ export function injectMcpConfig(localPath: string, repoId: string, serverPort: n
     // corrupt or missing — start fresh
   }
 
-  const mcpPath = sessionId ? `/api/repos/${repoId}/mcp/s/${sessionId}` : `/api/repos/${repoId}/mcp`
+  const commanderQuery = opts?.isCommander ? "?commander=1" : ""
+  const mcpPath = sessionId
+    ? `/api/repos/${repoId}/mcp/s/${sessionId}${commanderQuery}`
+    : `/api/repos/${repoId}/mcp${commanderQuery}`
 
   const mcp = (config.mcp ?? {}) as Record<string, unknown>
   mcp[MCP_SERVER_KEY] = {

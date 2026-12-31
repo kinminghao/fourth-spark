@@ -7,6 +7,7 @@ import {
   dispatchDelegatedTask,
   followupDelegatedTask,
   getDelegation,
+  getDelegationOutput,
   listClusterNodes,
   listDelegations,
   MAX_DELEGATION_DEPTH,
@@ -163,7 +164,13 @@ export function registerDelegationTools(
           .boolean()
           .optional()
           .describe(
-            "Whether to notify/wake the parent session automatically when all delegated sub-tasks finish (default true).",
+            "Whether to notify/wake the parent session automatically when delegated sub-tasks finish (default true).",
+          ),
+        wake_mode: z
+          .enum(["auto", "batch", "immediate"])
+          .optional()
+          .describe(
+            "Wake-up batching policy: 'auto' (default: batch same-tier tasks, but wake early for L0 alongside running L1-L3 or after 90s anti-starvation window), 'batch' (wait for all siblings), or 'immediate' (wake parent as soon as this task finishes).",
           ),
         risk_level: z
           .enum(["L0", "L1", "L2", "L3"])
@@ -172,11 +179,11 @@ export function registerDelegationTools(
             "Risk tier for this sub-task: L0=read-only analysis/review, L1=isolated worktree coding/tests (default), L2=low-risk mergeable change, L3=high-risk architecture/UI/DB/security change.",
           ),
         acceptance_criteria: z
-          .array(z.string().min(1).max(240))
+          .array(z.string().min(1).max(600))
           .max(20)
           .optional()
           .describe(
-            "Concrete, objective verification checks the worker must satisfy and report evidence for (e.g. 'bun run typecheck passes', 'unit tests cover edge case X', 'PR opened without touching unrelated files').",
+            "Concrete, objective verification checks the worker must satisfy and report evidence for (each item <= 600 chars, max 20 items).",
           ),
         max_rounds: z
           .number()
@@ -185,6 +192,19 @@ export function registerDelegationTools(
           .max(10)
           .optional()
           .describe("Circuit-breaker cap on followup_delegated_task rounds before escalating to human (default 3)."),
+        context_from: z
+          .array(z.string().min(1))
+          .max(10)
+          .optional()
+          .describe(
+            "Upstream delegation IDs (e.g. ['del_...']) whose full archived handoff reports should be passed directly to this worker for zero-loss first-hand context (no need to copy/paste long upstream details into prompt).",
+          ),
+        use_worktree: z
+          .boolean()
+          .optional()
+          .describe(
+            "Force platform-managed isolated git worktree (with fast CoW dependency pre-hydration) even when repo worktreeEnabled is false. Defaults to auto-enable for local L1-L3 tasks on dirty main working trees.",
+          ),
       }),
     },
     async (args) => {
@@ -205,9 +225,12 @@ export function registerDelegationTools(
           agent: args.agent,
           runtimeType: args.runtime_type,
           autoWakeParent: args.auto_wake_parent,
+          wakeMode: args.wake_mode,
           riskLevel: args.risk_level,
           acceptanceCriteria: args.acceptance_criteria,
           maxRounds: args.max_rounds,
+          contextFrom: args.context_from,
+          useWorktree: args.use_worktree,
         })
         logger.info(
           {
@@ -269,17 +292,56 @@ export function registerDelegationTools(
     "get_delegated_task",
     {
       description: isCommander
-        ? "Get the latest live status, todo progress, error details, and final result summary of a delegated sub-task by ID. Use for one-shot status inspection only — NEVER poll this in a sleep loop; end your turn and wait for automatic wake-up."
-        : "Get the latest live status, todo progress, error details, and final result summary of a delegated sub-task by ID.",
+        ? "Get the latest live status, todo progress, error details, and summary (or full archived handoff output via include_full_output=true / section=...) of a delegated sub-task by ID. Use for one-shot inspection or reading archived sections without waking the child — NEVER poll this in a sleep loop."
+        : "Get the latest live status, todo progress, error details, and summary (or full archived handoff output via include_full_output=true / section=...) of a delegated sub-task by ID.",
       inputSchema: z.object({
         id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
+        include_full_output: z
+          .boolean()
+          .optional()
+          .describe(
+            "When true, return the untruncated archived handoff output (or a specific section/slice) read-only without waking the child session.",
+          ),
+        section: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "Optional Markdown heading keyword to extract only that section from the archived handoff (implies include_full_output=true).",
+          ),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Optional character start offset when paginating a very long handoff output (default 0)."),
+        limit: z
+          .number()
+          .int()
+          .min(200)
+          .max(60_000)
+          .optional()
+          .describe("Optional max characters to return for full output retrieval (default 24000, max 60000)."),
       }),
     },
     async (args) => {
       try {
         const item = await getDelegation(args.id, { refresh: true })
         if (!item) return errorResult(`Delegated task not found: ${args.id}`)
-        return textResult(formatDelegationForMcp(item))
+        const compact = formatDelegationForMcp(item)
+        if (args.include_full_output || args.section) {
+          const fullOutput = await getDelegationOutput(args.id, {
+            offset: args.offset,
+            limit: args.limit,
+            section: args.section,
+          })
+          return textResult({
+            ...compact,
+            fullOutput,
+          })
+        }
+        return textResult(compact)
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }
@@ -340,16 +402,56 @@ export function registerDelegationTools(
     "followup_delegated_task",
     {
       description: isCommander
-        ? "Send a follow-up instruction or review feedback to an existing delegated sub-task session (local or remote) to continue working in its same workspace. After sending follow-up(s), end your turn and wait for automatic wake-up — NEVER run sleep or polling loops."
-        : "Send a follow-up instruction or review feedback to an existing delegated sub-task session (local or remote) to continue working in its same workspace.",
+        ? "Send a follow-up instruction, review feedback, or phase-upgrade transition (e.g. promote a warm L0 audit session into L1 coding via new_phase=true, risk_level='L1') to an existing delegated sub-task session (local or remote) to reuse its warm context. After sending follow-up(s), end your turn and wait for automatic wake-up — NEVER run sleep or polling loops."
+        : "Send a follow-up instruction, review feedback, or phase-upgrade transition (new_phase=true) to an existing delegated sub-task session (local or remote) to continue working in its same warm context.",
       inputSchema: z.object({
         id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
         message: z.string().min(1).describe("Follow-up instruction to send to the child agent"),
+        new_phase: z
+          .boolean()
+          .optional()
+          .describe(
+            "When true, promotes this warm session into a new work phase (e.g. L0 investigation -> L1 coding), resetting followup_count to 0 and injecting an updated contract header.",
+          ),
+        title: z.string().min(1).max(160).optional().describe("Optional updated task title for the new phase"),
+        risk_level: z
+          .enum(["L0", "L1", "L2", "L3"])
+          .optional()
+          .describe("Optional updated risk tier when promoting a session (e.g. 'L0' -> 'L1')"),
+        acceptance_criteria: z
+          .array(z.string().min(1).max(600))
+          .max(20)
+          .optional()
+          .describe("Optional updated objective verification checks for the new phase (each item <= 600 chars)"),
+        max_rounds: z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("Optional updated followup circuit-breaker cap for the new phase"),
+        wake_mode: z
+          .enum(["auto", "batch", "immediate"])
+          .optional()
+          .describe("Optional updated wake-up policy ('auto' | 'batch' | 'immediate')"),
+        context_from: z
+          .array(z.string().min(1))
+          .max(10)
+          .optional()
+          .describe("Optional sibling/upstream delegation IDs whose archived handoff files should be attached"),
       }),
     },
     async (args) => {
       try {
-        const updated = await followupDelegatedTask(args.id, args.message)
+        const updated = await followupDelegatedTask(args.id, args.message, {
+          newPhase: args.new_phase,
+          title: args.title,
+          riskLevel: args.risk_level,
+          acceptanceCriteria: args.acceptance_criteria,
+          maxRounds: args.max_rounds,
+          wakeMode: args.wake_mode,
+          contextFrom: args.context_from,
+        })
         const compact = formatDelegationForMcp(updated)
         return textResult(
           isCommander && updated.autoWakeParent ? { ...compact, instruction: COMMANDER_FOLLOWUP_INSTRUCTION } : compact,

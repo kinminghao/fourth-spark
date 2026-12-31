@@ -34,7 +34,13 @@ export interface RuntimeManager {
   isRunning(repoId: string, runtimeId?: string): boolean
   healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth>
   /** Inject runtime-specific MCP configuration into an alternate working directory (e.g. per-commander PWD). */
-  injectMcp?(localPath: string, repoId: string, runtimeId?: string, sessionId?: string): void
+  injectMcp?(
+    localPath: string,
+    repoId: string,
+    runtimeId?: string,
+    sessionId?: string,
+    opts?: { isCommander?: boolean },
+  ): void
   onClientStarted?(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void
 }
 
@@ -288,12 +294,18 @@ export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {})
       return provider.healthCheck(repoId)
     },
 
-    injectMcp(localPath: string, repoId: string, runtimeId?: string, sessionId?: string): void {
+    injectMcp(
+      localPath: string,
+      repoId: string,
+      runtimeId?: string,
+      sessionId?: string,
+      opts?: { isCommander?: boolean },
+    ): void {
       const providerId = resolveProviderId(runtimeId)
       const provider = providers.get(providerId)
       if (!provider) return
       try {
-        provider.injectMcp(localPath, repoId, getServerPort(), sessionId)
+        provider.injectMcp(localPath, repoId, getServerPort(), sessionId, opts)
       } catch (err) {
         logger.warn({ err, repoId, runtimeId: providerId, localPath }, "failed to inject MCP config for directory")
       }

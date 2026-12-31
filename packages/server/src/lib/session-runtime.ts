@@ -3,6 +3,7 @@ import type { RuntimeClient, SessionConfigTarget } from "../core/runtime-client"
 import { RuntimeError } from "../core/runtime-types"
 import { db } from "../db/index"
 import { repos, sessions as sessionsTable, workspaces } from "../db/schema"
+import { isCommanderSession } from "./commander-service"
 import { runtimeManager } from "./process-manager"
 
 type SessionRuntimeMeta = {
@@ -138,8 +139,8 @@ export async function getSessionClient(
     }
   }
   if (meta.cwd && meta.cwd !== client.directory) {
-    if (repoId === "__commander__") {
-      runtimeManager.injectMcp?.(meta.cwd, repoId, runtimeType)
+    if (repoId === "__commander__" || (await isCommanderSession(sessionId, repoId).catch(() => false))) {
+      runtimeManager.injectMcp?.(meta.cwd, repoId, runtimeType, undefined, { isCommander: true })
     }
     return client.withDirectory(meta.cwd)
   }

@@ -98,6 +98,7 @@ export type ClaudeCodeClientOptions = {
     name: string
     urlForSession: (sessionId: string, opts?: { isCommander?: boolean }) => string
   }
+  resolveIsCommander?: (sessionId: string) => Promise<boolean> | boolean
   binary?: string
   permissionTimeoutMs?: number
   cancelSettleMs?: number
@@ -1029,6 +1030,11 @@ export class ClaudeCodeClient implements RuntimeClient {
     }
     const effectiveDesired = mergeConfigTargets(persistedConfig, state.desiredConfig, desiredConfig)
     if (effectiveDesired) state.desiredConfig = effectiveDesired
+    if (state.isCommander === undefined && this.options.resolveIsCommander) {
+      try {
+        state.isCommander = Boolean(await this.options.resolveIsCommander(state.id))
+      } catch {}
+    }
 
     const preset = resolveClaudeModePreset(effectiveDesired?.mode ?? state.selectedMode)
     state.selectedMode = preset.id

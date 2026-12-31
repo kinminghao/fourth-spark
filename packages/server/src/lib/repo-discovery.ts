@@ -736,9 +736,9 @@ function buildCommanderLayer0Instructions(
     "- Maintenance: `refresh_repo_profile` (trigger async L0 exploration), `update_repo_profile_notes` (save redlines/domain/notes in protected human fields).",
     ...buildCollaboratorAgentLines(collaboratorAgents),
     "",
-    "Tools:",
-    "- Read-only cross-repo & cross-peer inspection (`peer~<peerId>~<repoId>` supported): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`; local workspace search: `search_workspace`.",
-    "- Delegation & cluster: `list_cluster_nodes`, `list_agents`, `dispatch_task` (omit `runtime_type` by default; `auto_wake_parent=true` — after dispatching your batch, briefly update the user and **end your turn** to wait for automatic wake-up; NEVER run `sleep`, timers, or polling loops), `list_delegated_tasks`, `get_delegated_task`, `respond_delegated_input` (adjudicate child `needs_input` prompts), `followup_delegated_task`, `cancel_delegated_task`.",
+    "Tools (call via `call_mcp_tool` on `fourth-spark-git`):",
+    "- Inspect (`peer~<peerId>~<repoId>`): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`; local workspace search: `search_workspace`.",
+    "- Delegate: `list_cluster_nodes`, `list_agents`, `dispatch_task` (`repo,risk_level,acceptance_criteria[<=600c],context_from,wake_mode,use_worktree`; omit `runtime_type`; `auto_wake_parent=true`, end turn, NEVER run `sleep`/poll), `followup_delegated_task` (`new_phase=true` reuses warm L0), `get_delegated_task` (`include_full_output,section`), `list_delegated_tasks`, `respond_delegated_input`, `cancel_delegated_task`.",
     "- Human Gates: `request_human_approval`, `list_pending_approvals`.",
   ].join("\n")
 }
@@ -803,14 +803,17 @@ export function buildMcpInstructions(
         ? "briefly report the dispatched list and end your turn to wait for automatic wake-up once delegated tasks complete (NEVER run `sleep`, timers, or polling loops). Use `list_delegated_tasks` / `get_delegated_task` for one-shot checks, `respond_delegated_input` for child `needs_input` prompts, `followup_delegated_task`, or `cancel_delegated_task` as needed."
         : "for short tasks (<90s) call `wait_for_tasks` (capped at 120s); for longer tasks, report the dispatched list and end your turn to wait for automatic wake-up instead of polling in a loop. Use `list_delegated_tasks` / `get_delegated_task` / `respond_delegated_input` / `followup_delegated_task` / `cancel_delegated_task` as needed."),
     "- Routing: specify `repo` (name, ID, or git URL) and optionally `peer`, `required_tags` (matched against node tags, platform, and runtimes), or `prefer_remote: true` to offload execution to another device. Omit `runtime_type` by default so Fourth Spark routes via the user's configured default runtime and routing policy.",
-    "- Contracts & circuit breaking: pass `risk_level` (`L0`–`L3`), `acceptance_criteria` (objective verification checks), and `max_rounds` (followup cap, default 3).",
+    "- Contracts & circuit breaking: pass `risk_level` (`L0`–`L3`), `acceptance_criteria` (objective verification checks, each <= 600 chars), `max_rounds` (followup cap, default 3), optional `wake_mode` (`auto` | `batch` | `immediate`), `context_from` (upstream delegation IDs for zero-loss first-hand handoff), and `use_worktree` (fast CoW-hydrated isolated worktree).",
   )
 
   if (isCommander) {
     lines.push(
       ...buildCollaboratorAgentLines(opts?.collaboratorAgents),
       "",
-      "Commander Human Gate & Approval Tools:",
+      "Commander Quick Cheat-Sheet (invoke via `call_mcp_tool` on `fourth-spark-git` — no need to pre-read all schema files):",
+      "- `dispatch_task`: `{ title, prompt, repo?, risk_level?, acceptance_criteria?(<=600c/item), context_from?, wake_mode?, use_worktree?, agent?, max_rounds? }`",
+      "- `followup_delegated_task`: `{ id, message, new_phase?, risk_level?, title?, acceptance_criteria?, context_from?, wake_mode? }` — prefer `new_phase=true` to promote a warm L0 audit session into L1 coding on the same repo instead of cold-starting a duplicate session.",
+      "- `get_delegated_task`: `{ id, include_full_output?, section?, offset?, limit? }` — read archived handoff sections read-only; NEVER follow up a child just to re-fetch truncated text.",
       "- `request_human_approval`: push a structured decision card (gate_type: `plan` | `escalation` | `merge` | `external`, risk_level: `L0`–`L3`, title, 1-minute summary, objective evidence, risks, optional options) to the human's Commander Inbox and pause until they approve or reject.",
       "- `list_pending_approvals`: inspect approval requests and recorded human decisions for this session.",
     )

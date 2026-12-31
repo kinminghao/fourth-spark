@@ -444,8 +444,14 @@ export function createOpenCodeProvider(serverPort: number | (() => number) = get
       )
     },
 
-    injectMcp(localPath: string, repoId: string, port: number, sessionId?: string): void {
-      injectMcpConfig(localPath, repoId, port, sessionId)
+    injectMcp(
+      localPath: string,
+      repoId: string,
+      port: number,
+      sessionId?: string,
+      opts?: { isCommander?: boolean },
+    ): void {
+      injectMcpConfig(localPath, repoId, port, sessionId, opts)
     },
 
     removeMcp(localPath: string): void {

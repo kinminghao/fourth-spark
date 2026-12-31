@@ -17,6 +17,13 @@ import { resolveAgentConfigForRuntime } from "./agent-runtime-config"
 import { resolveAgent } from "./agent-validator"
 import { ensureCommanderAgentWorkspace, isCommanderWorkspaceId } from "./commander-service"
 import { DEFAULT_VARIANT } from "./config"
+import {
+  formatUpstreamHandoffsBlock,
+  type HandoffFilePayload,
+  type HandoffReference,
+  materializeHandoffFile,
+  parseMarkdownSections,
+} from "./delegation-handoff"
 import { recordInboxEvent, registerSessionInboxPolicy, truncatePreview } from "./inbox-service"
 import { runtimeManager } from "./process-manager"
 import { type InboxNotifyPolicy, shouldNotifyInboxForScheduledTask } from "./scheduled-task-logic"
@@ -37,6 +44,8 @@ export interface LaunchSessionParams {
   configOptions?: Array<{ configId: string; value: string }>
   inboxNotifyPolicy?: InboxNotifyPolicy
   isDelegatedTask?: boolean
+  useWorktree?: boolean
+  handoffFiles?: HandoffFilePayload[]
 }
 
 export interface LaunchSessionResult {
@@ -179,6 +188,26 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     const context = await buildIssueContext(params.issueId)
     if (context) parts.push(context)
   }
+  if (params.handoffFiles && params.handoffFiles.length > 0) {
+    const refs: HandoffReference[] = []
+    for (const hf of params.handoffFiles) {
+      if (!hf.markdown?.trim()) continue
+      const filePath = materializeHandoffFile(hf.delegationId, hf.markdown, {
+        title: hf.title,
+        repoName: hf.repoName,
+      })
+      refs.push({
+        delegationId: hf.delegationId,
+        title: hf.title,
+        repoName: hf.repoName,
+        totalChars: hf.markdown.length,
+        filePath,
+        sections: parseMarkdownSections(hf.markdown),
+      })
+    }
+    const handoffBlock = formatUpstreamHandoffsBlock(refs)
+    if (handoffBlock) parts.push(handoffBlock)
+  }
   if (message) parts.push(message)
 
   const client = await runtimeManager.ensureRuntime(repoId, repo.localPath, runtimeType)
@@ -194,23 +223,34 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
   let workspaceId: string | null = null
   let cwd = repo.localPath
 
+  const shouldUseWorktree =
+    !isCommander && (params.useWorktree === true || (params.useWorktree !== false && Boolean(repo.worktreeEnabled)))
+
   if (isCommander) {
     cwd = ensureCommanderAgentWorkspace(customAgentId, {
       agentName: customAgentRow?.name,
     })
-  } else if (repo.worktreeEnabled) {
+  } else if (shouldUseWorktree) {
     const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, runtimeType)
     workspaceId = workspace.id
     cwd = workspace.localPath
+    const hydratedLine =
+      workspace.hydratedPaths.length > 0
+        ? `\nPre-hydrated (CoW isolated, safe to modify without affecting main workspace): ${workspace.hydratedPaths.join(", ")} — ready to run tests/builds directly without reinstalling unless lockfiles change.`
+        : ""
     if (!isAntigravity) {
       parts.unshift(
-        `[WORKSPACE]\nYour working directory for this session is: ${workspace.localPath}\nYou are on branch: ${workspace.branch} (this is a temporary branch name).\nAll file operations (read, write, edit, grep, glob) must use this directory as the base path.\nWhen committing, work within this directory.\nWhen creating a pull request, you MUST use a descriptive semantic branch name for the head parameter (e.g. "feature/add-auth", "fix/login-bug"), NOT the current temporary branch name "${workspace.branch}". The system will automatically rename the branch for you.\n[/WORKSPACE]`,
+        `[WORKSPACE]\nYour working directory for this session is: ${workspace.localPath}\nYou are on branch: ${workspace.branch} (this is a temporary branch name).\nAll file operations (read, write, edit, grep, glob) must use this directory as the base path.\nWhen committing, work within this directory.\nWhen creating a pull request, you MUST use a descriptive semantic branch name for the head parameter (e.g. "feature/add-auth", "fix/login-bug"), NOT the current temporary branch name "${workspace.branch}". The system will automatically rename the branch for you.${hydratedLine}\n[/WORKSPACE]`,
+      )
+    } else if (workspace.hydratedPaths.length > 0) {
+      parts.unshift(
+        `[WORKSPACE]\nIsolated git worktree already created at: ${workspace.localPath} (branch: ${workspace.branch}).${hydratedLine}\n[/WORKSPACE]`,
       )
     }
   }
 
   if (isCommander && cwd !== client.directory) {
-    runtimeManager.injectMcp?.(cwd, repoId, runtimeType)
+    runtimeManager.injectMcp?.(cwd, repoId, runtimeType, undefined, { isCommander: true })
   }
   const sessionClient = isCommander && cwd !== client.directory ? client.withDirectory(cwd) : client
 

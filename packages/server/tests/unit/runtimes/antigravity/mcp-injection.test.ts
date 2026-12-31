@@ -337,4 +337,42 @@ describe("AntigravityClient MCP injection", () => {
       client.killAllSync()
     }
   })
+
+  test("restores isCommander flag via resolveIsCommander during session/load so commander=1 is preserved after restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fs-agy-mcp-cmd-restore-"))
+    tempDirs.push(dir)
+    const { binPath, logPath } = createFakeAcp(dir)
+    process.env.FOURTH_SPARK_AGY_BIN = binPath
+    process.env.FAKE_ACP_MCP_MODE = "http-camel"
+    process.env.FAKE_ACP_MCP_LOG = logPath
+
+    const client = new AntigravityClient(dir, {
+      configCachePath: join(dir, "config-cache.json"),
+      mcpServer: {
+        name: "fourth-spark-git",
+        urlForSession: (sessionId, opts) =>
+          `http://127.0.0.1:3000/api/repos/repo-dophine/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
+      },
+      resolveIsCommander: async (sid) => sid === "session-cmd-restored",
+    })
+    try {
+      await client.loadSession("session-cmd-restored", {
+        runtimeSessionId: "ext-cmd-1",
+        cwd: dir,
+      })
+      const requests = readLog(logPath)
+      expect(requests).toHaveLength(1)
+      expect(requests[0].method).toBe("session/load")
+      expect(requests[0].params.mcpServers).toEqual([
+        {
+          type: "http",
+          name: "fourth-spark-git",
+          url: "http://127.0.0.1:3000/api/repos/repo-dophine/mcp/s/session-cmd-restored?commander=1",
+          headers: [],
+        },
+      ])
+    } finally {
+      client.killAllSync()
+    }
+  })
 })
