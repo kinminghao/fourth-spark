@@ -51,6 +51,7 @@ dmg:
 
 linux:
   executableName: fourth-spark-desktop
+  maintainer: "Fourth Spark Contributors <maintainers@fourthspark.dev>"
   category: Development
   icon: build-resources/icon.png
   artifactName: "Fourth-Spark-${version}-linux-${arch}.${ext}"
