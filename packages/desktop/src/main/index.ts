@@ -13,7 +13,7 @@ import { RemoteServerAdapter } from "../engine/remote-server-adapter"
 import { resolveShellPath } from "../engine/shell-path"
 import { isSafeExternalUrl } from "../engine/url-guard"
 import { WslBridgeAdapter } from "../engine/wsl-bridge-adapter"
-import type { CliInstallResult } from "../shared/engine-types"
+import type { CliInstallResult, WslDistroInfo, WslPreflightResult } from "../shared/engine-types"
 import { installApplicationMenu } from "./app-menu"
 import { registerIpcHandlers } from "./ipc-handlers"
 import { TrayManager } from "./tray-manager"
@@ -53,17 +53,24 @@ function bootstrapDesktopApp(): void {
         case "remote":
           return new RemoteServerAdapter()
         case "wsl":
-          return new WslBridgeAdapter()
+          return new WslBridgeAdapter({
+            resourcesPath,
+            devRepoRoot,
+          })
       }
     },
   })
 
   let trayManager: TrayManager | null = null
+  let cachedWslDistros: WslDistroInfo[] = []
+  let cachedActiveWslDistro: string | null = engineManager.getConfig().wslDistro
 
   const windowManager = new WindowManager({
     engineManager,
     appVersion,
     distDir,
+    resourcesPath,
+    devBuildResourcesDir,
     shouldHideOnClose: () => {
       if (isQuitting) return false
       if (process.platform === "darwin") return true
@@ -83,6 +90,48 @@ function bootstrapDesktopApp(): void {
     target?: "user" | "system"
     interactive?: boolean
   }): Promise<CliInstallResult> => {
+    if (engineManager.getConfig().mode === "wsl") {
+      const wslResult = await engineManager.installWslCli()
+      if (!options?.interactive) {
+        return wslResult
+      }
+      if (!wslResult.ok) {
+        await dialog.showMessageBox({
+          type: "error",
+          title: "安装 WSL CLI 失败",
+          message: "无法在 WSL 中安装 fourth-spark CLI",
+          detail: wslResult.error,
+        })
+        return wslResult
+      }
+
+      const activeDistro = engineManager.getStatus().ready?.wslDistro ?? engineManager.getConfig().wslDistro ?? "WSL2"
+      const details = [
+        `WSL 发行版：${activeDistro}`,
+        `二进制位置：${wslResult.binaryPath}`,
+        ...(wslResult.symlinks.length > 0 ? [`已创建软链：${wslResult.symlinks.join(", ")}`] : []),
+        ...(wslResult.skippedTargets && wslResult.skippedTargets.length > 0
+          ? [`已跳过：${wslResult.skippedTargets.map((s) => `${s.path} (${s.reason})`).join("; ")}`]
+          : []),
+        ...(wslResult.pathExportHint
+          ? [`当前 WSL PATH 未包含安装目录，可将以下内容加入 ~/.bashrc 或 ~/.zshrc：\n${wslResult.pathExportHint}`]
+          : ["已在 WSL 中配置生效，打开 WSL 终端即可直接运行 fourth-spark --version。"]),
+      ]
+      const buttons = wslResult.pathExportHint ? ["复制 PATH 配置命令", "好的"] : ["好的"]
+      const { response } = await dialog.showMessageBox({
+        type: "info",
+        title: "WSL CLI 安装完成",
+        message: `已在 WSL (${activeDistro}) 中安装 Fourth Spark CLI`,
+        detail: details.join("\n\n"),
+        buttons,
+        defaultId: 0,
+      })
+      if (wslResult.pathExportHint && response === 0) {
+        clipboard.writeText(wslResult.pathExportHint)
+      }
+      return wslResult
+    }
+
     const sourceBinary = resolveBundledCliBinary()
     if (!sourceBinary) {
       const failResult: CliInstallResult = {
@@ -194,7 +243,9 @@ function bootstrapDesktopApp(): void {
     const loc = await engineManager.getLogLocation()
     if (!loc) return
     try {
-      mkdirSync(loc.dir, { recursive: true })
+      if (!loc.dir.startsWith("\\\\")) {
+        mkdirSync(loc.dir, { recursive: true })
+      }
       await shell.openPath(loc.dir)
     } catch {
       // ignore
@@ -245,22 +296,29 @@ function bootstrapDesktopApp(): void {
     })
   })
 
-  void app.whenReady().then(async () => {
-    registerIpcHandlers({
-      engineManager,
-      windowManager,
-      installCli: (options) => runCliInstall({ ...options, interactive: false }),
-    })
+  const switchToManagedAction = () => {
+    windowManager.setSuppressAutoNavigate(false)
+    void windowManager.loadBootScreen()
+    void engineManager.switchToDefaultManagedMode().catch(() => undefined)
+  }
 
+  const switchToWslDistroAction = (distro: string) => {
+    cachedActiveWslDistro = distro
+    windowManager.setSuppressAutoNavigate(false)
+    void windowManager.loadBootScreen()
+    void engineManager.switchToWsl({ distro }).catch(() => undefined)
+  }
+
+  const rebuildAppMenu = () => {
     installApplicationMenu({
       showWindow: () => windowManager.showAndFocus(),
       openInBrowser: openInBrowserAction,
       switchToRemote: () => void windowManager.openRemoteConfigView(),
-      switchToLocal: () => {
-        windowManager.setSuppressAutoNavigate(false)
-        void windowManager.loadBootScreen()
-        void engineManager.switchToLocal().catch(() => undefined)
-      },
+      switchToLocal: switchToManagedAction,
+      switchToWslDistro: switchToWslDistroAction,
+      refreshWslDistros: () => void refreshWslDistrosAction(),
+      wslDistros: cachedWslDistros,
+      activeWslDistro: cachedActiveWslDistro,
       restartEngine: () => {
         windowManager.setSuppressAutoNavigate(false)
         void windowManager.loadBootScreen()
@@ -273,6 +331,35 @@ function bootstrapDesktopApp(): void {
       installCli: () => void runCliInstall({ interactive: true }),
       quitApp: quitAppAction,
     })
+  }
+
+  const applyDetectedWslStatus = (preflight: WslPreflightResult) => {
+    cachedWslDistros = preflight.wsl2Distros
+    cachedActiveWslDistro =
+      engineManager.getStatus().ready?.wslDistro ?? preflight.selectedDistro ?? engineManager.getConfig().wslDistro
+    trayManager?.setWslDistros(cachedWslDistros, cachedActiveWslDistro)
+    rebuildAppMenu()
+  }
+
+  const refreshWslDistrosAction = async () => {
+    if (process.platform !== "win32") return
+    try {
+      const preflight = await engineManager.detectWsl()
+      applyDetectedWslStatus(preflight)
+    } catch {
+      // non-fatal
+    }
+  }
+
+  void app.whenReady().then(async () => {
+    registerIpcHandlers({
+      engineManager,
+      windowManager,
+      installCli: (options) => runCliInstall({ ...options, interactive: false }),
+      onWslStatusDetected: applyDetectedWslStatus,
+    })
+
+    rebuildAppMenu()
 
     trayManager = new TrayManager({
       appVersion,
@@ -286,11 +373,9 @@ function bootstrapDesktopApp(): void {
           }
         },
         switchToRemote: () => void windowManager.openRemoteConfigView(),
-        switchToLocal: () => {
-          windowManager.setSuppressAutoNavigate(false)
-          void windowManager.loadBootScreen()
-          void engineManager.switchToLocal().catch(() => undefined)
-        },
+        switchToLocal: switchToManagedAction,
+        switchToWslDistro: switchToWslDistroAction,
+        refreshWslDistros: () => void refreshWslDistrosAction(),
         restartLocal: () => {
           windowManager.setSuppressAutoNavigate(false)
           void windowManager.loadBootScreen()
@@ -306,6 +391,11 @@ function bootstrapDesktopApp(): void {
     windowManager.createMainWindow()
 
     engineManager.onStatus((snapshot) => {
+      if (snapshot.ready?.wslDistro) {
+        cachedActiveWslDistro = snapshot.ready.wslDistro
+        trayManager?.setWslDistros(cachedWslDistros, cachedActiveWslDistro)
+        rebuildAppMenu()
+      }
       trayManager?.update(snapshot)
       windowManager.sendEngineStatus(snapshot)
 
@@ -320,16 +410,20 @@ function bootstrapDesktopApp(): void {
       }
     })
 
-    // Silently keep previously-installed CLI in sync after Desktop upgrades
-    const bundledCli = resolveBundledCliBinary()
-    if (bundledCli) {
-      syncInstalledCliIfNeeded({
-        sourceBinaryPath: bundledCli,
-        bundledVersion: appVersion,
-      })
+    // Silently keep previously-installed host CLI in sync after macOS/Linux Desktop upgrades
+    if (process.platform !== "win32") {
+      const bundledCli = resolveBundledCliBinary()
+      if (bundledCli) {
+        syncInstalledCliIfNeeded({
+          sourceBinaryPath: bundledCli,
+          bundledVersion: appVersion,
+        })
+      }
+    } else {
+      void refreshWslDistrosAction()
     }
 
-    // Start configured engine (local or remote); errors are surfaced on boot UI
+    // Start configured engine (local / wsl / remote); errors are surfaced on boot UI
     void engineManager.start().catch(() => undefined)
   })
 }

@@ -7,6 +7,7 @@ const DEFAULT_FRONTEND_ORIGIN = "http://localhost:5173"
 const DEFAULT_PORT = 3000
 
 let runtimeServerPort: number | undefined
+let runtimeBindHost: string | undefined
 
 function parseEnvPort(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === "") return DEFAULT_PORT
@@ -47,6 +48,28 @@ export function resetServerPort(): void {
  */
 export function getBindHost(): string | undefined {
   return process.env.FOURTH_SPARK_HOST?.trim() || undefined
+}
+
+/**
+ * Current runtime-bound host set via `setBindHost()` once Bun.serve starts,
+ * falling back dynamically to `FOURTH_SPARK_HOST`.
+ */
+export function getRuntimeBindHost(): string | undefined {
+  return runtimeBindHost ?? getBindHost()
+}
+
+/**
+ * Record the active HTTP bind host once the server starts (used by CORS to
+ * allow WSL2 eth0 IP fallback origins without opening wildcards).
+ */
+export function setBindHost(host: string | undefined): void {
+  const trimmed = host?.trim()
+  runtimeBindHost = trimmed ? trimmed : undefined
+}
+
+/** Clear runtime bind host override (on shutdown and in tests). */
+export function resetBindHost(): void {
+  runtimeBindHost = undefined
 }
 
 /** Dynamic primary frontend origin allowed by CORS. */

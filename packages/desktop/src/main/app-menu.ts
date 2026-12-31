@@ -1,10 +1,15 @@
 import { Menu, type MenuItemConstructorOptions } from "electron"
+import type { WslDistroInfo } from "../shared/engine-types"
 
 export interface AppMenuActions {
   showWindow: () => void
   openInBrowser: () => void
   switchToRemote: () => void
   switchToLocal: () => void
+  switchToWslDistro?: (distro: string) => void
+  refreshWslDistros?: () => void
+  wslDistros?: WslDistroInfo[]
+  activeWslDistro?: string | null
   restartEngine: () => void
   openLogs: () => void
   copyDiagnostics: () => void
@@ -14,6 +19,36 @@ export interface AppMenuActions {
 
 export function installApplicationMenu(actions: AppMenuActions): void {
   const isMac = process.platform === "darwin"
+  const isWin = process.platform === "win32"
+
+  const wslMenuItems: MenuItemConstructorOptions[] =
+    isWin && actions.switchToWslDistro
+      ? [
+          {
+            label: "WSL 发行版",
+            submenu: [
+              ...(actions.wslDistros && actions.wslDistros.length > 0
+                ? actions.wslDistros.map<MenuItemConstructorOptions>((d) => ({
+                    label: d.isDefault ? `${d.name} (默认)` : d.name,
+                    type: "radio",
+                    checked: d.name === actions.activeWslDistro,
+                    click: () => actions.switchToWslDistro?.(d.name),
+                  }))
+                : [
+                    {
+                      label: "未检测到可用的 WSL2 发行版",
+                      enabled: false,
+                    },
+                  ]),
+              { type: "separator" },
+              {
+                label: "重新检测 WSL 发行版",
+                click: () => actions.refreshWslDistros?.(),
+              },
+            ],
+          },
+        ]
+      : []
 
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
@@ -84,7 +119,7 @@ export function installApplicationMenu(actions: AppMenuActions): void {
           click: () => actions.openInBrowser(),
         },
         {
-          label: "重启引擎",
+          label: isWin ? "重启 WSL2 引擎" : "重启引擎",
           click: () => actions.restartEngine(),
         },
         { type: "separator" },
@@ -93,12 +128,13 @@ export function installApplicationMenu(actions: AppMenuActions): void {
           click: () => actions.switchToRemote(),
         },
         {
-          label: "切回本地托管引擎",
+          label: isWin ? "切回 WSL2 托管引擎" : "切回本地托管引擎",
           click: () => actions.switchToLocal(),
         },
+        ...wslMenuItems,
         { type: "separator" },
         {
-          label: "查看本地日志",
+          label: isWin ? "查看 WSL 日志" : "查看本地日志",
           click: () => actions.openLogs(),
         },
         {
@@ -106,7 +142,7 @@ export function installApplicationMenu(actions: AppMenuActions): void {
           click: () => actions.copyDiagnostics(),
         },
         {
-          label: "安装 CLI 到 PATH...",
+          label: isWin ? "在 WSL 中安装 CLI 到 PATH..." : "安装 CLI 到 PATH...",
           click: () => actions.installCli(),
         },
       ],

@@ -13,15 +13,16 @@ Fourth Spark 把所有仓库、会话、Issue、PR 与多台设备收拢到同�
 
 ## 快速开始
 
-### 方式一：桌面应用（macOS / Linux，推荐）
+### 方式一：桌面应用（macOS / Linux / Windows，推荐）
 
 前往 [GitHub Releases](https://github.com/kinminghao/fourth-spark/releases) 下载对应平台安装包（**零 Node.js / npm、零 Docker**，内置嵌入式 PostgreSQL 16）：
 - **macOS**：`Fourth-Spark-<version>-darwin-arm64.dmg`（Apple Silicon）或 `darwin-x64.dmg`（Intel）
 - **Linux**：`Fourth-Spark-<version>-linux-x64.deb` / `.AppImage`（支持 `x64` / `arm64`）
+- **Windows**：`Fourth-Spark-<version>-win-x64-setup.exe`（原生 Electron 桌面壳 + WSL2 自动桥接，内置 Linux x64 引擎；若暂未安装 WSL2，启动向导支持一键安装 WSL2 或直接切换至**远程服务器模式**）
 
-打开应用即自动拉起本地引擎与嵌入式 PostgreSQL 16（首次约 1–3 分钟，后续秒启）；也支持从托盘菜单一键**切换到远程服务器**或**安装 CLI 到 PATH**。
+打开应用即自动拉起本地/WSL2 引擎与嵌入式 PostgreSQL 16（首次约 1–3 分钟，后续秒启）；也支持从托盘菜单一键**切换 WSL 发行版**、**切换到远程服务器**或**安装 CLI 到 PATH**。
 
-> **macOS 首次打开提示**：当前阶段桌面安装包尚未签名公证，若 Gatekeeper 提示“无法验证开发者”，可执行 `xattr -dr com.apple.quarantine "/Applications/Fourth Spark.app"` 或在「系统设置 → 隐私与安全性」中点击「仍要打开」（详见 [部署运维](docs/deployment.md)）。
+> **首次打开未签名提示**：当前阶段桌面安装包尚未签名公证——macOS 若 Gatekeeper 提示“无法验证开发者”，可执行 `xattr -dr com.apple.quarantine "/Applications/Fourth Spark.app"` 或在「系统设置 → 隐私与安全性」中点击「仍要打开」；Windows 若出现 Windows Defender SmartScreen 拦截提示，点击「更多信息 → 仍要运行」即可（详见 [部署运维](docs/deployment.md)）。
 
 ### 方式二：命令行一键安装（macOS / Linux / Windows WSL）
 

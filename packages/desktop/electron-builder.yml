@@ -17,8 +17,6 @@ files:
   - "!node_modules/**/*"
 
 extraResources:
-  - from: "build/staged-bin/${os}-${arch}/fourth-spark"
-    to: "bin/fourth-spark"
   - from: "build-resources/trayTemplate.png"
     to: "tray/trayTemplate.png"
   - from: "build-resources/trayTemplate@2x.png"
@@ -32,6 +30,9 @@ mac:
   identity: null
   hardenedRuntime: false
   gatekeeperAssess: false
+  extraResources:
+    - from: "build/staged-bin/mac-${arch}/fourth-spark"
+      to: "bin/fourth-spark"
   target:
     - target: dmg
       arch:
@@ -53,6 +54,9 @@ linux:
   category: Development
   icon: build-resources/icon.png
   artifactName: "Fourth-Spark-${version}-linux-${arch}.${ext}"
+  extraResources:
+    - from: "build/staged-bin/linux-${arch}/fourth-spark"
+      to: "bin/fourth-spark"
   desktop:
     entry:
       Name: Fourth Spark
@@ -73,3 +77,28 @@ deb:
   packageName: fourth-spark-desktop
   recommends:
     - git
+
+win:
+  icon: build-resources/icon.ico
+  signAndEditExecutable: false
+  verifyUpdateCodeSignature: false
+  artifactName: "Fourth-Spark-${version}-win-${arch}-setup.${ext}"
+  extraResources:
+    - from: "build/staged-bin/win-${arch}/fourth-spark-linux-${arch}"
+      to: "bin/fourth-spark-linux-${arch}"
+    - from: "build-resources/icon.ico"
+      to: "tray/icon.ico"
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Fourth Spark
+  deleteAppDataOnUninstall: false
+  unicode: true

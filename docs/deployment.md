@@ -14,7 +14,7 @@ Fourth Spark 提供**零 Node.js / npm、零 Docker** 的独立单二进制分�
 
 ---
 
-## 桌面应用安装（macOS / Linux）
+## 桌面应用安装（macOS / Linux / Windows）
 
 GitHub Releases 提供开箱即用的 Electron 桌面客户端（内置 `fourth-spark` 单二进制与嵌入式 PostgreSQL 16 托管，零 Node.js / Docker 依赖）：
 
@@ -23,16 +23,23 @@ GitHub Releases 提供开箱即用的 Electron 桌面客户端（内置 `fourth-
 | macOS Apple Silicon (`arm64`) | `Fourth-Spark-<version>-darwin-arm64.dmg` |
 | macOS Intel (`x64`) | `Fourth-Spark-<version>-darwin-x64.dmg` |
 | Linux `x64` / `arm64` | `Fourth-Spark-<version>-linux-<arch>.deb`（推荐 Ubuntu/Debian）或 `.AppImage` |
+| Windows `x64`（WSL2 桥接） | `Fourth-Spark-<version>-win-x64-setup.exe` |
 
 核心能力与注意事项：
 - **首次启动**：启动页会实时展示嵌入式 PostgreSQL 16 下载校验进度与迁移状态；就绪后无缝切换至工作台，并在本地稳定复用端口以保留界面偏好。
+- **Windows 原生壳 + WSL2 桥接**：
+  - 安装包内随附 Linux `x64` 单二进制，首次启动自动检测本机 WSL2 发行版（自动忽略 `docker-desktop` 等容器系统发行版），通过安全的 `stdin` 流式管道将引擎原子同步至 WSL ext4 的 `~/.fourth-spark/bin/fourth-spark` 并托管内嵌 PostgreSQL 16。
+  - 若尚未安装 WSL2、未安装用户发行版或仅有 WSL 1，启动页会展示中文诊断向导，支持**一键以管理员权限安装/升级 WSL2**、复制手动命令、重新检测，或随时点击**切换到远程服务器**作为无需 WSL2 的逃生舱。
+  - 当环境关闭 `localhostForwarding` 时，桌面壳会自动降级至 WSL2 `eth0` 虚拟网卡地址直连；如需保持固定 `127.0.0.1` 源站，建议在 `%USERPROFILE%\.wslconfig` 启用 `localhostForwarding=true` 或 `networkingMode=mirrored`。
+  - **Windows Defender SmartScreen 提示**：当前阶段 `.exe` 安装包尚未进行付费 EV / Trusted Signing 代码签名，首次运行若弹出 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。
+  - 托盘与「引擎」菜单支持**切换 WSL 发行版**、直接打开 `\\wsl.localhost\...` 日志目录以及在 WSL 内**安装 CLI 到 PATH**（创建 `~/.local/bin/fourth-spark` 软链）；仍完全保留下方的纯 WSL 命令行 `install.sh` 独立用法。
 - **macOS 未签名首次打开**：当前阶段安装包尚未进行 Apple Developer ID 签名与公证，从浏览器下载后若被 Gatekeeper 拦截，可运行：
   ```bash
   xattr -dr com.apple.quarantine "/Applications/Fourth Spark.app"
   ```
   或在「系统设置 → 隐私与安全性」中点击「仍要打开」。
 - **Linux AppImage 说明**：在启用严格 AppArmor 的 Ubuntu 24.04+ 上推荐优先安装 `.deb`；若使用 `.AppImage` 遇到 SUID sandbox 提示，可附带 `--no-sandbox` 启动。
-- **系统托盘与双模式**：关闭窗口默认驻留托盘继续运行后端（Linux 缺失托盘扩展时退化为正常退出）；可随时通过托盘菜单**切换到远程服务器**、**查看日志**或一键**安装 CLI 到 PATH**（安全复制至 `~/.fourth-spark/bin/fourth-spark` 并建立软链，不破坏应用包）。
+- **系统托盘与多模式**：关闭窗口默认驻留托盘继续运行后端（Linux 缺失托盘扩展时退化为正常退出）；可随时通过托盘菜单**切换到远程服务器**、**查看日志**或一键**安装 CLI 到 PATH**（安全复制至 `~/.fourth-spark/bin/fourth-spark` 并建立软链，不破坏应用包）。
 
 ---
 
@@ -242,6 +249,6 @@ fourth-spark upgrade [--canary] [--force]
 GitHub Actions 工作流（`.github/workflows/release.yml`）由 `v*` tag 触发：
 
 1. **build**：5 平台并行运行 `bash scripts/build.sh $TARGET`（构建前端 → 生成内嵌资产清单 → `bun build --compile` 输出全自包含单二进制），打包为 `.tar.gz` / `.zip`
-2. **build-desktop**：复用 `build` 产出的单二进制，通过 `electron-builder` 打包 macOS（`darwin-arm64`/`darwin-x64` `.dmg`）与 Linux（`linux-x64`/`linux-arm64` `.AppImage`/`.deb`）桌面安装包
+2. **build-desktop**：复用 `build` 产出的单二进制，通过 `electron-builder` 打包 macOS（`darwin-arm64`/`darwin-x64` `.dmg`）、Linux（`linux-x64`/`linux-arm64` `.AppImage`/`.deb`）与 Windows（`win-x64` NSIS `.exe`，随包 `fourth-spark-linux-x64` 用于 WSL2 桥接）桌面安装包
 3. **release**：汇总全部 CLI 归档与桌面安装包，生成统一 `SHA256SUMS.txt` 并一并发布到 GitHub Release
 4. **publish-npm**：仅拉取 `fourth-spark-*` 归档，运行 `scripts/assemble-npm-platforms.sh` 组装并发布 npm 平台子包与主包

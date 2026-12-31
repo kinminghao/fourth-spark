@@ -1,4 +1,5 @@
 import type {
+  CliInstallResult,
   DesktopPublicConfig,
   EngineAdapter,
   EngineAdapterEvent,
@@ -6,6 +7,7 @@ import type {
   EngineMode,
   EngineReadyInfo,
   EngineStatusSnapshot,
+  WslPreflightResult,
 } from "../shared/engine-types"
 import {
   type DesktopConfig,
@@ -18,6 +20,7 @@ import { LocalSidecarAdapter } from "./local-sidecar-adapter"
 import { RemoteServerAdapter } from "./remote-server-adapter"
 import { normalizeRemoteServerUrl } from "./url-guard"
 import { WslBridgeAdapter } from "./wsl-bridge-adapter"
+import { detectWslEnvironment } from "./wsl-detector"
 
 export type AdapterFactory = (mode: EngineMode) => EngineAdapter
 
@@ -64,11 +67,11 @@ export class EngineManager {
           case "remote":
             return new RemoteServerAdapter()
           case "wsl":
-            return new WslBridgeAdapter()
+            return new WslBridgeAdapter({ env: this.env, platform: this.platform })
         }
       })
 
-    this.config = options.initialConfig ? { ...options.initialConfig } : loadDesktopConfig(this.env)
+    this.config = options.initialConfig ? { ...options.initialConfig } : loadDesktopConfig(this.env, this.platform)
     this.adapter = this.mountAdapter(this.config.mode)
   }
 
@@ -168,6 +171,75 @@ export class EngineManager {
     })
   }
 
+  switchToWsl(options?: {
+    distro?: string | null
+    attachIfRunning?: boolean
+    preferredPort?: number
+  }): Promise<EngineReadyInfo> {
+    const gen = ++this.generation
+    const preempted = this.adapter
+    const preemptPromise = this.preemptAdapter(preempted, "SWITCH_MODE")
+    return this.enqueue(async () => {
+      await preemptPromise
+      if (this.adapter !== preempted) {
+        await this.adapter.stop("SWITCH_MODE")
+      }
+      if (gen !== this.generation) {
+        throw createAbortedError()
+      }
+      const nextDistro = options?.distro !== undefined ? options.distro?.trim() || null : this.config.wslDistro
+      this.config = {
+        ...this.config,
+        mode: "wsl",
+        wslDistro: nextDistro,
+        ...(options?.preferredPort !== undefined ? { preferredPort: options.preferredPort } : {}),
+      }
+      this.saveConfigBestEffort()
+      this.adapter = this.mountAdapter("wsl")
+      return this.startCurrentAdapter({ attachIfRunning: options?.attachIfRunning })
+    })
+  }
+
+  switchToDefaultManagedMode(options?: {
+    attachIfRunning?: boolean
+    preferredPort?: number
+  }): Promise<EngineReadyInfo> {
+    if (this.platform === "win32") {
+      return this.switchToWsl(options)
+    }
+    return this.switchToLocal(options)
+  }
+
+  async detectWsl(configuredDistro?: string | null): Promise<WslPreflightResult> {
+    const target = configuredDistro !== undefined ? configuredDistro : this.config.wslDistro
+    if (this.adapter instanceof WslBridgeAdapter) {
+      return this.adapter.detectEnvironment(target)
+    }
+    return detectWslEnvironment({
+      configuredDistro: target,
+      env: this.env,
+      platform: this.platform,
+    })
+  }
+
+  async installWslCli(distro?: string | null): Promise<CliInstallResult> {
+    const target = distro !== undefined ? distro : this.config.wslDistro
+    if (this.adapter instanceof WslBridgeAdapter) {
+      return this.adapter.installCliToWslPath(target)
+    }
+    const wslAdapter = this.createAdapter("wsl")
+    if (wslAdapter instanceof WslBridgeAdapter) {
+      return wslAdapter.installCliToWslPath(target)
+    }
+    return {
+      ok: false,
+      binaryPath: "",
+      symlinks: [],
+      inPath: false,
+      error: "当前适配器不支持 WSL CLI 安装",
+    }
+  }
+
   switchToRemote(remoteUrl: string): Promise<EngineReadyInfo> {
     const normalized = normalizeRemoteServerUrl(remoteUrl)
     const gen = ++this.generation
@@ -219,12 +291,20 @@ export class EngineManager {
       ...(status.progress !== undefined ? [`Progress: ${status.progress}%`] : []),
       ...(status.message ? [`Message: ${status.message}`] : []),
       ...(this.config.remoteUrl ? [`Configured Remote URL: ${this.config.remoteUrl}`] : []),
+      ...(this.config.wslDistro ? [`Configured WSL Distro: ${this.config.wslDistro}`] : []),
       ...(status.ready
         ? [
             `Ready URL: ${status.ready.url}`,
             `Server Version: ${status.ready.version}`,
             ...(status.ready.pid ? [`Server PID: ${status.ready.pid}`] : []),
             ...(status.ready.attachedExisting ? ["Attached Existing Instance: true"] : []),
+            ...(status.ready.wslDistro ? [`WSL Distro: ${status.ready.wslDistro}`] : []),
+            ...(status.ready.networkMode ? [`WSL Network Mode: ${status.ready.networkMode}`] : []),
+            ...(status.ready.networkMode === "wsl-eth0-fallback"
+              ? [
+                  "WSL Network Hint: localhostForwarding unreachable; using eth0 IP fallback. Configure localhostForwarding=true or networkingMode=mirrored in %USERPROFILE%\\.wslconfig for stable localhost origin.",
+                ]
+              : []),
             ...(status.ready.db ? [`DB Mode: ${status.ready.db.mode} (port: ${status.ready.db.port ?? "n/a"})`] : []),
           ]
         : []),
@@ -234,6 +314,17 @@ export class EngineManager {
             `Error Fatal: ${status.error.fatal}`,
             `Error Message: ${status.error.message}`,
             ...(status.error.existingInstanceUrl ? [`Existing Instance URL: ${status.error.existingInstanceUrl}`] : []),
+            ...(status.error.wslPreflight
+              ? [
+                  `WSL Preflight Code: ${status.error.wslPreflight.code}`,
+                  ...(status.error.wslPreflight.reason
+                    ? [`WSL Preflight Reason: ${status.error.wslPreflight.reason}`]
+                    : []),
+                  ...(status.error.wslPreflight.recommendedCommand
+                    ? [`WSL Recommended Command: ${status.error.wslPreflight.recommendedCommand}`]
+                    : []),
+                ]
+              : []),
           ]
         : []),
     ]
@@ -257,6 +348,7 @@ export class EngineManager {
       return this.adapter.start({
         preferredPort: this.config.preferredPort,
         wslDistro: this.config.wslDistro ?? undefined,
+        attachIfRunning: options?.attachIfRunning,
       })
     }
 

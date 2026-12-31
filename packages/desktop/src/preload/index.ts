@@ -34,7 +34,15 @@ const api: FourthSparkDesktopApi = {
 
   switchToLocalMode: (options) => ipcRenderer.invoke(IPC_CHANNELS.SWITCH_TO_LOCAL, options),
 
+  switchToWslMode: (options) => ipcRenderer.invoke(IPC_CHANNELS.SWITCH_TO_WSL, options),
+
   switchToRemoteMode: (remoteUrl) => ipcRenderer.invoke(IPC_CHANNELS.SWITCH_TO_REMOTE, remoteUrl),
+
+  getWslStatus: () => ipcRenderer.invoke(IPC_CHANNELS.GET_WSL_STATUS),
+
+  installWsl: (options) => ipcRenderer.invoke(IPC_CHANNELS.INSTALL_WSL, options),
+
+  upgradeWslDistro: (distro) => ipcRenderer.invoke(IPC_CHANNELS.UPGRADE_WSL_DISTRO, distro),
 
   openLogs: () => ipcRenderer.invoke(IPC_CHANNELS.OPEN_LOGS),
 

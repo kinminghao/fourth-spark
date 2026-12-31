@@ -2,6 +2,51 @@ import type { DesktopDbMode } from "./desktop-protocol"
 
 export type EngineMode = "local" | "remote" | "wsl"
 
+export type WslPreflightCode = "WSL_NOT_INSTALLED" | "WSL_NO_DISTRO" | "WSL_VERSION_1_ONLY" | "WSL_READY"
+
+export type WslNotInstalledReason =
+  | "missing_binary"
+  | "feature_disabled"
+  | "virtualization_disabled"
+  | "kernel_update_required"
+  | "unknown_error"
+
+export interface WslDistroInfo {
+  name: string
+  state: string
+  version: 1 | 2
+  isDefault: boolean
+  isSystem: boolean
+}
+
+export interface WslPreflightResult {
+  code: WslPreflightCode
+  reason?: WslNotInstalledReason
+  selectedDistro: string | null
+  allDistros: WslDistroInfo[]
+  userDistros: WslDistroInfo[]
+  wsl2Distros: WslDistroInfo[]
+  wsl1Distros: WslDistroInfo[]
+  recommendedCommand?: string
+  rawStatusOutput?: string
+  rawListOutput?: string
+  fallbackFromMissingDistro?: string
+}
+
+export interface WslPreflightErrorMeta {
+  code: WslPreflightCode
+  reason?: WslNotInstalledReason
+  recommendedCommand?: string
+  wsl1Distros?: string[]
+  availableWsl2Distros?: string[]
+}
+
+export interface WslActionResult {
+  launched: boolean
+  displayCommand?: string
+  error?: string
+}
+
 export type EngineLifecycleState = "idle" | "starting" | "ready" | "degraded" | "stopping" | "stopped" | "error"
 
 /**
@@ -28,6 +73,10 @@ export interface EngineReadyInfo {
   pid?: number
   /** True when attached to an already-running external local CLI instance. */
   attachedExisting?: boolean
+  /** Active WSL2 distribution name when running in WSL bridge mode. */
+  wslDistro?: string
+  /** Network mode used to reach the WSL2 sidecar from Windows host. */
+  networkMode?: "localhost" | "wsl-eth0-fallback"
   db?: {
     mode: DesktopDbMode
     host: string | null
@@ -43,6 +92,8 @@ export interface EngineErrorInfo {
   stderrTail?: string[]
   /** Populated on INSTANCE_LOCKED when a healthy local CLI instance is detected. */
   existingInstanceUrl?: string
+  /** Structured WSL2 preflight metadata for Boot UI guided recovery. */
+  wslPreflight?: WslPreflightErrorMeta
 }
 
 export interface EngineStatusSnapshot {

@@ -82,6 +82,11 @@ jobs:
             arch: arm64
             cli_artifact: fourth-spark-linux-arm64
             eb_args: "--linux AppImage deb --arm64"
+          - runner: windows-latest
+            os: win
+            arch: x64
+            cli_artifact: fourth-spark-linux-x64
+            eb_args: "--win nsis --x64"
 
     runs-on: ${{ matrix.runner }}
     env:
@@ -107,6 +112,7 @@ jobs:
       - run: bun install --frozen-lockfile
 
       - name: Stage sidecar binary & package desktop app
+        shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           bun run --filter desktop build
@@ -126,6 +132,7 @@ jobs:
             dist/desktop/Fourth-Spark-*.dmg
             dist/desktop/Fourth-Spark-*.AppImage
             dist/desktop/Fourth-Spark-*.deb
+            dist/desktop/Fourth-Spark-*.exe
           if-no-files-found: error
 
   release:
@@ -143,7 +150,7 @@ jobs:
           shopt -s nullglob
           LC_ALL=C sha256sum \
             fourth-spark-*.tar.gz fourth-spark-*.zip \
-            Fourth-Spark-*.dmg Fourth-Spark-*.AppImage Fourth-Spark-*.deb \
+            Fourth-Spark-*.dmg Fourth-Spark-*.AppImage Fourth-Spark-*.deb Fourth-Spark-*.exe \
             > SHA256SUMS.txt
           cat SHA256SUMS.txt
 

@@ -19,7 +19,8 @@
     "test:desktop": "bun run --filter desktop test",
     "test:db": "bun run --filter server test:db",
     "desktop:package:mac": "bun run --filter desktop package:mac",
-    "desktop:package:linux": "bun run --filter desktop package:linux"
+    "desktop:package:linux": "bun run --filter desktop package:linux",
+    "desktop:package:win": "bun run --filter desktop package:win:x64"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13"

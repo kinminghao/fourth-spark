@@ -1,5 +1,5 @@
 import { cors } from "hono/cors"
-import { getExtraOrigins, getFrontendOrigin, getServerPort } from "../lib/config"
+import { getExtraOrigins, getFrontendOrigin, getRuntimeBindHost, getServerPort } from "../lib/config"
 
 const STATIC_LOCAL_ORIGINS = new Set([
   "capacitor://localhost", // Capacitor iOS WebView
@@ -23,6 +23,15 @@ export function isAllowedCorsOrigin(origin: string): boolean {
   if (port > 0) {
     if (origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`) {
       return true
+    }
+
+    const activeBindHost = getRuntimeBindHost()
+    if (activeBindHost && activeBindHost !== "0.0.0.0" && activeBindHost !== "::" && activeBindHost !== "[::]") {
+      const formattedHost =
+        activeBindHost.includes(":") && !activeBindHost.startsWith("[") ? `[${activeBindHost}]` : activeBindHost
+      if (origin === `http://${formattedHost}:${port}`) {
+        return true
+      }
     }
   }
   return false

@@ -106,7 +106,42 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
     title: "本地引擎异常退出",
     advice: "本地 fourth-spark 进程意外终止。请展开错误输出或打开日志目录排查问题，也可一键重试。",
   },
+  WSL_NOT_INSTALLED: {
+    title: "需要启用 Windows WSL2",
+    advice:
+      "Fourth Spark Windows 版通过 WSL2 运行 Linux 内核与嵌入式 PostgreSQL 16。点击下方一键安装 WSL2 与 Ubuntu，或直接连接远程 Fourth Spark 服务器。",
+    guideUrl: "https://learn.microsoft.com/windows/wsl/install",
+  },
+  WSL_NO_DISTRO: {
+    title: "尚未安装可用的 WSL2 发行版",
+    advice:
+      "WSL2 已就绪，但未找到可用的 Linux 用户发行版（已自动忽略 docker-desktop 等容器系统发行版）。可一键安装 Ubuntu 24.04，或切换到远程服务器模式。",
+    guideUrl: "https://learn.microsoft.com/windows/wsl/install",
+  },
+  WSL_VERSION_1_ONLY: {
+    title: "检测到发行版仅运行在 WSL 1",
+    advice:
+      "Fourth Spark 嵌入式 PostgreSQL 16 需要完整 Linux 内核（WSL 2）。请点击下方一键升级现有发行版到 WSL 2，或使用管理员终端运行升级命令后重新检测。",
+    guideUrl: "https://learn.microsoft.com/windows/wsl/basic-commands#set-wsl-version-to-1-or-2",
+  },
+  WSL_ARCH_UNSUPPORTED: {
+    title: "WSL 发行版架构暂不受支持",
+    advice:
+      "当前 Windows 安装包内置 x64 Linux 引擎，暂不支持当前 WSL 发行版的 CPU 架构。请切换到 x64 WSL2 发行版，或连接远程服务器。",
+  },
+  WSL_NETWORK_UNREACHABLE: {
+    title: "Windows 宿主无法访问 WSL2 引擎端口",
+    advice:
+      "WSL2 内核已启动，但 127.0.0.1 与 eth0 虚拟网卡均不可达。请检查防火墙/VPN 分流或在 %USERPROFILE%\\.wslconfig 中启用 localhostForwarding=true / networkingMode=mirrored。",
+  },
+  WSL_SYNC_FAILED: {
+    title: "同步引擎二进制到 WSL2 失败",
+    advice: "无法将内置 fourth-spark 引擎同步到 WSL2 文件系统。请检查 WSL 磁盘剩余空间与 sha256sum 工具后重试。",
+  },
 }
+
+const WSL_PREFLIGHT_ERROR_CODES = new Set(["WSL_NOT_INSTALLED", "WSL_NO_DISTRO", "WSL_VERSION_1_ONLY"])
+const SAFE_WSL_DISTRO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 const MODE_LABELS: Record<EngineMode, string> = {
   local: "本地托管引擎",
@@ -137,8 +172,10 @@ function initBootPage(): void {
   const bootHeadline = getEl<HTMLDivElement>("boot-headline")
   const bootMessage = getEl<HTMLDivElement>("boot-message")
   const pgProgressBox = getEl<HTMLDivElement>("pg-progress-box")
+  const pgProgressLabel = getEl<HTMLSpanElement>("pg-progress-label")
   const pgProgressPct = getEl<HTMLSpanElement>("pg-progress-pct")
   const pgProgressBar = getEl<HTMLDivElement>("pg-progress-bar")
+  const pgProgressHint = getEl<HTMLParagraphElement>("pg-progress-hint")
   const phaseList = getEl<HTMLOListElement>("phase-list")
   const bootOpenRemoteBtn = getEl<HTMLButtonElement>("boot-open-remote-btn")
   const bootOpenLogsBtn = getEl<HTMLButtonElement>("boot-open-logs-btn")
@@ -148,6 +185,13 @@ function initBootPage(): void {
   const errorCode = getEl<HTMLElement>("error-code")
   const errorAdvice = getEl<HTMLParagraphElement>("error-advice")
   const errorRawMessage = getEl<HTMLParagraphElement>("error-raw-message")
+  const wslWizardBox = getEl<HTMLDivElement>("wsl-wizard-box")
+  const wslDetectedList = getEl<HTMLParagraphElement>("wsl-detected-list")
+  const wslCommandBlock = getEl<HTMLDivElement>("wsl-command-block")
+  const wslCommandText = getEl<HTMLElement>("wsl-command-text")
+  const wslCopyCmdBtn = getEl<HTMLButtonElement>("wsl-copy-cmd-btn")
+  const wslActionBtn = getEl<HTMLButtonElement>("wsl-action-btn")
+  const wslActionFeedback = getEl<HTMLParagraphElement>("wsl-action-feedback")
   const retryBtn = getEl<HTMLButtonElement>("retry-btn")
   const attachExistingBtn = getEl<HTMLButtonElement>("attach-existing-btn")
   const switchRemoteBtn = getEl<HTMLButtonElement>("switch-remote-btn")
@@ -166,7 +210,12 @@ function initBootPage(): void {
   const remoteBackLocalBtn = getEl<HTMLButtonElement>("remote-back-local-btn")
   const remoteCancelBtn = getEl<HTMLButtonElement>("remote-cancel-btn")
 
+  const isWin = api.platform === "win32"
   versionEl.textContent = `v${api.appVersion}`
+  if (isWin) {
+    remoteBackLocalBtn.textContent = "使用 WSL2 托管引擎"
+    switchLocalBtn.textContent = "切回 WSL2 托管引擎"
+  }
 
   const params = new URLSearchParams(window.location.search)
   const initialView = params.get("view")
@@ -174,6 +223,8 @@ function initBootPage(): void {
 
   let showRemotePanel = initialView === "remote"
   let currentGuideUrl: string | null = null
+  let currentWslCommand: string | null = null
+  let currentWslAction: { kind: "install"; distro: string } | { kind: "upgrade"; distro: string } | null = null
   let latestSnapshot: EngineStatusSnapshot | null = null
   let currentConfig: DesktopPublicConfig | null = null
 
@@ -236,12 +287,81 @@ function initBootPage(): void {
       const canAttach = Boolean(err.code === "INSTANCE_LOCKED" && err.existingInstanceUrl)
       attachExistingBtn.classList.toggle("hidden", !canAttach)
       if (canAttach && err.existingInstanceUrl) {
-        attachExistingBtn.textContent = `直接连接到运行中的本地实例 (${err.existingInstanceUrl})`
+        const instanceLabel = snapshot.mode === "wsl" ? "WSL" : "本地"
+        attachExistingBtn.textContent = `直接连接到运行中的${instanceLabel}实例 (${err.existingInstanceUrl})`
       }
 
+      const isWslPreflight = WSL_PREFLIGHT_ERROR_CODES.has(err.code)
+      retryBtn.textContent = isWslPreflight ? "重新检测 WSL2" : "重试启动"
       retryBtn.classList.toggle("hidden", !snapshot.capabilities.canRestart)
       switchLocalBtn.classList.toggle("hidden", snapshot.mode !== "remote")
-      errorOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs)
+      errorOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs || isWslPreflight)
+
+      // Render WSL preflight guided wizard when applicable (pure textContent only)
+      currentWslCommand = null
+      currentWslAction = null
+      wslActionFeedback.classList.add("hidden")
+      wslActionFeedback.textContent = ""
+
+      if (isWslPreflight) {
+        const meta = err.wslPreflight
+        wslWizardBox.classList.remove("hidden")
+
+        if (err.code === "WSL_VERSION_1_ONLY" && meta?.wsl1Distros && meta.wsl1Distros.length > 0) {
+          wslDetectedList.textContent = `已检测到的 WSL 1 发行版：${meta.wsl1Distros.join("、")}`
+          wslDetectedList.classList.remove("hidden")
+        } else {
+          wslDetectedList.classList.add("hidden")
+          wslDetectedList.textContent = ""
+        }
+
+        const cmd =
+          meta?.recommendedCommand ??
+          (err.code === "WSL_NO_DISTRO"
+            ? "wsl --install -d Ubuntu-24.04"
+            : err.code === "WSL_NOT_INSTALLED"
+              ? "wsl --install -d Ubuntu"
+              : null)
+
+        if (cmd) {
+          currentWslCommand = cmd
+          wslCommandText.textContent = cmd
+          wslCommandBlock.classList.remove("hidden")
+        } else {
+          wslCommandBlock.classList.add("hidden")
+          wslCommandText.textContent = ""
+        }
+
+        if (
+          err.code === "WSL_NOT_INSTALLED" &&
+          meta?.reason !== "virtualization_disabled" &&
+          meta?.reason !== "kernel_update_required"
+        ) {
+          currentWslAction = { kind: "install", distro: "Ubuntu" }
+          wslActionBtn.textContent = "一键安装 WSL2 + Ubuntu"
+          wslActionBtn.disabled = false
+          wslActionBtn.classList.remove("hidden")
+        } else if (err.code === "WSL_NO_DISTRO") {
+          currentWslAction = { kind: "install", distro: "Ubuntu-24.04" }
+          wslActionBtn.textContent = "一键安装 Ubuntu 24.04"
+          wslActionBtn.disabled = false
+          wslActionBtn.classList.remove("hidden")
+        } else if (err.code === "WSL_VERSION_1_ONLY") {
+          const targetWsl1 = meta?.wsl1Distros?.find((name) => SAFE_WSL_DISTRO_NAME_RE.test(name))
+          if (targetWsl1) {
+            currentWslAction = { kind: "upgrade", distro: targetWsl1 }
+            wslActionBtn.textContent = `一键在管理员终端升级 ${targetWsl1} 到 WSL2`
+            wslActionBtn.disabled = false
+            wslActionBtn.classList.remove("hidden")
+          } else {
+            wslActionBtn.classList.add("hidden")
+          }
+        } else {
+          wslActionBtn.classList.add("hidden")
+        }
+      } else {
+        wslWizardBox.classList.add("hidden")
+      }
 
       currentGuideUrl = hint.guideUrl ?? null
       openGuideBtn.classList.toggle("hidden", !currentGuideUrl)
@@ -262,7 +382,9 @@ function initBootPage(): void {
       errorCode.textContent = "LOAD_FAILED"
       errorAdvice.textContent = "后端服务已就绪，但加载 Web 页面时出现异常。请点击重试或切换模式。"
       errorRawMessage.textContent = loadErrorParam
+      wslWizardBox.classList.add("hidden")
       attachExistingBtn.classList.add("hidden")
+      retryBtn.textContent = "重试启动"
       retryBtn.classList.toggle("hidden", !snapshot.capabilities.canRestart)
       switchLocalBtn.classList.toggle("hidden", snapshot.mode !== "remote")
       errorOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs)
@@ -278,6 +400,8 @@ function initBootPage(): void {
       bootHeadline.textContent = "正在连接远程服务器..."
     } else if (snapshot.state === "ready") {
       bootHeadline.textContent = "服务已就绪，正在进入工作台..."
+    } else if (snapshot.mode === "wsl") {
+      bootHeadline.textContent = "正在启动 Fourth Spark (WSL2)..."
     } else {
       bootHeadline.textContent = "正在启动 Fourth Spark..."
     }
@@ -287,6 +411,17 @@ function initBootPage(): void {
     if (snapshot.capabilities.supportsPgProgress && snapshot.phase === "pg_download") {
       const pct = snapshot.progress !== undefined ? Math.max(0, Math.min(100, snapshot.progress)) : 0
       pgProgressBox.classList.remove("hidden")
+      pgProgressLabel.textContent = "下载并校验嵌入式 PostgreSQL 16"
+      pgProgressHint.textContent = "首次启动需下载并校验嵌入式 PostgreSQL 16（约 1–3 分钟），完成后后续秒启。"
+      pgProgressPct.textContent = `${pct}%`
+      pgProgressBar.style.width = `${pct}%`
+      const track = pgProgressBar.parentElement
+      track?.setAttribute("aria-valuenow", String(pct))
+    } else if (snapshot.phase === "wsl_sync" && snapshot.progress !== undefined) {
+      const pct = Math.max(0, Math.min(100, snapshot.progress))
+      pgProgressBox.classList.remove("hidden")
+      pgProgressLabel.textContent = "同步内核引擎到 WSL2"
+      pgProgressHint.textContent = "正在通过安全流式管道写入并校验 SHA-256，仅在版本变更时同步一次。"
       pgProgressPct.textContent = `${pct}%`
       pgProgressBar.style.width = `${pct}%`
       const track = pgProgressBar.parentElement
@@ -337,25 +472,68 @@ function initBootPage(): void {
     }
   })
 
+  wslCopyCmdBtn.addEventListener("click", async () => {
+    if (!currentWslCommand) return
+    try {
+      await navigator.clipboard.writeText(currentWslCommand)
+      const orig = wslCopyCmdBtn.textContent
+      wslCopyCmdBtn.textContent = "已复制"
+      setTimeout(() => {
+        wslCopyCmdBtn.textContent = orig
+      }, 2000)
+    } catch {
+      wslActionFeedback.textContent = "无法写入剪贴板，请手动选中上方命令复制。"
+      wslActionFeedback.classList.remove("hidden")
+    }
+  })
+
+  wslActionBtn.addEventListener("click", async () => {
+    if (!currentWslAction) return
+    wslActionBtn.disabled = true
+    wslActionFeedback.classList.remove("hidden")
+    wslActionFeedback.textContent = "正在请求管理员权限并打开 WSL 操作窗口..."
+    try {
+      const res =
+        currentWslAction.kind === "install"
+          ? await api.installWsl({ distro: currentWslAction.distro })
+          : await api.upgradeWslDistro(currentWslAction.distro)
+      if (res.launched) {
+        wslActionFeedback.textContent =
+          "已在管理员窗口启动操作。请按终端提示完成安装/升级（首次安装 WSL2 可能需要重启电脑），完成后点击“重新检测 WSL2”。"
+      } else {
+        wslActionFeedback.textContent = `无法启动管理员窗口：${res.error ?? "未知错误"}。请复制上方命令在管理员 PowerShell 中手动执行。`
+      }
+    } catch (err) {
+      wslActionFeedback.textContent = `启动失败：${err instanceof Error ? err.message : String(err)}`
+    } finally {
+      wslActionBtn.disabled = false
+    }
+  })
+
   retryBtn.addEventListener("click", () => {
     showRemotePanel = false
     showOnly("boot")
-    bootHeadline.textContent = "正在重试启动..."
+    bootHeadline.textContent = isWin ? "正在重新检测 WSL2 并启动..." : "正在重试启动..."
     void api.restartEngine().catch(() => undefined)
   })
 
   attachExistingBtn.addEventListener("click", () => {
     showRemotePanel = false
     showOnly("boot")
-    bootHeadline.textContent = "正在连接本地运行中的实例..."
-    void api.switchToLocalMode({ attachIfRunning: true }).catch(() => undefined)
+    const isWslMode = latestSnapshot?.mode === "wsl" || isWin
+    bootHeadline.textContent = isWslMode ? "正在连接 WSL 运行中的实例..." : "正在连接本地运行中的实例..."
+    const call = isWslMode
+      ? api.switchToWslMode({ attachIfRunning: true })
+      : api.switchToLocalMode({ attachIfRunning: true })
+    void call.catch(() => undefined)
   })
 
   const handleSwitchLocal = () => {
     showRemotePanel = false
     showOnly("boot")
-    bootHeadline.textContent = "正在切换至本地托管引擎..."
-    void api.switchToLocalMode().catch(() => undefined)
+    bootHeadline.textContent = isWin ? "正在切换至 WSL2 托管引擎..." : "正在切换至本地托管引擎..."
+    const call = isWin ? api.switchToWslMode() : api.switchToLocalMode()
+    void call.catch(() => undefined)
   }
 
   switchLocalBtn.addEventListener("click", handleSwitchLocal)
