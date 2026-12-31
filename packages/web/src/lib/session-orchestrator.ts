@@ -16,6 +16,7 @@ export class SessionOrchestrator {
   private supervisor: SessionSupervisor | null = null
   private visibilityHandler: (() => void) | null = null
   private repoId: string | null = null
+  private desiredActiveSession: { sessionId: string; repoId?: string | null } | null = null
   private readonly WorkerCtor: typeof SessionWorker
   private readonly DispatcherCtor: typeof GlobalEventDispatcher
   private readonly SupervisorCtor: typeof SessionSupervisor
@@ -76,6 +77,13 @@ export class SessionOrchestrator {
       }
     }
     document.addEventListener("visibilitychange", this.visibilityHandler)
+
+    // Re-activate any pending cross-repo session that requested activation before
+    // App.tsx's activeRepoId effect finished switching the orchestrator to this repo.
+    const desired = this.desiredActiveSession
+    if (desired && (!desired.repoId || desired.repoId === repoId)) {
+      this.activateSession(desired.sessionId, repoId)
+    }
   }
 
   stop(): void {
@@ -83,6 +91,7 @@ export class SessionOrchestrator {
     this.dispatcher = null
     this.supervisor?.stop()
     this.supervisor = null
+    this.repoId = null
     for (const worker of this.workers.values()) worker.stop()
     this.workers.clear()
     if (this.visibilityHandler) {
@@ -91,8 +100,13 @@ export class SessionOrchestrator {
     }
   }
 
-  activateSession(sessionId: string): void {
-    if (!this.repoId || !sessionId) return
+  activateSession(sessionId: string, expectedRepoId?: string | null): void {
+    if (!sessionId) return
+    this.desiredActiveSession = { sessionId, repoId: expectedRepoId ?? null }
+    if (!this.repoId) return
+    // Guard against React child-before-parent effect ordering when switching repos:
+    // never fire a snapshot/worker against the old repo while activeRepoId is switching.
+    if (expectedRepoId && this.repoId !== expectedRepoId) return
     const repoId = this.repoId
     for (const w of this.workers.values()) {
       if (w.sessionId !== sessionId) w.deactivate()
@@ -107,6 +121,9 @@ export class SessionOrchestrator {
   }
 
   deactivateSession(sessionId: string): void {
+    if (this.desiredActiveSession?.sessionId === sessionId) {
+      this.desiredActiveSession = null
+    }
     this.workers.get(sessionId)?.deactivate()
   }
 

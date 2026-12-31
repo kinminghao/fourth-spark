@@ -8,6 +8,7 @@ import {
   getMessages,
   hydrateMessages,
   mergeReplayedMessages,
+  parseAntigravityStepsToTodos,
   resetForReplay,
   updateToSseBlocks,
 } from "../../../../src/runtimes/antigravity/event-adapter"
@@ -533,5 +534,73 @@ describe("Antigravity event adapter", () => {
     expect(merged.messages[3].id).toBe(`antigravity-assistant-${SHORT}-2`)
     expect(merged.messages[3].parts?.[0]?.content).toBe("recovered answer two")
     expect(merged.changed.map((m) => m.id)).toEqual([`antigravity-assistant-${SHORT}-2`])
+  })
+
+  test("extracts todos from update_steps tool calls, plan updates, and hydrated messages", () => {
+    const state = createSessionState(SESSION_ID)
+    beginTurn(state, "Fix metrics")
+
+    const blocks = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-steps-1",
+        name: "update_steps",
+        rawInput: {
+          steps: [
+            { title: "Repair backend", status: "done" },
+            { title: "Repair frontend", status: "in_progress" },
+            { title: "Run tests", status: "pending" },
+            { title: "Skipped item", status: "skipped" },
+          ],
+        },
+      }),
+    )
+
+    const todoBlock = blocks.find((b) => b.event === "todo.updated")
+    expect(todoBlock).toBeDefined()
+    expect(state.todos).toEqual([
+      { id: "antigravity-todo-1", content: "Repair backend", status: "completed", priority: "medium" },
+      { id: "antigravity-todo-2", content: "Repair frontend", status: "in_progress", priority: "medium" },
+      { id: "antigravity-todo-3", content: "Run tests", status: "pending", priority: "medium" },
+      { id: "antigravity-todo-4", content: "Skipped item", status: "cancelled", priority: "medium" },
+    ])
+    expect(props(todoBlock!).todos).toEqual(state.todos)
+
+    // Native ACP plan update also updates todos
+    const planBlocks = parseBlocks(
+      updateToSseBlocks(state, {
+        sessionUpdate: "plan",
+        entries: [
+          { content: "Step A", status: "completed", priority: "high" },
+          { content: "Step B", status: "inProgress" },
+        ],
+      }),
+    )
+    expect(planBlocks.find((b) => b.event === "todo.updated")).toBeDefined()
+    expect(state.todos).toEqual([
+      { id: "antigravity-todo-1", content: "Step A", status: "completed", priority: "high" },
+      { id: "antigravity-todo-2", content: "Step B", status: "in_progress", priority: "medium" },
+    ])
+
+    // Rehydrating persisted messages restores latest update_steps todos
+    const rehydrated = createSessionState(SESSION_ID)
+    hydrateMessages(rehydrated, [
+      {
+        id: `antigravity-assistant-${SHORT}-1`,
+        role: "assistant",
+        parts: [
+          {
+            id: "p-steps",
+            type: "tool-invocation",
+            toolName: "update_steps",
+            input: { steps: [{ title: "Restored step", status: "done" }] },
+          },
+        ],
+      },
+    ])
+    expect(rehydrated.todos).toEqual([
+      { id: "antigravity-todo-1", content: "Restored step", status: "completed", priority: "medium" },
+    ])
+    expect(parseAntigravityStepsToTodos(null)).toEqual([])
   })
 })

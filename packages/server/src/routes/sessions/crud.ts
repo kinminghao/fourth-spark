@@ -46,18 +46,26 @@ async function resolveLiveSessionStatus(
     }
   }
 
-  const [ws, sessionDirRow] = await Promise.all([
+  const [ws, sessionRow] = await Promise.all([
     resolveSessionWorkspace(sessionId).catch(() => null),
     db
-      .select({ directory: sessionsTable.directory })
+      .select({ directory: sessionsTable.directory, repoId: sessionsTable.repoId })
       .from(sessionsTable)
       .where(eq(sessionsTable.id, sessionId))
       .then((rows) => rows[0] ?? null)
       .catch(() => null),
   ])
+  // If a snapshot request arrives under a stale/different URL repoId (e.g. during cross-repo
+  // navigation), also inspect the session's true owning repo so an active busy turn is never
+  // misreported as idle ("ready").
+  if (sessionRow?.repoId && sessionRow.repoId !== repoId) {
+    for (const c of runtimeManager.listClients(sessionRow.repoId)) {
+      add(c)
+    }
+  }
   const extraDirs = new Set<string>()
   if (ws?.localPath) extraDirs.add(ws.localPath)
-  if (sessionDirRow?.directory) extraDirs.add(sessionDirRow.directory)
+  if (sessionRow?.directory) extraDirs.add(sessionRow.directory)
   for (const dir of extraDirs) {
     for (const c of [...candidates]) {
       try {

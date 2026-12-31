@@ -946,11 +946,12 @@ export function RunView({
     return matched?.contextLimit ?? DEFAULT_CONTEXT_LIMIT
   })()
 
+  const sessionRepoId = session?.repoId ?? activeRepoId
   useEffect(() => {
     if (!activeSessionId) return
-    orchestrator.activateSession(activeSessionId)
+    orchestrator.activateSession(activeSessionId, sessionRepoId)
     return () => orchestrator.deactivateSession(activeSessionId)
-  }, [activeSessionId])
+  }, [activeSessionId, sessionRepoId])
 
   useEffect(() => {
     if (status !== "busy" && status !== "retry") return

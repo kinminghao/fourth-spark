@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import type { GlobalEventDispatcher } from "../../src/lib/global-event-dispatcher"
 import { SessionOrchestrator } from "../../src/lib/session-orchestrator"
 import type { SessionSupervisor } from "../../src/lib/session-supervisor"
 import type { SessionWorker } from "../../src/lib/session-worker"
+import { useSessionStore } from "../../src/stores/session-store"
 
 const mockWorkerStop = mock()
 const mockWorkerActivate = mock()
@@ -89,5 +90,28 @@ describe("SessionOrchestrator", () => {
   test("deactivateSession is no-op for unknown session", () => {
     orchestrator.start("repo-1")
     expect(() => orchestrator.deactivateSession("unknown")).not.toThrow()
+  })
+
+  test("defers cross-repo activateSession until orchestrator switches to expectedRepoId", () => {
+    const refreshSpy = spyOn(useSessionStore.getState(), "refreshSessionData").mockResolvedValue(undefined)
+    try {
+      orchestrator.start("repo-old")
+      mockWorkerActivate.mockClear()
+      refreshSpy.mockClear()
+
+      // Child RunView effect fires before App.tsx switches orchestrator to repo-new:
+      // must NOT query snapshot against repo-old (which would misreport busy as idle/ready)
+      orchestrator.activateSession("child-ses-1", "repo-new")
+      expect(mockWorkerActivate).toHaveBeenCalledTimes(0)
+      expect(refreshSpy).toHaveBeenCalledTimes(0)
+
+      // Parent App.tsx effect restarts orchestrator on repo-new -> immediately activates child-ses-1
+      orchestrator.start("repo-new")
+      expect(mockWorkerActivate).toHaveBeenCalledTimes(1)
+      expect(refreshSpy).toHaveBeenCalledTimes(1)
+      expect(refreshSpy).toHaveBeenCalledWith("repo-new", "child-ses-1")
+    } finally {
+      refreshSpy.mockRestore()
+    }
   })
 })
