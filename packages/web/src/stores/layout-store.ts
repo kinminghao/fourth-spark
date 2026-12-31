@@ -3,6 +3,7 @@ import type { GuideSection } from "../components/guide-steps"
 
 const NAV_KEY = "fs-nav-collapsed"
 const SESSION_PANEL_KEY = "fs-session-panel-collapsed"
+const COMMANDER_PANEL_KEY = "fs-commander-panel-collapsed"
 const SIDE_PANEL_KEY = "fs-side-panel-open"
 const RUN_VIEW_MODE_KEY = "fs-run-view-mode"
 
@@ -15,12 +16,14 @@ function loadRunViewMode(): RunViewMode {
 interface LayoutState {
   navCollapsed: boolean
   sessionPanelCollapsed: boolean
+  commanderPanelCollapsed: boolean
   sidePanelOpen: boolean
   runViewMode: RunViewMode
   guideTourOpen: boolean
   guideTourSection: GuideSection | null
   toggleNav: () => void
   toggleSessionPanel: () => void
+  toggleCommanderPanel: () => void
   toggleSidePanel: () => void
   setSidePanelOpen: (open: boolean) => void
   setRunViewMode: (mode: RunViewMode) => void
@@ -32,6 +35,7 @@ interface LayoutState {
 export const useLayoutStore = create<LayoutState>((set) => ({
   navCollapsed: localStorage.getItem(NAV_KEY) === "true",
   sessionPanelCollapsed: localStorage.getItem(SESSION_PANEL_KEY) === "true",
+  commanderPanelCollapsed: localStorage.getItem(COMMANDER_PANEL_KEY) === "true",
   sidePanelOpen: localStorage.getItem(SIDE_PANEL_KEY) === "true",
   runViewMode: loadRunViewMode(),
   guideTourOpen: false,
@@ -58,6 +62,14 @@ export const useLayoutStore = create<LayoutState>((set) => ({
       const next = !state.sessionPanelCollapsed
       localStorage.setItem(SESSION_PANEL_KEY, String(next))
       return { sessionPanelCollapsed: next }
+    })
+  },
+
+  toggleCommanderPanel() {
+    set((state) => {
+      const next = !state.commanderPanelCollapsed
+      localStorage.setItem(COMMANDER_PANEL_KEY, String(next))
+      return { commanderPanelCollapsed: next }
     })
   },
 

@@ -10,6 +10,7 @@ import {
   GitFork,
   Info,
   Loader2,
+  Menu,
   Monitor,
   PanelRight,
   Plus,
@@ -27,7 +28,16 @@ import { CommanderFleetPanel, type CommanderFleetSummary } from "../components/c
 import { type CommanderNodesHealthSummary, CommanderNodesPanel } from "../components/commander/CommanderNodesPanel"
 import { CommanderSettingsPanel } from "../components/commander/CommanderSettingsPanel"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
+import {
+  CollapsibleSessionSidebar,
+  filterAndSortSessions,
+  type SessionFilter,
+  SessionListItem,
+  SessionListPanel,
+  useFirstVisitSwipePeekHint,
+} from "../components/SessionListPanel"
 import { EmptyState, RuntimeBadge, StatusPill } from "../components/ui"
+import { useSwipeDrawer } from "../hooks/use-swipe-drawer"
 import type {
   Message as ApiMessage,
   CommanderApproval,
@@ -45,6 +55,7 @@ import type {
 import * as api from "../lib/api-client"
 import { COMMANDER_WORKSPACE_ID } from "../lib/api-client"
 import { getConfigControls } from "../lib/session-config"
+import { useDraftStore } from "../stores/draft-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { useToastStore } from "../stores/toast-store"
 
@@ -182,6 +193,9 @@ export function CommanderPage() {
   const addToast = useToastStore((s) => s.addToast)
   const viewMode = useLayoutStore((s) => s.runViewMode)
   const setViewMode = useLayoutStore((s) => s.setRunViewMode)
+  const commanderPanelCollapsed = useLayoutStore((s) => s.commanderPanelCollapsed)
+  const toggleCommanderPanel = useLayoutStore((s) => s.toggleCommanderPanel)
+  const showPeekHint = useFirstVisitSwipePeekHint()
 
   const activeTab = resolveCommanderTab(location.pathname)
 
@@ -220,9 +234,26 @@ export function CommanderPage() {
   const [updatingConfigId, setUpdatingConfigId] = useState<string | null>(null)
 
   // Composer & UI state
-  const [draft, setDraft] = useState("")
+  const [newThreadDraft, setNewThreadDraft] = useState("")
+  const sessionDraft = useDraftStore((s) => (selectedSessionId ? (s.drafts[selectedSessionId] ?? "") : ""))
+  const setSessionDraft = useDraftStore((s) => s.setDraft)
+  const clearSessionDraft = useDraftStore((s) => s.clearDraft)
+  const draft = selectedSessionId ? sessionDraft : newThreadDraft
+  const setDraft = useCallback(
+    (value: string) => {
+      if (selectedSessionId) {
+        setSessionDraft(selectedSessionId, value)
+      } else {
+        setNewThreadDraft(value)
+      }
+    },
+    [selectedSessionId, setSessionDraft],
+  )
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [sessionFilter, setSessionFilter] = useState<SessionFilter>("active")
+  const [sessionSearch, setSessionSearch] = useState("")
+  const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false)
   const [rightPanelOpen, setRightPanelOpen] = useState(true)
   const [rightTab, setRightTab] = useState<"approvals" | "delegations">("approvals")
   const [approvalFilter, setApprovalFilter] = useState<"pending" | "all">("pending")
@@ -471,14 +502,17 @@ export function CommanderPage() {
           ...(!usesSessionConfig && openCodeVariant ? { variant: openCodeVariant } : {}),
           ...(configOptions && configOptions.length > 0 ? { configOptions } : {}),
         })
-        setDraft("")
+        setNewThreadDraft("")
         selectSession(created.id)
         setSessionStatus("busy")
         await loadGovernance(false)
         await loadConversation(created.id, COMMANDER_WORKSPACE_ID, false)
       } else {
+        if (activeSessionSummary?.completedAt) {
+          setSessions((prev) => prev.map((s) => (s.id === selectedSessionId ? { ...s, completedAt: null } : s)))
+        }
         await api.sendMessage(activeRepoId, selectedSessionId, text)
-        setDraft("")
+        clearSessionDraft(selectedSessionId)
         setSessionStatus("busy")
         await loadConversation(selectedSessionId, activeRepoId, true)
       }
@@ -528,6 +562,76 @@ export function CommanderPage() {
     [activeSessionConfig],
   )
 
+  const handleRenameSession = useCallback(
+    async (session: CommanderSessionSummary, title: string) => {
+      const targetRepoId = session.repoId || COMMANDER_WORKSPACE_ID
+      setSessions((prev) => prev.map((s) => (s.id === session.id ? { ...s, title } : s)))
+      setActiveSession((prev) => (prev && prev.id === session.id ? { ...prev, title } : prev))
+      try {
+        await api.renameSession(targetRepoId, session.id, title)
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "重命名失败", "error")
+        await loadGovernance(false)
+      }
+    },
+    [addToast, loadGovernance],
+  )
+
+  const handleToggleCompleteSession = useCallback(
+    async (session: CommanderSessionSummary) => {
+      const targetRepoId = session.repoId || COMMANDER_WORKSPACE_ID
+      const completedAt = session.completedAt ? null : Date.now()
+      setSessions((prev) => prev.map((s) => (s.id === session.id ? { ...s, completedAt } : s)))
+      try {
+        await api.updateSessionCompleted(targetRepoId, session.id, completedAt)
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "更新完成状态失败", "error")
+        await loadGovernance(false)
+      }
+    },
+    [addToast, loadGovernance],
+  )
+
+  const handleTogglePinSession = useCallback(
+    async (session: CommanderSessionSummary) => {
+      const targetRepoId = session.repoId || COMMANDER_WORKSPACE_ID
+      const pinnedAt = session.pinnedAt ? null : Date.now()
+      setSessions((prev) => prev.map((s) => (s.id === session.id ? { ...s, pinnedAt } : s)))
+      try {
+        await api.updateSessionPinned(targetRepoId, session.id, pinnedAt)
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "更新置顶状态失败", "error")
+        await loadGovernance(false)
+      }
+    },
+    [addToast, loadGovernance],
+  )
+
+  const visibleSessions = useMemo(
+    () =>
+      filterAndSortSessions(sessions, {
+        filter: sessionFilter,
+        search: sessionSearch,
+        getSearchTexts: (s) => [s.customAgentName, s.runtimeType],
+      }),
+    [sessions, sessionFilter, sessionSearch],
+  )
+
+  const pendingApprovalsBySession = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const a of approvals) {
+      if (a.status === "pending") {
+        map.set(a.sessionId, (map.get(a.sessionId) ?? 0) + 1)
+      }
+    }
+    return map
+  }, [approvals])
+
+  const consoleSwipeHandlers = useSwipeDrawer({
+    onSwipeRight: () => setMobileSessionsOpen(true),
+    disabled: mobileSessionsOpen || activeTab !== "console",
+  })
+
   const pendingApprovals = useMemo(() => approvals.filter((a) => a.status === "pending"), [approvals])
   const sessionPendingApprovals = useMemo(
     () => (selectedSessionId ? pendingApprovals.filter((a) => a.sessionId === selectedSessionId) : []),
@@ -576,20 +680,18 @@ export function CommanderPage() {
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {activeTab === "console" && sessions.length > 0 && (
-              <select
-                aria-label="切换指挥线程"
-                value={selectedSessionId ?? ""}
-                onChange={(e) => selectSession(e.target.value || null)}
-                className="max-w-[160px] rounded-lg border border-line bg-base px-2 py-1 text-xs text-fg focus:border-blue-500 focus:outline-none md:hidden"
+            {activeTab === "console" && (
+              <button
+                type="button"
+                aria-label="打开指挥线程列表"
+                onClick={() => setMobileSessionsOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg-2 hover:bg-elevated md:hidden"
               >
-                <option value="">新建指挥线程</option>
-                {sessions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.title || "未命名指挥线程"}
-                  </option>
-                ))}
-              </select>
+                <Menu className="h-3.5 w-3.5 text-fg-4" />
+                <span className="max-w-[120px] truncate">
+                  {activeSessionSummary?.title || `指挥线程 (${visibleSessions.length})`}
+                </span>
+              </button>
             )}
 
             {bootstrap && (
@@ -766,67 +868,71 @@ export function CommanderPage() {
         <CommanderSettingsPanel commanders={commanders} onSaved={() => loadGovernance(false)} />
       ) : (
         /* Main 3-Pane Body */
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Left Sidebar: Commander Threads */}
-          <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-surface/60 md:flex">
-            <div className="flex items-center justify-between border-b border-line px-3 py-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-4">
-                指挥线程 ({sessions.length})
-              </span>
-            </div>
-            <div className="flex-1 space-y-1 overflow-y-auto p-2">
-              {sessions.length === 0 ? (
-                <div className="px-2 py-8 text-center text-xs text-fg-5">
-                  还没有指挥线程，在右侧下达第一条目标即可启动。
-                </div>
-              ) : (
-                sessions.map((s) => {
-                  const isSelected = s.id === selectedSessionId
-                  const pendingCount = pendingApprovals.filter((a) => a.sessionId === s.id).length
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => selectSession(s.id)}
-                      className={clsx(
-                        "flex w-full flex-col rounded-lg border px-2.5 py-2 text-left transition-colors",
-                        isSelected
-                          ? "border-blue-500/40 bg-blue-500/10"
-                          : "border-transparent hover:border-line hover:bg-elevated/60",
-                      )}
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={clsx(
-                            "h-2 w-2 shrink-0 rounded-full",
-                            s.status === "busy" || s.status === "retry"
-                              ? "animate-pulse bg-amber-500"
-                              : s.status === "error"
-                                ? "bg-red-500"
-                                : "bg-emerald-500",
-                          )}
-                        />
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg">
-                          {s.title || "未命名指挥线程"}
-                        </span>
-                        {pendingCount > 0 && (
-                          <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-400">
-                            {pendingCount}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[10px] text-fg-5">
-                        <span className="truncate">{s.customAgentName ?? "总指挥官"}</span>
-                        <span>·</span>
-                        <span className="font-mono">{s.runtimeType}</span>
-                        <span className="ml-auto shrink-0">{formatRelative(s.timeUpdated)}</span>
-                      </div>
-                    </button>
-                  )
-                })
-              )}
-            </div>
-          </aside>
+        <div className="flex min-h-0 flex-1 overflow-hidden" {...consoleSwipeHandlers}>
+          {/* Left Sidebar: Commander Threads (shared with RunPage) */}
+          <CollapsibleSessionSidebar
+            collapsed={commanderPanelCollapsed}
+            onToggleCollapsed={toggleCommanderPanel}
+            mobileOpen={mobileSessionsOpen}
+            onCloseMobile={() => setMobileSessionsOpen(false)}
+            expandTitle="展开指挥线程"
+            collapseTitle="收起指挥线程"
+            renderPanel={({ onCloseMobile }) => (
+              <SessionListPanel
+                title="指挥线程"
+                icon={<Compass className="h-3.5 w-3.5" />}
+                filter={sessionFilter}
+                onFilterChange={setSessionFilter}
+                filterAriaLabel="筛选指挥线程"
+                search={sessionSearch}
+                onSearchChange={setSessionSearch}
+                searchPlaceholder="搜索指挥线程…"
+                onNew={() => {
+                  selectSession(null)
+                  onCloseMobile?.()
+                }}
+                newButtonTitle="新建指挥线程"
+                isEmpty={visibleSessions.length === 0}
+                emptyIcon={<Compass className="h-4 w-4" />}
+                emptyTitle={
+                  sessions.length === 0
+                    ? "暂无指挥线程"
+                    : sessionSearch.trim()
+                      ? "没有匹配的指挥线程"
+                      : "暂无进行中的指挥线程"
+                }
+                emptyDescription={
+                  sessions.length === 0
+                    ? "点击右上角 + 或在右侧下达目标即可启动"
+                    : sessionSearch.trim()
+                      ? "尝试更换搜索关键词"
+                      : "可切换「全部」查看已完成的指挥线程"
+                }
+              >
+                {visibleSessions.map((s, idx) => (
+                  <SessionListItem
+                    key={s.id}
+                    session={s}
+                    isActive={s.id === selectedSessionId}
+                    peekHint={showPeekHint && idx === 0}
+                    status={s.status}
+                    defaultTitle="未命名指挥线程"
+                    defaultAgentLabel="总指挥官"
+                    agentLabel={s.customAgentName ?? (s.agent?.trim() || "总指挥官")}
+                    customAgentId={s.customAgentId}
+                    pendingBadgeCount={pendingApprovalsBySession.get(s.id)}
+                    onSelect={() => {
+                      selectSession(s.id)
+                      onCloseMobile?.()
+                    }}
+                    onRename={(title) => void handleRenameSession(s, title)}
+                    onToggleComplete={() => void handleToggleCompleteSession(s)}
+                    onTogglePin={() => void handleTogglePinSession(s)}
+                  />
+                ))}
+              </SessionListPanel>
+            )}
+          />
 
           {/* Center Pane: Conversation or Launchpad */}
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
