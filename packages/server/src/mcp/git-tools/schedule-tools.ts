@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server"
-import { asc, eq, lt } from "drizzle-orm"
 import { z } from "zod"
 import { db } from "../../db/index"
 import { customAgents } from "../../db/schema"
+import { type CollaboratorAgentDetail, loadCollaboratorAgents } from "../../lib/agent-roster"
 import { getDefaultTimezone } from "../../lib/cron"
 import {
   createScheduledTask,
@@ -12,8 +12,13 @@ import {
   triggerScheduledTaskNow,
   updateScheduledTask,
 } from "../../lib/scheduled-task-service"
+import { DEFAULT_AGENT_ID } from "../../lib/system-agents"
 import { logger } from "../../middleware/logger"
 import { errorResult, resolveRepoId, textResult } from "./helpers"
+
+export interface ScheduleToolDeps {
+  listAgents?: () => Promise<CollaboratorAgentDetail[]>
+}
 
 async function resolveCustomAgentId(
   agentIdOrName: string | undefined,
@@ -52,39 +57,38 @@ function parseRunAt(runAt?: string | number, delaySeconds?: number): number | nu
   return null
 }
 
-export function registerScheduleTools(server: McpServer, repoId: string, sessionId?: string): void {
+export function registerScheduleTools(
+  server: McpServer,
+  repoId: string,
+  sessionId?: string,
+  deps?: ScheduleToolDeps,
+): void {
   // ── list_agents ──────────────────────────────────────────────────────────
   server.registerTool(
     "list_agents",
     {
       description:
-        "List all available collaborator Custom Agents in Fourth Spark (id, name, description, runtimeType) for assigning scheduled tasks",
-      inputSchema: z.object({}),
+        "List available collaborator Custom Agents in Fourth Spark with their full capability profiles (id, name, description, role, isDefault, canDispatchAsWorker, runtimeType, baseAgent, model/variant/mode, per-runtime configs, attached prompt fragments, systemPromptPreview, memoryEnabled, activeMemoryCount) for choosing the right worker in dispatch_task or create_scheduled_task.",
+      inputSchema: z.object({
+        role: z
+          .enum(["all", "worker", "commander"])
+          .optional()
+          .describe("Optional role filter: 'all' (default), 'worker' (dispatchable workers only), or 'commander'."),
+      }),
     },
-    async () => {
+    async ({ role }) => {
       try {
-        const rows = await db
-          .select({
-            id: customAgents.id,
-            name: customAgents.name,
-            description: customAgents.description,
-            role: customAgents.role,
-            runtimeType: customAgents.runtimeType,
-            baseAgent: customAgents.baseAgent,
-            isSystem: customAgents.isSystem,
-          })
-          .from(customAgents)
-          .where(lt(customAgents.isSystem, 2))
-          .orderBy(asc(customAgents.sortOrder), asc(customAgents.name))
+        const all = await (deps?.listAgents ? deps.listAgents() : loadCollaboratorAgents({ includeCommanders: true }))
+        const filtered =
+          role === "worker"
+            ? all.filter((a) => a.role !== "commander")
+            : role === "commander"
+              ? all.filter((a) => a.role === "commander")
+              : all
         return textResult({
-          agents: rows.map((a) => ({
-            id: a.id,
-            name: a.name,
-            description: a.description,
-            role: a.role ?? "worker",
-            runtimeType: a.runtimeType,
-            baseAgent: a.baseAgent,
-          })),
+          defaultWorkerAgentId: DEFAULT_AGENT_ID,
+          count: filtered.length,
+          agents: filtered,
         })
       } catch (err) {
         return errorResult(String(err))

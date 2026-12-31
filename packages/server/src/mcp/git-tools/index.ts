@@ -1,9 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import type { McpToolProvider, ToolContext } from "../../core/types"
+import { loadCollaboratorAgents, toAgentInstructionSummary } from "../../lib/agent-roster"
 import { listRepoProfiles } from "../../lib/commander-repo-profile-service"
 import { COMMANDER_WORKSPACE_ID, isCommanderSession } from "../../lib/commander-service"
 import { listClusterNodes } from "../../lib/delegation-service"
 import {
+  type AgentInstructionSummary,
   buildCommanderFleetSummary,
   buildMcpInstructions,
   type ClusterNodeInstructionSummary,
@@ -16,7 +18,7 @@ import { registerDelegationTools } from "./delegation-tools"
 import { registerIssueTools } from "./issue-tools"
 import { registerPrTools } from "./pr-tools"
 import { loadRepoCatalog, type RepoToolDeps, registerRepoTools } from "./repo-tools"
-import { registerScheduleTools } from "./schedule-tools"
+import { registerScheduleTools, type ScheduleToolDeps } from "./schedule-tools"
 
 export const gitToolProvider: McpToolProvider = {
   id: "fourth-spark-git",
@@ -41,6 +43,10 @@ export interface BuildGitMcpServerOptions {
   isCommander?: boolean
   /** Override Layer 0 fleet summary (used in unit tests without a live DB). */
   fleetSummary?: CommanderFleetSummary
+  /** Override collaborator agent summaries injected into Commander instructions (used in unit tests without a live DB). */
+  collaboratorAgents?: readonly AgentInstructionSummary[]
+  /** Override schedule/agent tool dependencies (used in unit tests without a live DB). */
+  scheduleDeps?: ScheduleToolDeps
 }
 
 export async function buildGitMcpServer(
@@ -82,9 +88,26 @@ export async function buildGitMcpServer(
     ])
 
     commanderMode = isCmd
+    const collaboratorAgents =
+      opts?.collaboratorAgents !== undefined
+        ? opts.collaboratorAgents
+        : commanderMode
+          ? opts?.scheduleDeps?.listAgents
+            ? await opts.scheduleDeps
+                .listAgents()
+                .then((rows) => rows.map(toAgentInstructionSummary))
+                .catch(() => undefined)
+            : useIsolatedDeps
+              ? undefined
+              : await loadCollaboratorAgents({ includeCommanders: false })
+                  .then((rows) => rows.map(toAgentInstructionSummary))
+                  .catch(() => undefined)
+          : undefined
+
     instructions = buildMcpInstructions(repoId, catalog, clusterNodes, {
       isCommander: commanderMode,
       fleetSummary,
+      collaboratorAgents,
     })
   } catch (err) {
     logger.warn({ err, repoId }, "MCP: failed to build dynamic repository instructions, falling back to static")
@@ -101,11 +124,11 @@ export async function buildGitMcpServer(
     },
   )
 
-  if (useIsolatedDeps || opts?.profileDeps) {
+  if (useIsolatedDeps || opts?.profileDeps || opts?.scheduleDeps) {
     registerRepoTools(server, repoId, sessionId, opts?.repoDeps)
     registerIssueTools(server, repoId, sessionId)
     registerPrTools(server, repoId, sessionId)
-    registerScheduleTools(server, repoId, sessionId)
+    registerScheduleTools(server, repoId, sessionId, opts?.scheduleDeps)
     registerDelegationTools(server, repoId, sessionId)
     registerCommanderProfileTools(server, repoId, sessionId, opts?.profileDeps)
     if (commanderMode) {

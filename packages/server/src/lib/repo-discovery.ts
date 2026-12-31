@@ -565,9 +565,85 @@ export interface CommanderFleetSummary {
   domainCounts: readonly DomainGroupCount[]
 }
 
+export interface AgentInstructionSummary {
+  id: string
+  name: string
+  description: string
+  role: string
+  isDefault?: boolean
+  runtimeType?: string | null
+  model?: string | null
+  mode?: string | null
+  runtimeConfigs?: Record<
+    string,
+    { baseAgent?: string | null; model?: string | null; variant?: string | null; mode?: string | null } | undefined
+  > | null
+  repoId?: string | null
+  memoryEnabled?: boolean
+  activeMemoryCount?: number
+  fragmentNames?: readonly string[]
+  hasSystemPrompt?: boolean
+  systemPromptPreview?: string | null
+}
+
 export interface BuildMcpInstructionsOptions {
   isCommander?: boolean
   fleetSummary?: CommanderFleetSummary
+  collaboratorAgents?: readonly AgentInstructionSummary[]
+}
+
+const MAX_AGENTS_IN_INSTRUCTIONS = 12
+
+function formatCollaboratorAgentLine(agent: AgentInstructionSummary): string {
+  const tags: string[] = []
+  if (agent.isDefault) tags.push("default")
+  tags.push(`runtime: ${agent.runtimeType || "auto"}`)
+
+  const configuredRuntimes = agent.runtimeConfigs ? Object.entries(agent.runtimeConfigs) : []
+  const activeCfg = agent.runtimeType ? agent.runtimeConfigs?.[agent.runtimeType] : undefined
+  const model = activeCfg?.model || agent.model
+  const mode = activeCfg?.mode || agent.mode
+  if (model) tags.push(`model: ${model}`)
+  if (mode) tags.push(`mode: ${mode}`)
+  if (!agent.runtimeType && configuredRuntimes.length > 0) {
+    tags.push(`profiles: ${configuredRuntimes.map(([rt]) => rt).join("/")}`)
+  }
+  if (agent.fragmentNames && agent.fragmentNames.length > 0) {
+    const shownFrags = agent.fragmentNames.slice(0, 3).join(", ")
+    const suffix = agent.fragmentNames.length > 3 ? ` +${agent.fragmentNames.length - 3}` : ""
+    tags.push(`fragments: ${shownFrags}${suffix}`)
+  }
+  if (agent.memoryEnabled) {
+    const count = agent.activeMemoryCount ?? 0
+    tags.push(count > 0 ? `memory: ${count}` : "memory: on")
+  }
+  if (agent.repoId) tags.push(`repo: ${agent.repoId}`)
+
+  const rawDetail = agent.description?.trim() || agent.systemPromptPreview?.trim() || ""
+  const compactDetail = rawDetail.replace(/\s+/g, " ")
+  const detail =
+    compactDetail.length > 90 ? ` — ${compactDetail.slice(0, 89)}…` : compactDetail ? ` — ${compactDetail}` : ""
+
+  return `- **${agent.name}** (\`${agent.id}\`) [${tags.join(" | ")}]${detail}`
+}
+
+function buildCollaboratorAgentLines(collaboratorAgents?: readonly AgentInstructionSummary[]): string[] {
+  if (!collaboratorAgents || collaboratorAgents.length === 0) return []
+  const workers = collaboratorAgents.filter((a) => a.role !== "commander")
+  if (workers.length === 0) return []
+
+  const shown = workers.slice(0, MAX_AGENTS_IN_INSTRUCTIONS)
+  const lines = [
+    "",
+    `Collaborator Worker Agents (${workers.length} available — pass \`agent\` in \`dispatch_task\` to choose a specialist; omit \`agent\` to auto-assign the default worker \`system-default\`; call \`list_agents\` for full prompts & runtime configs):`,
+    ...shown.map(formatCollaboratorAgentLine),
+  ]
+  if (workers.length > MAX_AGENTS_IN_INSTRUCTIONS) {
+    lines.push(
+      `- ... and ${workers.length - MAX_AGENTS_IN_INSTRUCTIONS} more worker agents. Call \`list_agents\` for the complete roster.`,
+    )
+  }
+  return lines
 }
 
 export function buildCommanderFleetSummary(
@@ -616,6 +692,7 @@ function buildCommanderLayer0Instructions(
   catalog: readonly RepoCatalogEntry[],
   clusterNodes?: readonly ClusterNodeInstructionSummary[],
   fleetSummary?: CommanderFleetSummary,
+  collaboratorAgents?: readonly AgentInstructionSummary[],
 ): string {
   const fallbackLogicalTotal = (() => {
     if (clusterNodes && clusterNodes.length > 0) {
@@ -657,6 +734,7 @@ function buildCommanderLayer0Instructions(
     "- Layer 1 (`list_repo_profiles`): compact fleet directory filterable by `query`, `domain`, `env_tag`, `peer`, `status`. Call only when locating target repos or decomposing cross-repo tasks.",
     "- Layer 2 (`get_repo_profile`): full 6-section repo profile (positioning, capabilities, stack/env, relations, verify commands, redlines, human notes, instances). Call before dispatching work or writing `acceptance_criteria`.",
     "- Maintenance: `refresh_repo_profile` (trigger async L0 exploration), `update_repo_profile_notes` (save redlines/domain/notes in protected human fields).",
+    ...buildCollaboratorAgentLines(collaboratorAgents),
     "",
     "Tools:",
     "- Read-only cross-repo & cross-peer inspection (`peer~<peerId>~<repoId>` supported): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`; local workspace search: `search_workspace`.",
@@ -675,7 +753,7 @@ export function buildMcpInstructions(
   const isCommander = opts?.isCommander || isCommanderWorkspace
 
   if (isCommanderWorkspace) {
-    return buildCommanderLayer0Instructions(catalog, clusterNodes, opts?.fleetSummary)
+    return buildCommanderLayer0Instructions(catalog, clusterNodes, opts?.fleetSummary, opts?.collaboratorAgents)
   }
 
   const lines: string[] = [
@@ -727,6 +805,7 @@ export function buildMcpInstructions(
 
   if (isCommander) {
     lines.push(
+      ...buildCollaboratorAgentLines(opts?.collaboratorAgents),
       "",
       "Commander Human Gate & Approval Tools:",
       "- `request_human_approval`: push a structured decision card (gate_type: `plan` | `escalation` | `merge` | `external`, risk_level: `L0`–`L3`, title, 1-minute summary, objective evidence, risks, optional options) to the human's Commander Inbox and pause until they approve or reject.",

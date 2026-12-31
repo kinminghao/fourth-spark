@@ -132,7 +132,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
           .string()
           .optional()
           .describe(
-            "Optional Custom Agent ID or name to execute the sub-task (call list_agents to inspect available collaborators).",
+            "Optional collaborator Worker Agent ID or name to execute the sub-task (review Collaborator Worker Agents in instructions or call list_agents to inspect each agent's specialization, runtime, model, fragments, and prompt). If omitted, Fourth Spark automatically assigns the default worker agent (system-default / 默认助手) instead of running a bare unassigned session.",
           ),
         runtime_type: z
           .enum(["opencode", "claude-code", "antigravity", "codex"])
