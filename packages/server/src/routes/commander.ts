@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray, or } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm"
 import { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { z } from "zod"
@@ -240,7 +240,24 @@ function toCommanderNodeSummary(node: ClusterNodeInfo): CommanderNodeSummary {
   }
 }
 
-async function listCommanderSessionRows(limit = 50) {
+export const COMMANDER_SESSIONS_LIMIT = 200
+
+export function sortCommanderSessionRows<
+  T extends { pinnedAt?: number | null; timeUpdated?: number | null; timeCreated?: number | null },
+>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => {
+    const pa = typeof a.pinnedAt === "number" ? a.pinnedAt : undefined
+    const pb = typeof b.pinnedAt === "number" ? b.pinnedAt : undefined
+    if (pa && !pb) return -1
+    if (!pa && pb) return 1
+    if (pa && pb) return pb - pa
+    const ta = a.timeUpdated ?? a.timeCreated ?? 0
+    const tb = b.timeUpdated ?? b.timeCreated ?? 0
+    return tb - ta
+  })
+}
+
+async function listCommanderSessionRows(limit = COMMANDER_SESSIONS_LIMIT) {
   const commanderAgents = await db
     .select({ id: customAgents.id, name: customAgents.name })
     .from(customAgents)
@@ -248,10 +265,16 @@ async function listCommanderSessionRows(limit = 50) {
   const commanderAgentIds = commanderAgents.map((a) => a.id)
   const agentNameMap = new Map(commanderAgents.map((a) => [a.id, a.name]))
 
-  const whereClause =
+  const scopeClause =
     commanderAgentIds.length > 0
       ? or(eq(sessionsTable.repoId, COMMANDER_WORKSPACE_ID), inArray(sessionsTable.customAgentId, commanderAgentIds))
       : eq(sessionsTable.repoId, COMMANDER_WORKSPACE_ID)
+
+  const whereClause = and(
+    scopeClause,
+    isNull(sessionsTable.parentId),
+    sql`${sessionsTable.title} NOT LIKE '[internal]%'`,
+  )
 
   const rows = await db
     .select({
@@ -269,42 +292,57 @@ async function listCommanderSessionRows(limit = 50) {
     })
     .from(sessionsTable)
     .where(whereClause)
-    .orderBy(desc(sessionsTable.timeUpdated))
+    .orderBy(sql`${sessionsTable.pinnedAt} DESC NULLS LAST`, desc(sessionsTable.timeUpdated))
     .limit(limit)
 
-  const titled = rows.map((r) => ({
-    ...r,
-    title: r.title ?? "",
-  }))
+  const titled = rows
+    .filter((r) => !r.title?.startsWith("[internal]"))
+    .map((r) => ({
+      ...r,
+      title: r.title ?? "",
+    }))
   await fillDerivedSessionTitles(titled)
 
+  const repoIdsForStatus = new Set<string>([COMMANDER_WORKSPACE_ID])
+  for (const row of titled) {
+    if (row.repoId) repoIdsForStatus.add(row.repoId)
+  }
+
   const liveStatuses = new Map<string, string>()
-  for (const client of runtimeManager.listClients(COMMANDER_WORKSPACE_ID)) {
-    try {
-      const map = await client.getSessionStatus()
-      for (const [sid, st] of Object.entries(map)) {
-        if (st?.type) liveStatuses.set(sid, st.type)
+  for (const repoId of repoIdsForStatus) {
+    for (const client of runtimeManager.listClients(repoId)) {
+      try {
+        const map = await client.getSessionStatus()
+        for (const [sid, st] of Object.entries(map)) {
+          if (!st?.type) continue
+          const prev = liveStatuses.get(sid)
+          if (st.type === "busy" || st.type === "retry" || !prev || (prev === "idle" && st.type === "error")) {
+            liveStatuses.set(sid, st.type)
+          }
+        }
+      } catch {
+        // ignore runtime status failures
       }
-    } catch {
-      // ignore runtime status failures
     }
   }
 
-  return titled.map((s) => ({
-    id: s.id,
-    repoId: s.repoId ?? COMMANDER_WORKSPACE_ID,
-    customAgentId: s.customAgentId ?? null,
-    customAgentName: s.customAgentId ? (agentNameMap.get(s.customAgentId) ?? null) : null,
-    title: s.title,
-    agent: s.agent ?? null,
-    runtimeType: s.runtimeType,
-    cost: s.cost,
-    status: liveStatuses.get(s.id) ?? "idle",
-    completedAt: s.completedAt ?? null,
-    pinnedAt: s.pinnedAt ?? null,
-    timeCreated: s.timeCreated,
-    timeUpdated: s.timeUpdated,
-  }))
+  return sortCommanderSessionRows(
+    titled.map((s) => ({
+      id: s.id,
+      repoId: s.repoId ?? COMMANDER_WORKSPACE_ID,
+      customAgentId: s.customAgentId ?? null,
+      customAgentName: s.customAgentId ? (agentNameMap.get(s.customAgentId) ?? null) : null,
+      title: s.title,
+      agent: s.agent ?? null,
+      runtimeType: s.runtimeType,
+      cost: s.cost,
+      status: liveStatuses.get(s.id) ?? "idle",
+      completedAt: s.completedAt ?? null,
+      pinnedAt: s.pinnedAt ?? null,
+      timeCreated: s.timeCreated,
+      timeUpdated: s.timeUpdated,
+    })),
+  )
 }
 
 export interface CommanderRouteDeps {
@@ -381,7 +419,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
         .from(customAgents)
         .where(eq(customAgents.role, "commander"))
         .orderBy(asc(customAgents.sortOrder), asc(customAgents.createdAt)),
-      listCommanderSessionRows(50),
+      listCommanderSessionRows(COMMANDER_SESSIONS_LIMIT),
       listCommanderApprovals({ status: "pending", limit: 50 }),
       listClusterNodes().catch(() => []),
     ])
@@ -423,7 +461,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
 
   routes.get("/sessions", async (c) => {
     await ensureCommanderWorkspace()
-    const sessions = await listCommanderSessionRows(80)
+    const sessions = await listCommanderSessionRows(COMMANDER_SESSIONS_LIMIT)
     return c.json({ sessions })
   })
 

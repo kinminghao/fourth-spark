@@ -1,33 +1,29 @@
 import clsx from "clsx"
-import { Box, CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, Pin, Play, Plus, X } from "lucide-react"
-import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
+import { Play, X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { AgentBadge } from "../components/AgentBadge"
 import { FilePreviewContent } from "../components/FilePreviewContent"
 import { MarkdownContent } from "../components/MarkdownContent"
-import { PeerBadge } from "../components/PeerBadge"
 import { RunRepoTabBar, shortRepoName } from "../components/RunRepoTabBar"
 import { RunView } from "../components/RunView"
+import {
+  CollapsibleSessionSidebar,
+  filterAndSortSessions,
+  type SessionLinkedBadgeItem,
+  SessionListItem,
+  SessionListPanel,
+  useFirstVisitSwipePeekHint,
+} from "../components/SessionListPanel"
 import { type PreviewFileInfo, SidePanel } from "../components/SidePanel"
 import { SwipeDrawer } from "../components/SwipeDrawer"
-import {
-  ActiveIndicator,
-  EmptyState,
-  IconButton,
-  PanelHeader,
-  RuntimeBadge,
-  SearchInput,
-  SegmentedControl,
-} from "../components/ui"
 import { useSwipeDrawer } from "../hooks/use-swipe-drawer"
-import type { RuntimeInfo, Session, Todo } from "../lib/api-client"
+import type { RuntimeInfo } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { HIGHLIGHT_DURATION_MS, SCROLL_DELAY_MS } from "../lib/constants"
 import { getDirname } from "../lib/markdown-links"
-import { countCompletedTodos, normalizeTodoStatus } from "../lib/message-parts"
+import { countCompletedTodos } from "../lib/message-parts"
 import { resolveCapabilities } from "../lib/runtime-capabilities"
 import { useCustomAgentStore } from "../stores/custom-agent-store"
-import { useDraftStore } from "../stores/draft-store"
 import { useIssueStore } from "../stores/issue-store"
 import { useLayoutStore } from "../stores/layout-store"
 import { useRepoStore } from "../stores/repo-store"
@@ -52,522 +48,6 @@ function saveStoredRunScope(scopeRepoId: string | null): void {
   }
 }
 
-function sessionTime(session: Session): number {
-  if (typeof session.time?.updated === "number") return session.time.updated
-  if (typeof session.time?.created === "number") return session.time.created
-  if (session.createdAt) {
-    const parsed = Date.parse(session.createdAt)
-    return Number.isNaN(parsed) ? 0 : parsed
-  }
-  return 0
-}
-
-function formatWhen(session: Session): string {
-  const raw = sessionTime(session)
-  if (!raw) return ""
-  const ms = raw < 1_000_000_000_000 ? raw * 1000 : raw
-  const date = new Date(ms)
-  const sameDay = date.toDateString() === new Date().toDateString()
-  return sameDay
-    ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-}
-
-function copyText(text: string) {
-  if (navigator.clipboard) {
-    void navigator.clipboard.writeText(text).catch(() => fallbackCopy(text))
-  } else {
-    fallbackCopy(text)
-  }
-}
-function fallbackCopy(text: string) {
-  const ta = document.createElement("textarea")
-  ta.value = text
-  ta.style.cssText = "position:fixed;opacity:0"
-  document.body.appendChild(ta)
-  ta.select()
-  document.execCommand("copy")
-  document.body.removeChild(ta)
-}
-
-function statusDotClass(status: string | undefined): string {
-  switch (status) {
-    case "idle":
-      return "bg-emerald-500"
-    case "busy":
-    case "retry":
-      return "bg-amber-500 animate-pulse"
-    case "error":
-      return "bg-red-500"
-    default:
-      return "bg-fg-5"
-  }
-}
-
-const SWIPE_HINT_KEY = "fs:swipe-hint-shown"
-
-const REVEAL_W = 144
-const PEEK_X = -60
-const PEEK_DELAY_MS = 600
-const PEEK_HOLD_MS = 800
-
-function SessionItemInner({
-  session,
-  isActive,
-  peekHint,
-  onSelect,
-  onRename,
-  onToggleComplete,
-  onTogglePin,
-  status,
-  issue,
-  linkedItems,
-  todos,
-  agentLabel,
-  customAgentId,
-  repoBadge,
-  onSelectRepo,
-}: {
-  session: Session
-  isActive: boolean
-  peekHint?: boolean
-  onSelect: () => void
-  onRename: (title: string) => void
-  onToggleComplete: () => void
-  onTogglePin: () => void
-  status: string | undefined
-  issue?: { number: number; title: string; state: string }
-  linkedItems?: Array<{ number: number; state: string; type: "issue" | "pr"; mergedAt?: number | null }>
-  todos: readonly Todo[]
-  agentLabel?: string
-  customAgentId?: string | null
-  repoBadge?: string
-  onSelectRepo?: () => void
-}) {
-  const draft = useDraftStore((s) => s.drafts[session.id])
-  const isCompleted = !!session.completedAt
-  const isPinned = !!session.pinnedAt
-  const when = formatWhen(session)
-  const [editing, setEditing] = useState(false)
-  const [editValue, setEditValue] = useState("")
-  const editRef = useRef<HTMLInputElement>(null)
-
-  const startEditing = () => {
-    setEditValue(session.title?.trim() || "")
-    setEditing(true)
-    requestAnimationFrame(() => editRef.current?.focus())
-  }
-
-  const commitEdit = () => {
-    setEditing(false)
-    const trimmed = editValue.trim()
-    if (trimmed && trimmed !== (session.title?.trim() || "")) {
-      onRename(trimmed)
-    }
-  }
-
-  /* ---- Long-press context menu (mobile) ---- */
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const longPressTriggered = useRef(false)
-
-  const clearLongPress = () => {
-    if (longPressTimer.current) {
-      clearTimeout(longPressTimer.current)
-      longPressTimer.current = null
-    }
-  }
-
-  /* ---- iOS-style swipe-to-reveal (mobile) ---- */
-  const contentRef = useRef<HTMLDivElement>(null)
-  const actionsRef = useRef<HTMLDivElement>(null)
-  const currentX = useRef(0)
-  const touch = useRef({ x0: 0, y0: 0, base: 0, dir: null as "h" | "v" | null, on: false })
-
-  /** Apply swipe offset directly to DOM — no React re-render during drag */
-  const applyX = (x: number) => {
-    currentX.current = x
-    const el = contentRef.current
-    const ac = actionsRef.current
-    if (el) {
-      el.style.transform = x !== 0 ? `translateX(${x}px)` : ""
-      el.style.pointerEvents = x === -REVEAL_W ? "none" : ""
-    }
-    if (ac) ac.style.width = `${Math.abs(x)}px`
-  }
-
-  const onTS = (e: React.TouchEvent) => {
-    const t = e.touches[0]
-    touch.current = { x0: t.clientX, y0: t.clientY, base: currentX.current, dir: null, on: true }
-    if (contentRef.current) contentRef.current.style.transition = "none"
-    if (actionsRef.current) actionsRef.current.style.transition = "none"
-    /* Start long-press timer */
-    longPressTriggered.current = false
-    clearLongPress()
-    longPressTimer.current = setTimeout(() => {
-      longPressTriggered.current = true
-      touch.current.on = false
-      setCtxMenu({ x: t.clientX, y: t.clientY })
-    }, 500)
-  }
-  const onTM = (e: React.TouchEvent) => {
-    const c = touch.current
-    if (!c.on) {
-      clearLongPress()
-      return
-    }
-    const dx = e.touches[0].clientX - c.x0
-    const dy = e.touches[0].clientY - c.y0
-    if (!c.dir) {
-      if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-        c.dir = Math.abs(dx) > Math.abs(dy) ? "h" : "v"
-        clearLongPress()
-      }
-      return
-    }
-    if (c.dir === "v") return
-    applyX(Math.max(-REVEAL_W, Math.min(0, c.base + dx)))
-  }
-  const snapTo = (target: number) => {
-    const el = contentRef.current
-    const ac = actionsRef.current
-    if (el) el.style.transition = "transform 200ms ease-out"
-    if (ac) ac.style.transition = "width 200ms ease-out"
-    applyX(target)
-  }
-  const onTE = () => {
-    clearLongPress()
-    if (longPressTriggered.current) {
-      longPressTriggered.current = false
-      return
-    }
-    touch.current.on = false
-    snapTo(currentX.current < -REVEAL_W / 2 ? -REVEAL_W : 0)
-  }
-  const closeSwipe = () => snapTo(0)
-
-  /* ---- First-visit peek animation ---- */
-  useEffect(() => {
-    if (!peekHint) return
-    const delay = setTimeout(() => {
-      const el = contentRef.current
-      const ac = actionsRef.current
-      if (el) el.style.transition = "transform 400ms cubic-bezier(.25,.8,.25,1)"
-      if (ac) ac.style.transition = "width 400ms cubic-bezier(.25,.8,.25,1)"
-      applyX(PEEK_X)
-      const hold = setTimeout(() => {
-        if (el) el.style.transition = "transform 500ms cubic-bezier(.25,.8,.25,1)"
-        if (ac) ac.style.transition = "width 500ms cubic-bezier(.25,.8,.25,1)"
-        applyX(0)
-      }, PEEK_HOLD_MS)
-      return () => clearTimeout(hold)
-    }, PEEK_DELAY_MS)
-    return () => clearTimeout(delay)
-  }, [peekHint, applyX])
-
-  return (
-    <li className="relative overflow-hidden rounded-md">
-      {/* Swipe action buttons — iOS-style reveal from right edge */}
-      <div
-        ref={actionsRef}
-        className="absolute right-0 top-0 bottom-0 z-10 overflow-hidden md:hidden"
-        style={{ width: 0 }}
-      >
-        <div className="absolute right-0 top-0 bottom-0 flex" style={{ width: REVEAL_W }}>
-          <button
-            type="button"
-            onClick={() => {
-              onTogglePin()
-              closeSwipe()
-            }}
-            className={clsx(
-              "flex w-12 flex-col items-center justify-center gap-0.5 text-white",
-              isPinned ? "bg-amber-500 active:bg-amber-600" : "bg-blue-500 active:bg-blue-600",
-            )}
-          >
-            <Pin className="h-3.5 w-3.5" />
-            <span className="text-[9px] leading-none">{isPinned ? "取消" : "置顶"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onToggleComplete()
-              closeSwipe()
-            }}
-            className={clsx(
-              "flex w-12 flex-col items-center justify-center gap-0.5 text-white",
-              isCompleted ? "bg-neutral-500 active:bg-neutral-600" : "bg-emerald-500 active:bg-emerald-600",
-            )}
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            <span className="text-[9px] leading-none">{isCompleted ? "撤销" : "完成"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              startEditing()
-              closeSwipe()
-            }}
-            className="flex w-12 flex-col items-center justify-center gap-0.5 bg-amber-500 text-white active:bg-amber-600"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span className="text-[9px] leading-none">重命名</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Slideable content */}
-      <div
-        ref={contentRef}
-        className={clsx(
-          "group relative rounded-lg will-change-transform transition-colors duration-150",
-          isActive ? "bg-blue-500/10 shadow-2xs" : "bg-surface hover:bg-elevated/70",
-        )}
-        onTouchStart={onTS}
-        onTouchMove={onTM}
-        onTouchEnd={onTE}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        <ActiveIndicator active={isActive} />
-        <button
-          type="button"
-          onClick={() => {
-            if (!editing) {
-              onSelect()
-              closeSwipe()
-            }
-          }}
-          className={clsx("block w-full px-2.5 py-2 text-left", isCompleted && !isActive && "opacity-55")}
-          style={{ pointerEvents: "auto" }}
-        >
-          <div className="flex items-center gap-1.5">
-            <span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", statusDotClass(status))} />
-            {agentLabel ? (
-              <AgentBadge name={agentLabel} agentId={customAgentId} size="xs" clickable={false} className="min-w-0" />
-            ) : (
-              <span className="min-w-0 truncate font-mono text-xs text-fg-3">默认</span>
-            )}
-            <RuntimeBadge runtimeType={session.runtimeType} compact />
-            {isPinned && <Pin className="h-3 w-3 shrink-0 text-warn" />}
-            {isCompleted && <CheckCircle2 className="h-3 w-3 shrink-0 text-success" />}
-            {when && <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-fg-4">{when}</span>}
-          </div>
-          {editing ? (
-            <input
-              ref={editRef}
-              type="text"
-              value={editValue}
-              onChange={(e) => setEditValue(e.target.value)}
-              onBlur={commitEdit}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitEdit()
-                if (e.key === "Escape") setEditing(false)
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="mt-0.5 w-full rounded border border-blue-500 bg-base pl-3.5 text-sm text-fg-2 outline-none"
-            />
-          ) : (
-            <div
-              className="mt-0.5 pl-3.5"
-              onDoubleClick={(e) => {
-                e.stopPropagation()
-                startEditing()
-              }}
-            >
-              {(repoBadge || session.isLocal === false || issue || linkedItems) && (
-                <div className="mb-0.5 flex flex-wrap items-center gap-1">
-                  {repoBadge && (
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      title={`切换到 ${repoBadge} 标签`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onSelectRepo?.()
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          onSelectRepo?.()
-                        }
-                      }}
-                      className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded border border-line/80 bg-base/80 px-1 py-0.5 font-mono text-[10px] leading-none text-fg-3 transition-colors hover:border-blue-500/40 hover:text-accent"
-                    >
-                      <Box className="h-2.5 w-2.5 shrink-0" />
-                      <span className="truncate">{repoBadge}</span>
-                    </span>
-                  )}
-                  <PeerBadge peerName={session.peerName} isLocal={session.isLocal} />
-                  {issue && (
-                    <span
-                      className={clsx(
-                        "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium leading-none",
-                        issue.state === "open"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : "bg-purple-500/15 text-purple-400",
-                      )}
-                    >
-                      #{issue.number}
-                    </span>
-                  )}
-                  {linkedItems?.map((item) => (
-                    <span
-                      key={`${item.type}-${item.number}`}
-                      className={clsx(
-                        "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium leading-none",
-                        item.type === "pr"
-                          ? item.state === "open"
-                            ? "bg-blue-500/15 text-blue-400"
-                            : item.mergedAt
-                              ? "bg-purple-500/15 text-purple-400"
-                              : "bg-red-500/15 text-red-400"
-                          : item.state === "open"
-                            ? "bg-emerald-500/15 text-emerald-400"
-                            : "bg-purple-500/15 text-purple-400",
-                      )}
-                    >
-                      {item.type === "pr" ? `PR#${item.number}` : `#${item.number}`}
-                    </span>
-                  ))}
-                </div>
-              )}
-              <span className="block truncate text-sm text-fg-2">{session.title?.trim() || "未命名运行"}</span>
-              {draft && <span className="mt-0.5 block truncate text-xs text-amber-400/80">✏️ {draft}</span>}
-              {todos.length > 0 &&
-                (() => {
-                  const total = todos.length
-                  const completed = countCompletedTodos(todos)
-                  return (
-                    <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px]">
-                      <span className="shrink-0 tracking-tight">
-                        {todos.map((todo) => {
-                          const s = normalizeTodoStatus(todo.status)
-                          return (
-                            <span
-                              key={todo.id}
-                              className={
-                                s === "completed"
-                                  ? "text-emerald-400"
-                                  : s === "in_progress"
-                                    ? "text-amber-400"
-                                    : s === "cancelled"
-                                      ? "text-fg-6"
-                                      : "text-fg-5"
-                              }
-                            >
-                              {s === "pending" ? "□" : "■"}
-                            </span>
-                          )
-                        })}
-                      </span>
-                      <span className="tabular-nums text-fg-4">
-                        {completed}/{total}
-                      </span>
-                    </span>
-                  )
-                })()}
-            </div>
-          )}
-        </button>
-
-        {/* Desktop hover buttons — frosted floating pill so timestamps never overlap */}
-        <span className="fs-glass absolute right-1.5 top-1.5 hidden items-center gap-0.5 rounded-lg border border-line/80 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100 md:flex">
-          <button
-            type="button"
-            onClick={onTogglePin}
-            title={isPinned ? "取消置顶" : "置顶"}
-            className={clsx(
-              "rounded-md p-1 transition-colors hover:bg-elevated",
-              isPinned ? "text-warn" : "text-fg-4 hover:text-warn",
-            )}
-          >
-            <Pin className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleComplete}
-            title={isCompleted ? "取消完成" : "标记完成"}
-            className={clsx(
-              "rounded-md p-1 transition-colors hover:bg-elevated",
-              isCompleted ? "text-success" : "text-fg-4 hover:text-success",
-            )}
-          >
-            <CheckCircle2 className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={startEditing}
-            title="重命名"
-            className="rounded-md p-1 text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
-          >
-            <Pencil className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              copyText(JSON.stringify({ id: session.id, name: session.title?.trim() || "" }, null, 2))
-            }}
-            title="复制 Session JSON"
-            className="rounded-md p-1 text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
-          >
-            <Copy className="h-3 w-3" />
-          </button>
-        </span>
-      </div>
-
-      {/* Long-press context menu (mobile) */}
-      {ctxMenu && (
-        <>
-          <div className="fixed inset-0 z-50" onClick={() => setCtxMenu(null)} onTouchEnd={() => setCtxMenu(null)} />
-          <div
-            className="fixed z-50 min-w-[160px] rounded-lg border border-line bg-surface py-1 shadow-xl"
-            style={{
-              left: Math.min(ctxMenu.x, window.innerWidth - 176),
-              top: ctxMenu.y,
-              animation: "ctx-fade-in 150ms ease-out",
-            }}
-          >
-            <button
-              type="button"
-              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-fg-2 active:bg-elevated"
-              onClick={() => {
-                copyText(JSON.stringify({ id: session.id, name: session.title?.trim() || "" }, null, 2))
-                setCtxMenu(null)
-              }}
-            >
-              <Copy className="h-3.5 w-3.5 text-fg-5" />
-              复制 Session JSON
-            </button>
-          </div>
-        </>
-      )}
-    </li>
-  )
-}
-
-const SessionItem = memo(
-  SessionItemInner,
-  (prev, next) =>
-    prev.session.id === next.session.id &&
-    prev.session.title === next.session.title &&
-    prev.session.agent === next.session.agent &&
-    prev.session.runtimeType === next.session.runtimeType &&
-    prev.session.completedAt === next.session.completedAt &&
-    prev.session.pinnedAt === next.session.pinnedAt &&
-    prev.session.time?.updated === next.session.time?.updated &&
-    prev.isActive === next.isActive &&
-    prev.peekHint === next.peekHint &&
-    prev.status === next.status &&
-    prev.issue?.number === next.issue?.number &&
-    prev.issue?.state === next.issue?.state &&
-    (prev.linkedItems?.length ?? 0) === (next.linkedItems?.length ?? 0) &&
-    prev.todos === next.todos &&
-    prev.agentLabel === next.agentLabel &&
-    prev.customAgentId === next.customAgentId &&
-    prev.repoBadge === next.repoBadge,
-)
-
 function SessionPanel({
   scopeRepoId,
   onSelectRepoScope,
@@ -577,12 +57,7 @@ function SessionPanel({
   onSelectRepoScope: (repoId: string) => void
   onClose?: () => void
 }) {
-  const [showPeekHint] = useState(() => {
-    if (typeof window === "undefined") return false
-    if (localStorage.getItem(SWIPE_HINT_KEY)) return false
-    localStorage.setItem(SWIPE_HINT_KEY, "1")
-    return true
-  })
+  const showPeekHint = useFirstVisitSwipePeekHint()
 
   const sessions = useSessionStore((s) => s.sessions)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
@@ -607,44 +82,51 @@ function SessionPanel({
   const isAllMode = scopeRepoId === null
   const hasAnyRepo = repos.length > 0
 
-  const searchTerm = sessionSearch.toLowerCase()
-  const topLevel = [...sessions]
-    .filter((s) => {
-      if (s.parentID) return false
-      if (sessionFilter === "active") return !s.completedAt
-      return true
-    })
-    .filter((s) => {
-      if (!searchTerm) return true
-      const title = (s.title ?? "").toLowerCase()
-      const agent = (s.agent ?? "").toLowerCase()
-      const customAgentName = (s.customAgentId ? customAgentMap.get(s.customAgentId)?.name : "")?.toLowerCase() ?? ""
-      const repoLabel = (s.repoName ?? (s.repoId ? repoNameById.get(s.repoId) : "") ?? "").toLowerCase()
-      return (
-        title.includes(searchTerm) ||
-        agent.includes(searchTerm) ||
-        customAgentName.includes(searchTerm) ||
-        (isAllMode && repoLabel.includes(searchTerm))
-      )
-    })
-    .sort((a, b) => {
-      const pa = a.pinnedAt
-      const pb = b.pinnedAt
-      if (pa && !pb) return -1
-      if (!pa && pb) return 1
-      if (pa && pb) return pb - pa
-      return sessionTime(b) - sessionTime(a)
-    })
+  const topLevel = filterAndSortSessions(
+    sessions.filter((s) => !s.parentID),
+    {
+      filter: sessionFilter,
+      search: sessionSearch,
+      getSearchTexts: (s) => [
+        s.customAgentId ? customAgentMap.get(s.customAgentId)?.name : undefined,
+        isAllMode ? (s.repoName ?? (s.repoId ? repoNameById.get(s.repoId) : undefined)) : undefined,
+      ],
+    },
+  )
 
   const issueMap = new Map(issues.map((i) => [i.id, i]))
-  const renderSessionList = (list: Session[]) => (
-    <ul className="space-y-0.5">
-      {list.map((session, idx) => {
+
+  return (
+    <SessionListPanel
+      title={isAllMode ? "全部运行" : "运行"}
+      icon={<Play className="h-3.5 w-3.5" />}
+      showControls={hasAnyRepo}
+      filter={sessionFilter}
+      onFilterChange={setSessionFilter}
+      filterAriaLabel="筛选运行记录"
+      search={sessionSearch}
+      onSearchChange={setSessionSearch}
+      searchPlaceholder={isAllMode ? "搜索运行记录或仓库…" : "搜索运行记录…"}
+      onNew={
+        hasAnyRepo
+          ? () => {
+              useSessionStore.setState({ activeSessionId: null })
+              onClose?.()
+            }
+          : undefined
+      }
+      newButtonTitle="新建运行"
+      isEmpty={!hasAnyRepo || topLevel.length === 0}
+      emptyIcon={<Play className="h-4 w-4" />}
+      emptyTitle={!hasAnyRepo ? "尚未注册仓库" : "暂无运行记录"}
+      emptyDescription={!hasAnyRepo ? undefined : "点击右上角 + 发起一次新的 Agent 运行"}
+    >
+      {topLevel.map((session, idx) => {
         const linkedIssue = session.issueId ? issueMap.get(session.issueId) : undefined
         const customAgent = session.customAgentId ? customAgentMap.get(session.customAgentId) : undefined
         const agentLabel = customAgent?.name ?? (session.agent?.trim() || undefined)
         const sLinks = allSessionLinks[session.id]
-        const linkedItems: Array<{ number: number; state: string; type: "issue" | "pr"; mergedAt?: number | null }> = []
+        const linkedItems: SessionLinkedBadgeItem[] = []
         if (sLinks) {
           for (const i of sLinks.issues) linkedItems.push({ number: i.number, state: i.state, type: "issue" })
           for (const p of sLinks.pullRequests)
@@ -654,7 +136,7 @@ function SessionPanel({
         const fullRepoName = session.repoName ?? (sessionRepoId ? repoNameById.get(sessionRepoId) : undefined)
         const repoBadge = isAllMode && fullRepoName ? shortRepoName(fullRepoName) : undefined
         return (
-          <SessionItem
+          <SessionListItem
             key={session.id}
             session={session}
             isActive={session.id === activeSessionId}
@@ -684,71 +166,7 @@ function SessionPanel({
           />
         )
       })}
-    </ul>
-  )
-
-  return (
-    <div className="flex h-full w-full flex-col border-r border-line bg-surface">
-      <div className="flex min-h-0 flex-1 flex-col">
-        <PanelHeader
-          title={isAllMode ? "全部运行" : "运行"}
-          icon={<Play className="h-3.5 w-3.5" />}
-          actions={
-            <div className="flex items-center gap-1.5">
-              {hasAnyRepo && (
-                <SegmentedControl
-                  ariaLabel="筛选运行记录"
-                  size="xs"
-                  value={sessionFilter}
-                  onChange={setSessionFilter}
-                  options={[
-                    { value: "active", label: "进行中" },
-                    { value: "all", label: "全部" },
-                  ]}
-                />
-              )}
-              {hasAnyRepo && (
-                <IconButton
-                  variant="primary"
-                  size="xs"
-                  onClick={() => {
-                    useSessionStore.setState({ activeSessionId: null })
-                    onClose?.()
-                  }}
-                  title="新建运行"
-                  aria-label="新建运行"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </IconButton>
-              )}
-            </div>
-          }
-        />
-        {hasAnyRepo && (
-          <div className="border-b border-line px-2.5 py-2">
-            <SearchInput
-              value={sessionSearch}
-              onChange={setSessionSearch}
-              placeholder={isAllMode ? "搜索运行记录或仓库…" : "搜索运行记录…"}
-            />
-          </div>
-        )}
-        <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
-          {!hasAnyRepo ? (
-            <EmptyState compact icon={<Play className="h-4 w-4" />} title="尚未注册仓库" />
-          ) : topLevel.length === 0 ? (
-            <EmptyState
-              compact
-              icon={<Play className="h-4 w-4" />}
-              title="暂无运行记录"
-              description="点击右上角 + 发起一次新的 Agent 运行"
-            />
-          ) : (
-            <div>{renderSessionList(topLevel)}</div>
-          )}
-        </div>
-      </div>
-    </div>
+    </SessionListPanel>
   )
 }
 
@@ -972,41 +390,18 @@ export function RunPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <RunRepoTabBar scopeRepoId={scopeRepoId} onSelectRepo={handleSelectRepoScope} />
       <div className="flex min-h-0 flex-1" {...swipeHandlers}>
-        {/* Desktop left sidebar — collapsible at md+ */}
-        <div className="relative hidden shrink-0 md:flex">
-          <div
-            className={clsx(
-              "overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-              sessionPanelCollapsed ? "w-0" : "w-[272px]",
-            )}
-          >
-            <div className="h-full w-[272px]">
-              <SessionPanel scopeRepoId={scopeRepoId} onSelectRepoScope={handleSelectRepoScope} />
-            </div>
-          </div>
-          {/* Edge toggle handle — vertical tab on the panel/content boundary */}
-          <button
-            type="button"
-            data-guide="run-panel-handle"
-            onClick={toggleSessionPanel}
-            title={sessionPanelCollapsed ? "展开运行记录" : "收起运行记录"}
-            className={clsx(
-              "fs-glass absolute left-full top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 items-center justify-center rounded-r-lg border-y border-r border-line text-fg-4 shadow-xs transition-all duration-200 hover:w-5 hover:text-fg",
-              sessionPanelCollapsed ? "opacity-85 hover:opacity-100" : "opacity-45 hover:opacity-100",
-            )}
-          >
-            {sessionPanelCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronLeft className="h-3 w-3" />}
-          </button>
-        </div>
-
-        {/* Mobile left drawer — Session list */}
-        <SwipeDrawer side="left" open={leftOpen} onClose={() => setLeftOpen(false)}>
-          <SessionPanel
-            scopeRepoId={scopeRepoId}
-            onSelectRepoScope={handleSelectRepoScope}
-            onClose={() => setLeftOpen(false)}
-          />
-        </SwipeDrawer>
+        <CollapsibleSessionSidebar
+          collapsed={sessionPanelCollapsed}
+          onToggleCollapsed={toggleSessionPanel}
+          mobileOpen={leftOpen}
+          onCloseMobile={() => setLeftOpen(false)}
+          expandTitle="展开运行记录"
+          collapseTitle="收起运行记录"
+          handleGuideAttr="run-panel-handle"
+          renderPanel={({ onCloseMobile }) => (
+            <SessionPanel scopeRepoId={scopeRepoId} onSelectRepoScope={handleSelectRepoScope} onClose={onCloseMobile} />
+          )}
+        />
 
         {/* Mobile right drawer — SidePanel (Todo + Prompts) */}
         <SwipeDrawer side="right" open={rightOpen} onClose={() => setRightOpen(false)}>

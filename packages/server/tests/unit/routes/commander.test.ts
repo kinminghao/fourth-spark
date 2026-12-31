@@ -12,7 +12,11 @@ import type { ClusterNodeInfo } from "../../../src/lib/delegation-service"
 import type { PeerRow } from "../../../src/lib/peers/peer-manager"
 import { DEFAULT_SYNC_SCOPE, type PeerInfo, type PeerSelfInfo } from "../../../src/lib/peers/types"
 import { RuntimeHealthTracker } from "../../../src/lib/runtime-health"
-import { type CommanderNodeSummary, createCommanderRoutes } from "../../../src/routes/commander"
+import {
+  type CommanderNodeSummary,
+  createCommanderRoutes,
+  sortCommanderSessionRows,
+} from "../../../src/routes/commander"
 
 function makeSampleProfile(overrides: Partial<CommanderRepoProfileView> = {}): CommanderRepoProfileView {
   return {
@@ -375,6 +379,16 @@ describe("commander config & profile routes", () => {
 
     const missingJobRes = await app.request("/profiles/refresh-jobs/profjob_missing")
     expect(missingJobRes.status).toBe(404)
+  })
+
+  test("sortCommanderSessionRows prioritizes pinned sessions before updated timestamps", () => {
+    const sorted = sortCommanderSessionRows([
+      { id: "old-pinned", pinnedAt: 100, timeUpdated: 1000, timeCreated: 500 },
+      { id: "latest-normal", pinnedAt: null, timeUpdated: 9000, timeCreated: 8000 },
+      { id: "new-pinned", pinnedAt: 500, timeUpdated: 2000, timeCreated: 1000 },
+      { id: "older-normal", pinnedAt: null, timeUpdated: 3000, timeCreated: 2000 },
+    ])
+    expect(sorted.map((s) => s.id)).toEqual(["new-pinned", "old-pinned", "latest-normal", "older-normal"])
   })
 })
 
