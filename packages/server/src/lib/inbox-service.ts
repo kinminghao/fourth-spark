@@ -894,10 +894,14 @@ export async function recordInboxEvent(params: {
   }
 }
 
-export function handleSseInboxSignal(sessionId: string, eventType: string, props: Record<string, unknown>): void {
+export async function handleSseInboxSignal(
+  sessionId: string,
+  eventType: string,
+  props: Record<string, unknown>,
+): Promise<void> {
   const signal = extractInboxEventFromSse(eventType, props)
   if (!signal) return
-  void recordInboxEvent({
+  await recordInboxEvent({
     sessionId,
     eventType: signal.eventType,
     previewText: signal.previewText,

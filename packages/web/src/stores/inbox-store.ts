@@ -579,12 +579,14 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
     const detail = get().detail
     if (!detail) return
     const { repoId, sessionId } = detail
+    const wasBusyBeforeRefresh = isActiveStatus(detail.status?.type)
     try {
       const [snapshot, msgPage] = await Promise.all([
         api.getSessionSnapshot(repoId, sessionId),
         api.getMessages(repoId, sessionId, { limit: Math.max(40, detail.messages.length) }),
       ])
       if (get().selectedSessionId !== sessionId) return
+      let transitionedToIdle = false
       set((state) => {
         const cur = state.detail?.sessionId === sessionId ? state.detail : null
         const inOptimisticWindow = Date.now() < (optimisticBusyUntil[sessionId] ?? 0)
@@ -593,6 +595,9 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           resolvedStatus = cur.status
         }
         const isBusy = isActiveStatus(resolvedStatus.type)
+        if ((wasBusyBeforeRefresh || isActiveStatus(cur?.status?.type)) && !isBusy) {
+          transitionedToIdle = true
+        }
         const mergedMessages =
           cur && cur.messages.length > 0
             ? mergeSnapshotMessages(cur.messages, msgPage.messages, { isBusy })
@@ -628,6 +633,9 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           },
         }
       })
+      if (transitionedToIdle) {
+        void get().loadInbox({ silent: true })
+      }
     } catch {
       // Ignore transient refresh failure
     }

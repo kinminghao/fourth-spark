@@ -3,8 +3,10 @@ import { streamSSE } from "hono/streaming"
 import {
   applyInboxAction,
   batchApplyInboxAction,
+  computeInboxPriority,
   type InboxAction,
   type InboxBucket,
+  type InboxEventType,
   listInboxItems,
   parseInboxSources,
   subscribeInboxEvents,
@@ -51,6 +53,42 @@ export function filterRemoteInboxItemsForBucket(
     return items.filter((item) => item.triageStatus === "bookmarked")
   }
   return items
+}
+
+/**
+ * Sorts merged local + remote peer inbox items using the same bucket & priority
+ * semantics as `sortInboxItems`, so multi-peer merging never buries unread /
+ * needs_input / error items beneath older read entries.
+ */
+export function sortMergedInboxItems(items: Array<Record<string, unknown>>, bucket: InboxBucket): void {
+  if (bucket === "bookmarked") {
+    items.sort((a, b) => Number(b.bookmarkedAt ?? b.lastEventAt ?? 0) - Number(a.bookmarkedAt ?? a.lastEventAt ?? 0))
+    return
+  }
+  if (bucket === "snoozed") {
+    items.sort((a, b) => Number(a.snoozedUntil ?? 0) - Number(b.snoozedUntil ?? 0))
+    return
+  }
+  if (bucket === "archived") {
+    items.sort((a, b) => Number(b.archivedAt ?? b.lastEventAt ?? 0) - Number(a.archivedAt ?? a.lastEventAt ?? 0))
+    return
+  }
+  if (bucket === "running") {
+    items.sort((a, b) => Number(b.lastEventAt ?? 0) - Number(a.lastEventAt ?? 0))
+    return
+  }
+  items.sort((a, b) => {
+    const pa = computeInboxPriority({
+      eventType: (typeof a.eventType === "string" ? a.eventType : "completed") as InboxEventType,
+      readAt: typeof a.readAt === "number" ? a.readAt : null,
+    })
+    const pb = computeInboxPriority({
+      eventType: (typeof b.eventType === "string" ? b.eventType : "completed") as InboxEventType,
+      readAt: typeof b.readAt === "number" ? b.readAt : null,
+    })
+    if (pa !== pb) return pa - pb
+    return Number(b.lastEventAt ?? 0) - Number(a.lastEventAt ?? 0)
+  })
 }
 
 export const inboxRoutes = new Hono()
@@ -151,11 +189,7 @@ inboxRoutes.get("/", async (c) => {
       }
     }
 
-    if (bucket === "bookmarked") {
-      items.sort((a, b) => Number(b.bookmarkedAt ?? b.lastEventAt ?? 0) - Number(a.bookmarkedAt ?? a.lastEventAt ?? 0))
-    } else {
-      items.sort((a, b) => Number(b.lastEventAt ?? 0) - Number(a.lastEventAt ?? 0))
-    }
+    sortMergedInboxItems(items, bucket)
   }
 
   return c.json({ items, counts })

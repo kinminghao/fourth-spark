@@ -213,11 +213,15 @@ export function InboxPage() {
     void loadOverview()
   }, [loadInbox, loadOverview])
 
-  // Keep work overview refreshed whenever inbox counts change.
+  // Keep work overview (and active running/attention view) refreshed whenever inbox counts change.
+  const activeWorkViewId = stage.kind === "view" ? stage.viewId : null
   useEffect(() => {
     if (!loaded) return
     void loadOverview({ silent: true })
-  }, [loaded, counts.inbox, counts.running, counts.unread, loadOverview])
+    if (activeWorkViewId === "running" || activeWorkViewId === "attention") {
+      void refreshActiveView()
+    }
+  }, [loaded, counts.inbox, counts.running, counts.unread, activeWorkViewId, loadOverview, refreshActiveView])
 
   useEffect(() => {
     let cancelled = false
