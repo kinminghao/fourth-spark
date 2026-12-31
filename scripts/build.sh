@@ -17,6 +17,8 @@ cleanup() {
   fi
   rm -f "$ROOT"/.*.bun-build
 }
+trap 'exit 130' INT
+trap 'exit 143' TERM
 trap cleanup EXIT
 
 # Extract version from git tag (e.g. v0.4.0 → 0.4.0), fallback to commit hash

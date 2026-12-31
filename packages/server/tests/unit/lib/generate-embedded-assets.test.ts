@@ -61,11 +61,12 @@ function setupFixtureRoot(): {
       ],
     }),
   )
-  // Snapshots must be excluded from generated output
+  // Snapshots and unregistered stray SQL files must be excluded from generated output
   writeFileSync(join(drizzleDir, "meta", "0000_snapshot.json"), '{"huge":"snapshot0"}')
   writeFileSync(join(drizzleDir, "meta", "0001_snapshot.json"), '{"huge":"snapshot1"}')
   writeFileSync(join(drizzleDir, "0000_init.sql"), "CREATE TABLE t0 (id text);")
   writeFileSync(join(drizzleDir, "0001_users.sql"), "CREATE TABLE t1 (id text);")
+  writeFileSync(join(drizzleDir, "9999_unregistered_scratch.sql"), "SELECT 'should not be embedded';")
 
   return { root, webDistDir, drizzleDir, outputFile }
 }
@@ -102,8 +103,9 @@ describe("generate-embedded-assets script", () => {
     expect(firstContent).toContain('"0001_users":')
     expect(firstContent).toContain('../../drizzle/meta/_journal.json" with { type: "file" }')
 
-    // Must exclude snapshots and .DS_Store
+    // Must exclude snapshots, unregistered SQL files, and .DS_Store
     expect(firstContent).not.toContain("_snapshot.json")
+    expect(firstContent).not.toContain("9999_unregistered_scratch")
     expect(firstContent).not.toContain(".DS_Store")
   })
 

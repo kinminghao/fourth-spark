@@ -37,6 +37,7 @@ export interface ResolveStaticSourceOptions {
   cwd?: string
   hasEmbeddedWeb?: boolean
   embeddedWebAssets?: Record<string, string>
+  onWarn?: (message: string, meta?: Record<string, unknown>) => void
 }
 
 export function resolveAssetsDir(
@@ -113,6 +114,14 @@ export function resolveStaticAssetSource(options: ResolveStaticSourceOptions = {
     if (existsSync(join(resolvedExplicit, "index.html"))) {
       return { mode: "disk", dir: resolvedExplicit, reason: "env" }
     }
+    const warn =
+      options.onWarn ??
+      ((message: string, meta?: Record<string, unknown>) => {
+        console.warn(meta ? `${message} (${JSON.stringify(meta)})` : message)
+      })
+    warn("STATIC_DIR is set but missing index.html — falling back to embedded or default static assets", {
+      staticDir: resolvedExplicit,
+    })
   }
 
   if (hasEmbeddedWeb && Object.hasOwn(embeddedWebAssets, "/index.html") && embeddedWebAssets["/index.html"]) {
@@ -181,14 +190,44 @@ export async function serveStaticRequest(source: StaticAssetSource, urlPathname:
     return new Response("Not Found", { status: 404 })
   }
 
-  if (existsSync(filePath) && statSync(filePath).isFile()) {
-    const file = Bun.file(filePath)
-    return new Response(file, {
-      headers: buildAssetHeaders(lookupPath, file.type),
-    })
+  let realRootDir: string
+  try {
+    realRootDir = realpathSync(rootDir)
+  } catch {
+    return new Response("Not Found", { status: 404 })
   }
 
-  return new Response(Bun.file(join(rootDir, "index.html")), {
+  if (existsSync(filePath)) {
+    let realFilePath: string
+    try {
+      realFilePath = realpathSync(filePath)
+    } catch {
+      return new Response("Not Found", { status: 404 })
+    }
+
+    if (realFilePath !== realRootDir && !realFilePath.startsWith(`${realRootDir}${sep}`)) {
+      return new Response("Not Found", { status: 404 })
+    }
+
+    if (statSync(realFilePath).isFile()) {
+      const file = Bun.file(realFilePath)
+      return new Response(file, {
+        headers: buildAssetHeaders(lookupPath, file.type),
+      })
+    }
+  }
+
+  let realIndexPath: string
+  try {
+    realIndexPath = realpathSync(join(rootDir, "index.html"))
+  } catch {
+    return new Response("Not Found", { status: 404 })
+  }
+  if (realIndexPath !== realRootDir && !realIndexPath.startsWith(`${realRootDir}${sep}`)) {
+    return new Response("Not Found", { status: 404 })
+  }
+
+  return new Response(Bun.file(realIndexPath), {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-cache",

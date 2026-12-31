@@ -203,7 +203,9 @@ export function createApp(): Hono {
   // ---------------------------------------------------------------------------
   // Static file serving (production build)
   // ---------------------------------------------------------------------------
-  const staticSource = resolveStaticAssetSource()
+  const staticSource = resolveStaticAssetSource({
+    onWarn: (message, meta) => logger.warn(meta ?? {}, message),
+  })
 
   if (staticSource.mode !== "none") {
     if (staticSource.mode === "embedded") {

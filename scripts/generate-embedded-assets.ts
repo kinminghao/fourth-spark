@@ -92,19 +92,25 @@ export function collectMigrationFiles(drizzleDir: string): {
     throw new Error(`Invalid Drizzle migration journal format: ${journalPath}`)
   }
 
-  // Only include top-level *.sql files; explicitly exclude meta/*_snapshot.json.
-  const sqlTags = readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".sql"))
-    .map((entry) => entry.name.slice(0, -4))
-    .sort(compareStrings)
-
-  const sqlTagSet = new Set(sqlTags)
+  // Embed ONLY SQL migrations explicitly registered in meta/_journal.json
+  // (excludes meta/*_snapshot.json and any unregistered/stray *.sql files).
+  const seen = new Set<string>()
+  const sqlTags: string[] = []
   for (const entry of journal.entries) {
-    if (!sqlTagSet.has(entry.tag)) {
+    if (typeof entry?.tag !== "string" || entry.tag.trim().length === 0) {
+      throw new Error(`Invalid migration entry tag in ${journalPath}`)
+    }
+    const sqlPath = join(root, `${entry.tag}.sql`)
+    if (!existsSync(sqlPath) || !statSync(sqlPath).isFile()) {
       throw new Error(`Migration SQL file missing for journal entry "${entry.tag}" in ${root}`)
+    }
+    if (!seen.has(entry.tag)) {
+      seen.add(entry.tag)
+      sqlTags.push(entry.tag)
     }
   }
 
+  sqlTags.sort(compareStrings)
   return { journalPath, sqlTags }
 }
 
