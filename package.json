@@ -8,14 +8,18 @@
     "dev": "bun run --filter '*' dev",
     "dev:server": "bun run --filter server dev",
     "dev:web": "bun run --filter web dev",
+    "dev:desktop": "bun run --filter desktop dev:desktop",
     "build": "bun run --filter '*' build",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "typecheck": "bunx tsc -b --noEmit",
-    "test": "bun run test:server && bun run test:web",
+    "test": "bun run test:server && bun run test:web && bun run test:desktop",
     "test:server": "bun run --filter server test",
     "test:web": "bun run --filter web test",
-    "test:db": "bun run --filter server test:db"
+    "test:desktop": "bun run --filter desktop test",
+    "test:db": "bun run --filter server test:db",
+    "desktop:package:mac": "bun run --filter desktop package:mac",
+    "desktop:package:linux": "bun run --filter desktop package:linux"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13"

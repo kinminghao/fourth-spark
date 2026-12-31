@@ -1,0 +1,75 @@
+appId: com.fourthspark.desktop
+productName: Fourth Spark
+copyright: Copyright © 2026 Fourth Spark Contributors
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+afterPack: scripts/after-pack.mjs
+
+directories:
+  buildResources: build-resources
+  output: ../../dist/desktop
+
+files:
+  - "dist/**/*"
+  - "package.json"
+  - "!node_modules/**/*"
+
+extraResources:
+  - from: "build/staged-bin/${os}-${arch}/fourth-spark"
+    to: "bin/fourth-spark"
+  - from: "build-resources/trayTemplate.png"
+    to: "tray/trayTemplate.png"
+  - from: "build-resources/trayTemplate@2x.png"
+    to: "tray/trayTemplate@2x.png"
+  - from: "build-resources/tray-linux.png"
+    to: "tray/tray-linux.png"
+
+mac:
+  category: public.app-category.developer-tools
+  icon: build-resources/icon.icns
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  artifactName: "Fourth-Spark-${version}-darwin-${arch}.${ext}"
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+linux:
+  executableName: fourth-spark-desktop
+  category: Development
+  icon: build-resources/icon.png
+  artifactName: "Fourth-Spark-${version}-linux-${arch}.${ext}"
+  desktop:
+    entry:
+      Name: Fourth Spark
+      Comment: Multi-agent coding workbench with embedded PostgreSQL 16
+      StartupWMClass: fourth-spark-desktop
+      Categories: Development;IDE;
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+    - target: deb
+      arch:
+        - x64
+        - arm64
+
+deb:
+  packageName: fourth-spark-desktop
+  recommends:
+    - git

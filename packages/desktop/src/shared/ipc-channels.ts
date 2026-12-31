@@ -1,0 +1,37 @@
+import type { CliInstallResult, DesktopPublicConfig, EngineStatusSnapshot } from "./engine-types"
+
+export type DesktopPlatform = "darwin" | "linux" | "win32" | (string & {})
+
+export const IPC_CHANNELS = {
+  GET_ENGINE_STATUS: "desktop:get-engine-status",
+  ENGINE_STATUS_CHANGED: "desktop:engine-status-changed",
+  GET_CONFIG: "desktop:get-config",
+  RESTART_ENGINE: "desktop:restart-engine",
+  SWITCH_TO_LOCAL: "desktop:switch-to-local",
+  SWITCH_TO_REMOTE: "desktop:switch-to-remote",
+  OPEN_LOGS: "desktop:open-logs",
+  COPY_DIAGNOSTICS: "desktop:copy-diagnostics",
+  INSTALL_CLI: "desktop:install-cli",
+  OPEN_EXTERNAL: "desktop:open-external",
+} as const
+
+export interface OpenLogsResult {
+  ok: boolean
+  path?: string
+  error?: string
+}
+
+export interface FourthSparkDesktopApi {
+  readonly platform: DesktopPlatform
+  readonly appVersion: string
+  getEngineStatus(): Promise<EngineStatusSnapshot>
+  onEngineStatus(cb: (snapshot: EngineStatusSnapshot) => void): () => void
+  getConfig(): Promise<DesktopPublicConfig>
+  restartEngine(): Promise<void>
+  switchToLocalMode(options?: { attachIfRunning?: boolean }): Promise<void>
+  switchToRemoteMode(remoteUrl: string): Promise<void>
+  openLogs(): Promise<OpenLogsResult>
+  copyDiagnostics(): Promise<void>
+  installCliToPath(options?: { target?: "user" | "system" }): Promise<CliInstallResult>
+  openExternal(url: string): Promise<boolean>
+}

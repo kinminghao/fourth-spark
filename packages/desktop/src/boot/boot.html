@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
+    />
+    <title>Fourth Spark</title>
+    <link rel="stylesheet" href="./boot.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="card" aria-live="polite">
+        <header class="brand-header">
+          <div class="brand-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <title>Fourth Spark</title>
+              <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+            </svg>
+          </div>
+          <div class="brand-copy">
+            <div class="brand-title-row">
+              <h1>Fourth Spark</h1>
+              <span id="app-version" class="version-pill"></span>
+            </div>
+            <p class="brand-subtitle">多运行时 AI Agent 工程工作台</p>
+          </div>
+          <span id="mode-pill" class="mode-pill">本地托管引擎</span>
+        </header>
+
+        <!-- Boot / Progress View -->
+        <section id="boot-view" class="view">
+          <div class="status-banner">
+            <span class="spinner" aria-hidden="true"></span>
+            <div class="status-copy">
+              <div id="boot-headline" class="status-headline">正在启动 Fourth Spark...</div>
+              <div id="boot-message" class="status-message">正在初始化本地服务与嵌入式 PostgreSQL 16</div>
+            </div>
+          </div>
+
+          <div id="pg-progress-box" class="progress-box hidden">
+            <div class="progress-header">
+              <span class="progress-label">下载并校验嵌入式 PostgreSQL 16</span>
+              <span id="pg-progress-pct" class="progress-pct">0%</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="pg-progress-bar" class="progress-fill"></div>
+            </div>
+            <p class="progress-hint">首次启动需下载并校验嵌入式 PostgreSQL 16（约 1–3 分钟），完成后后续秒启。</p>
+          </div>
+
+          <ol id="phase-list" class="phase-list"></ol>
+
+          <footer class="view-footer">
+            <button id="boot-open-remote-btn" type="button" class="link-btn">改为连接远程服务器</button>
+            <button id="boot-open-logs-btn" type="button" class="link-btn">查看日志</button>
+          </footer>
+        </section>
+
+        <!-- Error Diagnostics View -->
+        <section id="error-view" class="view hidden">
+          <div class="error-banner">
+            <div class="error-icon" aria-hidden="true">!</div>
+            <div class="error-copy">
+              <div class="error-title-row">
+                <h2 id="error-title">启动遇到问题</h2>
+                <code id="error-code" class="code-pill">ERROR</code>
+              </div>
+              <p id="error-advice" class="error-advice"></p>
+              <p id="error-raw-message" class="error-raw"></p>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button id="retry-btn" type="button" class="btn btn-primary">重试启动</button>
+            <button id="attach-existing-btn" type="button" class="btn btn-accent hidden">直接连接到运行中的本地实例</button>
+            <button id="switch-remote-btn" type="button" class="btn btn-secondary">切换到远程服务器</button>
+            <button id="switch-local-btn" type="button" class="btn btn-secondary hidden">切回本地托管引擎</button>
+          </div>
+
+          <div class="secondary-actions">
+            <button id="error-open-logs-btn" type="button" class="btn btn-ghost">打开日志目录</button>
+            <button id="copy-diagnostics-btn" type="button" class="btn btn-ghost">复制诊断信息</button>
+            <button id="open-guide-btn" type="button" class="btn btn-ghost hidden">打开安装指南</button>
+          </div>
+
+          <details id="stderr-details" class="stderr-details hidden">
+            <summary>查看引擎错误输出（最近 80 行）</summary>
+            <pre id="stderr-output" class="stderr-pre"></pre>
+          </details>
+        </section>
+
+        <!-- Remote Server Configuration View -->
+        <section id="remote-view" class="view hidden">
+          <div class="remote-header">
+            <h2>连接远程 Fourth Spark 服务器</h2>
+            <p>输入部署在远程开发机、内网或 Tailscale 上的 Fourth Spark 服务地址（支持 http:// 或 https://）。</p>
+          </div>
+
+          <form id="remote-form" class="remote-form">
+            <label for="remote-url-input" class="field-label">服务器地址</label>
+            <input
+              id="remote-url-input"
+              type="url"
+              class="text-input"
+              placeholder="https://spark.example.com 或 http://100.64.0.10:3000"
+              autocomplete="url"
+              spellcheck="false"
+              required
+            />
+            <div id="remote-form-error" class="form-error hidden"></div>
+            <div class="action-row">
+              <button id="remote-connect-btn" type="submit" class="btn btn-primary">连接远程服务器</button>
+              <button id="remote-back-local-btn" type="button" class="btn btn-secondary">使用本地托管引擎</button>
+              <button id="remote-cancel-btn" type="button" class="btn btn-ghost hidden">返回</button>
+            </div>
+          </form>
+        </section>
+      </section>
+    </main>
+
+    <script src="./boot.js"></script>
+  </body>
+</html>

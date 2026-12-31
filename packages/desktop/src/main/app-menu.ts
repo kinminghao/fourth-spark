@@ -1,0 +1,127 @@
+import { Menu, type MenuItemConstructorOptions } from "electron"
+
+export interface AppMenuActions {
+  showWindow: () => void
+  openInBrowser: () => void
+  switchToRemote: () => void
+  switchToLocal: () => void
+  restartEngine: () => void
+  openLogs: () => void
+  copyDiagnostics: () => void
+  installCli: () => void
+  quitApp: () => void
+}
+
+export function installApplicationMenu(actions: AppMenuActions): void {
+  const isMac = process.platform === "darwin"
+
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: "Fourth Spark",
+            submenu: [
+              { role: "about" as const, label: "关于 Fourth Spark" },
+              { type: "separator" as const },
+              {
+                label: "切换到远程服务器...",
+                accelerator: "CommandOrControl+,",
+                click: () => actions.switchToRemote(),
+              },
+              {
+                label: "安装 CLI 到 PATH...",
+                click: () => actions.installCli(),
+              },
+              { type: "separator" as const },
+              { role: "services" as const },
+              { type: "separator" as const },
+              { role: "hide" as const },
+              { role: "hideOthers" as const },
+              { role: "unhide" as const },
+              { type: "separator" as const },
+              {
+                label: "退出 Fourth Spark",
+                accelerator: "CommandOrControl+Q",
+                click: () => actions.quitApp(),
+              },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: "编辑",
+      submenu: [
+        { role: "undo", label: "撤销" },
+        { role: "redo", label: "重做" },
+        { type: "separator" },
+        { role: "cut", label: "剪切" },
+        { role: "copy", label: "复制" },
+        { role: "paste", label: "粘贴" },
+        ...(isMac ? [{ role: "pasteAndMatchStyle" as const, label: "粘贴并匹配样式" }] : []),
+        { role: "delete", label: "删除" },
+        { role: "selectAll", label: "全选" },
+      ],
+    },
+    {
+      label: "视图",
+      submenu: [
+        { role: "reload", label: "刷新页面" },
+        { role: "forceReload", label: "强制刷新" },
+        { role: "toggleDevTools", label: "开发者工具" },
+        { type: "separator" },
+        { role: "resetZoom", label: "实际大小" },
+        { role: "zoomIn", label: "放大" },
+        { role: "zoomOut", label: "缩小" },
+        { type: "separator" },
+        { role: "togglefullscreen", label: "切换全屏" },
+      ],
+    },
+    {
+      label: "引擎",
+      submenu: [
+        {
+          label: "在默认浏览器中打开",
+          click: () => actions.openInBrowser(),
+        },
+        {
+          label: "重启引擎",
+          click: () => actions.restartEngine(),
+        },
+        { type: "separator" },
+        {
+          label: "切换到远程服务器...",
+          click: () => actions.switchToRemote(),
+        },
+        {
+          label: "切回本地托管引擎",
+          click: () => actions.switchToLocal(),
+        },
+        { type: "separator" },
+        {
+          label: "查看本地日志",
+          click: () => actions.openLogs(),
+        },
+        {
+          label: "复制诊断信息",
+          click: () => actions.copyDiagnostics(),
+        },
+        {
+          label: "安装 CLI 到 PATH...",
+          click: () => actions.installCli(),
+        },
+      ],
+    },
+    {
+      label: "窗口",
+      submenu: [
+        { role: "minimize", label: "最小化" },
+        { role: "zoom", label: "缩放" },
+        ...(isMac
+          ? [{ type: "separator" as const }, { role: "front" as const, label: "前置全部窗口" }]
+          : [{ role: "close" as const, label: "关闭窗口" }]),
+      ],
+    },
+  ]
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}

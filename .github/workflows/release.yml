@@ -9,6 +9,7 @@ permissions:
 
 env:
   IS_PRERELEASE: ${{ contains(github.ref_name, '-') }}
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
 jobs:
   build:
@@ -55,8 +56,80 @@ jobs:
             ${{ matrix.artifact }}.zip
           if-no-files-found: ignore
 
-  release:
+  build-desktop:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            os: darwin
+            arch: arm64
+            cli_artifact: fourth-spark-darwin-arm64
+            eb_args: "--mac dmg --arm64"
+          - runner: macos-14
+            os: darwin
+            arch: x64
+            cli_artifact: fourth-spark-darwin-x64
+            eb_args: "--mac dmg --x64"
+          - runner: ubuntu-latest
+            os: linux
+            arch: x64
+            cli_artifact: fourth-spark-linux-x64
+            eb_args: "--linux AppImage deb --x64"
+          - runner: ubuntu-latest
+            os: linux
+            arch: arm64
+            cli_artifact: fourth-spark-linux-arm64
+            eb_args: "--linux AppImage deb --arm64"
+
+    runs-on: ${{ matrix.runner }}
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.x"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.cli_artifact }}
+          path: staged-archives
+
+      - run: bun install --frozen-lockfile
+
+      - name: Stage sidecar binary & package desktop app
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          bun run --filter desktop build
+          bun run packages/desktop/scripts/stage-sidecar.ts \
+            --archive "staged-archives/${{ matrix.cli_artifact }}.tar.gz" \
+            --os "${{ matrix.os }}" \
+            --arch "${{ matrix.arch }}"
+          cd packages/desktop
+          bunx electron-builder ${{ matrix.eb_args }} \
+            --publish never \
+            -c.extraMetadata.version="$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            dist/desktop/Fourth-Spark-*.dmg
+            dist/desktop/Fourth-Spark-*.AppImage
+            dist/desktop/Fourth-Spark-*.deb
+          if-no-files-found: error
+
+  release:
+    needs: [build, build-desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -67,7 +140,11 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd artifacts
-          LC_ALL=C sha256sum fourth-spark-*.tar.gz fourth-spark-*.zip > SHA256SUMS.txt
+          shopt -s nullglob
+          LC_ALL=C sha256sum \
+            fourth-spark-*.tar.gz fourth-spark-*.zip \
+            Fourth-Spark-*.dmg Fourth-Spark-*.AppImage Fourth-Spark-*.deb \
+            > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -80,6 +157,8 @@ jobs:
   publish-npm:
     needs: release
     runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -94,6 +173,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: fourth-spark-*
           path: artifacts
           merge-multiple: true
 

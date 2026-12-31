@@ -1,0 +1,342 @@
+import { execFile } from "node:child_process"
+import { mkdirSync } from "node:fs"
+import { resolve } from "node:path"
+import { app, clipboard, dialog, shell } from "electron"
+import { installCliFromBundledBinary, syncInstalledCliIfNeeded } from "../engine/cli-installer"
+import { EngineManager } from "../engine/engine-manager"
+import { LocalSidecarAdapter, resolveSidecarCommand } from "../engine/local-sidecar-adapter"
+import { RemoteServerAdapter } from "../engine/remote-server-adapter"
+import { resolveShellPath } from "../engine/shell-path"
+import { isSafeExternalUrl } from "../engine/url-guard"
+import { WslBridgeAdapter } from "../engine/wsl-bridge-adapter"
+import type { CliInstallResult } from "../shared/engine-types"
+import { installApplicationMenu } from "./app-menu"
+import { registerIpcHandlers } from "./ipc-handlers"
+import { TrayManager } from "./tray-manager"
+import { WindowManager } from "./window-manager"
+
+const MAX_QUIT_WAIT_MS = 15_000
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  bootstrapDesktopApp()
+}
+
+function bootstrapDesktopApp(): void {
+  const distDir = __dirname
+  const devRepoRoot = app.isPackaged ? undefined : resolve(distDir, "../../..")
+  const devBuildResourcesDir = resolve(distDir, "../build-resources")
+  const resourcesPath = app.isPackaged ? process.resourcesPath : undefined
+  const appVersion = app.getVersion()
+
+  let isQuitting = false
+  let cleanShutdownDone = false
+
+  const engineManager = new EngineManager({
+    appVersion,
+    platform: process.platform,
+    createAdapter: (mode) => {
+      switch (mode) {
+        case "local":
+          return new LocalSidecarAdapter({
+            resourcesPath,
+            devRepoRoot,
+          })
+        case "remote":
+          return new RemoteServerAdapter()
+        case "wsl":
+          return new WslBridgeAdapter()
+      }
+    },
+  })
+
+  let trayManager: TrayManager | null = null
+
+  const windowManager = new WindowManager({
+    engineManager,
+    appVersion,
+    distDir,
+    shouldHideOnClose: () => {
+      if (isQuitting) return false
+      if (process.platform === "darwin") return true
+      return Boolean(trayManager?.isAvailable())
+    },
+  })
+
+  const resolveBundledCliBinary = (): string | null => {
+    const resolved = resolveSidecarCommand({
+      resourcesPath,
+      devRepoRoot,
+    })
+    return resolved?.binaryPath ?? null
+  }
+
+  const runCliInstall = async (options?: {
+    target?: "user" | "system"
+    interactive?: boolean
+  }): Promise<CliInstallResult> => {
+    const sourceBinary = resolveBundledCliBinary()
+    if (!sourceBinary) {
+      const failResult: CliInstallResult = {
+        ok: false,
+        binaryPath: "",
+        symlinks: [],
+        inPath: false,
+        error: "未找到已编译的 fourth-spark 单二进制（开发模式请先运行 bash scripts/build.sh）。",
+      }
+      if (options?.interactive) {
+        await dialog.showMessageBox({
+          type: "error",
+          title: "安装 CLI 失败",
+          message: failResult.error ?? "安装失败",
+        })
+      }
+      return failResult
+    }
+
+    const resolvedPath = await resolveShellPath()
+    const result = installCliFromBundledBinary({
+      sourceBinaryPath: sourceBinary,
+      bundledVersion: appVersion,
+      resolvedPath,
+      target: options?.target,
+    })
+
+    if (!options?.interactive) {
+      return result
+    }
+
+    if (!result.ok) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "安装 CLI 失败",
+        message: "无法安装 fourth-spark CLI",
+        detail: result.error,
+      })
+      return result
+    }
+
+    if (process.platform === "darwin" && result.needsElevation && result.elevationCommand) {
+      const { response } = await dialog.showMessageBox({
+        type: "info",
+        title: "CLI 已安装到用户目录",
+        message: "已安装 fourth-spark 到 ~/.fourth-spark/bin/fourth-spark",
+        detail: [
+          `已创建用户软链：${result.symlinks.join(", ") || "无"}`,
+          "/usr/local/bin 当前不可写，您可以授权创建全局软链，或复制命令到终端执行：",
+          result.elevationCommand,
+        ].join("\n\n"),
+        buttons: ["授权创建 /usr/local/bin 软链", "复制命令", "完成"],
+        defaultId: 0,
+        cancelId: 2,
+      })
+
+      if (response === 0) {
+        const elevated = await runMacElevatedSymlink(result.binaryPath, "/usr/local/bin/fourth-spark")
+        if (elevated.ok) {
+          await dialog.showMessageBox({
+            type: "info",
+            title: "CLI 安装完成",
+            message: "已成功创建 /usr/local/bin/fourth-spark 软链",
+            detail: "现在可在任意新终端窗口中运行 fourth-spark --version。",
+          })
+        } else {
+          await dialog.showMessageBox({
+            type: "warning",
+            title: "未能创建系统软链",
+            message: elevated.error ?? "授权已取消",
+            detail: `您仍可手动执行：\n${result.elevationCommand}`,
+          })
+        }
+      } else if (response === 1) {
+        clipboard.writeText(result.elevationCommand)
+      }
+      return result
+    }
+
+    const details = [
+      `二进制位置：${result.binaryPath}`,
+      ...(result.symlinks.length > 0 ? [`已创建软链：${result.symlinks.join(", ")}`] : []),
+      ...(result.skippedTargets && result.skippedTargets.length > 0
+        ? [`已跳过：${result.skippedTargets.map((s) => `${s.path} (${s.reason})`).join("; ")}`]
+        : []),
+      ...(result.pathExportHint
+        ? [`当前 PATH 未包含安装目录，可将以下内容加入 shell 配置：\n${result.pathExportHint}`]
+        : ["已检测到 PATH 配置生效，可在终端中直接运行 fourth-spark --version。"]),
+    ]
+
+    const buttons = result.pathExportHint ? ["复制 PATH 配置命令", "好的"] : ["好的"]
+    const { response } = await dialog.showMessageBox({
+      type: "info",
+      title: "CLI 安装完成",
+      message: `Fourth Spark CLI (${appVersion}) 已安装`,
+      detail: details.join("\n\n"),
+      buttons,
+      defaultId: 0,
+    })
+
+    if (result.pathExportHint && response === 0) {
+      clipboard.writeText(result.pathExportHint)
+    }
+
+    return result
+  }
+
+  const openLogsAction = async () => {
+    const loc = await engineManager.getLogLocation()
+    if (!loc) return
+    try {
+      mkdirSync(loc.dir, { recursive: true })
+      await shell.openPath(loc.dir)
+    } catch {
+      // ignore
+    }
+  }
+
+  const openInBrowserAction = () => {
+    const url = engineManager.getStatus().ready?.url
+    if (url && isSafeExternalUrl(url)) {
+      void shell.openExternal(url)
+    }
+  }
+
+  const quitAppAction = () => {
+    isQuitting = true
+    app.quit()
+  }
+
+  app.on("second-instance", () => {
+    windowManager.showAndFocus()
+  })
+
+  app.on("activate", () => {
+    windowManager.showAndFocus()
+  })
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin" && !trayManager?.isAvailable()) {
+      isQuitting = true
+      app.quit()
+    }
+  })
+
+  app.on("before-quit", (event) => {
+    if (cleanShutdownDone) return
+    event.preventDefault()
+    isQuitting = true
+
+    void Promise.race([
+      engineManager.stop("DESKTOP_SHUTDOWN"),
+      new Promise<void>((resolveTimer) => setTimeout(resolveTimer, MAX_QUIT_WAIT_MS)),
+    ]).finally(() => {
+      trayManager?.destroy()
+      cleanShutdownDone = true
+      app.quit()
+    })
+  })
+
+  void app.whenReady().then(async () => {
+    registerIpcHandlers({
+      engineManager,
+      windowManager,
+      installCli: (options) => runCliInstall({ ...options, interactive: false }),
+    })
+
+    installApplicationMenu({
+      showWindow: () => windowManager.showAndFocus(),
+      openInBrowser: openInBrowserAction,
+      switchToRemote: () => void windowManager.openRemoteConfigView(),
+      switchToLocal: () => {
+        windowManager.setSuppressAutoNavigate(false)
+        void windowManager.loadBootScreen()
+        void engineManager.switchToLocal().catch(() => undefined)
+      },
+      restartEngine: () => {
+        windowManager.setSuppressAutoNavigate(false)
+        void windowManager.loadBootScreen()
+        void engineManager.restart().catch(() => undefined)
+      },
+      openLogs: () => void openLogsAction(),
+      copyDiagnostics: () => {
+        clipboard.writeText(engineManager.buildDiagnosticsReport())
+      },
+      installCli: () => void runCliInstall({ interactive: true }),
+      quitApp: quitAppAction,
+    })
+
+    trayManager = new TrayManager({
+      appVersion,
+      resourcesPath,
+      devBuildResourcesDir,
+      actions: {
+        showWindow: () => windowManager.showAndFocus(),
+        openInBrowser: (url) => {
+          if (isSafeExternalUrl(url)) {
+            void shell.openExternal(url)
+          }
+        },
+        switchToRemote: () => void windowManager.openRemoteConfigView(),
+        switchToLocal: () => {
+          windowManager.setSuppressAutoNavigate(false)
+          void windowManager.loadBootScreen()
+          void engineManager.switchToLocal().catch(() => undefined)
+        },
+        restartLocal: () => {
+          windowManager.setSuppressAutoNavigate(false)
+          void windowManager.loadBootScreen()
+          void engineManager.restart().catch(() => undefined)
+        },
+        openLogs: () => void openLogsAction(),
+        installCli: () => void runCliInstall({ interactive: true }),
+        quitApp: quitAppAction,
+      },
+    })
+    trayManager.init(engineManager.getStatus())
+
+    windowManager.createMainWindow()
+
+    engineManager.onStatus((snapshot) => {
+      trayManager?.update(snapshot)
+      windowManager.sendEngineStatus(snapshot)
+
+      if (snapshot.state === "ready" && snapshot.ready?.url) {
+        windowManager.setActiveEngineUrl(snapshot.ready.url)
+        if (!windowManager.isAutoNavigateSuppressed()) {
+          void windowManager.loadEngineUrl(snapshot.ready.url)
+        }
+      } else if (snapshot.state === "error") {
+        windowManager.setActiveEngineUrl(null)
+        void windowManager.loadBootScreen()
+      }
+    })
+
+    // Silently keep previously-installed CLI in sync after Desktop upgrades
+    const bundledCli = resolveBundledCliBinary()
+    if (bundledCli) {
+      syncInstalledCliIfNeeded({
+        sourceBinaryPath: bundledCli,
+        bundledVersion: appVersion,
+      })
+    }
+
+    // Start configured engine (local or remote); errors are surfaced on boot UI
+    void engineManager.start().catch(() => undefined)
+  })
+}
+
+function runMacElevatedSymlink(sourceBinary: string, linkPath: string): Promise<{ ok: boolean; error?: string }> {
+  const escapedSrc = sourceBinary.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+  const escapedDst = linkPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+  const script = `do shell script "mkdir -p /usr/local/bin && ln -sf \\"${escapedSrc}\\" \\"${escapedDst}\\"" with administrator privileges`
+  return new Promise((resolvePromise) => {
+    execFile("/usr/bin/osascript", ["-e", script], { timeout: 60_000 }, (err) => {
+      if (err) {
+        resolvePromise({ ok: false, error: err.message })
+      } else {
+        resolvePromise({ ok: true })
+      }
+    })
+  })
+}
