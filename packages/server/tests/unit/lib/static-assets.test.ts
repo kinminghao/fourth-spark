@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -42,17 +42,23 @@ describe("static-assets resolution priority", () => {
     expect(source).toEqual({ mode: "disk", dir: envDir, reason: "env" })
   })
 
-  test("falls through to embedded assets when explicit STATIC_DIR has no index.html", () => {
+  test("falls through to embedded assets with a warning when explicit STATIC_DIR has no index.html", () => {
     const emptyEnvDir = makeTempDir("fs-static-empty-")
     const embedded = { "/index.html": "/$bunfs/root/index.html" }
+    const warnings: Array<{ message: string; meta?: Record<string, unknown> }> = []
 
     const source = resolveStaticAssetSource({
       env: { STATIC_DIR: emptyEnvDir },
       hasEmbeddedWeb: true,
       embeddedWebAssets: embedded,
+      onWarn: (message, meta) => warnings.push({ message, meta }),
     })
 
     expect(source).toEqual({ mode: "embedded", assets: embedded })
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.message).toContain("STATIC_DIR")
+    expect(warnings[0]?.message).toContain("index.html")
+    expect(warnings[0]?.meta?.staticDir).toBe(emptyEnvDir)
   })
 
   test("prefers embedded assets over fallback join(ASSETS_DIR, 'public')", () => {
@@ -198,5 +204,16 @@ describe("serveStaticRequest", () => {
 
     const traversalRes = await serveStaticRequest(source, "/../public-secret/secret.txt")
     expect(traversalRes?.status).toBe(404)
+
+    // Symlink pointing outside STATIC_DIR must be rejected with 404 (not served, not SPA fallback)
+    symlinkSync(join(siblingDir, "secret.txt"), join(publicDir, "escaped-link.txt"))
+    const escapedSymlinkRes = await serveStaticRequest(source, "/escaped-link.txt")
+    expect(escapedSymlinkRes?.status).toBe(404)
+
+    // Symlink remaining inside STATIC_DIR continues to work
+    symlinkSync(join(publicDir, "assets", "main.css"), join(publicDir, "assets", "alias.css"))
+    const internalSymlinkRes = await serveStaticRequest(source, "/assets/alias.css")
+    expect(internalSymlinkRes?.status).toBe(200)
+    expect(await internalSymlinkRes?.text()).toBe("body { color: red; }")
   })
 })
