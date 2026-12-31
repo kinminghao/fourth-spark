@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve, sep } from "node:path"
 import { and, desc, eq } from "drizzle-orm"
+import { getDataDir } from "../cli/log-path"
 import { isSessionConfigRuntime } from "../core/runtime-capabilities"
 import { db } from "../db/index"
 import { commanderApprovals, customAgents, repos, sessions as sessionsTable } from "../db/schema"
@@ -14,6 +15,7 @@ import { getSessionClient, getSessionRuntimeType } from "./session-runtime"
 export const COMMANDER_WORKSPACE_ID = "__commander__"
 export const COMMANDER_WORKSPACE_NAME = "指挥官控制室"
 export const COMMANDER_WORKSPACE_KIND = "commander"
+const DEFAULT_COMMANDER_WORKSPACE_KEY = "system-commander"
 
 export type AgentRole = "worker" | "commander"
 export type RiskLevel = "L0" | "L1" | "L2" | "L3"
@@ -90,8 +92,34 @@ export function isCommanderWorkspaceId(repoId: string | null | undefined): boole
   return repoId === COMMANDER_WORKSPACE_ID
 }
 
-export function getCommanderWorkspaceDir(): string {
-  return join(homedir(), ".fourth-spark", "commander")
+export function getCommanderWorkspaceDir(env: Record<string, string | undefined> = process.env): string {
+  return join(getDataDir(env), "commander")
+}
+
+export function sanitizeCommanderWorkspaceKey(agentId?: string | null): string {
+  const raw = agentId?.trim() ?? ""
+  if (!raw) return DEFAULT_COMMANDER_WORKSPACE_KEY
+  const sanitized = raw
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .slice(0, 80)
+  if (!sanitized || sanitized === "." || sanitized === "..") {
+    return DEFAULT_COMMANDER_WORKSPACE_KEY
+  }
+  return sanitized
+}
+
+export function getCommanderAgentWorkspaceDir(
+  agentId?: string | null,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const baseDir = resolve(getCommanderWorkspaceDir(env))
+  const key = sanitizeCommanderWorkspaceKey(agentId)
+  const target = resolve(baseDir, key)
+  if (!target.startsWith(`${baseDir}${sep}`)) {
+    return join(baseDir, DEFAULT_COMMANDER_WORKSPACE_KEY)
+  }
+  return target
 }
 
 export function normalizeAgentRole(raw: string | null | undefined): AgentRole {
@@ -173,6 +201,91 @@ This directory is the isolated control-room workspace for Fourth Spark's global 
 - Surface plan sign-offs, escalations, merges, and external side-effects to the human via \`request_human_approval\`.
 `
 
+const CONTROL_ROOM_GITIGNORE = `opencode.json
+scratch/
+reports/
+.DS_Store
+`
+
+function buildCommanderAgentReadme(agentKey: string, agentName?: string | null): string {
+  const label = agentName?.trim() ? `${agentName.trim()} (\`${agentKey}\`)` : `\`${agentKey}\``
+  return `# Fourth Spark Commander Control Room — ${label}
+
+This directory is the isolated execution PWD for Commander ${label}.
+
+- **No business repository source code lives here.**
+- Inspect business repositories via read-only MCP tools (\`list_repo_profiles\`, \`get_repo_profile\`, \`list_repos\`, \`get_repo_overview\`, \`search_repo_code\`, \`read_repo_file\`).
+- Delegate code changes and execution to business repositories via \`dispatch_task\`, then end your turn and wait for automatic wake-up once delegated tasks complete (**never run \`sleep\` or polling loops**).
+- Surface plan sign-offs, escalations, merges, and external side-effects to the human via \`request_human_approval\`.
+
+## Directory Layout
+
+- \`scratch/\` — temporary notes, checklists, or throwaway analysis scripts
+- \`reports/\` — cross-repo decision briefs, synthesis summaries, and review artifacts
+`
+}
+
+function buildCommanderAgentInstructionsFile(agentKey: string, agentName?: string | null): string {
+  const label = agentName?.trim() ? `${agentName.trim()} (${agentKey})` : agentKey
+  return `# Commander Control Room Instructions (${label})
+
+You are operating inside an isolated Fourth Spark Commander control room directory — NOT inside a business repository.
+
+- Never edit business repository source code directly; delegate all code changes via \`dispatch_task\` with clear \`repo\`, \`risk_level\`, \`acceptance_criteria\`, and \`max_rounds\`.
+- After dispatching sub-tasks (or follow-ups), briefly summarize the dispatched list and **end your turn immediately**. Never run shell \`sleep\`, timers, or polling loops; Fourth Spark automatically wakes you when delegated tasks finish or need attention.
+- Keep temporary working files under \`./scratch/\` and durable briefs under \`./reports/\`.
+- Do not traverse upward into parent Fourth Spark runtime data directories (logs, database, credentials, or server configs).
+`
+}
+
+export interface EnsureCommanderAgentWorkspaceOptions {
+  agentName?: string | null
+  env?: Record<string, string | undefined>
+  initGitBoundary?: boolean
+}
+
+/**
+ * Ensure an isolated execution PWD exists for a specific Commander agent at
+ * `<DATA_DIR>/commander/<sanitizedAgentId>/` with `scratch/`, `reports/`,
+ * `README.md`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and a lightweight `.git`
+ * root boundary that stops CLI runtimes from walking up into `~/.fourth-spark/` or `~`.
+ */
+export function ensureCommanderAgentWorkspace(
+  agentId?: string | null,
+  opts?: EnsureCommanderAgentWorkspaceOptions,
+): string {
+  const agentKey = sanitizeCommanderWorkspaceKey(agentId)
+  const localPath = getCommanderAgentWorkspaceDir(agentKey, opts?.env)
+  try {
+    mkdirSync(join(localPath, "scratch"), { recursive: true })
+    mkdirSync(join(localPath, "reports"), { recursive: true })
+
+    const files: Array<[string, string]> = [
+      ["README.md", buildCommanderAgentReadme(agentKey, opts?.agentName)],
+      ["AGENTS.md", buildCommanderAgentInstructionsFile(agentKey, opts?.agentName)],
+      ["CLAUDE.md", buildCommanderAgentInstructionsFile(agentKey, opts?.agentName)],
+      [".gitignore", CONTROL_ROOM_GITIGNORE],
+    ]
+    for (const [filename, content] of files) {
+      const target = join(localPath, filename)
+      if (!existsSync(target)) {
+        writeFileSync(target, content, "utf-8")
+      }
+    }
+
+    if (opts?.initGitBoundary !== false && !existsSync(join(localPath, ".git"))) {
+      try {
+        execFileSync("git", ["init", "-q"], { cwd: localPath, stdio: "ignore", timeout: 5_000 })
+      } catch (gitErr) {
+        logger.debug({ err: gitErr, localPath }, "skipped git boundary init for commander control room")
+      }
+    }
+  } catch (err) {
+    logger.warn({ err, localPath, agentKey }, "failed to initialize per-commander control room directory")
+  }
+  return localPath
+}
+
 export async function ensureCommanderWorkspace(): Promise<typeof repos.$inferSelect> {
   const localPath = getCommanderWorkspaceDir()
   try {
@@ -184,6 +297,8 @@ export async function ensureCommanderWorkspace(): Promise<typeof repos.$inferSel
   } catch (err) {
     logger.warn({ err, localPath }, "failed to initialize commander control room directory")
   }
+  // Ensure the default global commander also has its dedicated isolated PWD ready.
+  ensureCommanderAgentWorkspace(DEFAULT_COMMANDER_WORKSPACE_KEY, { agentName: "总指挥官" })
 
   const [existing] = await db.select().from(repos).where(eq(repos.id, COMMANDER_WORKSPACE_ID)).limit(1)
   if (existing) {

@@ -22,6 +22,7 @@ import {
   createCommanderApproval,
   decideCommanderApproval,
   ensureCommanderWorkspace,
+  getCommanderAgentWorkspaceDir,
   getCommanderApproval,
   listCommanderApprovals,
 } from "../lib/commander-service"
@@ -436,7 +437,10 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
         running: runtimeManager.isRunning(workspace.id),
         runningRuntimes: runtimeManager.listRunningRuntimes(workspace.id),
       },
-      commanders,
+      commanders: commanders.map((agent) => ({
+        ...agent,
+        workspacePath: getCommanderAgentWorkspaceDir(agent.id),
+      })),
       defaultCommanderId: defaultCommander?.id ?? COMMANDER_AGENT_ID,
       sessions,
       pendingApprovals,

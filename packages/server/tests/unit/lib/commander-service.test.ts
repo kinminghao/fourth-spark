@@ -1,23 +1,89 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   buildApprovalDecisionPrompt,
   COMMANDER_WORKSPACE_ID,
+  ensureCommanderAgentWorkspace,
   formatApprovalInboxPreview,
+  getCommanderAgentWorkspaceDir,
   getCommanderWorkspaceDir,
   isCommanderWorkspaceId,
   normalizeAgentRole,
   normalizeGateType,
   normalizeRiskLevel,
+  sanitizeCommanderWorkspaceKey,
 } from "../../../src/lib/commander-service"
 import { buildMcpInstructions } from "../../../src/lib/repo-discovery"
 import { COMMANDER_SYSTEM_PROMPT } from "../../../src/lib/system-agents"
+
+const tempDirs: string[] = []
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 describe("commander-service pure helpers", () => {
   test("recognizes commander workspace ID and builds isolated directory path", () => {
     expect(isCommanderWorkspaceId(COMMANDER_WORKSPACE_ID)).toBe(true)
     expect(isCommanderWorkspaceId("repo-123")).toBe(false)
     expect(isCommanderWorkspaceId(null)).toBe(false)
-    expect(getCommanderWorkspaceDir()).toEndWith("/.fourth-spark/commander")
+    expect(getCommanderWorkspaceDir({})).toEndWith("/.fourth-spark/commander")
+    expect(getCommanderWorkspaceDir({ FOURTH_SPARK_DATA_DIR: "/tmp/custom-spark-data" })).toBe(
+      "/tmp/custom-spark-data/commander",
+    )
+  })
+
+  test("isolates each commander into its own sanitized control-room PWD and blocks path traversal", () => {
+    const env = { FOURTH_SPARK_DATA_DIR: "/tmp/custom-spark-data" }
+    expect(getCommanderAgentWorkspaceDir(undefined, env)).toBe("/tmp/custom-spark-data/commander/system-commander")
+    expect(getCommanderAgentWorkspaceDir("system-commander", env)).toBe(
+      "/tmp/custom-spark-data/commander/system-commander",
+    )
+    expect(getCommanderAgentWorkspaceDir("agent_frontend-lead", env)).toBe(
+      "/tmp/custom-spark-data/commander/agent_frontend-lead",
+    )
+
+    // Path traversal / unsafe inputs are safely sanitized inside the commander base directory
+    expect(sanitizeCommanderWorkspaceKey("..")).toBe("system-commander")
+    expect(sanitizeCommanderWorkspaceKey("../etc/passwd")).toBe("etc-passwd")
+    expect(getCommanderAgentWorkspaceDir("../../outside", env)).toStartWith("/tmp/custom-spark-data/commander/")
+    expect(getCommanderAgentWorkspaceDir("///", env)).toBe("/tmp/custom-spark-data/commander/system-commander")
+  })
+
+  test("ensureCommanderAgentWorkspace scaffolds isolated PWD with boundary files and preserves user edits", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "fs-cmd-pwd-"))
+    tempDirs.push(dataDir)
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+
+    const dir = ensureCommanderAgentWorkspace("agent-infra", {
+      agentName: "基础设施指挥官",
+      env,
+      initGitBoundary: true,
+    })
+
+    expect(dir).toBe(join(dataDir, "commander", "agent-infra"))
+    expect(existsSync(join(dir, "scratch"))).toBe(true)
+    expect(existsSync(join(dir, "reports"))).toBe(true)
+    expect(existsSync(join(dir, "README.md"))).toBe(true)
+    expect(existsSync(join(dir, "AGENTS.md"))).toBe(true)
+    expect(existsSync(join(dir, "CLAUDE.md"))).toBe(true)
+    expect(existsSync(join(dir, ".gitignore"))).toBe(true)
+    expect(existsSync(join(dir, ".git"))).toBe(true)
+
+    expect(readFileSync(join(dir, "README.md"), "utf-8")).toContain("基础设施指挥官")
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toContain("Never run shell `sleep`")
+    expect(readFileSync(join(dir, "CLAUDE.md"), "utf-8")).toContain("Do not traverse upward")
+    expect(readFileSync(join(dir, ".gitignore"), "utf-8")).toContain("opencode.json")
+
+    // Re-running must never overwrite user-customized control room instructions
+    writeFileSync(join(dir, "AGENTS.md"), "# Custom Commander Rules\n", "utf-8")
+    const dirAgain = ensureCommanderAgentWorkspace("agent-infra", { agentName: "基础设施指挥官", env })
+    expect(dirAgain).toBe(dir)
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe("# Custom Commander Rules\n")
   })
 
   test("normalizes agent roles, risk levels, and gate types safely", () => {

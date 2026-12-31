@@ -207,4 +207,21 @@ describe("RuntimeManager multi-runtime routing", () => {
     expect(manager.isRunning("repo-6", "antigravity")).toBe(false)
     expect(manager.isRunning("repo-6", "claude-code")).toBe(false)
   })
+
+  test("injectMcp delegates to the resolved provider with the target working directory", () => {
+    const manager = createDefaultRuntimeManager()
+    const calls: Array<{ localPath: string; repoId: string; port: number; sessionId?: string }> = []
+    const provider = stubProvider("opencode", stubClient("/oc"))
+    provider.injectMcp = (localPath, repoId, port, sessionId) => {
+      calls.push({ localPath, repoId, port, sessionId })
+    }
+    manager.registerProvider(provider)
+
+    manager.injectMcp?.("/tmp/data/commander/system-commander", "__commander__", "opencode", "sess-1")
+    expect(calls).toHaveLength(1)
+    expect(calls[0].localPath).toBe("/tmp/data/commander/system-commander")
+    expect(calls[0].repoId).toBe("__commander__")
+    expect(calls[0].sessionId).toBe("sess-1")
+    expect(calls[0].port).toBeGreaterThan(0)
+  })
 })

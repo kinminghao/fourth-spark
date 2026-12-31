@@ -8,6 +8,7 @@
 import { eq } from "drizzle-orm"
 import { db } from "../db/index"
 import { repos } from "../db/schema"
+import { getServerPort } from "../lib/config"
 import { sessionMonitor } from "../lib/session-monitor"
 import { logger } from "../middleware/logger"
 import type { RuntimeClient } from "./runtime-client"
@@ -32,6 +33,8 @@ export interface RuntimeManager {
   listRunningRuntimes(repoId: string): string[]
   isRunning(repoId: string, runtimeId?: string): boolean
   healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth>
+  /** Inject runtime-specific MCP configuration into an alternate working directory (e.g. per-commander PWD). */
+  injectMcp?(localPath: string, repoId: string, runtimeId?: string, sessionId?: string): void
   onClientStarted?(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void
 }
 
@@ -283,6 +286,17 @@ export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {})
       const provider = providerFor(repoId, runtimeId)
       if (!provider) return { reachable: false }
       return provider.healthCheck(repoId)
+    },
+
+    injectMcp(localPath: string, repoId: string, runtimeId?: string, sessionId?: string): void {
+      const providerId = resolveProviderId(runtimeId)
+      const provider = providers.get(providerId)
+      if (!provider) return
+      try {
+        provider.injectMcp(localPath, repoId, getServerPort(), sessionId)
+      } catch (err) {
+        logger.warn({ err, repoId, runtimeId: providerId, localPath }, "failed to inject MCP config for directory")
+      }
     },
 
     onClientStarted(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void {
