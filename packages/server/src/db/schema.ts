@@ -612,6 +612,18 @@ export type DelegationOutputSection = {
 
 export type DelegationWakeMode = "auto" | "batch" | "immediate"
 
+export type DelegationPhaseEntry = {
+  phase: number
+  title: string
+  riskLevel: string // "L0" | "L1" | "L2" | "L3"
+  status: string // "running" | "needs_input" | "completed" | "failed" | "cancelled"
+  followupCount: number
+  maxRounds: number
+  startedAt: number
+  finishedAt: number | null
+  summaryPreview?: string | null
+}
+
 export const taskDelegations = pgTable(
   "task_delegations",
   {
@@ -634,6 +646,7 @@ export const taskDelegations = pgTable(
     acceptanceCriteria: jsonb("acceptance_criteria").$type<string[]>(),
     maxRounds: integer("max_rounds").notNull().default(3),
     followupCount: integer("followup_count").notNull().default(0),
+    phaseHistory: jsonb("phase_history").$type<DelegationPhaseEntry[]>(),
     artifacts: jsonb("artifacts").$type<DelegationArtifacts>(),
     resultSummary: text("result_summary"),
     error: text("error"),

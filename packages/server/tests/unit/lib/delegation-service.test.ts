@@ -6,6 +6,7 @@ import type { taskDelegations } from "../../../src/db/schema"
 import { type CollaboratorAgentDetail, summarizeAgentSystemPrompt } from "../../../src/lib/agent-roster"
 import { COMMANDER_WORKSPACE_ID } from "../../../src/lib/commander-service"
 import {
+  advancePhaseHistory,
   buildParentWakePrompt,
   buildPhaseTransitionPrompt,
   type ClusterNodeInfo,
@@ -20,6 +21,7 @@ import {
   MCP_WAIT_MAX_TIMEOUT_SECONDS,
   nodeMatchesRequiredTags,
   normalizeGitUrlForMatch,
+  normalizePhaseHistory,
   PARTIAL_WAKE_MERGE_WINDOW_MS,
   parseDelegatedDepthFromPrompt,
   resolveDelegationTarget,
@@ -27,6 +29,7 @@ import {
   selectDelegationsReadyToWake,
   shouldResetParentWokenAt,
   summarizePendingQuestions,
+  syncLatestPhaseEntry,
   truncateSummaryPreservingTail,
   type WakeParentSessionDeps,
   wakeParentSessionWithDeps,
@@ -535,6 +538,7 @@ describe("MCP instructions & delegation tool registration", () => {
       acceptanceCriteria: ["check A", "check B"],
       maxRounds: 3,
       followupCount: 0,
+      phaseHistory: [],
       artifacts: { prUrl: null, branch: null, verificationPassed: true },
       resultSummary: "Full research report",
       error: null,
@@ -1055,6 +1059,7 @@ function makeWakeDelegationRow(overrides: Partial<DelegationRow> = {}): Delegati
     acceptanceCriteria: ["bun test passes"],
     maxRounds: 3,
     followupCount: 0,
+    phaseHistory: null,
     artifacts: null,
     resultSummary: "Implemented validation and all 14 tests passed.",
     error: null,
@@ -1417,5 +1422,76 @@ describe("wakeParentSessionWithDeps reliability", () => {
     expect(followupProps.acceptance_criteria?.items?.maxLength).toBe(600)
     expect(followupProps.context_from).toBeDefined()
     expect(followupProps.wake_mode).toBeDefined()
+  })
+
+  test("normalizePhaseHistory, advancePhaseHistory, and syncLatestPhaseEntry preserve every renamed phase on session reuse", () => {
+    // Synthesizes phase 1 for legacy rows with null phaseHistory
+    const legacy = normalizePhaseHistory({
+      phaseHistory: null,
+      title: "Phase 2 技术预研",
+      riskLevel: "L0",
+      status: "completed",
+      followupCount: 0,
+      maxRounds: 2,
+      createdAt: 1_000,
+      finishedAt: 2_000,
+      resultSummary: "预研结论完成",
+    })
+    expect(legacy).toHaveLength(1)
+    expect(legacy[0]).toMatchObject({
+      phase: 1,
+      title: "Phase 2 技术预研",
+      riskLevel: "L0",
+      status: "completed",
+    })
+
+    // Promoting to a new phase preserves Phase 1 title and appends Phase 2
+    const phase2 = advancePhaseHistory(legacy, {
+      isNewPhase: true,
+      title: "Phase 2 编码实现",
+      riskLevel: "L3",
+      maxRounds: 3,
+      previousStatus: "completed",
+      previousFollowupCount: 0,
+      previousSummary: "预研结论完成",
+      now: 3_000,
+    })
+    expect(phase2).toHaveLength(2)
+    expect(phase2[0].title).toBe("Phase 2 技术预研")
+    expect(phase2[0].status).toBe("completed")
+    expect(phase2[1]).toMatchObject({
+      phase: 2,
+      title: "Phase 2 编码实现",
+      riskLevel: "L3",
+      status: "running",
+      followupCount: 0,
+      maxRounds: 3,
+    })
+
+    // Same-title corrective followup increments followupCount without duplicating phase
+    const phase2Fix = advancePhaseHistory(phase2, {
+      isNewPhase: false,
+      title: "Phase 2 编码实现",
+      riskLevel: "L3",
+      maxRounds: 3,
+      previousStatus: "completed",
+      previousFollowupCount: 0,
+      previousSummary: "PR #782 已创建",
+      now: 4_000,
+    })
+    expect(phase2Fix).toHaveLength(2)
+    expect(phase2Fix[1].followupCount).toBe(1)
+
+    // Syncing latest phase completion does not mutate historical Phase 1
+    const synced = syncLatestPhaseEntry(phase2Fix, {
+      status: "completed",
+      followupCount: 1,
+      finishedAt: 5_000,
+      summaryPreview: "所有 Review 意见已修复",
+    })
+    expect(synced[0].title).toBe("Phase 2 技术预研")
+    expect(synced[0].finishedAt).toBe(2_000)
+    expect(synced[1].status).toBe("completed")
+    expect(synced[1].finishedAt).toBe(5_000)
   })
 })

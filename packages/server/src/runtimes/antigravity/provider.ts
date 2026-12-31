@@ -23,6 +23,7 @@ export function createAntigravityProvider(serverPort: number | (() => number) = 
       clients.set(
         repoId,
         new AntigravityClient(localPath, {
+          allowLruEviction: process.env.FOURTH_SPARK_AGY_ALLOW_LRU_EVICTION !== "0",
           onSseBlock: (sessionId, eventType, raw) => syncSseEvent(sessionId, eventType, raw),
           loadMessages: (sessionId) => getMessagesFromDB(sessionId),
           loadCommandBlacklist: () => getGlobalCommandBlacklist(),

@@ -2754,6 +2754,18 @@ export interface ClusterNodeInfo {
   repos: ClusterRepoInfo[]
 }
 
+export interface DelegationPhaseEntry {
+  phase: number
+  title: string
+  riskLevel: RiskLevel
+  status: DelegationStatus
+  followupCount: number
+  maxRounds: number
+  startedAt: number
+  finishedAt: number | null
+  summaryPreview?: string | null
+}
+
 export interface TaskDelegation {
   id: string
   parentSessionId: string
@@ -2779,11 +2791,13 @@ export interface TaskDelegation {
   acceptanceCriteria?: string[]
   maxRounds?: number
   followupCount?: number
+  phaseHistory?: DelegationPhaseEntry[]
   resultSummary: string | null
   error: string | null
   todoDone: number
   todoTotal: number
   autoWakeParent: boolean
+  wakeMode?: "auto" | "batch" | "immediate"
   parentWokenAt: number | null
   createdAt: number
   updatedAt: number

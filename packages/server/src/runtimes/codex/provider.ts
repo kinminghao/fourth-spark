@@ -26,6 +26,7 @@ export function createCodexProvider(serverPort: number | (() => number) = getSer
       clients.set(
         repoId,
         new CodexClient(localPath, {
+          allowLruEviction: process.env.FOURTH_SPARK_CODEX_ALLOW_LRU_EVICTION !== "0",
           onSseBlock: (sessionId, eventType, raw) => syncSseEvent(sessionId, eventType, raw),
           loadMessages: (sessionId) => getMessagesFromDB(sessionId),
           pruneMessages: async (sessionId, keepMessageIds) => {

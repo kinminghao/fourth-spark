@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, lt, lte } from "drizzle-orm"
 import { isSessionConfigRuntime, RUNTIME_IDS } from "../core/runtime-capabilities"
 import type { RuntimeClient } from "../core/runtime-client"
 import { runtimeDiscovery } from "../core/runtime-discovery"
@@ -14,6 +14,7 @@ import {
   customAgents,
   type DelegationArtifacts,
   type DelegationOutputSection,
+  type DelegationPhaseEntry,
   type DelegationWakeMode,
   delegationOutputs,
   messages as messagesTable,
@@ -70,7 +71,15 @@ export const MCP_WAIT_MAX_TIMEOUT_SECONDS = 120
 const DEFAULT_WAIT_POLL_MS = 2_500
 export const MAX_SUMMARY_LENGTH = 12_000
 export const PARTIAL_WAKE_MERGE_WINDOW_MS = 90_000
+export const DEFAULT_DELEGATION_CHILD_IDLE_REAP_MS = 5 * 60 * 1000
 export { WAKE_SUMMARY_MAX_CHARS }
+
+function resolveDelegationChildIdleReapMs(): number {
+  const raw = process.env.FOURTH_SPARK_DELEGATION_IDLE_REAP_MS
+  if (raw === undefined || raw.trim() === "") return DEFAULT_DELEGATION_CHILD_IDLE_REAP_MS
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_DELEGATION_CHILD_IDLE_REAP_MS
+}
 
 const VALID_WAKE_MODES = new Set<DelegationWakeMode>(["auto", "batch", "immediate"])
 
@@ -142,6 +151,7 @@ export interface DelegationApiItem {
   acceptanceCriteria: string[]
   maxRounds: number
   followupCount: number
+  phaseHistory: DelegationPhaseEntry[]
   artifacts: DelegationArtifacts | null
   resultSummary: string | null
   error: string | null
@@ -1226,8 +1236,133 @@ export function evaluateDelegatedInputPolicy(params: {
 
 const pendingRequestsCache = new Map<string, DelegationPendingRequest[]>()
 const lastWokenPendingKey = new Map<string, string>()
+const reapedChildSessions = new Set<string>()
 
 type DelegationRow = typeof taskDelegations.$inferSelect
+
+export function normalizePhaseHistory(
+  row: Pick<
+    DelegationRow,
+    | "phaseHistory"
+    | "title"
+    | "riskLevel"
+    | "status"
+    | "followupCount"
+    | "maxRounds"
+    | "createdAt"
+    | "finishedAt"
+    | "resultSummary"
+  >,
+): DelegationPhaseEntry[] {
+  if (Array.isArray(row.phaseHistory) && row.phaseHistory.length > 0) {
+    return row.phaseHistory.map((entry, idx) => ({
+      phase: typeof entry.phase === "number" && entry.phase > 0 ? entry.phase : idx + 1,
+      title: entry.title || row.title,
+      riskLevel: normalizeRiskLevel(entry.riskLevel, "L1"),
+      status: entry.status || "completed",
+      followupCount: typeof entry.followupCount === "number" ? entry.followupCount : 0,
+      maxRounds: typeof entry.maxRounds === "number" && entry.maxRounds > 0 ? entry.maxRounds : (row.maxRounds ?? 3),
+      startedAt: typeof entry.startedAt === "number" ? entry.startedAt : row.createdAt,
+      finishedAt: typeof entry.finishedAt === "number" ? entry.finishedAt : null,
+      ...(entry.summaryPreview !== undefined ? { summaryPreview: entry.summaryPreview } : {}),
+    }))
+  }
+  return [
+    {
+      phase: 1,
+      title: row.title,
+      riskLevel: normalizeRiskLevel(row.riskLevel, "L1"),
+      status: row.status,
+      followupCount: row.followupCount ?? 0,
+      maxRounds: row.maxRounds ?? 3,
+      startedAt: row.createdAt,
+      finishedAt: row.finishedAt ?? null,
+      summaryPreview: row.resultSummary ? truncatePreview(row.resultSummary, 240) : null,
+    },
+  ]
+}
+
+export function syncLatestPhaseEntry(
+  history: readonly DelegationPhaseEntry[],
+  patch: {
+    status: string
+    followupCount?: number
+    finishedAt?: number | null
+    summaryPreview?: string | null
+  },
+): DelegationPhaseEntry[] {
+  if (history.length === 0) return []
+  const copy = history.map((e) => ({ ...e }))
+  const last = copy[copy.length - 1]
+  last.status = patch.status
+  if (patch.followupCount !== undefined) last.followupCount = patch.followupCount
+  if (patch.finishedAt !== undefined) last.finishedAt = patch.finishedAt
+  if (patch.summaryPreview !== undefined) last.summaryPreview = patch.summaryPreview
+  return copy
+}
+
+export function advancePhaseHistory(
+  current: readonly DelegationPhaseEntry[],
+  params: {
+    isNewPhase: boolean
+    title: string
+    riskLevel: RiskLevel
+    maxRounds: number
+    previousStatus: string
+    previousFollowupCount: number
+    previousSummary: string | null
+    now: number
+  },
+): DelegationPhaseEntry[] {
+  const copy = current.map((e) => ({ ...e }))
+  const last = copy[copy.length - 1]
+  const titleChanged = Boolean(last && params.title.trim() && params.title.trim() !== last.title.trim())
+  const shouldAppendNewPhase = params.isNewPhase || titleChanged
+
+  if (!last) {
+    return [
+      {
+        phase: 1,
+        title: params.title,
+        riskLevel: params.riskLevel,
+        status: "running",
+        followupCount: 0,
+        maxRounds: params.maxRounds,
+        startedAt: params.now,
+        finishedAt: null,
+        summaryPreview: null,
+      },
+    ]
+  }
+
+  if (shouldAppendNewPhase) {
+    last.status = isTerminalDelegationStatus(params.previousStatus) ? params.previousStatus : "completed"
+    last.followupCount = params.previousFollowupCount
+    last.finishedAt = last.finishedAt ?? params.now
+    if (params.previousSummary) {
+      last.summaryPreview = truncatePreview(params.previousSummary, 240)
+    }
+    copy.push({
+      phase: copy.length + 1,
+      title: params.title,
+      riskLevel: params.riskLevel,
+      status: "running",
+      followupCount: 0,
+      maxRounds: params.maxRounds,
+      startedAt: params.now,
+      finishedAt: null,
+      summaryPreview: null,
+    })
+    return copy
+  }
+
+  last.status = "running"
+  last.riskLevel = params.riskLevel
+  last.followupCount = params.previousFollowupCount + 1
+  last.maxRounds = params.maxRounds
+  last.finishedAt = null
+  return copy
+}
 
 function toApiItem(row: DelegationRow): DelegationApiItem {
   const pendingRequests = pendingRequestsCache.get(row.id)
@@ -1253,6 +1388,7 @@ function toApiItem(row: DelegationRow): DelegationApiItem {
     acceptanceCriteria: Array.isArray(row.acceptanceCriteria) ? row.acceptanceCriteria : [],
     maxRounds: row.maxRounds ?? 3,
     followupCount: row.followupCount ?? 0,
+    phaseHistory: normalizePhaseHistory(row),
     artifacts: row.artifacts ?? null,
     resultSummary: row.resultSummary ?? null,
     error: row.error ?? null,
@@ -1823,6 +1959,19 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : null,
     maxRounds,
     followupCount: 0,
+    phaseHistory: [
+      {
+        phase: 1,
+        title,
+        riskLevel,
+        status: "running",
+        followupCount: 0,
+        maxRounds,
+        startedAt: now,
+        finishedAt: null,
+        summaryPreview: null,
+      },
+    ],
     artifacts: null,
     resultSummary: null,
     error: null,
@@ -2117,6 +2266,13 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
       ? and(eq(taskDelegations.id, row.id), inArray(taskDelegations.status, ["running", "needs_input"]))
       : eq(taskDelegations.id, row.id)
 
+  const nextPhaseHistory = syncLatestPhaseEntry(normalizePhaseHistory(row), {
+    status: derived.status,
+    followupCount: row.followupCount ?? 0,
+    finishedAt,
+    summaryPreview: finalSummary ? truncatePreview(finalSummary, 240) : null,
+  })
+
   const updatedRows = await db
     .update(taskDelegations)
     .set({
@@ -2127,6 +2283,7 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
       todoTotal,
       finishedAt,
       parentWokenAt: nextParentWokenAt,
+      phaseHistory: nextPhaseHistory,
       updatedAt: now,
     })
     .where(whereClause)
@@ -2175,6 +2332,7 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
     todoTotal,
     finishedAt,
     parentWokenAt: nextParentWokenAt,
+    phaseHistory: nextPhaseHistory,
     updatedAt: now,
   }
 }
@@ -2486,6 +2644,19 @@ export async function followupDelegatedTask(
 
   const now = Date.now()
   const nextFollowupCount = isNewPhase ? 0 : currentRounds + 1
+  const nextPhaseHistory = advancePhaseHistory(normalizePhaseHistory(row), {
+    isNewPhase,
+    title: nextTitle,
+    riskLevel: nextRiskLevel,
+    maxRounds,
+    previousStatus: row.status,
+    previousFollowupCount: currentRounds,
+    previousSummary: row.resultSummary ?? null,
+    now,
+  })
+  if (row.childSessionId) {
+    reapedChildSessions.delete(row.childSessionId)
+  }
   await db
     .delete(delegationOutputs)
     .where(eq(delegationOutputs.delegationId, row.id))
@@ -2500,6 +2671,7 @@ export async function followupDelegatedTask(
       wakeMode: nextWakeMode,
       status: "running",
       followupCount: nextFollowupCount,
+      phaseHistory: nextPhaseHistory,
       resultSummary: null,
       error: null,
       finishedAt: null,
@@ -2517,6 +2689,7 @@ export async function followupDelegatedTask(
     wakeMode: nextWakeMode,
     status: "running",
     followupCount: nextFollowupCount,
+    phaseHistory: nextPhaseHistory,
     resultSummary: null,
     error: null,
     finishedAt: null,
@@ -2753,11 +2926,17 @@ export async function cancelDelegatedTask(id: string): Promise<DelegationApiItem
   }
 
   const now = Date.now()
+  const cancelledFinishedAt = row.finishedAt ?? now
+  const nextPhaseHistory = syncLatestPhaseEntry(normalizePhaseHistory(row), {
+    status: "cancelled",
+    finishedAt: cancelledFinishedAt,
+  })
   await db
     .update(taskDelegations)
     .set({
       status: "cancelled",
-      finishedAt: row.finishedAt ?? now,
+      finishedAt: cancelledFinishedAt,
+      phaseHistory: nextPhaseHistory,
       updatedAt: now,
     })
     .where(eq(taskDelegations.id, row.id))
@@ -2765,7 +2944,8 @@ export async function cancelDelegatedTask(id: string): Promise<DelegationApiItem
   return toApiItem({
     ...row,
     status: "cancelled",
-    finishedAt: row.finishedAt ?? now,
+    finishedAt: cancelledFinishedAt,
+    phaseHistory: nextPhaseHistory,
     updatedAt: now,
   })
 }
@@ -3149,6 +3329,50 @@ async function wakeParentSession(
   await wakeParentSessionWithDeps(parentRepoId, parentSessionId, batch, mode, stillRunning)
 }
 
+async function reapIdleTerminalDelegationProcesses(now = Date.now()): Promise<number> {
+  const idleReapMs = resolveDelegationChildIdleReapMs()
+  if (idleReapMs <= 0) return 0
+  const cutoff = now - idleReapMs
+  const rows = await db
+    .select({
+      id: taskDelegations.id,
+      targetRepoId: taskDelegations.targetRepoId,
+      childSessionId: taskDelegations.childSessionId,
+    })
+    .from(taskDelegations)
+    .where(
+      and(
+        isNull(taskDelegations.targetPeerId),
+        inArray(taskDelegations.status, ["completed", "failed", "cancelled"]),
+        lte(taskDelegations.finishedAt, cutoff),
+      ),
+    )
+    .orderBy(desc(taskDelegations.finishedAt))
+    .limit(40)
+
+  let closed = 0
+  for (const row of rows) {
+    if (!row.childSessionId || reapedChildSessions.has(row.childSessionId)) continue
+    const client = await getSessionClient(row.targetRepoId, row.childSessionId, { load: false }).catch(() => null)
+    if (!client?.closeIdleProcess) {
+      reapedChildSessions.add(row.childSessionId)
+      continue
+    }
+    const didClose = await client.closeIdleProcess(row.childSessionId).catch(() => false)
+    if (didClose) {
+      closed += 1
+      reapedChildSessions.add(row.childSessionId)
+      logger.debug(
+        { delegationId: row.id, childSessionId: row.childSessionId, repoId: row.targetRepoId },
+        "Reaped idle terminal delegated child process",
+      )
+    } else if (!client.hasLoadedSession?.(row.childSessionId)) {
+      reapedChildSessions.add(row.childSessionId)
+    }
+  }
+  return closed
+}
+
 async function runDelegationMonitorTick(): Promise<void> {
   if (monitorTicking) return
   monitorTicking = true
@@ -3165,7 +3389,13 @@ async function runDelegationMonitorTick(): Promise<void> {
       })
     }
 
-    // 2. Check autoWakeParent batches ready to notify
+    // 2. Reclaim idle CLI subprocesses from terminal delegated child sessions so
+    //    long-running Commander projects never exhaust per-repo process slots.
+    await reapIdleTerminalDelegationProcesses().catch((err) => {
+      logger.debug({ err }, "Idle terminal delegation process reap failed")
+    })
+
+    // 3. Check autoWakeParent batches ready to notify
     const pendingWake = await db
       .select()
       .from(taskDelegations)

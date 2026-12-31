@@ -15,6 +15,7 @@ import {
   PanelRight,
   Plus,
   RefreshCw,
+  Repeat2,
   Server,
   ShieldCheck,
   Sliders,
@@ -27,6 +28,7 @@ import { CommanderApprovalCard } from "../components/CommanderApprovalCard"
 import { CommanderFleetPanel, type CommanderFleetSummary } from "../components/commander/CommanderFleetPanel"
 import { type CommanderNodesHealthSummary, CommanderNodesPanel } from "../components/commander/CommanderNodesPanel"
 import { CommanderSettingsPanel } from "../components/commander/CommanderSettingsPanel"
+import { OrchestrationRoundsBar } from "../components/OrchestrationRoundsBar"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "../components/SessionConversationBody"
 import {
   CollapsibleSessionSidebar,
@@ -54,6 +56,7 @@ import type {
 } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import { COMMANDER_WORKSPACE_ID } from "../lib/api-client"
+import { buildDelegationOrchestrationView, formatRoundRange } from "../lib/delegation-clusters"
 import { getConfigControls } from "../lib/session-config"
 import { useDraftStore } from "../stores/draft-store"
 import { useLayoutStore } from "../stores/layout-store"
@@ -646,6 +649,10 @@ export function CommanderPage() {
     const mine = delegations.filter((d) => d.parentSessionId === selectedSessionId)
     return mine.length > 0 ? mine : delegations
   }, [delegations, selectedSessionId])
+  const delegationOrchestration = useMemo(
+    () => buildDelegationOrchestrationView(visibleDelegations),
+    [visibleDelegations],
+  )
 
   if (loading) {
     return (
@@ -1385,88 +1392,161 @@ export function CommanderPage() {
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 space-y-2 overflow-y-auto p-3">
-                  {visibleDelegations.length === 0 ? (
-                    <EmptyState
-                      icon={<GitFork className="h-6 w-6 text-fg-4" />}
-                      title="暂无委派子任务"
-                      description="指挥官拆解需求并通过 dispatch_task 派发给各仓库后，会在这里实时显示风险等级、验收契约和熔断轮次。"
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  {(delegationOrchestration.waves.length > 1 || delegationOrchestration.reusedSessionCount > 0) && (
+                    <OrchestrationRoundsBar
+                      waves={delegationOrchestration.waves}
+                      totalSessions={delegationOrchestration.clusters.length}
+                      reusedSessionCount={delegationOrchestration.reusedSessionCount}
+                      compact
                     />
-                  ) : (
-                    visibleDelegations.map((d) => (
-                      <div key={d.id} className="rounded-xl border border-line bg-surface p-3">
-                        <div className="flex items-start gap-2">
-                          <span
-                            className={clsx(
-                              "mt-1 h-2 w-2 shrink-0 rounded-full",
-                              d.status === "running"
-                                ? "animate-pulse bg-blue-500"
-                                : d.status === "needs_input"
-                                  ? "bg-amber-500"
-                                  : d.status === "completed"
-                                    ? "bg-emerald-500"
-                                    : d.status === "failed"
-                                      ? "bg-red-500"
-                                      : "bg-fg-5",
-                            )}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-semibold text-fg">{d.title}</div>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-4">
-                              <span className="rounded bg-elevated px-1.5 py-0.5 font-mono">{d.targetRepoName}</span>
-                              {d.riskLevel && (
-                                <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-blue-400">
-                                  {d.riskLevel}
-                                </span>
-                              )}
+                  )}
+                  <div className="flex-1 space-y-2 overflow-y-auto p-3">
+                    {delegationOrchestration.clusters.length === 0 ? (
+                      <EmptyState
+                        icon={<GitFork className="h-6 w-6 text-fg-4" />}
+                        title="暂无委派子任务"
+                        description="指挥官拆解需求并通过 dispatch_task 派发给各仓库后，会在这里按子会话聚类展示阶段命名、风险等级和编排轮次。"
+                      />
+                    ) : (
+                      delegationOrchestration.clusters.map((cluster) => {
+                        const d = cluster.primaryDelegation
+                        return (
+                          <div key={cluster.sessionKey} className="rounded-xl border border-line bg-surface p-3">
+                            <div className="flex items-start gap-2">
                               <span
                                 className={clsx(
-                                  "rounded px-1.5 py-0.5 font-mono",
-                                  (d.followupCount ?? 0) >= (d.maxRounds ?? 3)
-                                    ? "bg-red-500/12 text-danger"
-                                    : "bg-elevated text-fg-4",
+                                  "mt-1 h-2 w-2 shrink-0 rounded-full",
+                                  cluster.overallStatus === "running"
+                                    ? "animate-pulse bg-blue-500"
+                                    : cluster.overallStatus === "needs_input"
+                                      ? "bg-amber-500"
+                                      : cluster.overallStatus === "completed"
+                                        ? "bg-emerald-500"
+                                        : cluster.overallStatus === "failed"
+                                          ? "bg-red-500"
+                                          : "bg-fg-5",
                                 )}
-                                title="追问轮次 / 熔断上限"
-                              >
-                                轮次 {d.followupCount ?? 0}/{d.maxRounds ?? 3}
-                              </span>
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fg-3">
+                                    会话 #{cluster.sessionIndex}
+                                  </span>
+                                  <span className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                    {formatRoundRange(cluster.roundRange)}
+                                  </span>
+                                  {cluster.isReused && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
+                                      <Repeat2 className="h-2.5 w-2.5" />
+                                      复用 {cluster.steps.length} 阶段
+                                    </span>
+                                  )}
+                                </div>
+                                {!cluster.isReused && (
+                                  <div className="mt-1 truncate text-xs font-semibold text-fg" title={d.title}>
+                                    {d.title}
+                                  </div>
+                                )}
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-4">
+                                  <span className="rounded bg-elevated px-1.5 py-0.5 font-mono">
+                                    {cluster.targetRepoName}
+                                  </span>
+                                  {!cluster.isReused && d.riskLevel && (
+                                    <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-blue-400">
+                                      {d.riskLevel}
+                                    </span>
+                                  )}
+                                  {!cluster.isReused && (
+                                    <span
+                                      className={clsx(
+                                        "rounded px-1.5 py-0.5 font-mono",
+                                        (d.followupCount ?? 0) >= (d.maxRounds ?? 3)
+                                          ? "bg-red-500/12 text-danger"
+                                          : "bg-elevated text-fg-4",
+                                      )}
+                                      title="追问轮次 / 熔断上限"
+                                    >
+                                      轮次 {d.followupCount ?? 0}/{d.maxRounds ?? 3}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {cluster.isReused && (
+                              <div className="mt-2 ml-1.5 space-y-1 border-l border-violet-500/30 pl-2.5">
+                                {cluster.steps.map((step) => (
+                                  <div key={step.key} className="rounded-md bg-base/60 px-2 py-1 text-[11px]">
+                                    <div className="flex items-center gap-1.5 text-[10px] text-fg-4">
+                                      <span
+                                        className={clsx(
+                                          "h-1.5 w-1.5 shrink-0 rounded-full",
+                                          step.status === "running"
+                                            ? "animate-pulse bg-blue-500"
+                                            : step.status === "completed"
+                                              ? "bg-emerald-500"
+                                              : step.status === "failed"
+                                                ? "bg-red-500"
+                                                : step.status === "needs_input"
+                                                  ? "bg-amber-500"
+                                                  : "bg-fg-5",
+                                        )}
+                                      />
+                                      <span className="font-mono text-violet-300">第 {step.globalRound} 轮</span>
+                                      <span className="font-mono">阶段 {step.phase}</span>
+                                      <span className="rounded bg-blue-500/12 px-1 font-mono text-blue-400">
+                                        {step.riskLevel}
+                                      </span>
+                                      <span className="ml-auto font-mono text-fg-5">
+                                        {step.followupCount}/{step.maxRounds}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 truncate font-medium text-fg" title={step.title}>
+                                      {step.title}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {d.acceptanceCriteria && d.acceptanceCriteria.length > 0 && (
+                              <ul className="mt-2 space-y-0.5 border-t border-line/60 pt-1.5 text-[11px] text-fg-4">
+                                {d.acceptanceCriteria.slice(0, 3).map((c, idx) => (
+                                  <li key={idx} className="truncate">
+                                    · {c}
+                                  </li>
+                                ))}
+                                {d.acceptanceCriteria.length > 3 && (
+                                  <li className="text-[10px] text-fg-5">
+                                    +{d.acceptanceCriteria.length - 3} 项验收标准
+                                  </li>
+                                )}
+                              </ul>
+                            )}
+
+                            <div className="mt-2 flex items-center justify-between text-[10px] text-fg-5">
+                              <span>{formatRelative(cluster.lastUpdatedAt)}</span>
+                              {cluster.childSessionId && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigate(
+                                      `/run?repo=${encodeURIComponent(cluster.qualifiedRepoId)}&session=${encodeURIComponent(cluster.childSessionId)}`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:underline"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  查看子会话
+                                </button>
+                              )}
                             </div>
                           </div>
-                        </div>
-
-                        {d.acceptanceCriteria && d.acceptanceCriteria.length > 0 && (
-                          <ul className="mt-2 space-y-0.5 border-t border-line/60 pt-1.5 text-[11px] text-fg-4">
-                            {d.acceptanceCriteria.slice(0, 3).map((c, idx) => (
-                              <li key={idx} className="truncate">
-                                · {c}
-                              </li>
-                            ))}
-                            {d.acceptanceCriteria.length > 3 && (
-                              <li className="text-[10px] text-fg-5">+{d.acceptanceCriteria.length - 3} 项验收标准</li>
-                            )}
-                          </ul>
-                        )}
-
-                        <div className="mt-2 flex items-center justify-between text-[10px] text-fg-5">
-                          <span>{formatRelative(d.updatedAt)}</span>
-                          {d.childSessionId && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(
-                                  `/run?repo=${encodeURIComponent(d.qualifiedRepoId)}&session=${encodeURIComponent(d.childSessionId)}`,
-                                )
-                              }
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:underline"
-                            >
-                              <ExternalLink className="h-3 w-3" />
-                              查看子会话
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
+                        )
+                      })
+                    )}
+                  </div>
                 </div>
               )}
             </aside>
