@@ -82,7 +82,7 @@
 
 | 维度 | `role = "worker"`（默认执行者） | `role = "commander"`（指挥官） |
 |---|---|---|
-| **挂载作用域** | 绑定具体业务 `Repo` + 独立 `Worktree` | **全局无仓控制室**（虚拟系统工作区 `__commander__` → `~/.fourth-spark/commander`，目录中无业务代码，物理防手痒改代码） |
+| **挂载作用域** | 绑定具体业务 `Repo` + 独立 `Worktree` | **每指挥官独立无仓控制室**（虚拟系统工作区 `__commander__` → `<DATA_DIR>/commander/<commanderId>/`，内置 `AGENTS.md`/`CLAUDE.md`/`scratch/`/`reports/` 与 `.git` 边界，不碰业务代码也不碰服务端数据） |
 | **工具权限面** | 本地代码读写 + Shell/测试 + Git/PR；常规委派 | 跨仓只读探测 + 集群/Agent 查询 + 契约式 `dispatch_task` + `request_human_approval` / `list_pending_approvals` 审批工具 |
 | **事件与 Inbox 归口** | 人类直聊时直接写入人类 `inbox_states` | 指挥官派出的子任务默认静默（`inboxNotifyPolicy = "never"`），结果经 `autoWakeParent` 先回流指挥官验收消化；仅当指挥官调用 `request_human_approval` 撞到人工闸门时，才推高信噪比审批卡到人类 Inbox |
 | **会话形态** | 任务级短会话（绑定 Issue / Worktree） | 长期协同线程（异步唤醒，通过 `agent_memories` 持续沉淀人类偏好与打回规则） |
@@ -101,7 +101,7 @@
 
 - **Phase 1（当前 MVP：1 个全局指挥官闭环）**
   - `custom_agents.role`（`worker` / `commander`）+ 内置系统 Agent `总指挥官`（`system-commander`）
-  - 全局虚拟控制室（`repos.kind = "commander"`，`id = "__commander__"`，本地目录 `~/.fourth-spark/commander`，从常规仓库列表与 Git 同步中自动隔离）
+  - 全局虚拟控制室（`repos.kind = "commander"`，`id = "__commander__"`，基于 `getDataDir()` 按指挥官隔离到 `<DATA_DIR>/commander/<commanderId>/`，默认 `~/.fourth-spark/commander/system-commander/`，从常规仓库列表与 Git 同步中自动隔离）
   - 委派契约与熔断增强（`task_delegations` 新增 `riskLevel`、`acceptanceCriteria`、`maxRounds`、`followupCount`、`artifacts`；超过 `maxRounds` 触发熔断阻止无限追问）
   - 人工审批闸门闭环（`commander_approvals` 表 + MCP 工具 `request_human_approval` / `list_pending_approvals` + REST API `/api/commander/*` + 审批决定自动回推唤醒指挥官）
   - 前端指挥官工作台（`/commander` 页面：直接对话 + 实时审批卡片 + 委派任务追踪 + `/agents` 角色配置）

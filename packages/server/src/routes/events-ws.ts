@@ -68,15 +68,17 @@ interface UpgradeableServer {
 async function defaultResolveSessionDirectory(sessionId: string): Promise<string | null> {
   try {
     const [row] = await db
-      .select({ workspaceId: sessionsTable.workspaceId })
+      .select({ workspaceId: sessionsTable.workspaceId, directory: sessionsTable.directory })
       .from(sessionsTable)
       .where(eq(sessionsTable.id, sessionId))
-    if (!row?.workspaceId) return null
-    const [ws] = await db
-      .select({ localPath: workspaces.localPath })
-      .from(workspaces)
-      .where(eq(workspaces.id, row.workspaceId))
-    return ws?.localPath ?? null
+    if (row?.workspaceId) {
+      const [ws] = await db
+        .select({ localPath: workspaces.localPath })
+        .from(workspaces)
+        .where(eq(workspaces.id, row.workspaceId))
+      if (ws?.localPath) return ws.localPath
+    }
+    return row?.directory ?? null
   } catch {
     return null
   }

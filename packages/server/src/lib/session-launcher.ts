@@ -15,7 +15,7 @@ import { logger } from "../middleware/logger"
 import { autoAssignIssue, buildIssueContext } from "../routes/sessions/issue-context"
 import { resolveAgentConfigForRuntime } from "./agent-runtime-config"
 import { resolveAgent } from "./agent-validator"
-import { isCommanderWorkspaceId } from "./commander-service"
+import { ensureCommanderAgentWorkspace, isCommanderWorkspaceId } from "./commander-service"
 import { DEFAULT_VARIANT } from "./config"
 import { recordInboxEvent, registerSessionInboxPolicy, truncatePreview } from "./inbox-service"
 import { runtimeManager } from "./process-manager"
@@ -189,10 +189,16 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     agent = await resolveAgent(client, agent)
   }
 
+  const isCommander = customAgentRow?.role === "commander" || isCommanderWorkspaceId(repoId)
+
   let workspaceId: string | null = null
   let cwd = repo.localPath
 
-  if (repo.worktreeEnabled) {
+  if (isCommander) {
+    cwd = ensureCommanderAgentWorkspace(customAgentId, {
+      agentName: customAgentRow?.name,
+    })
+  } else if (repo.worktreeEnabled) {
     const workspace = await workspaceManager.create(repoId, repo.localPath, undefined, runtimeType)
     workspaceId = workspace.id
     cwd = workspace.localPath
@@ -203,12 +209,16 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
     }
   }
 
+  if (isCommander && cwd !== client.directory) {
+    runtimeManager.injectMcp?.(cwd, repoId, runtimeType)
+  }
+  const sessionClient = isCommander && cwd !== client.directory ? client.withDirectory(cwd) : client
+
   const prompt = parts.join("\n\n---\n\n")
-  const isCommander = customAgentRow?.role === "commander" || isCommanderWorkspaceId(repoId)
 
   let session: Session
   try {
-    session = await client.createSession({ agent, title: initialTitle, cwd, isCommander })
+    session = await sessionClient.createSession({ agent, title: initialTitle, cwd, isCommander })
   } catch (e) {
     if (workspaceId) await workspaceManager.remove(workspaceId).catch(() => {})
     throw e
@@ -267,20 +277,20 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
   }
 
   try {
-    if (effectiveConfigOptions.length > 0 && client.setConfigOption) {
+    if (effectiveConfigOptions.length > 0 && sessionClient.setConfigOption) {
       for (const opt of effectiveConfigOptions) {
-        await client.setConfigOption(session.id, opt.configId, opt.value)
+        await sessionClient.setConfigOption(session.id, opt.configId, opt.value)
       }
-      session = await client.getSession(session.id).catch(() => session)
+      session = await sessionClient.getSession(session.id).catch(() => session)
     }
-    await client.prompt(
+    await sessionClient.prompt(
       session.id,
       prompt,
       usesSessionConfig ? { files } : { agent, model, variant: effectiveVariant, files },
     )
   } catch (e) {
     logger.error({ err: e, sessionId: session.id, agent, model }, "prompt failed after session creation, cleaning up")
-    await client
+    await sessionClient
       .deleteSession(session.id)
       .catch((cleanupErr) =>
         logger.error({ err: cleanupErr, sessionId: session.id }, "failed to delete runtime session during cleanup"),

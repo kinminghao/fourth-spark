@@ -79,10 +79,17 @@ export async function getSessionClient(
     if (existing.hasLoadedSession) {
       if (existing.hasLoadedSession(sessionId)) return existing
     } else {
+      const scoped = meta.cwd && meta.cwd !== existing.directory ? existing.withDirectory(meta.cwd) : existing
       try {
-        await existing.getSession(sessionId)
-        return existing
+        await scoped.getSession(sessionId)
+        return scoped
       } catch {}
+      if (scoped !== existing) {
+        try {
+          await existing.getSession(sessionId)
+          return existing
+        } catch {}
+      }
     }
   }
   if (options.load === false) return null
@@ -111,6 +118,12 @@ export async function getSessionClient(
       return null
     }
   }
+  if (meta.cwd && meta.cwd !== client.directory) {
+    if (repoId === "__commander__") {
+      runtimeManager.injectMcp?.(meta.cwd, repoId, runtimeType)
+    }
+    return client.withDirectory(meta.cwd)
+  }
   return client
 }
 
@@ -126,7 +139,11 @@ export async function getSessionRuntimeClientNoLoad(
   if (!repo) return null
   const meta = await getSessionRuntimeMeta(sessionId, repo.localPath)
   const runtimeType = meta.runtimeType ?? repo.runtimeType ?? undefined
-  return runtimeManager.getClient(repoId, runtimeType)
+  const client = runtimeManager.getClient(repoId, runtimeType)
+  if (client && !client.hasLoadedSession && meta.cwd && meta.cwd !== client.directory) {
+    return client.withDirectory(meta.cwd)
+  }
+  return client
 }
 
 export async function requireSessionClient(repoId: string | undefined, sessionId: string): Promise<RuntimeClient> {

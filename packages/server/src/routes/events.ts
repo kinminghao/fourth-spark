@@ -127,16 +127,18 @@ events.get("/:id/events", async (c) => {
     let client = sessionClient
     try {
       const [row] = await db
-        .select({ workspaceId: sessionsTable.workspaceId })
+        .select({ workspaceId: sessionsTable.workspaceId, directory: sessionsTable.directory })
         .from(sessionsTable)
         .where(eq(sessionsTable.id, sessionId))
+      let targetDir = row?.directory ?? null
       if (row?.workspaceId) {
         const [ws] = await db
           .select({ localPath: workspaces.localPath })
           .from(workspaces)
           .where(eq(workspaces.id, row.workspaceId))
-        if (ws) client = sessionClient.withDirectory(ws.localPath)
+        if (ws?.localPath) targetDir = ws.localPath
       }
+      if (targetDir) client = sessionClient.withDirectory(targetDir)
     } catch {
       // fallback to repo client
     }

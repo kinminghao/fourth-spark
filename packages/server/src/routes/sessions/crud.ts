@@ -46,11 +46,22 @@ async function resolveLiveSessionStatus(
     }
   }
 
-  const ws = await resolveSessionWorkspace(sessionId).catch(() => null)
-  if (ws?.localPath) {
+  const [ws, sessionDirRow] = await Promise.all([
+    resolveSessionWorkspace(sessionId).catch(() => null),
+    db
+      .select({ directory: sessionsTable.directory })
+      .from(sessionsTable)
+      .where(eq(sessionsTable.id, sessionId))
+      .then((rows) => rows[0] ?? null)
+      .catch(() => null),
+  ])
+  const extraDirs = new Set<string>()
+  if (ws?.localPath) extraDirs.add(ws.localPath)
+  if (sessionDirRow?.directory) extraDirs.add(sessionDirRow.directory)
+  for (const dir of extraDirs) {
     for (const c of [...candidates]) {
       try {
-        add(c.withDirectory(ws.localPath))
+        add(c.withDirectory(dir))
       } catch {
         // Ignore runtimes without per-directory scoping
       }
