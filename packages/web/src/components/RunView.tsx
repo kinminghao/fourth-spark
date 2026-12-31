@@ -16,7 +16,6 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useInputHistory } from "../hooks/use-input-history"
-import { useVoiceInput } from "../hooks/use-voice-input"
 import type {
   Message as ApiMessage,
   ModelInfo,
@@ -46,8 +45,6 @@ import { DispatchDelegationModal } from "./DispatchDelegationModal"
 import { InputBar } from "./InputBar"
 import { MarkdownContent } from "./MarkdownContent"
 import { SessionConversationBody, StatusBadge, ViewModeSwitcher } from "./SessionConversationBody"
-import { VoiceButton } from "./VoiceButton"
-import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
 
 const DEFAULT_CONTEXT_LIMIT = 1_000_000
 
@@ -421,45 +418,6 @@ function NewSessionInput({
     }
   }
 
-  const handleVoiceSubmit = useCallback(
-    (text: string): undefined => {
-      if (!activeRepoId) return undefined
-      const initialConfigOptions = usesSessionConfig
-        ? Object.entries(configOverrides)
-            .filter(([, v]) => v.length > 0)
-            .map(([configId, value]) => ({ configId, value }))
-        : undefined
-      void createSession(
-        activeRepoId,
-        text,
-        undefined,
-        undefined,
-        usesSessionConfig ? undefined : selectedVariant || undefined,
-        issueId || undefined,
-        customAgentId || undefined,
-        undefined,
-        initialConfigOptions && initialConfigOptions.length > 0 ? initialConfigOptions : undefined,
-        effectiveRuntime,
-      ).then((session) => {
-        if (session) inputHistory.record(text)
-      })
-      return undefined
-    },
-    [
-      activeRepoId,
-      createSession,
-      inputHistory,
-      issueId,
-      customAgentId,
-      selectedVariant,
-      usesSessionConfig,
-      configOverrides,
-      effectiveRuntime,
-    ],
-  )
-
-  const voice = useVoiceInput(handleVoiceSubmit)
-
   return (
     <div className="relative flex flex-1 flex-col items-center justify-center bg-term">
       <button
@@ -517,17 +475,6 @@ function NewSessionInput({
             "focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/15",
           )}
         >
-          <VoiceOverlay
-            phase={voice.stt.phase}
-            transcript={voice.stt.transcript}
-            interimTranscript={voice.stt.interimTranscript}
-            editText={voice.editText}
-            onEditTextChange={voice.setEditText}
-            onTextareaKeyDown={voice.handleTextareaKeyDown}
-            textareaRef={voice.textareaRef}
-            wrapperClassName="fs-popover absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl"
-          />
-
           {visibleAgents.length > 0 && (
             <>
               <div className="flex items-center gap-1.5 overflow-x-auto px-4 pt-3 pb-1 scrollbar-none">
@@ -608,12 +555,6 @@ function NewSessionInput({
             {attachmentsSupported && (
               <AttachButton onFiles={(files) => void addFiles(files)} disabled={!activeRepoId} allowed />
             )}
-            <VoiceButton
-              isListening={voice.stt.isListening}
-              disabled={!activeRepoId}
-              onStart={voice.stt.start}
-              onStop={() => void voice.stt.stop()}
-            />
             <button
               type="button"
               onClick={submit}
@@ -747,17 +688,9 @@ function NewSessionInput({
           </div>
         </div>
 
-        <VoiceStatusBar
-          phase={voice.stt.phase}
-          volumeLevel={voice.stt.volumeLevel}
-          elapsed={voice.elapsed}
-          editText={voice.editText}
-          error={voice.stt.error}
-          onCancel={voice.cancel}
-          onConfirm={() => void voice.confirm()}
-          idleHint={`⌘⏎ / ctrl+⏎ 开始运行 · ${inputHistory.shortcutHint}`}
-          className="mt-2 flex items-center justify-center gap-2"
-        />
+        <div className="mt-2 flex items-center justify-center gap-2">
+          <span className="font-mono text-[10px] text-fg-6">⌘⏎ / ctrl+⏎ 开始运行 · {inputHistory.shortcutHint}</span>
+        </div>
 
         {sendError && (
           <div className="mt-3 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">

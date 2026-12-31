@@ -44,7 +44,7 @@ fourth-spark start              # 拉起 PostgreSQL + 后台启动
 - **[Agent 实时对话](docs/features/agent-conversation.md)** — 基于 WebSocket 多路复用的低延迟流式渲染，支持工具调用可视化、Thinking 折叠展开、交互式 Question 面板应答、Todo 进度追踪、Token/Cost 实时统计、图片粘贴/附件上传与草稿自动保存。
 - **决策视图与精细审阅批注** — 按 `V` 一键在 **决策视图（Decision View）** 与 **完整记录（Full Transcript）** 间切换；决策视图提炼核心结果与可折叠执行轨迹，支持直接对 **段落** 或 **表格单元格** 添加审阅批注，汇总后一键发回 Agent 修改。
 - **富媒体与独立预览** — 原生支持 Markdown 与 Mermaid 图表渲染，报告中的本地文件与图片链接可直接点击查看，并支持在独立标签页（`/preview`）全屏阅读 Markdown 文档。
-- **语音输入与朗读** — 集成 SenseVoice 本地离线语音转文字（~240 MB 模型首次自动下载）；Assistant 回复支持浏览器原生 TTS 朗读，支持音色、1.0–3.0x 倍速与跨会话全局朗读浮窗。
+- **语音朗读** — Assistant 回复支持浏览器原生 TTS 朗读，支持音色、1.0–3.0x 倍速与跨会话全局朗读浮窗。
 - **顺手的桌面交互** — 支持 `Option/Alt + ↑/↓` 回溯输入历史、自定义快捷输入模板、Mac Dock 风格侧边栏、浅色 / 深色 / 跟随系统主题切换，并提供 Capacitor 封装的 iOS 移动端体验。
 
 ### 4. AI 协作者与自动化调度
@@ -65,7 +65,7 @@ fourth-spark start              # 拉起 PostgreSQL + 后台启动
   - **[OpenCode Go 账号](docs/features/opencode-go-accounts.md)**（API Key 接入、切换/删除与 5 小时 / 周 / 月用量窗口）
 - **安全边界控制** — 支持 Antigravity Bypass 自动审批模式，并为 Antigravity / Codex 提供可配置的 **高危命令黑名单**（支持字符串与正则规则，防止误执行危险命令）。
 - **[智能运维](docs/features/smart-ops.md)** — 会话中断自动恢复、输出截断自动续写（带停滞检测）、空响应自动重试、每小时自动同步 Git 平台数据，以及桌面通知提醒。
-- **费用分析与基础设施** — Analytics 仪表盘按时间、仓库、Agent 维度统计 Token 与费用趋势；TLS Manager 自动签发自签证书提供局域网 HTTPS（`:3443`）访问；内置 `/api/doc` Scalar 交互式 OpenAPI 文档；全量业务数据存入 PostgreSQL（**26 张表**，详见 [数据持久化](docs/features/data-persistence.md)）。
+- **费用分析与基础设施** — Analytics 仪表盘按时间、仓库、Agent 维度统计 Token 与费用趋势；内置 `/api/doc` Scalar 交互式 OpenAPI 文档；全量业务数据存入 PostgreSQL（**26 张表**，详见 [数据持久化](docs/features/data-persistence.md)）。
 
 ## 系统架构
 
@@ -73,7 +73,7 @@ fourth-spark start              # 拉起 PostgreSQL + 后台启动
 Browser (React + Vite)  ·  iOS App (Capacitor)
     │  HTTP / WebSocket 多路复用 (/api/ws)
     ▼
-Server (Bun + Hono :3000 / LAN HTTPS :3443)
+Server (Bun + Hono :3000)
     │
     ├── RuntimeManager ────── 4 大可插拔运行时：OpenCode · Claude Code · Antigravity (ACP) · Codex
     ├── PeerFederation ────── 多设备互联、远程透明代理、WS 事件桥接、双向资产同步
@@ -84,7 +84,6 @@ Server (Bun + Hono :3000 / LAN HTTPS :3443)
     ├── MCP Server ────────── 32 个内置工具（跨仓库检索 · Issue · PR · 定时任务 · 集群委派）
     ├── AccountUsage ──────── 本地 CLI 额度只读采集（Claude Code · Antigravity · Codex）与 OpenCode Go 账号管理
     ├── SyncScheduler ─────── 每小时自动同步 GitHub / Gitea / GitLab 数据
-    ├── SenseVoice & TLS ──── 本地离线语音识别 · 自签 LAN HTTPS 证书
     └── PostgreSQL ────────── 26 张表全量持久化 + pg_trgm 跨仓库全文索引
 ```
 

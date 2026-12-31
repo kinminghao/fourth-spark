@@ -17,9 +17,6 @@ const DEFAULT_PORT = 3000
 // Port this backend listens on.
 export const PORT = Number(process.env.PORT ?? DEFAULT_PORT)
 
-// HTTPS port for LAN access (self-signed cert).
-export const HTTPS_PORT = Number(process.env.HTTPS_PORT ?? 3443)
-
 // Allowed browser origin for CORS (the Vite dev server).
 export const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN ?? DEFAULT_FRONTEND_ORIGIN
 
@@ -35,7 +32,7 @@ export const EXTRA_ORIGINS: string[] = (process.env.EXTRA_ORIGINS ?? "")
 // The built-in web UI sends "max"; omitting it may cause a different default.
 export const DEFAULT_VARIANT = process.env.DEFAULT_VARIANT ?? "max"
 
-// Bind address for the HTTP/HTTPS listeners. Unset keeps Bun's default
+// Bind address for the HTTP listener. Unset keeps Bun's default
 // (all interfaces) so existing LAN access is unchanged.
 export const BIND_HOST = process.env.FOURTH_SPARK_HOST?.trim() || undefined
 

@@ -19,13 +19,13 @@
                          │
                          ▼
 ┌────────────────────────────────────────────────────────────┐
-│  Server (Bun + Hono :3000 / HTTPS :3443)                   │
+│  Server (Bun + Hono :3000)                                 │
 │                                                            │
 │  ┌─────────────────────────────────────────────────────┐   │
 │  │  Routes (23 模块)                                    │   │
 │  │  repos · sessions · events · agents · issues · pulls │   │
 │  │  tags · milestones · models · settings · health      │   │
-│  │  workspaces · transcribe · agent-memories            │   │
+│  │  workspaces · agent-memories                         │   │
 │  │  analytics · fs · custom-agents · prompt-fragments ..│   │
 │  └──────────────────────┬──────────────────────────────┘   │
 │                         │                                  │
@@ -44,8 +44,6 @@
 │  │  SessionMonitor ─── 状态轮询、自动恢复、截断续写       │   │
 │  │  SyncScheduler ──── 每小时全量同步 Issue/PR/Comment   │   │
 │  │  AccountSwitcher ── Claude 多账号轮换、Token 刷新      │   │
-│  │  SenseVoice ─────── 本地语音转文字 (离线 STT)         │   │
-│  │  TLS Manager ────── 自签证书、LAN HTTPS               │   │
 │  │  MemoryExtractor ── Agent 记忆提取与管理               │   │
 │  │  MemoryConsolid. ── 记忆合并与归并                     │   │
 │  │  GitProvider ────── GitHub/Gitea/GitLab 统一抽象       │   │
@@ -179,8 +177,6 @@ fourth-spark/
 │   │   │   │   ├── credential-refresh.ts        # 凭证变更后 dispose account-store 实例
 │   │   │   │   ├── claude-usage.ts              # OpenCode Go 订阅用量采集
 │   │   │   │   ├── local-account-pool.ts        # 本地多 Key 轮换池
-│   │   │   │   ├── sensevoice-manager.ts        # SenseVoice 语音转文字模型管理
-│   │   │   │   ├── tls-manager.ts               # 自签 TLS 证书、LAN HTTPS
 │   │   │   │   ├── memory-extractor.ts          # Agent 记忆提取与执行
 │   │   │   │   ├── agent-validator.ts           # Agent 名称校验缓存
 │   │   │   │   ├── workspace-manager.ts         # Git Worktree 管理
@@ -217,7 +213,6 @@ fourth-spark/
 │   │   │   │   ├── settings.ts          # 全局设置 KV
 │   │   │   │   ├── git-hosts.ts         # Git 平台凭证管理
 │   │   │   │   ├── usage.ts             # 账号与 CLI 额度 API（OpenCode Go / Claude Code / Antigravity / Codex）
-│   │   │   │   ├── transcribe.ts        # 语音转文字 (SenseVoice)
 │   │   │   │   ├── workspaces.ts        # Workspace 管理
 │   │   │   │   ├── analytics.ts          # 费用分析统计
 │   │   │   │   ├── fs.ts                # 文件系统浏览
@@ -248,8 +243,6 @@ fourth-spark/
 │           │   ├── RunView.tsx          # 消息列表渲染
 │           │   ├── SessionSidebar.tsx   # 会话列表侧边栏
 │           │   ├── InputBar.tsx         # 消息输入框
-│           │   ├── VoiceButton.tsx      # 语音输入按钮 (SenseVoice)
-│           │   ├── VoiceOverlay.tsx     # 语音录制浮层
 │           │   ├── Attachments.tsx      # 文件附件选择
 │           │   ├── SidePanel.tsx        # 文件预览侧边栏
 │           │   ├── ToolCallPanel.tsx    # 工具调用展开面板
@@ -391,14 +384,6 @@ routes 依赖的统一会话操作接口，每个 repo 一个实例：
 - **本地 API Key Provider (`opencode-go`)** — OpenCode Go 订阅账号通过粘贴 API Key 接入，经 `models` 端点校验、`zen usage` 接口采集 5 小时 / 周 / 月用量，通过 `lib/account-store.ts` 与 `auth-json.ts` 管理凭证；凭证变更后经 `lib/credential-refresh.ts` 调用 `POST /instance/dispose` 使运行中的 OpenCode 实例即时生效。
 - **外部 CLI 只读额度采集** — Claude Code（`runtimes/claude-code/usage.ts`）、Antigravity（`runtimes/antigravity/usage.ts`）与 Codex（`runtimes/codex/usage.ts`）的登录态均由各自官方 CLI 管理（`credentialChannel: "external"`）。Fourth Spark 仅执行只读额度探测（如 `claude auth status --json` + 只读读取本机 Keychain/凭证文件访问 Anthropic OAuth Usage API、`agy usage --json`、`codex app-server account/rateLimits/read`），绝不写入、刷新或推送凭证。
 - **HTTP 面** — `/api/usage/claude-code`、`/api/usage/antigravity`、`/api/usage/codex`（均支持 `?refresh=1`）提供三套外部 CLI 的单账号余量查询；`/api/usage`、`/api/usage/switch`、`/api/usage/accounts`（POST/DELETE）服务 OpenCode Go 本地多 Key 管理。
-
-### SenseVoice (`lib/sensevoice-manager.ts`)
-
-本地离线语音转文字：
-
-- **模型管理** — 首次启动自动下载 SenseVoice 二进制 + GGUF 模型 (~240 MB)
-- **跨平台** — 支持 linux-x64、linux-arm64、darwin-arm64
-- **转写** — `transcribe(audioPath)` 调用本地二进制，返回文本
 
 ### MemoryExtractor (`lib/memory-extractor.ts`)
 

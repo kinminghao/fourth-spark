@@ -194,7 +194,6 @@ fourth-spark/
 首次启动会自动完成以下操作：
 1. 拉起 PostgreSQL 容器
 2. 执行数据库 migration
-3. 下载 SenseVoice 语音识别模型（约 240 MB，存放在 `~/.fourth-spark/models/sensevoice/`）
 
 ---
 

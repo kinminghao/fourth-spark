@@ -566,18 +566,6 @@ export const BrowseResponse = z
   })
   .meta({ id: "BrowseResponse" })
 
-export const TranscribeStatusResponse = z
-  .object({
-    available: z.boolean(),
-  })
-  .meta({ id: "TranscribeStatusResponse" })
-
-export const TranscribeResponse = z
-  .object({
-    text: z.string(),
-  })
-  .meta({ id: "TranscribeResponse" })
-
 const UsageAccount = z
   .object({
     id: z.string(),

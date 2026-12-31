@@ -12,12 +12,8 @@ const SERVER_INTERNAL_ENV = new Set([
   // Database
   "DATABASE_URL",
   // Server ports & networking (PORT is typically overridden per-child)
-  "HTTPS_PORT",
   "FRONTEND_ORIGIN",
   "EXTRA_ORIGINS",
-  // TLS
-  "TLS_CERT",
-  "TLS_KEY",
   // Git platform credentials (child uses MCP, not direct tokens)
   "GITEA_TOKEN",
   // Server identity & clustering
@@ -32,9 +28,7 @@ const SERVER_INTERNAL_ENV = new Set([
   // Server-specific debug/feature flags
   "CONSOLIDATION_DRY_RUN",
   "MEMORY_DEBUG",
-  // Server model/migration paths
-  "SENSEVOICE_DIR",
-  "HF_MIRROR",
+  // Server migration paths
   "MIGRATIONS_DIR",
 ])
 
