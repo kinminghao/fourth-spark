@@ -119,10 +119,18 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 
   console.log("Running database migrations...")
   try {
-    const { runMigrations } = await import("../db/migrate")
-    const ran = await runMigrations()
-    if (ran) console.log("  Migrations applied")
-    else console.log("  No pending migrations")
+    const { DatabaseDowngradeError, runMigrations } = await import("../db/migrate")
+    try {
+      const ran = await runMigrations()
+      if (ran) console.log("  Migrations applied")
+      else console.log("  No pending migrations")
+    } catch (err) {
+      if (err instanceof DatabaseDowngradeError) {
+        console.error(`ERROR: ${err.message}`)
+        process.exit(1)
+      }
+      throw err
+    }
   } catch (_err) {
     console.log("  Migration skipped (database may not be running)")
   }

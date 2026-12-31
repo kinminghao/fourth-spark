@@ -6,6 +6,7 @@ dist/
 .DS_Store
 *.omo
 *.tsbuildinfo
+*.bun-build
 docs/internal/
 AGENTS.md
 

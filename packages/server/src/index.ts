@@ -1,10 +1,10 @@
 import { execSync } from "node:child_process"
-import { existsSync, realpathSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { existsSync } from "node:fs"
+import { resolve } from "node:path"
 import { apiReference } from "@scalar/hono-api-reference"
 import { Hono } from "hono"
 import { initRegistry } from "./core/registry"
-import { runMigrations } from "./db/migrate"
+import { DatabaseDowngradeError, runMigrations } from "./db/migrate"
 import { ensureCommanderWorkspace } from "./lib/commander-service"
 import { BIND_HOST, PORT } from "./lib/config"
 import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
@@ -15,6 +15,7 @@ import { flushPendingAssetPush, initAssetSyncHooks } from "./lib/peers/sync-engi
 import { parseQualifiedId } from "./lib/peers/types"
 import { runtimeManager } from "./lib/process-manager"
 import { startScheduledTaskEngine, stopScheduledTaskEngine } from "./lib/scheduled-task-service"
+import { resolveStaticAssetSource, serveStaticRequest } from "./lib/static-assets"
 import { startSyncScheduler, stopSyncScheduler } from "./lib/sync-scheduler"
 import { seedSystemAgents } from "./lib/system-agents"
 import { corsMiddleware } from "./middleware/cors"
@@ -177,46 +178,18 @@ app.route("/api/repos/:repoId", repoScoped)
 // ---------------------------------------------------------------------------
 // Static file serving (production build)
 // ---------------------------------------------------------------------------
-const ASSETS_DIR = (() => {
-  const fromEnv = process.env.FOURTH_SPARK_ASSETS_DIR?.trim()
-  if (fromEnv) return resolve(fromEnv)
-  try {
-    return dirname(realpathSync(process.execPath))
-  } catch {
-    return process.cwd()
+const staticSource = resolveStaticAssetSource()
+
+if (staticSource.mode !== "none") {
+  if (staticSource.mode === "embedded") {
+    logger.info({ mode: "embedded", assets: Object.keys(staticSource.assets).length }, "serving static frontend")
+  } else {
+    logger.info({ mode: "disk", dir: staticSource.dir, reason: staticSource.reason }, "serving static frontend")
   }
-})()
-
-const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(ASSETS_DIR, "public"))
-
-if (existsSync(join(STATIC_DIR, "index.html"))) {
-  logger.info({ dir: STATIC_DIR }, "serving static frontend")
 
   app.get("*", async (c) => {
-    const urlPath = new URL(c.req.url).pathname
-    const filePath = resolve(join(STATIC_DIR, urlPath))
-
-    // Prevent path traversal
-    if (!filePath.startsWith(STATIC_DIR)) {
-      return c.notFound()
-    }
-
-    const file = Bun.file(filePath)
-    if (await file.exists()) {
-      const headers: Record<string, string> = {}
-      if (urlPath.startsWith("/assets/")) {
-        headers["Cache-Control"] = "public, max-age=31536000, immutable"
-      }
-      return new Response(file, { headers })
-    }
-
-    // SPA fallback — return index.html for client-side routing
-    return new Response(Bun.file(join(STATIC_DIR, "index.html")), {
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-cache",
-      },
-    })
+    const response = await serveStaticRequest(staticSource, new URL(c.req.url).pathname)
+    return response ?? c.notFound()
   })
 } else {
   app.get("/", (c) => c.json({ name: "fourth-spark server", status: "ok" }))
@@ -257,6 +230,9 @@ async function startup() {
       const ran = await runMigrations()
       if (ran) logger.info("database migrations applied")
     } catch (err) {
+      if (err instanceof DatabaseDowngradeError) {
+        throw err
+      }
       logger.warn({ err }, "migration failed — continuing with existing schema")
     }
   }
@@ -311,6 +287,7 @@ async function startup() {
 
 startup().catch(async (err) => {
   logger.fatal({ err }, "startup failed")
+  console.error(err instanceof Error ? err.message : String(err))
   await instanceLock.release().catch(() => undefined)
   process.exit(1)
 })
