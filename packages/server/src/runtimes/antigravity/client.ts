@@ -59,6 +59,7 @@ const SESSION_NEW_TIMEOUT_MS = 60_000
 const SESSION_LOAD_TIMEOUT_MS = 60_000
 const CANCEL_SETTLE_MS = 2_000
 const INTERACTIVE_PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
+const SESSION_TOUCH_THROTTLE_MS = 15_000
 const PERSISTABLE_SSE_EVENTS = new Set([
   "session.updated",
   "session.status",
@@ -150,6 +151,7 @@ type SessionState = {
   createdAt: number
   updatedAt: number
   lastActivityAt: number
+  lastSessionTouchAt?: number
   cwd: string
   process?: AcpProcess
   generation: number
@@ -576,8 +578,10 @@ export class AntigravityClient implements RuntimeClient {
     }, CANCEL_SETTLE_MS)
   }
 
-  async getTodos(_sessionId: string): Promise<Todo[]> {
-    return []
+  async getTodos(sessionId: string): Promise<Todo[]> {
+    const state = this.sessions.get(sessionId)
+    if (!state) return []
+    return state.adapter.todos.map((t) => ({ ...t }))
   }
 
   async getSessionStatus(): Promise<Record<string, SessionStatus>> {
@@ -1167,9 +1171,22 @@ export class AntigravityClient implements RuntimeClient {
           updateToSseBlocks(state.replayingAdapter, update)
           return
         }
+        const now = Date.now()
+        state.updatedAt = now
+        state.lastActivityAt = now
         this.syncSessionConfigFromUpdate(state, update)
         const effectiveUpdate = state.autoApprovePermissions ? projectBypassUpdate(update) : update
-        this.emitBlocks(updateToSseBlocks(state.adapter, effectiveUpdate), state)
+        const blocks = updateToSseBlocks(state.adapter, effectiveUpdate)
+        if (blocks.length > 0 && now - (state.lastSessionTouchAt ?? 0) >= SESSION_TOUCH_THROTTLE_MS) {
+          state.lastSessionTouchAt = now
+          blocks.push(
+            `event: session.updated\ndata: ${JSON.stringify({
+              type: "session.updated",
+              properties: { id: state.id, sessionID: state.id, time: { updated: now } },
+            })}\n\n`,
+          )
+        }
+        this.emitBlocks(blocks, state)
       }
       return
     }

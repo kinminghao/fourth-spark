@@ -6,6 +6,7 @@ import { repos, sessions as sessionsTable, workspaces } from "../db/schema"
 import { runtimeManager } from "./process-manager"
 
 type SessionRuntimeMeta = {
+  repoId?: string
   runtimeType?: string
   runtimeSessionId?: string
   cwd?: string
@@ -15,6 +16,7 @@ type SessionRuntimeMeta = {
 async function getSessionRuntimeMeta(sessionId: string, repoLocalPath: string): Promise<SessionRuntimeMeta> {
   const [row] = await db
     .select({
+      repoId: sessionsTable.repoId,
       runtimeType: sessionsTable.runtimeType,
       runtimeSessionId: sessionsTable.runtimeSessionId,
       directory: sessionsTable.directory,
@@ -38,6 +40,7 @@ async function getSessionRuntimeMeta(sessionId: string, repoLocalPath: string): 
   if (row.model?.variant) desiredConfig.thought_level = row.model.variant
   if (row.model?.mode) desiredConfig.mode = row.model.mode
   return {
+    repoId: row.repoId ?? undefined,
     runtimeType: row.runtimeType ?? undefined,
     runtimeSessionId: row.runtimeSessionId ?? undefined,
     cwd: cwd ?? repoLocalPath,
@@ -73,23 +76,39 @@ export async function getSessionClient(
   if (!repo) return null
 
   const meta = await getSessionRuntimeMeta(sessionId, repo.localPath)
-  const runtimeType = meta.runtimeType ?? repo.runtimeType ?? undefined
-  const existing = runtimeManager.getClient(repoId, runtimeType)
-  if (existing) {
-    if (existing.hasLoadedSession) {
-      if (existing.hasLoadedSession(sessionId)) return existing
+  const effectiveRepoId = meta.repoId && meta.repoId !== repoId ? meta.repoId : repoId
+  let effectiveRepo = repo
+  if (effectiveRepoId !== repoId) {
+    const [actualRepo] = await db
+      .select({ localPath: repos.localPath, status: repos.status, runtimeType: repos.runtimeType })
+      .from(repos)
+      .where(eq(repos.id, effectiveRepoId))
+    if (actualRepo) effectiveRepo = actualRepo
+  }
+
+  const runtimeType = meta.runtimeType ?? effectiveRepo.runtimeType ?? undefined
+  const candidateRepoIds = effectiveRepoId !== repoId ? [effectiveRepoId, repoId] : [repoId]
+  let existing: RuntimeClient | undefined
+  for (const candidateRepoId of candidateRepoIds) {
+    const clientCandidate = runtimeManager.getClient(candidateRepoId, runtimeType)
+    if (!clientCandidate) continue
+    if (clientCandidate.hasLoadedSession) {
+      if (clientCandidate.hasLoadedSession(sessionId)) return clientCandidate
+      if (candidateRepoId === effectiveRepoId) existing = clientCandidate
     } else {
-      const scoped = meta.cwd && meta.cwd !== existing.directory ? existing.withDirectory(meta.cwd) : existing
+      const scoped =
+        meta.cwd && meta.cwd !== clientCandidate.directory ? clientCandidate.withDirectory(meta.cwd) : clientCandidate
       try {
         await scoped.getSession(sessionId)
         return scoped
       } catch {}
-      if (scoped !== existing) {
+      if (scoped !== clientCandidate) {
         try {
-          await existing.getSession(sessionId)
-          return existing
+          await clientCandidate.getSession(sessionId)
+          return clientCandidate
         } catch {}
       }
+      if (candidateRepoId === effectiveRepoId) existing = clientCandidate
     }
   }
   if (options.load === false) return null
@@ -97,9 +116,9 @@ export async function getSessionClient(
   let client = existing
   if (!client) {
     try {
-      client = await runtimeManager.ensureRuntime(repoId, repo.localPath, runtimeType)
-      if (repo.status !== "active") {
-        await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, repoId))
+      client = await runtimeManager.ensureRuntime(effectiveRepoId, effectiveRepo.localPath, runtimeType)
+      if (effectiveRepo.status !== "active") {
+        await db.update(repos).set({ status: "active", updatedAt: Date.now() }).where(eq(repos.id, effectiveRepoId))
       }
     } catch {
       return null

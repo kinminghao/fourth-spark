@@ -27,6 +27,8 @@ import { notify, removeNotification } from "./notifications"
 
 /** Monotonic version counter for stale-response discarding on loadSessions. */
 let _loadVersion = 0
+/** Per-session monotonic counter for stale-response discarding on refreshSessionData. */
+const _refreshSeq: Record<string, number> = {}
 
 function questionToastId(sessionId: string): string {
   return `question-${sessionId}`
@@ -337,9 +339,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!hasCache) set({ loadingSessions: true, loadError: null })
     else set({ loadError: null })
     try {
-      const [result, allLinks] = await Promise.all([
+      const [result, allLinks, statuses] = await Promise.all([
         api.listSessions(repoId, { limit: SESSIONS_LOAD_LIMIT }),
         api.getAllSessionLinks(repoId).catch(() => null),
+        api.getAllSessionStatuses(repoId).catch(() => null),
       ])
       if (_loadVersion !== version) return
       const normalized = result.items.map((s) => (s.repoId ? s : { ...s, repoId }))
@@ -351,6 +354,20 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         }
         if (shouldApplyList) next.sessions = normalized
         if (allLinks) next.allSessionLinks = { ...state.allSessionLinks, ...allLinks }
+        if (statuses) {
+          const nextStatuses = { ...state.sessionStatuses }
+          const nextOutcomes = { ...state.sessionOutcomes }
+          const nextErrors = { ...state.errorReasons }
+          for (const [id, raw] of Object.entries(statuses)) {
+            const entry = raw as { type?: string; outcome?: string; reason?: string }
+            if (entry?.type) nextStatuses[id] = entry.type
+            if (entry?.outcome) nextOutcomes[id] = entry.outcome
+            if (entry?.reason) nextErrors[id] = entry.reason
+          }
+          next.sessionStatuses = nextStatuses
+          next.sessionOutcomes = nextOutcomes
+          next.errorReasons = nextErrors
+        }
         return next
       })
     } catch (error) {
@@ -498,6 +515,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   refreshSessionData: async (repoId, id) => {
+    const seq = (_refreshSeq[id] ?? 0) + 1
+    _refreshSeq[id] = seq
     const isInitialLoad = !get().messages[id] || get().messages[id].length === 0
     const msgsOpts = isInitialLoad ? { limit: MESSAGES_PAGE_SIZE } : undefined
 
@@ -505,6 +524,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       api.getSessionSnapshot(repoId, id),
       api.getMessages(repoId, id, msgsOpts),
     ])
+
+    if (_refreshSeq[id] !== seq) return
 
     const snap = snapResult.status === "fulfilled" ? snapResult.value : null
     const revertMessageID = snap?.session?.revert?.messageID

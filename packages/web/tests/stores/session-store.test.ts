@@ -12,6 +12,7 @@ const mockGetSessionSnapshot = mock(() => Promise.resolve({}))
 const mockGetMessages = mock(() => Promise.resolve({ messages: [], total: 0, hasMore: false }))
 const mockGetSessionLinks = mock(() => Promise.resolve({}))
 const mockGetAllSessionLinks = mock(() => Promise.resolve({}))
+const mockGetAllSessionStatuses = mock(() => Promise.resolve({}))
 const mockSendMessage = mock(() => Promise.resolve())
 const mockReplyQuestion = mock(() => Promise.resolve())
 const mockRejectQuestion = mock(() => Promise.resolve())
@@ -38,6 +39,7 @@ function installMocks() {
   mockGetMessages.mockReset().mockImplementation(() => Promise.resolve({ messages: [], total: 0, hasMore: false }))
   mockGetSessionLinks.mockReset().mockImplementation(() => Promise.resolve({}))
   mockGetAllSessionLinks.mockReset().mockImplementation(() => Promise.resolve({}))
+  mockGetAllSessionStatuses.mockReset().mockImplementation(() => Promise.resolve({}))
   mockSendMessage.mockReset().mockImplementation(() => Promise.resolve())
   mockReplyQuestion.mockReset().mockImplementation(() => Promise.resolve())
   mockRejectQuestion.mockReset().mockImplementation(() => Promise.resolve())
@@ -63,6 +65,9 @@ function installMocks() {
     spyOn(api, "getSessionLinks").mockImplementation(mockGetSessionLinks as unknown as typeof api.getSessionLinks),
     spyOn(api, "getAllSessionLinks").mockImplementation(
       mockGetAllSessionLinks as unknown as typeof api.getAllSessionLinks,
+    ),
+    spyOn(api, "getAllSessionStatuses").mockImplementation(
+      mockGetAllSessionStatuses as unknown as typeof api.getAllSessionStatuses,
     ),
     spyOn(api, "sendMessage").mockImplementation(mockSendMessage as unknown as typeof api.sendMessage),
     spyOn(api, "replyQuestion").mockImplementation(mockReplyQuestion as unknown as typeof api.replyQuestion),
@@ -599,5 +604,49 @@ describe("CHECK-02: SSE reconnect and snapshot merge consistency", () => {
     expect(mockListSessions).toHaveBeenCalledTimes(0)
     expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(["ses-a1", "ses-b1"])
     expect(useSessionStore.getState().sessionStatuses["ses-b1"]).toBe("busy")
+  })
+
+  test("loadSessions hydrates live statuses and refreshSessionData discards stale out-of-order snapshots", async () => {
+    resetStore()
+    mockListSessions.mockResolvedValueOnce({
+      items: [{ id: "ses-child", title: "Delegated child" }],
+      total: 1,
+    })
+    mockGetAllSessionStatuses.mockResolvedValueOnce({
+      "ses-child": { type: "busy" },
+    })
+
+    useSessionStore.getState().switchScope("repo-dophine")
+    await useSessionStore.getState().loadSessions("repo-dophine")
+    expect(useSessionStore.getState().sessionStatuses["ses-child"]).toBe("busy")
+
+    // Simulate stale slower snapshot (idle) resolving AFTER a newer snapshot (busy)
+    let resolveStale!: (v: unknown) => void
+    let resolveFresh!: (v: unknown) => void
+    mockGetSessionSnapshot
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolveStale = r
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolveFresh = r
+          }),
+      )
+
+    const pStale = useSessionStore.getState().refreshSessionData("repo-old", "ses-child")
+    const pFresh = useSessionStore.getState().refreshSessionData("repo-dophine", "ses-child")
+
+    resolveFresh({ status: { type: "busy" } })
+    await pFresh
+    expect(useSessionStore.getState().sessionStatuses["ses-child"]).toBe("busy")
+
+    resolveStale({ status: { type: "idle" } })
+    await pStale
+    // Stale idle response MUST be discarded and never overwrite busy with ready
+    expect(useSessionStore.getState().sessionStatuses["ses-child"]).toBe("busy")
   })
 })

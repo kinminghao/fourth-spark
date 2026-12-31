@@ -1,4 +1,4 @@
-import type { Message, MessagePart, PromptFile, TurnOutcome, TurnUsage } from "../../core/runtime-types"
+import type { Message, MessagePart, PromptFile, Todo, TurnOutcome, TurnUsage } from "../../core/runtime-types"
 import { ALLOW_AND_PERSIST_OPTION_ID, ALLOW_AND_PERSIST_OPTION_LABEL, type DerivedPermissionRules } from "./permissions"
 
 const RUNTIME_ID = "antigravity"
@@ -17,6 +17,7 @@ export type AntigravitySessionState = {
   messages: Map<string, Message>
   parts: Map<string, MessagePart>
   toolPartIds: Map<string, string>
+  todos: Todo[]
   usage?: TurnUsage
   modelId?: string
   thoughtLevel?: string
@@ -39,6 +40,7 @@ export function createSessionState(sessionId: string, continueFrom?: { turnIndex
     messages: new Map(),
     parts: new Map(),
     toolPartIds: new Map(),
+    todos: [],
     permissionDenied: false,
     lastFlush: new Map(),
   }
@@ -54,6 +56,7 @@ export function resetForReplay(state: AntigravitySessionState): void {
   state.messages.clear()
   state.parts.clear()
   state.toolPartIds.clear()
+  state.todos = []
   state.usage = undefined
   state.permissionDenied = false
   state.lastFlush.clear()
@@ -79,10 +82,53 @@ export function computeMaxTurnIndex(messages: readonly Message[]): number {
   return Math.max(maxTurn, userCount)
 }
 
+export function parseAntigravityStepsToTodos(rawItems: unknown): Todo[] {
+  if (!Array.isArray(rawItems)) return []
+  const todos: Todo[] = []
+  for (let idx = 0; idx < rawItems.length; idx++) {
+    const item = rawItems[idx]
+    if (!isRecord(item)) continue
+    const content = asString(item.title)?.trim() || asString(item.content)?.trim() || asString(item.step)?.trim()
+    if (!content) continue
+    const rawStatus = (asString(item.status) ?? "pending").trim().toLowerCase()
+    const status =
+      rawStatus === "done" || rawStatus === "completed"
+        ? "completed"
+        : rawStatus === "in_progress" || rawStatus === "inprogress" || rawStatus === "running"
+          ? "in_progress"
+          : rawStatus === "skipped" || rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "canceled"
+            ? "cancelled"
+            : "pending"
+    const priority = asString(item.priority)?.trim() || "medium"
+    todos.push({
+      id: asString(item.id)?.trim() || `antigravity-todo-${idx + 1}`,
+      content,
+      status,
+      priority,
+    })
+  }
+  return todos
+}
+
+function extractTodosFromToolInput(toolName: string | undefined, input: unknown): Todo[] | null {
+  if (!toolName || !isRecord(input)) return null
+  const normalized = toolName.trim().toLowerCase()
+  if (normalized === "update_steps" && Array.isArray(input.steps)) {
+    const parsed = parseAntigravityStepsToTodos(input.steps)
+    return parsed.length > 0 ? parsed : null
+  }
+  if (normalized === "todowrite" && Array.isArray(input.todos)) {
+    const parsed = parseAntigravityStepsToTodos(input.todos)
+    return parsed.length > 0 ? parsed : null
+  }
+  return null
+}
+
 export function hydrateMessages(state: AntigravitySessionState, existing: readonly Message[]): void {
   state.messages.clear()
   state.parts.clear()
   state.toolPartIds.clear()
+  state.todos = []
   state.lastFlush.clear()
   state.segmentSeq = 0
   state.activeSegment = null
@@ -94,6 +140,12 @@ export function hydrateMessages(state: AntigravitySessionState, existing: readon
       ...message,
       parts: message.parts ? message.parts.map((part) => ({ ...part })) : [],
     })
+    for (const part of message.parts ?? []) {
+      const toolName = part.toolName ?? part.tool
+      const input = part.input ?? part.state?.input
+      const extracted = extractTodosFromToolInput(toolName, input)
+      if (extracted) state.todos = extracted
+    }
   }
   state.turnIndex = Math.max(state.turnIndex, computeMaxTurnIndex(existing))
   state.allocatedTurnIndex = Math.max(state.allocatedTurnIndex, state.turnIndex)
@@ -556,6 +608,14 @@ export function updateToSseBlocks(state: AntigravitySessionState, update: Record
     case "tool_call":
     case "tool_call_update":
       return applyToolUpdate(state, update)
+    case "plan": {
+      const entries = Array.isArray(update.entries) ? update.entries : Array.isArray(update.steps) ? update.steps : null
+      if (!entries) return []
+      const parsed = parseAntigravityStepsToTodos(entries)
+      if (parsed.length === 0) return []
+      state.todos = parsed
+      return [buildSseBlock("todo.updated", { sessionID: state.sessionId, todos: parsed })]
+    }
     case "usage_update":
       return applyUsage(state, update)
     case "session_info_update":
@@ -680,6 +740,12 @@ function applyToolUpdate(state: AntigravitySessionState, update: Record<string, 
     state.permissionDenied = true
   }
   blocks.push(partUpdatedBlock(state, assistant.message.id, part))
+
+  const extractedTodos = extractTodosFromToolInput(part.toolName, input)
+  if (extractedTodos) {
+    state.todos = extractedTodos
+    blocks.push(buildSseBlock("todo.updated", { sessionID: state.sessionId, todos: extractedTodos }))
+  }
   return blocks
 }
 
