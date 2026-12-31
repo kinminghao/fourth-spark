@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
 
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
 jobs:
   lint:
     name: Lint
@@ -69,6 +72,9 @@ jobs:
 
       - name: Web tests
         run: bun run test:web
+
+      - name: Desktop unit tests
+        run: bun run test:desktop
 
   test-db:
     name: DB Integration Tests

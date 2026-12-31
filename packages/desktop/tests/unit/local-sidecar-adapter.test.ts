@@ -1,0 +1,277 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  LocalSidecarAdapter,
+  MAX_STDERR_TAIL_LINES,
+  resolveSidecarCommand,
+} from "../../src/engine/local-sidecar-adapter"
+import type { EngineStatusSnapshot } from "../../src/shared/engine-types"
+
+const tempDirs: string[] = []
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "fs-sidecar-test-"))
+  tempDirs.push(dir)
+  return dir
+}
+
+function writeFakeSidecar(dir: string, filename: string, body: string): string {
+  const filePath = join(dir, filename)
+  writeFileSync(filePath, `#!/usr/bin/env bun\n${body}\n`, { mode: 0o755 })
+  chmodSync(filePath, 0o755)
+  return filePath
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe("LocalSidecarAdapter", () => {
+  test("resolveSidecarCommand respects priority: env > packaged > dev-binary > dev-source", () => {
+    const root = makeTempDir()
+    const resourcesPath = join(root, "Resources")
+    const devRepoRoot = join(root, "repo")
+    mkdirSync(join(resourcesPath, "bin"), { recursive: true })
+    mkdirSync(join(devRepoRoot, "dist"), { recursive: true })
+    mkdirSync(join(devRepoRoot, "packages", "server", "src"), { recursive: true })
+
+    const packagedBin = join(resourcesPath, "bin", "fourth-spark")
+    const devBin = join(devRepoRoot, "dist", "fourth-spark")
+    const devCli = join(devRepoRoot, "packages", "server", "src", "cli.ts")
+    writeFileSync(packagedBin, "bin")
+    writeFileSync(devBin, "bin")
+    writeFileSync(devCli, "// cli")
+
+    expect(
+      resolveSidecarCommand({
+        env: { FOURTH_SPARK_SIDECAR_BIN: "/custom/fourth-spark" },
+        resourcesPath,
+        devRepoRoot,
+      })?.source,
+    ).toBe("env")
+
+    expect(resolveSidecarCommand({ env: {}, resourcesPath, devRepoRoot })?.source).toBe("packaged")
+    expect(resolveSidecarCommand({ env: {}, devRepoRoot })?.source).toBe("dev-binary")
+
+    rmSync(devBin)
+    const devSrc = resolveSidecarCommand({ env: {}, devRepoRoot })
+    expect(devSrc?.source).toBe("dev-source")
+    expect(devSrc?.command).toBe("bun")
+  })
+
+  test("streams phase events -> ready and gracefully stops via stdin shutdown command", async () => {
+    const root = makeTempDir()
+    const shutdownLog = join(root, "shutdown.txt")
+    const script = writeFakeSidecar(
+      root,
+      "fake-sidecar.ts",
+      `
+import { writeFileSync } from "node:fs"
+const emit = (ev: unknown) => process.stdout.write("__FOURTH_SPARK_EVENT__ " + JSON.stringify({ protocol: 1, ...ev }) + "\\n")
+emit({ type: "phase", phase: "pg_download", progress: 40, message: "Downloading PG" })
+emit({ type: "phase", phase: "pg_init", message: "Init PG" })
+emit({ type: "phase", phase: "pg_start", message: "Start PG" })
+emit({ type: "phase", phase: "migrate", message: "Migrate" })
+emit({ type: "phase", phase: "http_start", message: "HTTP" })
+emit({
+  type: "ready",
+  version: "0.21.0",
+  pid: process.pid,
+  host: "127.0.0.1",
+  port: 3456,
+  url: "http://127.0.0.1:3456",
+  db: { mode: "embedded", host: "127.0.0.1", port: 55432, version: "16.16.0" },
+})
+process.stdin.setEncoding("utf-8")
+process.stdin.on("data", (chunk) => {
+  if (chunk.includes('"shutdown"')) {
+    writeFileSync(${JSON.stringify(shutdownLog)}, "graceful-stdin")
+    emit({ type: "stopping", reason: "DESKTOP_SHUTDOWN" })
+    process.exit(0)
+  }
+})
+`,
+    )
+
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: script,
+      resolvePathFn: async () => process.env.PATH ?? "",
+      pickPortFn: async () => 3456,
+    })
+
+    const phases: string[] = []
+    adapter.onEvent((ev) => {
+      if (ev.type === "status" && ev.snapshot.phase) {
+        phases.push(ev.snapshot.phase)
+      }
+    })
+
+    const ready = await adapter.start({ dataDir: join(root, "data") })
+    expect(ready.url).toBe("http://127.0.0.1:3456")
+    expect(ready.version).toBe("0.21.0")
+    expect(phases).toEqual(["pg_download", "pg_init", "pg_start", "migrate", "http_start"])
+
+    await adapter.stop("DESKTOP_SHUTDOWN")
+    expect(adapter.getStatus().state).toBe("stopped")
+    expect(await Bun.file(shutdownLog).text()).toBe("graceful-stdin")
+  })
+
+  test("escalates stdin shutdown -> SIGTERM -> SIGKILL when sidecar refuses to exit", async () => {
+    const root = makeTempDir()
+    const script = writeFakeSidecar(
+      root,
+      "stubborn-sidecar.ts",
+      `
+process.on("SIGTERM", () => {
+  // Intentionally ignore SIGTERM to verify SIGKILL escalation
+})
+process.stdout.write("__FOURTH_SPARK_EVENT__ " + JSON.stringify({
+  protocol: 1,
+  type: "ready",
+  version: "0.21.0",
+  pid: process.pid,
+  host: "127.0.0.1",
+  port: 3457,
+  url: "http://127.0.0.1:3457",
+  db: { mode: "embedded", host: "127.0.0.1", port: 55432, version: "16.16.0" },
+}) + "\\n")
+setInterval(() => {}, 1000)
+`,
+    )
+
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: script,
+      resolvePathFn: async () => process.env.PATH ?? "",
+      pickPortFn: async () => 3457,
+      shutdownTimeoutMs: 60,
+      sigtermTimeoutMs: 60,
+      sigkillTimeoutMs: 1000,
+    })
+
+    const ready = await adapter.start({ dataDir: join(root, "data") })
+    expect(ready.pid).toBeGreaterThan(0)
+
+    const t0 = Date.now()
+    await adapter.stop("DESKTOP_SHUTDOWN")
+    const elapsed = Date.now() - t0
+    expect(adapter.getStatus().state).toBe("stopped")
+    expect(elapsed).toBeGreaterThanOrEqual(100)
+    expect(elapsed).toBeLessThan(2000)
+  })
+
+  test("captures last 80 lines of stderr on unexpected crash", async () => {
+    const root = makeTempDir()
+    const script = writeFakeSidecar(
+      root,
+      "crashing-sidecar.ts",
+      `
+for (let i = 1; i <= 110; i++) {
+  process.stderr.write("stderr-line-" + i + "\\n")
+}
+process.exit(2)
+`,
+    )
+
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: script,
+      resolvePathFn: async () => process.env.PATH ?? "",
+      pickPortFn: async () => 3458,
+    })
+
+    await expect(adapter.start({ dataDir: join(root, "data") })).rejects.toThrow()
+    const status = adapter.getStatus()
+    expect(status.state).toBe("error")
+    expect(status.error?.code).toBe("SIDECAR_EXITED_UNEXPECTEDLY")
+    expect(status.error?.stderrTail).toHaveLength(MAX_STDERR_TAIL_LINES)
+    expect(status.error?.stderrTail?.[0]).toBe("stderr-line-31")
+    expect(status.error?.stderrTail?.[MAX_STDERR_TAIL_LINES - 1]).toBe("stderr-line-110")
+  })
+
+  test("enriches INSTANCE_LOCKED with existingInstanceUrl and supports attachIfRunning without killing external CLI", async () => {
+    const root = makeTempDir()
+    const script = writeFakeSidecar(
+      root,
+      "locked-sidecar.ts",
+      `
+process.stdout.write("__FOURTH_SPARK_EVENT__ " + JSON.stringify({
+  protocol: 1,
+  type: "error",
+  code: "INSTANCE_LOCKED",
+  fatal: true,
+  message: "Another fourth-spark instance holds server.lock",
+}) + "\\n")
+process.exit(1)
+`,
+    )
+
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: script,
+      resolvePathFn: async () => process.env.PATH ?? "",
+      pickPortFn: async () => 3000,
+      probeExistingFn: async () => ({
+        url: "http://127.0.0.1:3000",
+        host: "127.0.0.1",
+        port: 3000,
+        pid: 99999,
+        version: "0.21.0",
+        dbMode: "embedded",
+        pgPort: 55432,
+      }),
+    })
+
+    await expect(adapter.start({ dataDir: join(root, "data") })).rejects.toThrow()
+    const errStatus: EngineStatusSnapshot = adapter.getStatus()
+    expect(errStatus.error?.code).toBe("INSTANCE_LOCKED")
+    expect(errStatus.error?.existingInstanceUrl).toBe("http://127.0.0.1:3000")
+
+    // Now attach to the existing healthy local instance
+    const attached = await adapter.start({ dataDir: join(root, "data"), attachIfRunning: true })
+    expect(attached.attachedExisting).toBe(true)
+    expect(attached.url).toBe("http://127.0.0.1:3000")
+
+    // Stopping in attached mode simply disconnects and never touches external PID 99999
+    await adapter.stop("DESKTOP_SHUTDOWN")
+    expect(adapter.getStatus().state).toBe("stopped")
+  })
+
+  test("P1-2: stop() during pre-spawn async setup aborts start() without spawning an orphan sidecar", async () => {
+    const root = makeTempDir()
+    const fakeBin = writeFakeSidecar(root, "never-spawned.ts", "process.exit(0)")
+    let releasePathProbe!: () => void
+    const pathProbeGate = new Promise<string>((resolve) => {
+      releasePathProbe = () => resolve(process.env.PATH ?? "")
+    })
+
+    let spawnCalls = 0
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: fakeBin,
+      resolvePathFn: () => pathProbeGate,
+      pickPortFn: async () => 3459,
+      spawnFn: ((..._args: unknown[]) => {
+        spawnCalls++
+        throw new Error("spawnFn must never be called after stop()")
+      }) as unknown as typeof import("node:child_process").spawn,
+    })
+
+    expect(adapter.getStatus().capabilities).toEqual({
+      canRestart: true,
+      canOpenLocalLogs: true,
+      canInstallCli: true,
+      supportsPgProgress: true,
+    })
+
+    const startPromise = adapter.start({ dataDir: join(root, "data") })
+    // Stop while start() is still blocked inside resolvePathFn()
+    await adapter.stop("DESKTOP_SHUTDOWN")
+    releasePathProbe()
+
+    await expect(startPromise).rejects.toThrow(/取消/)
+    expect(spawnCalls).toBe(0)
+    expect(adapter.getStatus().state).toBe("stopped")
+  })
+})

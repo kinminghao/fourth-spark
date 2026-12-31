@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Fourth Spark</title>
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#17233d" />
+      <stop offset="52%" stop-color="#0d1323" />
+      <stop offset="100%" stop-color="#09090b" />
+    </linearGradient>
+    <radialGradient id="ambientGlow" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.34" />
+      <stop offset="65%" stop-color="#2563eb" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#2563eb" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04" />
+    </linearGradient>
+    <linearGradient id="boltGrad" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#93c5fd" />
+      <stop offset="45%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+  </defs>
+
+  <!-- Big Sur compliant rounded app tile (824x824 centered in 1024x1024) -->
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#bgGrad)" />
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#ambientGlow)" />
+  <rect x="102" y="102" width="820" height="820" rx="183" ry="183" fill="none" stroke="url(#borderGrad)" stroke-width="4" />
+
+  <!-- Fourth Spark Zap bolt (aligned with Layout.tsx Lucide Zap silhouette) -->
+  <path
+    d="M558 240L322 536c-11 14-1 34 17 34h153l-36 196c-4 21 22 33 36 16l236-296c11-14 1-34-17-34H558l36-196c4-21-22-33-36-16z"
+    fill="url(#boltGrad)"
+    stroke="#dbeafe"
+    stroke-opacity="0.35"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+</svg>
