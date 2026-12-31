@@ -9,15 +9,17 @@ import {
   FolderGit2,
   GitFork,
   HelpCircle,
+  Layers,
   Loader2,
   MessageSquarePlus,
   Plus,
   RefreshCw,
+  Repeat2,
   Send,
   Square,
   XCircle,
 } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useInRouterContext, useNavigate } from "react-router-dom"
 import {
   cancelDelegation,
@@ -26,7 +28,9 @@ import {
   listDelegations,
   type TaskDelegation,
 } from "../lib/api-client"
+import { buildDelegationOrchestrationView, formatRoundRange } from "../lib/delegation-clusters"
 import { useToastStore } from "../stores/toast-store"
+import { OrchestrationRoundsBar } from "./OrchestrationRoundsBar"
 import { PeerBadge } from "./PeerBadge"
 
 const POLL_INTERVAL_MS = 4_000
@@ -122,6 +126,7 @@ export function DelegationPanel({
 }) {
   const [items, setItems] = useState<TaskDelegation[]>([])
   const [collapsed, setCollapsed] = useState(false)
+  const [selectedWave, setSelectedWave] = useState<number | null>(null)
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
   const [followupTargetId, setFollowupTargetId] = useState<string | null>(null)
   const [followupDraft, setFollowupDraft] = useState("")
@@ -168,6 +173,7 @@ export function DelegationPanel({
   useEffect(() => {
     requestSeqRef.current += 1
     setItems([])
+    setSelectedWave(null)
     setExpandedIds({})
     setFollowupTargetId(null)
     setFollowupDraft("")
@@ -209,6 +215,12 @@ export function DelegationPanel({
     )
     return () => clearInterval(interval)
   }, [parentSessionId, hasActive, parentBusy, fetchList])
+
+  const orchestration = useMemo(() => buildDelegationOrchestrationView(items), [items])
+  const visibleClusters = useMemo(() => {
+    if (selectedWave == null) return orchestration.clusters
+    return orchestration.clusters.filter((c) => c.steps.some((s) => s.globalRound === selectedWave))
+  }, [orchestration.clusters, selectedWave])
 
   if (items.length === 0) return null
 
@@ -266,7 +278,19 @@ export function DelegationPanel({
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-4" />
             )}
             <GitFork className="h-3.5 w-3.5 shrink-0 text-violet-400" />
-            <span>委派子任务 ({items.length})</span>
+            <span>
+              委派子任务 (
+              {orchestration.totalPhases !== orchestration.clusters.length
+                ? `${orchestration.totalPhases} 阶段 · ${orchestration.clusters.length} 会话`
+                : items.length}
+              )
+            </span>
+            {orchestration.waves.length > 1 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-normal text-violet-300">
+                <Layers className="h-2.5 w-2.5" />
+                {orchestration.waves.length} 轮编排
+              </span>
+            )}
             <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-normal">
               {runningCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/12 px-1.5 py-0.5 text-blue-400">
@@ -317,181 +341,265 @@ export function DelegationPanel({
         </div>
 
         {!collapsed && (
-          <div className="divide-y divide-line/70 border-t border-line/70">
-            {items.map((item) => {
-              const meta = statusBadgeMeta(item.status)
-              const StatusIcon = meta.icon
-              const isExpanded = Boolean(expandedIds[item.id])
-              const hasDetail = Boolean(
-                item.resultSummary || item.error || (item.acceptanceCriteria && item.acceptanceCriteria.length > 0),
-              )
-              const canCancel = item.status === "running" || item.status === "needs_input"
-              const targetHref = `/run?repo=${encodeURIComponent(item.qualifiedRepoId)}&session=${encodeURIComponent(item.childSessionId)}`
+          <div className="border-t border-line/70">
+            {(orchestration.waves.length > 1 || orchestration.reusedSessionCount > 0) && (
+              <OrchestrationRoundsBar
+                waves={orchestration.waves}
+                totalSessions={orchestration.clusters.length}
+                reusedSessionCount={orchestration.reusedSessionCount}
+                selectedWave={selectedWave}
+                onSelectWave={setSelectedWave}
+              />
+            )}
 
-              return (
-                <div key={item.id} className="px-3 py-2 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                      <span
-                        className={clsx(
-                          "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset",
-                          meta.className,
-                        )}
-                      >
-                        <StatusIcon className={clsx("h-2.5 w-2.5", meta.spin && "animate-spin")} />
-                        {meta.label}
-                      </span>
+            <div className="divide-y divide-line/70">
+              {visibleClusters.map((cluster) => {
+                const item = cluster.primaryDelegation
+                const clusterMeta = statusBadgeMeta(cluster.overallStatus)
+                const ClusterStatusIcon = clusterMeta.icon
+                const isExpanded = Boolean(expandedIds[item.id])
+                const hasDetail = Boolean(
+                  item.resultSummary || item.error || (item.acceptanceCriteria && item.acceptanceCriteria.length > 0),
+                )
+                const canCancel = item.status === "running" || item.status === "needs_input"
+                const targetHref = `/run?repo=${encodeURIComponent(cluster.qualifiedRepoId)}&session=${encodeURIComponent(cluster.childSessionId)}`
+                const shownSteps =
+                  selectedWave == null ? cluster.steps : cluster.steps.filter((s) => s.globalRound === selectedWave)
 
-                      <button
-                        type="button"
-                        onClick={() => hasDetail && toggleExpand(item.id)}
-                        className={clsx(
-                          "min-w-0 truncate text-left font-medium text-fg",
-                          hasDetail && "hover:text-blue-400",
-                        )}
-                        title={item.title}
-                      >
-                        {item.title}
-                      </button>
-
-                      {item.riskLevel && (
-                        <span className="shrink-0 rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
-                          {item.riskLevel}
-                        </span>
-                      )}
-                      {typeof item.maxRounds === "number" && (
+                return (
+                  <div key={cluster.sessionKey} className="px-3 py-2 text-xs">
+                    {/* Session cluster header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                         <span
                           className={clsx(
-                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
-                            (item.followupCount ?? 0) >= item.maxRounds
-                              ? "bg-red-500/12 text-danger"
-                              : "bg-elevated text-fg-4",
+                            "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset",
+                            clusterMeta.className,
                           )}
-                          title="追问轮次 / 熔断上限"
                         >
-                          轮次 {item.followupCount ?? 0}/{item.maxRounds}
+                          <ClusterStatusIcon className={clsx("h-2.5 w-2.5", clusterMeta.spin && "animate-spin")} />
+                          {clusterMeta.label}
                         </span>
-                      )}
 
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
-                        <FolderGit2 className="h-2.5 w-2.5 text-fg-4" />
-                        {item.targetRepoName}
-                      </span>
-
-                      <PeerBadge peerName={item.targetPeerName} isLocal={!item.isRemote} forceShow />
-
-                      {item.customAgentName && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-fg-3">
-                          <Bot className="h-2.5 w-2.5 text-fg-4" />
-                          {item.customAgentName}
+                        <span
+                          className="shrink-0 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fg-3"
+                          title={`子会话 ${cluster.childSessionId || cluster.sessionKey}`}
+                        >
+                          会话 #{cluster.sessionIndex}
                         </span>
-                      )}
 
-                      {item.todoTotal > 0 && (
-                        <span className="shrink-0 font-mono text-[10px] text-fg-4">
-                          {item.todoDone}/{item.todoTotal} todo
+                        <span className="shrink-0 rounded bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                          {formatRoundRange(cluster.roundRange)}
                         </span>
-                      )}
+
+                        {cluster.isReused ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300 ring-1 ring-inset ring-violet-500/25">
+                            <Repeat2 className="h-2.5 w-2.5" />
+                            复用 {cluster.steps.length} 阶段
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => hasDetail && toggleExpand(item.id)}
+                            className={clsx(
+                              "min-w-0 truncate text-left font-medium text-fg",
+                              hasDetail && "hover:text-blue-400",
+                            )}
+                            title={item.title}
+                          >
+                            {item.title}
+                          </button>
+                        )}
+
+                        {!cluster.isReused && item.riskLevel && (
+                          <span className="shrink-0 rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
+                            {item.riskLevel}
+                          </span>
+                        )}
+                        {!cluster.isReused && typeof item.maxRounds === "number" && (
+                          <span
+                            className={clsx(
+                              "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
+                              (item.followupCount ?? 0) >= item.maxRounds
+                                ? "bg-red-500/12 text-danger"
+                                : "bg-elevated text-fg-4",
+                            )}
+                            title="追问轮次 / 熔断上限"
+                          >
+                            轮次 {item.followupCount ?? 0}/{item.maxRounds}
+                          </span>
+                        )}
+
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                          <FolderGit2 className="h-2.5 w-2.5 text-fg-4" />
+                          {cluster.targetRepoName}
+                        </span>
+
+                        <PeerBadge peerName={cluster.targetPeerName} isLocal={!cluster.isRemote} forceShow />
+
+                        {cluster.customAgentName && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-fg-3">
+                            <Bot className="h-2.5 w-2.5 text-fg-4" />
+                            {cluster.customAgentName}
+                          </span>
+                        )}
+
+                        {item.todoTotal > 0 && (
+                          <span className="shrink-0 font-mono text-[10px] text-fg-4">
+                            {item.todoDone}/{item.todoTotal} todo
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {hasDetail && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpand(item.id)}
+                            className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+                          >
+                            {isExpanded ? "收起摘要" : "查看摘要"}
+                          </button>
+                        )}
+                        {!canCancel && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFollowupTargetId((prev) => (prev === item.id ? null : item.id))
+                              setFollowupDraft("")
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
+                          >
+                            <MessageSquarePlus className="h-3 w-3" />
+                            追问
+                          </button>
+                        )}
+                        {canCancel && (
+                          <button
+                            type="button"
+                            disabled={cancellingId === item.id}
+                            onClick={() => void handleCancel(item)}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/8 px-2 py-0.5 text-[11px] text-danger transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                          >
+                            {cancellingId === item.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Square className="h-2.5 w-2.5 fill-current" />
+                            )}
+                            中止
+                          </button>
+                        )}
+                        <OpenSessionButton href={targetHref} />
+                      </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {hasDetail && (
+                    {/* Multi-phase timeline inside reused Session cluster */}
+                    {cluster.isReused && (
+                      <div className="mt-2 ml-2 space-y-1.5 border-l border-violet-500/30 pl-3">
+                        {shownSteps.map((step) => {
+                          const sMeta = statusBadgeMeta(step.status)
+                          const StepIcon = sMeta.icon
+                          return (
+                            <div
+                              key={step.key}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-base/60 px-2 py-1"
+                            >
+                              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                                <StepIcon
+                                  className={clsx(
+                                    "h-3 w-3 shrink-0",
+                                    step.status === "running"
+                                      ? "animate-spin text-blue-400"
+                                      : step.status === "completed"
+                                        ? "text-emerald-400"
+                                        : step.status === "failed"
+                                          ? "text-danger"
+                                          : step.status === "needs_input"
+                                            ? "text-amber-400"
+                                            : "text-fg-4",
+                                  )}
+                                />
+                                <span className="shrink-0 rounded bg-violet-500/12 px-1 py-0.5 font-mono text-[10px] text-violet-300">
+                                  第 {step.globalRound} 轮
+                                </span>
+                                <span className="shrink-0 font-mono text-[10px] text-fg-4">阶段 {step.phase}</span>
+                                <span className="shrink-0 rounded bg-blue-500/12 px-1 py-0.5 font-mono text-[10px] text-blue-400">
+                                  {step.riskLevel}
+                                </span>
+                                <span className="min-w-0 truncate font-medium text-fg" title={step.title}>
+                                  {step.title}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10px] text-fg-5">
+                                追问 {step.followupCount}/{step.maxRounds}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {followupTargetId === item.id && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void handleSendFollowup(item)
+                        }}
+                        className="mt-2 flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={followupDraft}
+                          onChange={(e) => setFollowupDraft(e.target.value)}
+                          placeholder={`向「${item.title}」发送追加指令或 Review 意见…`}
+                          className="h-7 min-w-0 flex-1 rounded-md border border-line bg-base px-2.5 text-[11px] text-fg outline-none focus:border-violet-500"
+                        />
                         <button
-                          type="button"
-                          onClick={() => toggleExpand(item.id)}
-                          className="rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+                          type="submit"
+                          disabled={sendingFollowup || !followupDraft.trim()}
+                          className="inline-flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-500 disabled:opacity-50"
                         >
-                          {isExpanded ? "收起摘要" : "查看摘要"}
-                        </button>
-                      )}
-                      {!canCancel && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFollowupTargetId((prev) => (prev === item.id ? null : item.id))
-                            setFollowupDraft("")
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
-                        >
-                          <MessageSquarePlus className="h-3 w-3" />
-                          追问
-                        </button>
-                      )}
-                      {canCancel && (
-                        <button
-                          type="button"
-                          disabled={cancellingId === item.id}
-                          onClick={() => void handleCancel(item)}
-                          className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/8 px-2 py-0.5 text-[11px] text-danger transition-colors hover:bg-red-500/15 disabled:opacity-50"
-                        >
-                          {cancellingId === item.id ? (
+                          {sendingFollowup ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
                           ) : (
-                            <Square className="h-2.5 w-2.5 fill-current" />
+                            <Send className="h-3 w-3" />
                           )}
-                          中止
+                          发送
                         </button>
-                      )}
-                      <OpenSessionButton href={targetHref} />
-                    </div>
-                  </div>
+                      </form>
+                    )}
 
-                  {followupTargetId === item.id && (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        void handleSendFollowup(item)
-                      }}
-                      className="mt-2 flex items-center gap-1.5"
-                    >
-                      <input
-                        type="text"
-                        value={followupDraft}
-                        onChange={(e) => setFollowupDraft(e.target.value)}
-                        placeholder={`向「${item.title}」发送追加指令或 Review 意见…`}
-                        className="h-7 min-w-0 flex-1 rounded-md border border-line bg-base px-2.5 text-[11px] text-fg outline-none focus:border-violet-500"
-                      />
-                      <button
-                        type="submit"
-                        disabled={sendingFollowup || !followupDraft.trim()}
-                        className="inline-flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-500 disabled:opacity-50"
-                      >
-                        {sendingFollowup ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
-                        发送
-                      </button>
-                    </form>
-                  )}
-
-                  {isExpanded && hasDetail && (
-                    <div className="mt-2 space-y-2 rounded-lg border border-line/80 bg-base/80 p-2.5 text-[11px] leading-relaxed text-fg-2">
-                      {item.acceptanceCriteria && item.acceptanceCriteria.length > 0 && (
-                        <div>
-                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-fg-4">
-                            验收标准
+                    {isExpanded && hasDetail && (
+                      <div className="mt-2 space-y-2 rounded-lg border border-line/80 bg-base/80 p-2.5 text-[11px] leading-relaxed text-fg-2">
+                        {item.acceptanceCriteria && item.acceptanceCriteria.length > 0 && (
+                          <div>
+                            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-fg-4">
+                              验收标准
+                            </div>
+                            <ul className="space-y-0.5 text-fg-3">
+                              {item.acceptanceCriteria.map((criterion, idx) => (
+                                <li key={idx}>· {criterion}</li>
+                              ))}
+                            </ul>
                           </div>
-                          <ul className="space-y-0.5 text-fg-3">
-                            {item.acceptanceCriteria.map((criterion, idx) => (
-                              <li key={idx}>· {criterion}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {item.error && (
-                        <div className="mb-1.5 flex items-start gap-1.5 text-danger">
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span className="whitespace-pre-wrap break-words">{item.error}</span>
-                        </div>
-                      )}
-                      {item.resultSummary && (
-                        <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[11px] text-fg-2">
-                          {item.resultSummary}
-                        </pre>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+                        )}
+                        {item.error && (
+                          <div className="mb-1.5 flex items-start gap-1.5 text-danger">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span className="whitespace-pre-wrap break-words">{item.error}</span>
+                          </div>
+                        )}
+                        {item.resultSummary && (
+                          <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[11px] text-fg-2">
+                            {item.resultSummary}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
           </div>
         )}
       </div>

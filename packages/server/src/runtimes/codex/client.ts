@@ -167,6 +167,7 @@ type SessionState = {
   process?: CodexAppServerProcess
   generation: number
   isCommander?: boolean
+  isDelegatedTask?: boolean
   status: "idle" | "busy" | "error"
   lastOutcome?: TurnOutcome
   lastError?: string
@@ -321,6 +322,7 @@ export class CodexClient implements RuntimeClient {
       cwd,
       generation: 1,
       isCommander: opts.isCommander,
+      isDelegatedTask: opts.isDelegatedTask,
       status: "idle",
       turnActive: false,
       turnErrorEmitted: false,
@@ -1903,28 +1905,42 @@ export class CodexClient implements RuntimeClient {
     proc?.close()
   }
 
+  async closeIdleProcess(sessionId: string): Promise<boolean> {
+    const state = this.sessions.get(sessionId)
+    if (!state?.process?.alive) return false
+    if (!this.isEvictable(state)) return false
+    await this.evictProcess(state)
+    return true
+  }
+
   private async ensureProcessCapacity(excludeSessionId: string): Promise<void> {
-    if (this.liveProcessCount < this.maxLiveProcesses) return
-    if (!this.allowLruEviction) {
-      throw new RuntimeError(
-        RUNTIME_ID,
-        `Live Codex process limit reached (${this.maxLiveProcesses}). Close idle sessions to continue.`,
-        429,
-        "",
-      )
+    while (this.liveProcessCount >= this.maxLiveProcesses) {
+      const evictable = Array.from(this.sessions.values())
+        .filter((s) => s.id !== excludeSessionId && s.process?.alive && this.isEvictable(s))
+        .sort((a, b) => a.lastActivityAt - b.lastActivityAt)
+      const delegatedCandidate = evictable.find((s) => s.isDelegatedTask)
+      if (delegatedCandidate) {
+        await this.evictProcess(delegatedCandidate)
+        continue
+      }
+      if (!this.allowLruEviction) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          `Live Codex process limit reached (${this.maxLiveProcesses}). Close idle sessions to continue.`,
+          429,
+          "",
+        )
+      }
+      if (evictable.length === 0) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          `Live Codex process limit reached (${this.maxLiveProcesses}) and no idle session can be evicted.`,
+          429,
+          "",
+        )
+      }
+      await this.evictProcess(evictable[0])
     }
-    const candidates = Array.from(this.sessions.values())
-      .filter((s) => s.id !== excludeSessionId && s.process?.alive && this.isEvictable(s))
-      .sort((a, b) => a.lastActivityAt - b.lastActivityAt)
-    if (candidates.length === 0) {
-      throw new RuntimeError(
-        RUNTIME_ID,
-        `Live Codex process limit reached (${this.maxLiveProcesses}) and no idle session can be evicted.`,
-        429,
-        "",
-      )
-    }
-    await this.evictProcess(candidates[0])
   }
 
   private clearCancelTimer(state: SessionState): void {

@@ -206,6 +206,26 @@ describe("Phase 2: FIX-05/06/07 lifecycle, cancel, crash & exact permissions", (
     expect(await agy.reapIdleSessions(Date.now() + 999_999)).toEqual([])
   })
 
+  test("prioritizes evicting idle delegated child sessions at process cap while protecting interactive sessions, and supports closeIdleProcess", async () => {
+    const agy = new AntigravityClient(dir, { maxLiveProcesses: 2 })
+    client = agy
+    const interactive = await agy.createSession({ title: "human-chat", cwd: dir })
+    const delegated = await agy.createSession({ title: "delegated-worker", cwd: dir, isDelegatedTask: true })
+    expect(agy.liveProcessCount).toBe(2)
+
+    // Even with default allowLruEviction=false, idle delegated worker process is evicted before hitting 429
+    const nextWorker = await agy.createSession({ title: "delegated-worker-2", cwd: dir, isDelegatedTask: true })
+    expect(agy.liveProcessCount).toBe(2)
+    expect(agy.hasLoadedSession(interactive.id)).toBe(true)
+    expect(agy.hasLoadedSession(delegated.id)).toBe(false)
+    expect(agy.hasLoadedSession(nextWorker.id)).toBe(true)
+
+    // Explicit closeIdleProcess safely reclaims an idle process and keeps DB state intact
+    expect(await agy.closeIdleProcess(nextWorker.id)).toBe(true)
+    expect(agy.liveProcessCount).toBe(1)
+    expect(agy.hasLoadedSession(nextWorker.id)).toBe(false)
+  })
+
   test("FIX-05: process cap evicts oldest idle process when auto-eviction is explicitly opted in and protects busy/permission/persisting sessions", async () => {
     let releasePersist: (() => void) | undefined
     const blockPersist = new Promise<void>((resolve) => {

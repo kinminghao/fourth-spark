@@ -24,6 +24,10 @@ export type CreateSessionOpts = {
    *  so MCP handshakes during session creation know to expose Commander tools
    *  even before the session row is persisted to the database. */
   isCommander?: boolean
+  /** True when the session was spawned as a delegated sub-task worker; allows
+   *  prioritized LRU eviction & post-completion idle process reaping without
+   *  affecting human-interactive sessions. */
+  isDelegatedTask?: boolean
 }
 
 export type SessionConfigTarget = {
@@ -55,6 +59,9 @@ export interface RuntimeClient {
    *  read-only routes to decide whether to query live runtime state or fall
    *  back to persisted DB data without spawning a new process. */
   hasLoadedSession?(sessionId: string): boolean
+  /** Close the underlying CLI subprocess for a session if it is currently idle
+   *  and safe to evict (keeping persisted DB state so future loadSession works). */
+  closeIdleProcess?(sessionId: string): Promise<boolean>
   getSession(sessionId: string): Promise<Session>
   deleteSession(sessionId: string): Promise<void>
   getMessages(sessionId: string): Promise<Message[]>

@@ -158,6 +158,7 @@ type SessionState = {
   process?: AcpProcess
   generation: number
   isCommander?: boolean
+  isDelegatedTask?: boolean
   status: "idle" | "busy" | "error"
   lastOutcome?: TurnOutcome
   lastError?: string
@@ -310,6 +311,7 @@ export class AntigravityClient implements RuntimeClient {
       cwd,
       generation: 1,
       isCommander: opts.isCommander,
+      isDelegatedTask: opts.isDelegatedTask,
       status: "idle",
       turnActive: false,
       turnErrorEmitted: false,
@@ -863,8 +865,36 @@ export class AntigravityClient implements RuntimeClient {
     state.process = undefined
   }
 
+  async closeIdleProcess(sessionId: string): Promise<boolean> {
+    const state = this.sessions.get(sessionId)
+    if (!state?.process?.alive) return false
+    if (!this.isEvictable(state)) return false
+    await this.evictProcess(state)
+    return true
+  }
+
   private async ensureProcessCapacity(excludeSessionId: string): Promise<void> {
     while (this.liveProcessCount >= this.maxLiveProcesses) {
+      let oldestDelegated: SessionState | undefined
+      let oldestInteractive: SessionState | undefined
+      for (const candidate of this.sessions.values()) {
+        if (candidate.id === excludeSessionId) continue
+        if (!candidate.process?.alive) continue
+        if (!this.isEvictable(candidate)) continue
+        if (candidate.isDelegatedTask) {
+          if (!oldestDelegated || candidate.lastActivityAt < oldestDelegated.lastActivityAt) {
+            oldestDelegated = candidate
+          }
+        } else if (!oldestInteractive || candidate.lastActivityAt < oldestInteractive.lastActivityAt) {
+          oldestInteractive = candidate
+        }
+      }
+      // Always prioritize reclaiming idle delegated worker processes first so
+      // long-running Commander sessions never hit the 20-process wall.
+      if (oldestDelegated) {
+        await this.evictProcess(oldestDelegated)
+        continue
+      }
       if (!this.allowLruEviction) {
         throw new RuntimeError(
           RUNTIME_ID,
@@ -873,16 +903,7 @@ export class AntigravityClient implements RuntimeClient {
           "",
         )
       }
-      let oldest: SessionState | undefined
-      for (const candidate of this.sessions.values()) {
-        if (candidate.id === excludeSessionId) continue
-        if (!candidate.process?.alive) continue
-        if (!this.isEvictable(candidate)) continue
-        if (!oldest || candidate.lastActivityAt < oldest.lastActivityAt) {
-          oldest = candidate
-        }
-      }
-      if (!oldest) {
+      if (!oldestInteractive) {
         throw new RuntimeError(
           RUNTIME_ID,
           `Maximum concurrent Antigravity processes (${this.maxLiveProcesses}) reached`,
@@ -890,7 +911,7 @@ export class AntigravityClient implements RuntimeClient {
           "",
         )
       }
-      await this.evictProcess(oldest)
+      await this.evictProcess(oldestInteractive)
     }
   }
 

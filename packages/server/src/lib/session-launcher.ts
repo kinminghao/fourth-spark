@@ -258,7 +258,13 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
 
   let session: Session
   try {
-    session = await sessionClient.createSession({ agent, title: initialTitle, cwd, isCommander })
+    session = await sessionClient.createSession({
+      agent,
+      title: initialTitle,
+      cwd,
+      isCommander,
+      isDelegatedTask: params.isDelegatedTask === true,
+    })
   } catch (e) {
     if (workspaceId) await workspaceManager.remove(workspaceId).catch(() => {})
     throw e

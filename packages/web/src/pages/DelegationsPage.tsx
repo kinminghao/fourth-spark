@@ -11,11 +11,14 @@ import {
   GitFork,
   HelpCircle,
   Laptop,
+  Layers,
+  List,
   Loader2,
   MessageSquarePlus,
   Monitor,
   Play,
   RefreshCw,
+  Repeat2,
   Search,
   Send,
   Settings2,
@@ -24,6 +27,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { OrchestrationRoundsBar } from "../components/OrchestrationRoundsBar"
 import { PeerBadge } from "../components/PeerBadge"
 import {
   type ClusterNodeInfo,
@@ -34,6 +38,7 @@ import {
   listDelegations,
   type TaskDelegation,
 } from "../lib/api-client"
+import { buildDelegationOrchestrationView, formatRoundRange } from "../lib/delegation-clusters"
 import { useToastStore } from "../stores/toast-store"
 
 const POLL_INTERVAL_MS = 5_000
@@ -115,6 +120,8 @@ export function DelegationsPage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all")
+  const [viewMode, setViewMode] = useState<"clustered" | "flat">("clustered")
+  const [selectedWave, setSelectedWave] = useState<number | null>(null)
   const [search, setSearch] = useState("")
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
   const [followupTargetId, setFollowupTargetId] = useState<string | null>(null)
@@ -183,8 +190,10 @@ export function DelegationsPage() {
     return items.filter((item) => {
       if (statusFilter !== "all" && item.status !== statusFilter) return false
       if (!q) return true
+      const phaseTitleMatch = (item.phaseHistory ?? []).some((p) => p.title.toLowerCase().includes(q))
       return (
         item.title.toLowerCase().includes(q) ||
+        phaseTitleMatch ||
         item.prompt.toLowerCase().includes(q) ||
         item.targetRepoName.toLowerCase().includes(q) ||
         item.targetPeerName.toLowerCase().includes(q) ||
@@ -192,6 +201,16 @@ export function DelegationsPage() {
       )
     })
   }, [items, statusFilter, search])
+
+  const orchestration = useMemo(() => buildDelegationOrchestrationView(filteredItems), [filteredItems])
+  const visibleClusters = useMemo(() => {
+    const base =
+      selectedWave == null
+        ? orchestration.clusters
+        : orchestration.clusters.filter((c) => c.steps.some((s) => s.globalRound === selectedWave))
+    // Keep most recently updated session clusters at the top while retaining chronological 会话 #N numbering
+    return [...base].sort((a, b) => b.lastUpdatedAt - a.lastUpdatedAt)
+  }, [orchestration.clusters, selectedWave])
 
   const handleCancel = async (item: TaskDelegation) => {
     setCancellingId(item.id)
@@ -389,15 +408,45 @@ export function DelegationsPage() {
                 })}
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-4" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="搜索任务、仓库、设备或 Agent…"
-                  className="h-8 w-full rounded-lg border border-line bg-surface pl-8 pr-3 text-xs text-fg outline-none focus:border-violet-500"
-                />
+              <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("clustered")}
+                    className={clsx(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
+                      viewMode === "clustered" ? "bg-violet-500/18 text-violet-300" : "text-fg-4 hover:text-fg",
+                    )}
+                  >
+                    <Layers className="h-3 w-3" />
+                    按会话聚类
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode("flat")
+                      setSelectedWave(null)
+                    }}
+                    className={clsx(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
+                      viewMode === "flat" ? "bg-violet-500/18 text-violet-300" : "text-fg-4 hover:text-fg",
+                    )}
+                  >
+                    <List className="h-3 w-3" />
+                    平铺列表
+                  </button>
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-4" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="搜索任务、阶段名、仓库或 Agent…"
+                    className="h-8 w-full rounded-lg border border-line bg-surface pl-8 pr-3 text-xs text-fg outline-none focus:border-violet-500"
+                  />
+                </div>
               </div>
             </div>
 
@@ -447,6 +496,262 @@ export function DelegationsPage() {
                     </div>
                   </div>
                 )}
+              </div>
+            ) : viewMode === "clustered" ? (
+              <div className="space-y-2.5">
+                {orchestration.waves.length > 1 && (
+                  <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                    <OrchestrationRoundsBar
+                      waves={orchestration.waves}
+                      totalSessions={orchestration.clusters.length}
+                      reusedSessionCount={orchestration.reusedSessionCount}
+                      selectedWave={selectedWave}
+                      onSelectWave={setSelectedWave}
+                    />
+                  </div>
+                )}
+
+                {visibleClusters.map((cluster) => {
+                  const item = cluster.primaryDelegation
+                  const meta = statusMeta(cluster.overallStatus)
+                  const StatusIcon = meta.icon
+                  const isExpanded = Boolean(expandedIds[item.id])
+                  const canCancel = item.status === "running" || item.status === "needs_input"
+                  const childHref = `/run?repo=${encodeURIComponent(cluster.qualifiedRepoId)}&session=${encodeURIComponent(cluster.childSessionId)}`
+                  const parentHref = `/run?repo=${encodeURIComponent(item.qualifiedParentRepoId ?? item.parentRepoId)}&session=${encodeURIComponent(item.parentSessionId)}`
+                  const shownSteps =
+                    selectedWave == null ? cluster.steps : cluster.steps.filter((s) => s.globalRound === selectedWave)
+
+                  return (
+                    <div
+                      key={`${item.ownerPeerId ?? "local"}:${cluster.sessionKey}`}
+                      className="rounded-xl border border-line bg-surface p-3.5 transition-colors hover:border-line-hard"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={clsx(
+                                "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset",
+                                meta.className,
+                              )}
+                            >
+                              <StatusIcon className={clsx("h-2.5 w-2.5", meta.spin && "animate-spin")} />
+                              {meta.label}
+                            </span>
+
+                            <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fg-3">
+                              会话 #{cluster.sessionIndex}
+                            </span>
+
+                            <span className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                              {formatRoundRange(cluster.roundRange)}
+                            </span>
+
+                            {cluster.isReused ? (
+                              <span className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300 ring-1 ring-inset ring-violet-500/25">
+                                <Repeat2 className="h-2.5 w-2.5" />
+                                复用 {cluster.steps.length} 阶段
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                                className="min-w-0 truncate text-left text-sm font-semibold text-fg hover:text-violet-300"
+                              >
+                                {item.title}
+                              </button>
+                            )}
+
+                            <span className="text-[11px] text-fg-5">{formatRelative(cluster.lastUpdatedAt)}</span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3">
+                            {item.ownerPeerName && (
+                              <span className="text-[11px] text-fg-4">发起方：{item.ownerPeerName}</span>
+                            )}
+                            <ArrowRight className="h-3 w-3 text-fg-5" />
+                            <span className="inline-flex items-center gap-1 rounded bg-elevated px-1.5 py-0.5 font-mono text-[11px] text-fg-2">
+                              <FolderGit2 className="h-3 w-3 text-fg-4" />
+                              {cluster.targetRepoName}
+                            </span>
+                            <PeerBadge peerName={cluster.targetPeerName} isLocal={!cluster.isRemote} forceShow />
+                            {cluster.customAgentName && (
+                              <span className="inline-flex items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[11px] text-fg-3">
+                                <Bot className="h-3 w-3 text-fg-4" />
+                                {cluster.customAgentName}
+                              </span>
+                            )}
+                            {item.todoTotal > 0 && (
+                              <span className="font-mono text-[11px] text-fg-4">
+                                Todo {item.todoDone}/{item.todoTotal}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                            className="rounded-md px-2 py-1 text-[11px] text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+                          >
+                            {isExpanded ? "收起详情" : "详情"}
+                          </button>
+
+                          {!canCancel && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFollowupTargetId((prev) => (prev === item.id ? null : item.id))
+                                setFollowupDraft("")
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
+                            >
+                              <MessageSquarePlus className="h-3 w-3" />
+                              追问
+                            </button>
+                          )}
+
+                          {canCancel && (
+                            <button
+                              type="button"
+                              disabled={cancellingId === item.id}
+                              onClick={() => void handleCancel(item)}
+                              className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/8 px-2 py-1 text-[11px] text-danger transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                            >
+                              {cancellingId === item.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Square className="h-2.5 w-2.5 fill-current" />
+                              )}
+                              中止
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => navigate(parentHref)}
+                            className="inline-flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-line-hard hover:bg-elevated hover:text-fg"
+                          >
+                            父会话
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => navigate(childHref)}
+                            className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-[11px] font-medium text-violet-300 transition-colors hover:bg-violet-500/18"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            查看子会话
+                          </button>
+                        </div>
+                      </div>
+
+                      {cluster.isReused && (
+                        <div className="mt-2.5 ml-2 space-y-1.5 border-l border-violet-500/30 pl-3">
+                          {shownSteps.map((step) => {
+                            const sMeta = statusMeta(step.status)
+                            const StepIcon = sMeta.icon
+                            return (
+                              <div
+                                key={step.key}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-base/65 px-2.5 py-1.5 text-xs"
+                              >
+                                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                                  <StepIcon
+                                    className={clsx(
+                                      "h-3 w-3 shrink-0",
+                                      step.status === "running"
+                                        ? "animate-spin text-blue-400"
+                                        : step.status === "completed"
+                                          ? "text-emerald-400"
+                                          : step.status === "failed"
+                                            ? "text-danger"
+                                            : step.status === "needs_input"
+                                              ? "text-amber-400"
+                                              : "text-fg-4",
+                                    )}
+                                  />
+                                  <span className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                    第 {step.globalRound} 轮
+                                  </span>
+                                  <span className="font-mono text-[10px] text-fg-4">阶段 {step.phase}</span>
+                                  <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
+                                    {step.riskLevel}
+                                  </span>
+                                  <span className="min-w-0 truncate font-medium text-fg" title={step.title}>
+                                    {step.title}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 font-mono text-[10px] text-fg-5">
+                                  追问 {step.followupCount}/{step.maxRounds}
+                                </span>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      {followupTargetId === item.id && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault()
+                            void handleSendFollowup(item)
+                          }}
+                          className="mt-3 flex items-center gap-2 border-t border-line/60 pt-2.5"
+                        >
+                          <input
+                            type="text"
+                            value={followupDraft}
+                            onChange={(e) => setFollowupDraft(e.target.value)}
+                            placeholder={`向「${item.title}」发送追加指令或 Review 意见…`}
+                            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-violet-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={sendingFollowup || !followupDraft.trim()}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50"
+                          >
+                            {sendingFollowup ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Send className="h-3.5 w-3.5" />
+                            )}
+                            发送追问
+                          </button>
+                        </form>
+                      )}
+
+                      {isExpanded && (
+                        <div className="mt-3 space-y-2.5 border-t border-line/60 pt-3 text-xs">
+                          <div>
+                            <div className="mb-1 text-[11px] font-medium text-fg-4">委派指令</div>
+                            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-line/70 bg-base/70 p-2.5 font-sans text-[11px] text-fg-2">
+                              {item.prompt}
+                            </pre>
+                          </div>
+
+                          {item.error && (
+                            <div className="flex items-start gap-1.5 rounded-lg border border-red-500/30 bg-red-500/8 p-2.5 text-[11px] text-danger">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              <span className="whitespace-pre-wrap break-words">{item.error}</span>
+                            </div>
+                          )}
+
+                          {item.resultSummary && (
+                            <div>
+                              <div className="mb-1 text-[11px] font-medium text-fg-4">子任务交付摘要</div>
+                              <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-line/70 bg-base/70 p-2.5 font-sans text-[11px] text-fg-2">
+                                {item.resultSummary}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             ) : (
               <div className="space-y-2.5">

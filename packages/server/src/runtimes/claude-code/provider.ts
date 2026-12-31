@@ -23,6 +23,7 @@ export function createClaudeCodeProvider(serverPort: number | (() => number) = g
       clients.set(
         repoId,
         new ClaudeCodeClient(localPath, {
+          allowLruEviction: process.env.FOURTH_SPARK_CLAUDE_ALLOW_LRU_EVICTION !== "0",
           onSseBlock: (sessionId, eventType, raw) => syncSseEvent(sessionId, eventType, raw),
           loadMessages: (sessionId) => getMessagesFromDB(sessionId),
           loadTodos: async (sessionId) => {
