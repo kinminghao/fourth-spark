@@ -15,6 +15,7 @@ import {
   DEFAULT_DOCKER_VOLUME,
   formatMigrateEventLine,
   formatMigrationVerificationReport,
+  MAX_DOCKER_VOLUME_NAME_LENGTH,
   MIGRATE_EVENT_PREFIX,
   MigrateError,
   type MigrateEventFrame,
@@ -127,10 +128,34 @@ describe("cli/db argument parsing, allowlist & NDJSON protocol helpers", () => {
     expect(() => assertValidDockerVolumeName("/var/lib/pg")).toThrow(MigrateError)
     expect(() => assertValidDockerVolumeName("bad vol")).toThrow(MigrateError)
     expect(() => assertValidDockerVolumeName("vol\n")).toThrow(MigrateError)
-    for (const badVol of ["-foo", "vol:ro", "../x"]) {
+    const maxLenVolume = "a".repeat(MAX_DOCKER_VOLUME_NAME_LENGTH)
+    expect(assertValidDockerVolumeName(maxLenVolume)).toBe(maxLenVolume)
+    const overMaxLenVolume = "a".repeat(MAX_DOCKER_VOLUME_NAME_LENGTH + 1)
+    try {
+      assertValidDockerVolumeName(overMaxLenVolume)
+      expect.unreachable("expected INVALID_ARGS for oversized volume name")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("INVALID_ARGS")
+    }
+    for (const badVol of ["-foo", "vol:ro", "../x", overMaxLenVolume]) {
       try {
         parseMigrateFromDockerArgs(["--volume", badVol])
         expect.unreachable(`expected INVALID_ARGS for ${badVol}`)
+      } catch (err) {
+        expect(err).toBeInstanceOf(MigrateError)
+        expect((err as MigrateError).code).toBe("INVALID_ARGS")
+      }
+    }
+    // Mutually exclusive option combinations with --volume
+    for (const conflictArgs of [
+      ["--volume", "fourth-spark_pgdata", "--from-url", "postgresql://u:p@127.0.0.1:5432/db"],
+      ["--volume", "fourth-spark_pgdata", "--container", "fourth-spark-db"],
+      ["--container", "custom-db", "--volume", "fourth-spark_pgdata"],
+    ]) {
+      try {
+        parseMigrateFromDockerArgs(conflictArgs)
+        expect.unreachable(`expected INVALID_ARGS for conflicting args: ${conflictArgs.join(" ")}`)
       } catch (err) {
         expect(err).toBeInstanceOf(MigrateError)
         expect((err as MigrateError).code).toBe("INVALID_ARGS")
@@ -790,42 +815,91 @@ describe("cli/db migrateFromDockerCommand", () => {
   test("classifies DOCKER_UNAVAILABLE, CONTAINER_NOT_FOUND, and INSTANCE_LOCKED", async () => {
     const dataDir = makeTempDir()
 
-    // 1. DOCKER_UNAVAILABLE (ENOENT)
+    // 1. DOCKER_UNAVAILABLE (ENOENT) must NOT fall back to `docker volume ls`
+    const unavailableDockerSubcmds: string[] = []
     try {
       await migrateFromDockerCommand(["--data-dir", dataDir], {
         skipSignalHandlers: true,
         stdoutWrite: () => {},
         stderrWrite: () => {},
-        execCommandFn: async () => ({
-          status: null,
-          stdout: "",
-          stderr: "",
-          error: Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" }),
-        }),
+        execCommandFn: async (_file, args) => {
+          unavailableDockerSubcmds.push(args[0])
+          return {
+            status: null,
+            stdout: "",
+            stderr: "",
+            error: Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" }),
+          }
+        },
       })
       expect.unreachable("should throw DOCKER_UNAVAILABLE")
     } catch (err) {
       expect((err as MigrateError).code).toBe("DOCKER_UNAVAILABLE")
     }
+    expect(unavailableDockerSubcmds).toEqual(["inspect"])
+    expect(unavailableDockerSubcmds).not.toContain("volume")
 
-    // 2. CONTAINER_NOT_FOUND
+    // 2. CONTAINER_NOT_FOUND (missing container and zero matching volumes)
     try {
       await migrateFromDockerCommand(["--data-dir", dataDir], {
         skipSignalHandlers: true,
         stdoutWrite: () => {},
         stderrWrite: () => {},
-        execCommandFn: async () => ({
-          status: 1,
-          stdout: "",
-          stderr: "Error: No such object: fourth-spark-db",
-        }),
+        execCommandFn: async (_file, args) => {
+          if (args[0] === "inspect") {
+            return { status: 1, stdout: "", stderr: "Error: No such object: fourth-spark-db" }
+          }
+          if (args[0] === "volume") {
+            return { status: 0, stdout: "", stderr: "" }
+          }
+          throw new Error(`unexpected docker args: ${args.join(" ")}`)
+        },
       })
       expect.unreachable("should throw CONTAINER_NOT_FOUND")
     } catch (err) {
       expect((err as MigrateError).code).toBe("CONTAINER_NOT_FOUND")
     }
 
-    // 3. INSTANCE_LOCKED
+    // 3. listDockerVolumes unknown error disambiguated via `docker info`
+    const disambigFailCmds: string[] = []
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--volume", "fourth-spark_pgdata"], {
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        execCommandFn: async (_file, args) => {
+          disambigFailCmds.push(args[0])
+          if (args[0] === "volume") return { status: 1, stdout: "", stderr: "unexpected volume ls failure" }
+          if (args[0] === "info") return { status: 1, stdout: "", stderr: "daemon unreachable" }
+          throw new Error(`unexpected: ${args.join(" ")}`)
+        },
+      })
+      expect.unreachable("should throw DOCKER_UNAVAILABLE when docker info fails")
+    } catch (err) {
+      expect((err as MigrateError).code).toBe("DOCKER_UNAVAILABLE")
+    }
+    expect(disambigFailCmds).toEqual(["volume", "info"])
+
+    const disambigHealthyCmds: string[] = []
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--volume", "fourth-spark_pgdata"], {
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        execCommandFn: async (_file, args) => {
+          disambigHealthyCmds.push(args[0])
+          if (args[0] === "volume") return { status: 1, stdout: "", stderr: "unexpected volume ls failure" }
+          if (args[0] === "info") return { status: 0, stdout: "Server Version: 27.0.0\n", stderr: "" }
+          throw new Error(`unexpected: ${args.join(" ")}`)
+        },
+      })
+      expect.unreachable("should throw CONTAINER_NOT_FOUND when docker info succeeds")
+    } catch (err) {
+      expect((err as MigrateError).code).toBe("CONTAINER_NOT_FOUND")
+    }
+    expect(disambigHealthyCmds).toEqual(["volume", "info"])
+
+    // 4. INSTANCE_LOCKED
     try {
       await migrateFromDockerCommand(["--data-dir", dataDir], {
         skipSignalHandlers: true,

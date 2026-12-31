@@ -12,6 +12,7 @@ import { getDataDir } from "./log-path"
 export const DEFAULT_DOCKER_CONTAINER = "fourth-spark-db"
 export const DEFAULT_DOCKER_VOLUME = "fourth-spark_pgdata"
 export const DEFAULT_DOCKER_PG_IMAGE = "postgres:16-alpine"
+export const MAX_DOCKER_VOLUME_NAME_LENGTH = 255
 export const STAGING_MIGRATE_DB = "fourth_spark_migrate_tmp"
 export const SWAP_OLD_DB = "fourth_spark_old_swap"
 export const MIGRATE_EVENT_PREFIX = "__FOURTH_SPARK_MIGRATE__ "
@@ -216,13 +217,14 @@ export function assertValidDockerVolumeName(volume: string): string {
   if (
     !trimmed ||
     trimmed !== volume ||
+    trimmed.length > MAX_DOCKER_VOLUME_NAME_LENGTH ||
     trimmed.startsWith("-") ||
     hasWhitespaceOrControlChar(volume) ||
     !VALID_DOCKER_VOLUME_RE.test(trimmed)
   ) {
     throw new MigrateError(
       "INVALID_ARGS",
-      `Invalid Docker volume name "${redactAnyUrlCredentials(volume)}". Volume names must start with an alphanumeric character and contain only [a-zA-Z0-9_.-].`,
+      `Invalid Docker volume name "${redactAnyUrlCredentials(volume)}". Volume names must be 1-${MAX_DOCKER_VOLUME_NAME_LENGTH} chars, start with an alphanumeric character, and contain only [a-zA-Z0-9_.-].`,
     )
   }
   return trimmed
@@ -351,6 +353,19 @@ export function parseMigrateFromDockerArgs(
     } else {
       throw new MigrateError("INVALID_ARGS", `Unknown option for migrate-from-docker: ${redactAnyUrlCredentials(arg)}`)
     }
+  }
+
+  if (volume && fromUrl) {
+    throw new MigrateError(
+      "INVALID_ARGS",
+      "Options --volume and --from-url cannot be used together. Choose either a Docker named volume or a PostgreSQL URL.",
+    )
+  }
+  if (volume && containerExplicit) {
+    throw new MigrateError(
+      "INVALID_ARGS",
+      "Options --volume and --container cannot be used together. Use --volume to export from a named volume or --container for an existing container.",
+    )
   }
 
   const validatedContainer = !fromUrl || containerExplicit ? assertValidDockerContainerName(container) : container
@@ -899,6 +914,19 @@ async function listDockerVolumes(deps: MigrateFromDockerDeps, signal: AbortSigna
         "DOCKER_UNAVAILABLE",
         `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${detail.stderr || detail.message})`,
         { cause: res.error },
+      )
+    }
+    // Disambiguate unknown docker volume ls errors by probing docker daemon health.
+    const infoRes = await deps.execCommandFn("docker", ["info"], { timeoutMs: 5_000, signal })
+    if (infoRes.aborted || signal.aborted) {
+      throw new MigrateError("ABORTED", "数据迁移已中止")
+    }
+    if (infoRes.error || infoRes.status !== 0) {
+      const infoDetail = extractResultDetail(infoRes)
+      throw new MigrateError(
+        "DOCKER_UNAVAILABLE",
+        `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${infoDetail.stderr || infoDetail.message})`,
+        { cause: infoRes.error },
       )
     }
     throw new MigrateError("CONTAINER_NOT_FOUND", `无法扫描本机 Docker 数据卷：${detail.stderr || detail.message}`, {
