@@ -64,9 +64,17 @@ export function globalInstructionPath(runtimeType?: string | null, homeDir = hom
 // ---------------------------------------------------------------------------
 // Global AGENTS.md — mount at /api/agents-md
 // ---------------------------------------------------------------------------
+export interface GlobalAgentsMdDeps {
+  recordAgentsMdUpdated?: typeof recordAgentsMdUpdated
+  notifyAssetChanged?: typeof notifyAssetChanged
+}
+
 export function createGlobalAgentsMdRoute(
   resolvePath: (runtimeType?: string | null) => string = globalInstructionPath,
+  deps: GlobalAgentsMdDeps = {},
 ) {
+  const recordUpdated = deps.recordAgentsMdUpdated ?? recordAgentsMdUpdated
+  const notifyChanged = deps.notifyAssetChanged ?? notifyAssetChanged
   const app = new Hono()
 
   app.get("/", async (c) => {
@@ -85,8 +93,8 @@ export function createGlobalAgentsMdRoute(
     }
     await safeWrite(resolvePath(body.runtimeType), body.content)
     const rt = body.runtimeType ?? "opencode"
-    await recordAgentsMdUpdated(rt)
-    notifyAssetChanged("agents_md")
+    await recordUpdated(rt)
+    notifyChanged("agents_md")
     return c.json({ ok: true })
   })
 
@@ -98,33 +106,44 @@ export const globalAgentsMd = createGlobalAgentsMdRoute()
 // ---------------------------------------------------------------------------
 // Repo-scoped instruction file — mount at /api/repos
 // ---------------------------------------------------------------------------
-export const repoAgentsMd = new Hono()
+export interface RepoAgentsMdDeps {
+  db?: Pick<typeof db, "select">
+}
 
-repoAgentsMd.get("/:id/agents-md", async (c) => {
-  const [repo] = await db
-    .select()
-    .from(repos)
-    .where(eq(repos.id, c.req.param("id")))
-  if (!repo) return c.json({ error: "Repo not found" }, 404)
-  if (!instructionSymlinkEnabled(repo.runtimeType)) {
-    return c.json({ error: `Instruction files are not supported by the ${repo.runtimeType} runtime` }, 403)
-  }
-  const fileName = instructionFileName(repo.runtimeType)
-  return c.json({ content: await safeRead(join(repo.localPath, fileName)) })
-})
+export function createRepoAgentsMdRoute(deps: RepoAgentsMdDeps = {}) {
+  const database = deps.db ?? db
+  const app = new Hono()
 
-repoAgentsMd.put("/:id/agents-md", async (c) => {
-  const [repo] = await db
-    .select()
-    .from(repos)
-    .where(eq(repos.id, c.req.param("id")))
-  if (!repo) return c.json({ error: "Repo not found" }, 404)
-  if (!instructionSymlinkEnabled(repo.runtimeType)) {
-    return c.json({ error: `Instruction files are not supported by the ${repo.runtimeType} runtime` }, 403)
-  }
-  const [body, err] = await parseBody(c, UpdateRepoAgentsMdBody)
-  if (err) return err
-  const fileName = instructionFileName(repo.runtimeType)
-  await writeFile(join(repo.localPath, fileName), body.content, "utf-8")
-  return c.json({ ok: true })
-})
+  app.get("/:id/agents-md", async (c) => {
+    const [repo] = await database
+      .select()
+      .from(repos)
+      .where(eq(repos.id, c.req.param("id")))
+    if (!repo) return c.json({ error: "Repo not found" }, 404)
+    if (!instructionSymlinkEnabled(repo.runtimeType)) {
+      return c.json({ error: `Instruction files are not supported by the ${repo.runtimeType} runtime` }, 403)
+    }
+    const fileName = instructionFileName(repo.runtimeType)
+    return c.json({ content: await safeRead(join(repo.localPath, fileName)) })
+  })
+
+  app.put("/:id/agents-md", async (c) => {
+    const [repo] = await database
+      .select()
+      .from(repos)
+      .where(eq(repos.id, c.req.param("id")))
+    if (!repo) return c.json({ error: "Repo not found" }, 404)
+    if (!instructionSymlinkEnabled(repo.runtimeType)) {
+      return c.json({ error: `Instruction files are not supported by the ${repo.runtimeType} runtime` }, 403)
+    }
+    const [body, err] = await parseBody(c, UpdateRepoAgentsMdBody)
+    if (err) return err
+    const fileName = instructionFileName(repo.runtimeType)
+    await writeFile(join(repo.localPath, fileName), body.content, "utf-8")
+    return c.json({ ok: true })
+  })
+
+  return app
+}
+
+export const repoAgentsMd = createRepoAgentsMdRoute()

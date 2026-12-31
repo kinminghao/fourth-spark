@@ -60,24 +60,37 @@ health.get("/", async (c) => {
 })
 
 // GET /api/repos/:repoId/health — reports whether the repo's runtime is reachable.
-export const repoHealth = new Hono()
+export interface RepoHealthDeps {
+  getClient?: (repoId: string) => { directory: string } | undefined | null
+  healthCheck?: (repoId: string) => Promise<{ reachable: boolean; details?: Record<string, unknown> }>
+}
 
-repoHealth.get("/", async (c) => {
-  const repoId = c.req.param("repoId")
-  if (!repoId) return c.json({ status: "not_running", repoId: null })
-  const client = runtimeManager.getClient(repoId)
-  if (!client) {
-    return c.json({ status: "not_running", repoId })
-  }
+export function createRepoHealthRoute(deps: RepoHealthDeps = {}) {
+  const getClient = deps.getClient ?? ((repoId: string) => runtimeManager.getClient(repoId))
+  const healthCheck = deps.healthCheck ?? ((repoId: string) => runtimeManager.healthCheck(repoId))
+  const app = new Hono()
 
-  const health = await runtimeManager.healthCheck(repoId)
-  const port = typeof health.details?.port === "number" ? health.details.port : undefined
-  const url = port !== undefined ? `http://127.0.0.1:${port}` : undefined
+  app.get("/", async (c) => {
+    const repoId = c.req.param("repoId")
+    if (!repoId) return c.json({ status: "not_running", repoId: null })
+    const client = getClient(repoId)
+    if (!client) {
+      return c.json({ status: "not_running", repoId })
+    }
 
-  return c.json({
-    status: "ok",
-    repoId,
-    opencode: { url, reachable: health.reachable },
-    workspace: client.directory,
+    const result = await healthCheck(repoId)
+    const port = typeof result.details?.port === "number" ? result.details.port : undefined
+    const url = port !== undefined ? `http://127.0.0.1:${port}` : undefined
+
+    return c.json({
+      status: "ok",
+      repoId,
+      opencode: { url, reachable: result.reachable },
+      workspace: client.directory,
+    })
   })
-})
+
+  return app
+}
+
+export const repoHealth = createRepoHealthRoute()

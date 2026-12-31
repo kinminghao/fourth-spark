@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { createSettingsRoutes, type SettingsRouteDeps } from "../../../src/routes/settings"
 
-// Mock db module before importing routes
 const mockRows: Array<{ key: string; value: string }> = []
 
 const mockSelect = mock(() => ({
@@ -17,19 +17,27 @@ const mockDelete = mock(() => ({
   where: mock(() => Promise.resolve()),
 }))
 
-mock.module("../../../src/db/index", () => ({
+const mockRecordSyncTombstone = mock(() => Promise.resolve())
+const mockNotifyAssetChanged = mock(() => {})
+
+const settingsRoutes = createSettingsRoutes({
   db: {
     select: mockSelect,
     insert: mockInsert,
     delete: mockDelete,
-  },
-}))
-
-const { settingsRoutes } = await import("../../../src/routes/settings")
+  } as unknown as SettingsRouteDeps["db"],
+  recordSyncTombstone: mockRecordSyncTombstone,
+  notifyAssetChanged: mockNotifyAssetChanged,
+})
 
 describe("settings routes", () => {
   beforeEach(() => {
     mockRows.length = 0
+    mockSelect.mockClear()
+    mockInsert.mockClear()
+    mockDelete.mockClear()
+    mockRecordSyncTombstone.mockClear()
+    mockNotifyAssetChanged.mockClear()
   })
 
   test("GET / returns all settings as key-value map", async () => {
