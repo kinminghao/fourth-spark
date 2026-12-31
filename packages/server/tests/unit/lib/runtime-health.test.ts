@@ -624,4 +624,22 @@ describe("resolveDelegationTarget health-aware multi-node routing", () => {
     const target = resolveDelegationTarget([degradedRemote, healthyRemote], { repo: "acme/app" })
     expect(target.node.peerId).toBe("peer-healthy")
   })
+
+  test("immediately trips circuit breaker to unavailable on CLI not-logged-in auth failure", () => {
+    const now = 1_700_000_000_000
+    const tracker = new RuntimeHealthTracker({ now: () => now })
+    const catalog = makeCatalog()
+
+    tracker.recordFailure("local", "claude-code", {
+      error: "Not logged in · Please run /login",
+      delegationId: "del_auth_fail",
+      now,
+    })
+
+    const health = tracker.buildLocalRuntimeHealth(catalog)
+    expect(health["claude-code"].health).toBe("unavailable")
+    expect(health["claude-code"].reason).toContain("鉴权失败")
+    expect(health["claude-code"].reason).toContain("Not logged in")
+    expect(health["claude-code"].cooldownUntil).toBe(now + DEFAULT_RUNTIME_COOLDOWN_MS)
+  })
 })

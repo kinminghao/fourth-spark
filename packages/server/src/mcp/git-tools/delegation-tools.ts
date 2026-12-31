@@ -137,7 +137,9 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
         runtime_type: z
           .enum(["opencode", "claude-code", "antigravity", "codex"])
           .optional()
-          .describe("Optional runtime override (otherwise inherits from Custom Agent or target repo default)."),
+          .describe(
+            "Optional runtime override. OMIT this parameter by default so Fourth Spark automatically selects the runtime from the user's commander routingPolicy, target repo default, and live runtimeHealth fallback. Only specify runtime_type when the user explicitly asks for a specific runtime or when switching away from a failed runtime.",
+          ),
         auto_wake_parent: z
           .boolean()
           .optional()

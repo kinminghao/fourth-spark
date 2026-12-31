@@ -74,6 +74,10 @@ const FATAL_PATTERN_RULES: readonly FatalPatternRule[] = [
       /invalid\s+api\s+key/i,
       /api\s+key[\s\S]*(?:invalid|expired|missing)/i,
       /not\s+authenticated/i,
+      /not\s+logged\s+in/i,
+      /please\s+run\s+\/login/i,
+      /login\s+required/i,
+      /sign\s+in\s+required/i,
     ],
   },
 ]
