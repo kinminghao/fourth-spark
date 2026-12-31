@@ -7,10 +7,15 @@ import { type PendingQuestion, RuntimeError, type SessionStatus } from "../core/
 import { db } from "../db/index"
 import { getMessagesPaginated, getTodosFromDB } from "../db/query"
 import {
+  type CommanderRepoProfileStructured,
   type CommanderRoutingPolicy,
   commanderApprovals,
+  commanderRepoProfiles,
   customAgents,
   type DelegationArtifacts,
+  type DelegationOutputSection,
+  type DelegationWakeMode,
+  delegationOutputs,
   messages as messagesTable,
   parts as partsTable,
   type RuntimeHealthEntry,
@@ -24,6 +29,18 @@ import { logger } from "../middleware/logger"
 import { DEFAULT_FALLBACK_ORDER, getCommanderConfig } from "./commander-config-service"
 import { isCommanderSession, isCommanderWorkspaceId, normalizeRiskLevel, type RiskLevel } from "./commander-service"
 import { DEFAULT_VARIANT } from "./config"
+import {
+  buildSlimWakeSummary,
+  formatUpstreamHandoffsBlock,
+  type HandoffFilePayload,
+  type HandoffReference,
+  materializeHandoffFile,
+  type OutputSliceResult,
+  parseMarkdownSections,
+  sliceOutputText,
+  WAKE_SUMMARY_MAX_CHARS,
+} from "./delegation-handoff"
+import { runGit } from "./git-runner"
 import { recordInboxEvent, truncatePreview } from "./inbox-service"
 import { getLocalPeerIdentity } from "./peers/identity"
 import { peerManager } from "./peers/peer-manager"
@@ -52,6 +69,16 @@ export const MCP_WAIT_DEFAULT_TIMEOUT_SECONDS = 90
 export const MCP_WAIT_MAX_TIMEOUT_SECONDS = 120
 const DEFAULT_WAIT_POLL_MS = 2_500
 export const MAX_SUMMARY_LENGTH = 12_000
+export const PARTIAL_WAKE_MERGE_WINDOW_MS = 90_000
+export { WAKE_SUMMARY_MAX_CHARS }
+
+const VALID_WAKE_MODES = new Set<DelegationWakeMode>(["auto", "batch", "immediate"])
+
+export function normalizeWakeMode(raw?: string | null): DelegationWakeMode {
+  if (!raw) return "auto"
+  const lower = raw.trim().toLowerCase()
+  return VALID_WAKE_MODES.has(lower as DelegationWakeMode) ? (lower as DelegationWakeMode) : "auto"
+}
 
 export type DelegationStatus = "running" | "needs_input" | "completed" | "failed" | "cancelled"
 
@@ -121,6 +148,7 @@ export interface DelegationApiItem {
   todoDone: number
   todoTotal: number
   autoWakeParent: boolean
+  wakeMode: DelegationWakeMode
   parentWokenAt: number | null
   pendingRequests?: DelegationPendingRequest[]
   createdAt: number
@@ -190,9 +218,23 @@ export interface DispatchDelegationParams {
   agent?: string
   runtimeType?: string
   autoWakeParent?: boolean
+  wakeMode?: DelegationWakeMode
   riskLevel?: RiskLevel
   acceptanceCriteria?: string[]
   maxRounds?: number
+  contextFrom?: string[]
+  useWorktree?: boolean
+}
+
+export interface FollowupDelegationOptions {
+  force?: boolean
+  newPhase?: boolean
+  title?: string
+  riskLevel?: RiskLevel
+  acceptanceCriteria?: string[]
+  maxRounds?: number
+  wakeMode?: DelegationWakeMode
+  contextFrom?: string[]
 }
 
 export class DelegationError extends Error {
@@ -740,7 +782,7 @@ export function truncateSummaryPreservingTail(text: string, maxLen = MAX_SUMMARY
 export function extractAssistantSummary(
   messages: readonly unknown[],
   maxLen = MAX_SUMMARY_LENGTH,
-): { summary: string | null; hasAssistantReply: boolean; errorMessage: string | null } {
+): { summary: string | null; fullText: string | null; hasAssistantReply: boolean; errorMessage: string | null } {
   let hasAssistantReply = false
   let errorMessage: string | null = null
 
@@ -756,7 +798,7 @@ export function extractAssistantSummary(
     // the current turn has NOT received an assistant reply yet — never reach back to an older turn.
     if (role === "user") {
       if (!hasAssistantReply) {
-        return { summary: null, hasAssistantReply: false, errorMessage: null }
+        return { summary: null, fullText: null, hasAssistantReply: false, errorMessage: null }
       }
       break
     }
@@ -794,11 +836,11 @@ export function extractAssistantSummary(
     if (textChunks.length > 0) {
       const joined = textChunks.join("\n\n").trim()
       const summary = truncateSummaryPreservingTail(joined, maxLen)
-      return { summary, hasAssistantReply: true, errorMessage }
+      return { summary, fullText: joined, hasAssistantReply: true, errorMessage }
     }
   }
 
-  return { summary: null, hasAssistantReply, errorMessage }
+  return { summary: null, fullText: null, hasAssistantReply, errorMessage }
 }
 
 export function deriveDelegationState(params: {
@@ -1217,6 +1259,7 @@ function toApiItem(row: DelegationRow): DelegationApiItem {
     todoDone: row.todoDone,
     todoTotal: row.todoTotal,
     autoWakeParent: row.autoWakeParent === 1,
+    wakeMode: normalizeWakeMode(row.wakeMode),
     parentWokenAt: row.parentWokenAt ?? null,
     ...(pendingRequests && pendingRequests.length > 0 ? { pendingRequests } : {}),
     createdAt: row.createdAt,
@@ -1334,6 +1377,146 @@ async function resolveDefaultWorkerAgent(opts: {
   return { id: selected.id, name: selected.name, runtimeType: selected.runtimeType ?? null }
 }
 
+export function formatRepoProfileHintsForChild(
+  structured: CommanderRepoProfileStructured | null | undefined,
+  humanNotes?: string | null,
+): string {
+  if (!structured && !humanNotes?.trim()) return ""
+  const lines: string[] = []
+  const vc = structured?.verifyCommands
+  if (vc) {
+    const cmds = [
+      vc.build ? `build: \`${vc.build}\`` : null,
+      vc.test ? `test: \`${vc.test}\`` : null,
+      vc.lint ? `lint: \`${vc.lint}\`` : null,
+    ].filter(Boolean)
+    if (cmds.length > 0) lines.push(`- Verify Commands: ${cmds.join(" | ")}`)
+  }
+  if (structured?.envConstraints && structured.envConstraints.length > 0) {
+    lines.push(`- Env Constraints: ${structured.envConstraints.slice(0, 5).join("; ")}`)
+  }
+  if (structured?.redlines?.highRiskPaths && structured.redlines.highRiskPaths.length > 0) {
+    lines.push(`- High-Risk Paths: ${structured.redlines.highRiskPaths.slice(0, 5).join(", ")}`)
+  }
+  if (structured?.redlines?.collaborationRules && structured.redlines.collaborationRules.length > 0) {
+    lines.push(`- Collaboration Rules: ${structured.redlines.collaborationRules.slice(0, 4).join("; ")}`)
+  }
+  if (humanNotes?.trim()) {
+    lines.push(`- Human Notes: ${humanNotes.trim().slice(0, 300)}`)
+  }
+  if (lines.length === 0) return ""
+  return ["[REPO PROFILE HINTS]", ...lines, "[/REPO PROFILE HINTS]"].join("\n")
+}
+
+async function loadTargetRepoProfileHints(repo: { name: string; gitUrl?: string | null }): Promise<string> {
+  try {
+    const rows = await db
+      .select({
+        repoKey: commanderRepoProfiles.repoKey,
+        displayName: commanderRepoProfiles.displayName,
+        gitUrl: commanderRepoProfiles.gitUrl,
+        structuredData: commanderRepoProfiles.structuredData,
+        humanNotes: commanderRepoProfiles.humanNotes,
+      })
+      .from(commanderRepoProfiles)
+    const normUrl = normalizeGitUrlForMatch(repo.gitUrl)
+    const normName = repo.name.trim().toLowerCase()
+    const matched = rows.find(
+      (r) =>
+        (normUrl && (r.repoKey === normUrl || normalizeGitUrlForMatch(r.gitUrl) === normUrl)) ||
+        r.displayName.trim().toLowerCase() === normName ||
+        r.repoKey.trim().toLowerCase() === normName,
+    )
+    if (!matched) return ""
+    return formatRepoProfileHintsForChild(matched.structuredData, matched.humanNotes)
+  } catch {
+    return ""
+  }
+}
+
+function isLocalRepoDirty(localPath: string): boolean {
+  try {
+    const res = runGit(["status", "--porcelain"], localPath)
+    return res.ok && res.stdout.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
+async function resolveUpstreamHandoffs(
+  delegationIds: readonly string[] | undefined,
+  isRemoteTarget: boolean,
+): Promise<{ refs: HandoffReference[]; remotePayloads: HandoffFilePayload[] }> {
+  if (!delegationIds || delegationIds.length === 0) {
+    return { refs: [], remotePayloads: [] }
+  }
+  const uniqueIds = [...new Set(delegationIds.map((s) => s.trim()).filter(Boolean))].slice(0, 10)
+  if (uniqueIds.length === 0) return { refs: [], remotePayloads: [] }
+
+  const [rows, outputRows] = await Promise.all([
+    db.select().from(taskDelegations).where(inArray(taskDelegations.id, uniqueIds)),
+    db.select().from(delegationOutputs).where(inArray(delegationOutputs.delegationId, uniqueIds)),
+  ])
+  const rowMap = new Map(rows.map((r) => [r.id, r]))
+  const outMap = new Map(outputRows.map((o) => [o.delegationId, o]))
+
+  const refs: HandoffReference[] = []
+  const remotePayloads: HandoffFilePayload[] = []
+
+  for (const id of uniqueIds) {
+    const row = rowMap.get(id)
+    if (!row) continue
+    const out = outMap.get(id)
+    let fullMarkdown = out?.fullMarkdown ?? ""
+    let sections: DelegationOutputSection[] = Array.isArray(out?.sections) ? out.sections : []
+
+    if (!fullMarkdown) {
+      // Fall back to live fetch / stored resultSummary for pre-migration delegations
+      const fetched = await getDelegationOutput(id, { offset: 0, limit: 60_000 }).catch(() => null)
+      if (fetched?.text) {
+        fullMarkdown = fetched.text
+        sections = fetched.availableSections
+      } else if (row.resultSummary?.trim()) {
+        fullMarkdown = row.resultSummary.trim()
+        sections = parseMarkdownSections(fullMarkdown)
+      }
+    }
+    if (!fullMarkdown) continue
+
+    if (isRemoteTarget) {
+      remotePayloads.push({
+        delegationId: id,
+        title: row.title,
+        repoName: row.targetRepoName,
+        markdown: fullMarkdown,
+      })
+      refs.push({
+        delegationId: id,
+        title: row.title,
+        repoName: row.targetRepoName,
+        totalChars: fullMarkdown.length,
+        filePath: null,
+        sections,
+      })
+    } else {
+      const filePath = materializeHandoffFile(id, fullMarkdown, {
+        title: row.title,
+        repoName: row.targetRepoName,
+      })
+      refs.push({
+        delegationId: id,
+        title: row.title,
+        repoName: row.targetRepoName,
+        totalChars: fullMarkdown.length,
+        filePath,
+        sections,
+      })
+    }
+  }
+
+  return { refs, remotePayloads }
+}
+
 function buildDelegatedChildPrompt(params: {
   title: string
   prompt: string
@@ -1344,6 +1527,8 @@ function buildDelegatedChildPrompt(params: {
   riskLevel: RiskLevel
   acceptanceCriteria: string[]
   maxRounds: number
+  upstreamHandoffsBlock?: string
+  repoProfileHintsBlock?: string
 }): string {
   const lines = [
     "[DELEGATED TASK]",
@@ -1361,12 +1546,14 @@ function buildDelegatedChildPrompt(params: {
     }
   }
   lines.push(
-    "End your final response with a concise, structured summary of: (1) what you did, (2) files/branches/PRs/commands verified (with real exit status/results), and (3) any open risks or blockers.",
+    "Output Format: Lead with a concise Executive Summary (<= 2,000 chars) covering: (1) verdict/what changed, (2) files/branches/PRs/commands verified (with real exit codes), and (3) open risks or blockers. Put any long technical details (line-by-line mappings, full YAML/manifests, snapshots) under clear `##` Markdown headings below the summary — they are automatically archived as a full handoff artifact for downstream agents.",
     "[/DELEGATED TASK]",
-    "",
-    params.prompt.trim(),
   )
-  return lines.join("\n")
+  const sections = [lines.join("\n")]
+  if (params.repoProfileHintsBlock) sections.push(params.repoProfileHintsBlock)
+  if (params.upstreamHandoffsBlock) sections.push(params.upstreamHandoffsBlock)
+  sections.push(params.prompt.trim())
+  return sections.join("\n\n")
 }
 
 async function resolveParentDelegationDepth(parentSessionId: string, parentRepoId: string): Promise<number> {
@@ -1505,9 +1692,33 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     .slice(0, 20)
   const maxRounds = Math.min(Math.max(Math.trunc(params.maxRounds ?? 3), 1), 10)
   const autoWakeParent = params.autoWakeParent === false ? 0 : 1
+  const wakeMode = normalizeWakeMode(params.wakeMode)
   // Commander-dispatched worker tasks are owned and reviewed by the Commander
   // (via auto-wake or wait_for_tasks) and must never flood the human Inbox.
   const childInboxPolicy = parentIsCommander ? "never" : "errors_only"
+
+  const [{ refs: upstreamRefs, remotePayloads: remoteHandoffFiles }, repoProfileHintsBlock] = await Promise.all([
+    resolveUpstreamHandoffs(params.contextFrom, !target.node.isLocal),
+    loadTargetRepoProfileHints({ name: target.repo.name, gitUrl: target.repo.gitUrl }),
+  ])
+
+  // For remote targets where the remote peer will materialize handoffFiles itself,
+  // still include the fallback block only when no remote payloads were built;
+  // when remoteHandoffFiles are sent, launchSession on the remote peer injects local file paths.
+  const upstreamHandoffsBlock =
+    target.node.isLocal || remoteHandoffFiles.length === 0 ? formatUpstreamHandoffsBlock(upstreamRefs) : ""
+
+  // Auto-enable platform-managed worktree (with APFS CoW dependency hydration) when
+  // explicitly requested, or when a local non-L0 coding task targets a dirty working tree.
+  const effectiveUseWorktree =
+    params.useWorktree !== undefined
+      ? params.useWorktree
+      : riskLevel !== "L0" &&
+          target.node.isLocal &&
+          !target.repo.worktreeEnabled &&
+          isLocalRepoDirty(target.repo.localPath)
+        ? true
+        : undefined
 
   const title = params.title?.trim() || truncatePreview(prompt, 80) || "委派子任务"
   const childPrompt = buildDelegatedChildPrompt({
@@ -1520,6 +1731,8 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     riskLevel,
     acceptanceCriteria,
     maxRounds,
+    upstreamHandoffsBlock,
+    repoProfileHintsBlock,
   })
 
   let childSessionId: string
@@ -1536,6 +1749,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
         runtimeType: runtimeDecision.runtimeType,
         inboxNotifyPolicy: childInboxPolicy,
         isDelegatedTask: true,
+        useWorktree: effectiveUseWorktree,
       })
       childSessionId = launched.session.id
       resolvedRuntimeType = launched.runtimeType
@@ -1563,6 +1777,8 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       isDelegatedTask: true,
     }
     if (customAgent?.id) payload.customAgentId = customAgent.id
+    if (effectiveUseWorktree !== undefined) payload.useWorktree = effectiveUseWorktree
+    if (remoteHandoffFiles.length > 0) payload.handoffFiles = remoteHandoffFiles
 
     const res = await peerManager.fetchPeerJson<{ id: string; runtimeType?: string }>(
       peer,
@@ -1613,6 +1829,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     todoDone: 0,
     todoTotal: 0,
     autoWakeParent,
+    wakeMode,
     parentWokenAt: null,
     createdAt: now,
     updatedAt: now,
@@ -1818,11 +2035,13 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
   if (!probe) return row
 
   const extracted = extractAssistantSummary(probe.messages)
+  const fullMarkdown = extracted.fullText?.trim() || null
+  const slimDigest = fullMarkdown ? buildSlimWakeSummary({ delegationId: row.id, fullMarkdown }) : null
   const derived = deriveDelegationState({
     currentStatus: row.status as DelegationStatus,
     liveStatus: probe.liveStatus,
     pendingQuestionsCount: probe.pendingQuestionsCount,
-    assistantSummary: extracted.summary,
+    assistantSummary: slimDigest?.summary ?? extracted.summary,
     hasAssistantReply: extracted.hasAssistantReply,
     assistantError: extracted.errorMessage,
     createdAt: row.createdAt,
@@ -1834,6 +2053,36 @@ async function refreshDelegationRow(row: DelegationRow, force = false): Promise<
   const todoDone = probe.todos.filter((t) => t.status === "completed").length
   const now = Date.now()
   const finishedAt = isTerminalDelegationStatus(derived.status) ? (row.finishedAt ?? now) : null
+
+  // Archive full untruncated Markdown output as a Pass-by-Reference handoff artifact
+  // whenever the delegation reaches a terminal state with non-empty output.
+  if (fullMarkdown && slimDigest && isTerminalDelegationStatus(derived.status)) {
+    await db
+      .insert(delegationOutputs)
+      .values({
+        delegationId: row.id,
+        fullMarkdown,
+        sections: slimDigest.sections,
+        totalChars: slimDigest.totalChars,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: delegationOutputs.delegationId,
+        set: {
+          fullMarkdown,
+          sections: slimDigest.sections,
+          totalChars: slimDigest.totalChars,
+          updatedAt: now,
+        },
+      })
+      .catch((err) => {
+        logger.warn({ err, delegationId: row.id }, "Failed to persist full delegation handoff output")
+      })
+    materializeHandoffFile(row.id, fullMarkdown, {
+      title: row.title,
+      repoName: row.targetRepoName,
+    })
+  }
 
   if (probe.pendingRequests.length > 0 && !isTerminalDelegationStatus(derived.status)) {
     pendingRequestsCache.set(row.id, probe.pendingRequests)
@@ -1935,6 +2184,74 @@ export async function getDelegation(id: string, opts?: { refresh?: boolean }): P
   if (!row) return null
   const finalRow = opts?.refresh === false ? row : await refreshDelegationRow(row)
   return toApiItem(finalRow)
+}
+
+/**
+ * Retrieve the full untruncated handoff output (or a specific Markdown section /
+ * character window) for a delegated sub-task without waking or messaging the child.
+ */
+export async function getDelegationOutput(
+  id: string,
+  opts?: { offset?: number; limit?: number; section?: string },
+): Promise<OutputSliceResult | null> {
+  const [row] = await db.select().from(taskDelegations).where(eq(taskDelegations.id, id))
+  if (!row) return null
+
+  const [archived] = await db.select().from(delegationOutputs).where(eq(delegationOutputs.delegationId, id))
+  if (archived?.fullMarkdown) {
+    return sliceOutputText(archived.fullMarkdown, {
+      offset: opts?.offset,
+      limit: opts?.limit,
+      section: opts?.section,
+      sections: Array.isArray(archived.sections) ? archived.sections : undefined,
+    })
+  }
+
+  // Fallback for pre-migration or still-running delegations: probe the child session transcript read-only.
+  if (row.childSessionId) {
+    const probe = row.targetPeerId
+      ? await probeRemoteChildSession(row.targetPeerId, row.targetRepoId, row.childSessionId)
+      : await probeLocalChildSession(row.targetRepoId, row.childSessionId)
+    if (probe) {
+      const extracted = extractAssistantSummary(probe.messages)
+      const fullMarkdown = extracted.fullText?.trim() || null
+      if (fullMarkdown) {
+        const sections = parseMarkdownSections(fullMarkdown)
+        if (isTerminalDelegationStatus(row.status)) {
+          const now = Date.now()
+          await db
+            .insert(delegationOutputs)
+            .values({
+              delegationId: row.id,
+              fullMarkdown,
+              sections,
+              totalChars: fullMarkdown.length,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: delegationOutputs.delegationId,
+              set: { fullMarkdown, sections, totalChars: fullMarkdown.length, updatedAt: now },
+            })
+            .catch(() => {})
+        }
+        return sliceOutputText(fullMarkdown, {
+          offset: opts?.offset,
+          limit: opts?.limit,
+          section: opts?.section,
+          sections,
+        })
+      }
+    }
+  }
+
+  if (row.resultSummary?.trim()) {
+    return sliceOutputText(row.resultSummary.trim(), {
+      offset: opts?.offset,
+      limit: opts?.limit,
+      section: opts?.section,
+    })
+  }
+  return null
 }
 
 export async function listDelegations(filters?: {
@@ -2041,10 +2358,48 @@ export async function waitForDelegations(
   }
 }
 
+export function buildPhaseTransitionPrompt(params: {
+  message: string
+  newPhase?: boolean
+  previousRiskLevel: RiskLevel
+  nextRiskLevel: RiskLevel
+  title: string
+  acceptanceCriteria: string[]
+  maxRounds: number
+  upstreamHandoffsBlock?: string
+}): string {
+  const hasContractUpdate =
+    params.newPhase || params.nextRiskLevel !== params.previousRiskLevel || params.acceptanceCriteria.length > 0
+  const blocks: string[] = []
+  if (hasContractUpdate) {
+    const lines = [
+      "[PHASE TRANSITION — UPDATED CONTRACT]",
+      `Phase: ${params.title}`,
+      `Risk Level: ${params.previousRiskLevel} -> ${params.nextRiskLevel} | Max Follow-up Rounds: ${params.maxRounds}${params.newPhase ? " (reset for new phase)" : ""}`,
+    ]
+    if (params.previousRiskLevel === "L0" && params.nextRiskLevel !== "L0") {
+      lines.push(
+        "You are continuing in the same warm session so you do NOT need to re-read files already in context. Previous read-only L0 restrictions are now lifted per the new contract below.",
+      )
+    }
+    if (params.acceptanceCriteria.length > 0) {
+      lines.push("Updated Acceptance Criteria (MUST verify and report objective evidence for each):")
+      for (const criterion of params.acceptanceCriteria) {
+        lines.push(`- ${criterion}`)
+      }
+    }
+    lines.push("[/PHASE TRANSITION — UPDATED CONTRACT]")
+    blocks.push(lines.join("\n"))
+  }
+  if (params.upstreamHandoffsBlock) blocks.push(params.upstreamHandoffsBlock)
+  blocks.push(params.message)
+  return blocks.join("\n\n")
+}
+
 export async function followupDelegatedTask(
   id: string,
   message: string,
-  opts?: { force?: boolean },
+  opts?: FollowupDelegationOptions,
 ): Promise<DelegationApiItem> {
   const cleaned = message.trim()
   if (!cleaned) {
@@ -2059,21 +2414,54 @@ export async function followupDelegatedTask(
     throw new DelegationError(`委派任务 (${id}) 尚未关联子会话`, 400)
   }
 
+  const isNewPhase = opts?.newPhase === true
   const currentRounds = row.followupCount ?? 0
-  const maxRounds = row.maxRounds ?? 3
-  if (!opts?.force && currentRounds >= maxRounds) {
+  const maxRounds =
+    typeof opts?.maxRounds === "number" && Number.isFinite(opts.maxRounds)
+      ? Math.min(Math.max(Math.trunc(opts.maxRounds), 1), 10)
+      : (row.maxRounds ?? 3)
+
+  if (!opts?.force && !isNewPhase && currentRounds >= maxRounds) {
     throw new DelegationError(
       `熔断触发：任务 "${row.title}" (${id}) 已达最大追加轮次上限 (${currentRounds}/${maxRounds})。请停止继续重试，改用 request_human_approval(gate_type="escalation") 升级给人类决策。`,
       429,
     )
   }
 
+  const prevRiskLevel = normalizeRiskLevel(row.riskLevel, "L1")
+  const nextRiskLevel = opts?.riskLevel ? normalizeRiskLevel(opts.riskLevel, prevRiskLevel) : prevRiskLevel
+  const nextTitle = opts?.title?.trim() || row.title
+  const nextCriteria =
+    opts?.acceptanceCriteria !== undefined
+      ? opts.acceptanceCriteria
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 20)
+      : Array.isArray(row.acceptanceCriteria)
+        ? row.acceptanceCriteria
+        : []
+  const nextWakeMode = opts?.wakeMode ? normalizeWakeMode(opts.wakeMode) : normalizeWakeMode(row.wakeMode)
+
+  const { refs: upstreamRefs } = await resolveUpstreamHandoffs(opts?.contextFrom, Boolean(row.targetPeerId))
+  const upstreamHandoffsBlock = formatUpstreamHandoffsBlock(upstreamRefs)
+
+  const promptContent = buildPhaseTransitionPrompt({
+    message: cleaned,
+    newPhase: isNewPhase,
+    previousRiskLevel: prevRiskLevel,
+    nextRiskLevel,
+    title: nextTitle,
+    acceptanceCriteria: opts?.acceptanceCriteria !== undefined ? nextCriteria : [],
+    maxRounds,
+    upstreamHandoffsBlock,
+  })
+
   if (!row.targetPeerId) {
     const client = await requireSessionClient(row.targetRepoId, row.childSessionId)
     const runtimeType = await getSessionRuntimeType(row.childSessionId)
     await client.prompt(
       row.childSessionId,
-      cleaned,
+      promptContent,
       isSessionConfigRuntime(runtimeType) ? {} : { variant: DEFAULT_VARIANT },
     )
     await db.update(sessionsTable).set({ completedAt: null }).where(eq(sessionsTable.id, row.childSessionId))
@@ -2087,7 +2475,7 @@ export async function followupDelegatedTask(
       `/api/repos/${encodeURIComponent(row.targetRepoId)}/sessions/${encodeURIComponent(row.childSessionId)}/actions/prompt`,
       {
         method: "POST",
-        body: JSON.stringify({ content: cleaned }),
+        body: JSON.stringify({ content: promptContent }),
         timeoutMs: 20_000,
       },
     )
@@ -2097,10 +2485,19 @@ export async function followupDelegatedTask(
   }
 
   const now = Date.now()
-  const nextFollowupCount = currentRounds + 1
+  const nextFollowupCount = isNewPhase ? 0 : currentRounds + 1
+  await db
+    .delete(delegationOutputs)
+    .where(eq(delegationOutputs.delegationId, row.id))
+    .catch(() => {})
   await db
     .update(taskDelegations)
     .set({
+      title: nextTitle,
+      riskLevel: nextRiskLevel,
+      acceptanceCriteria: nextCriteria.length > 0 ? nextCriteria : null,
+      maxRounds,
+      wakeMode: nextWakeMode,
       status: "running",
       followupCount: nextFollowupCount,
       resultSummary: null,
@@ -2113,6 +2510,11 @@ export async function followupDelegatedTask(
 
   return toApiItem({
     ...row,
+    title: nextTitle,
+    riskLevel: nextRiskLevel,
+    acceptanceCriteria: nextCriteria.length > 0 ? nextCriteria : null,
+    maxRounds,
+    wakeMode: nextWakeMode,
     status: "running",
     followupCount: nextFollowupCount,
     resultSummary: null,
@@ -2378,17 +2780,29 @@ let monitorTicking = false
 export type DelegationWakePlan<T extends { status: string }> =
   | { mode: "wait"; ready: []; stillRunning: T[] }
   | { mode: "batch_complete"; ready: T[]; stillRunning: [] }
+  | { mode: "partial_complete"; ready: T[]; stillRunning: T[] }
   | { mode: "urgent_interrupt"; ready: T[]; stillRunning: T[] }
 
 /**
  * Decides whether pending `auto_wake_parent` delegations for a parent session
  * should trigger an immediate wake-up:
- * - If ALL pending delegations are terminal, wake once with the full batch.
- * - Otherwise (some are still running), fail-fast on any `failed` or `needs_input`
- *   delegations so the coordinator can immediately retry, switch runtime, or cancel
- *   without waiting for slower sibling tasks to finish.
+ * 1. If ALL pending delegations are terminal, wake once with the full batch (`batch_complete`).
+ * 2. Fail-fast on any `failed` or `needs_input` delegations (`urgent_interrupt`).
+ * 3. Decouple fast vs slow tasks (`partial_complete`) when some tasks are terminal and
+ *    siblings are still running AND any terminal task qualifies:
+ *    - `wakeMode === "immediate"`, OR
+ *    - `wakeMode === "auto"` (default) AND either:
+ *      (a) mixed risk tiers: a completed L0 task while an L1/L2/L3 coding task is still running, OR
+ *      (b) anti-starvation window: finished >= `PARTIAL_WAKE_MERGE_WINDOW_MS` (90s) ago.
  */
-export function selectDelegationsReadyToWake<T extends { status: string }>(rows: readonly T[]): DelegationWakePlan<T> {
+export function selectDelegationsReadyToWake<
+  T extends {
+    status: string
+    wakeMode?: string | null
+    riskLevel?: string | null
+    finishedAt?: number | null
+  },
+>(rows: readonly T[], now = Date.now()): DelegationWakePlan<T> {
   if (rows.length === 0) {
     return { mode: "wait", ready: [], stillRunning: [] }
   }
@@ -2400,6 +2814,29 @@ export function selectDelegationsReadyToWake<T extends { status: string }>(rows:
   if (urgent.length > 0) {
     return { mode: "urgent_interrupt", ready: urgent, stillRunning }
   }
+
+  const completed = rows.filter((r) => isTerminalDelegationStatus(r.status))
+  if (completed.length > 0 && stillRunning.length > 0) {
+    const hasHeavySiblingRunning = stillRunning.some((r) => {
+      const rl = r.riskLevel?.toUpperCase()
+      return rl === "L1" || rl === "L2" || rl === "L3"
+    })
+    const shouldWakePartially = completed.some((r) => {
+      const mode = normalizeWakeMode(r.wakeMode)
+      if (mode === "immediate") return true
+      if (mode === "batch") return false
+      // mode === "auto"
+      if (r.riskLevel?.toUpperCase() === "L0" && hasHeavySiblingRunning) return true
+      if (typeof r.finishedAt === "number" && r.finishedAt > 0 && now - r.finishedAt >= PARTIAL_WAKE_MERGE_WINDOW_MS) {
+        return true
+      }
+      return false
+    })
+    if (shouldWakePartially) {
+      return { mode: "partial_complete", ready: completed, stillRunning }
+    }
+  }
+
   return { mode: "wait", ready: [], stillRunning }
 }
 
@@ -2440,7 +2877,7 @@ function formatDelegationWakeDetail(
 }
 
 export function buildParentWakePrompt(params: {
-  mode: "batch_complete" | "urgent_interrupt"
+  mode: "batch_complete" | "partial_complete" | "urgent_interrupt"
   batch: ReadonlyArray<
     Pick<
       DelegationRow,
@@ -2499,6 +2936,30 @@ export function buildParentWakePrompt(params: {
       ...summaryLines,
       ...runningLines,
       "[/DELEGATED TASK ALERT — IMMEDIATE ATTENTION]",
+    ].join("\n")
+  }
+
+  if (mode === "partial_complete") {
+    const runningLines =
+      stillRunning.length > 0
+        ? [
+            "",
+            `Still running in parallel (${stillRunning.length}) — DO NOT re-dispatch or poll them; they will wake you automatically when finished:`,
+            ...stillRunning.map(
+              (r) =>
+                `- ${r.title} (id=${r.id}, repo=${r.targetRepoName}${r.runtimeType ? `, runtime=${r.runtimeType}` : ""})`,
+            ),
+          ]
+        : []
+    return [
+      "[DELEGATED TASK COMPLETED — SIBLINGS STILL RUNNING]",
+      `${batch.length} delegated sub-task(s) have finished while ${stillRunning.length} slower sibling task(s) are still running.`,
+      "You can act on the completed result(s) right now (e.g. dispatch dependent next steps with `context_from`, request human approval, or report interim findings) without waiting for the slower sibling(s).",
+      "Once done with this turn, end your turn immediately — NEVER run sleep, timers, or polling loops.",
+      "",
+      ...summaryLines,
+      ...runningLines,
+      "[/DELEGATED TASK COMPLETED — SIBLINGS STILL RUNNING]",
     ].join("\n")
   }
 
@@ -2571,7 +3032,7 @@ export async function wakeParentSessionWithDeps(
   parentRepoId: string,
   parentSessionId: string,
   batch: DelegationRow[],
-  mode: "batch_complete" | "urgent_interrupt" = "batch_complete",
+  mode: "batch_complete" | "partial_complete" | "urgent_interrupt" = "batch_complete",
   stillRunning: DelegationRow[] = [],
   deps: WakeParentSessionDeps = DEFAULT_WAKE_PARENT_DEPS,
 ): Promise<WakeParentOutcome> {
@@ -2633,7 +3094,9 @@ export async function wakeParentSessionWithDeps(
           previewText: truncatePreview(
             mode === "urgent_interrupt"
               ? `子任务异常，正在介入处理（${failedCount} 失败${needsInputCount > 0 ? `，${needsInputCount} 待输入` : ""}）`
-              : `子任务已结束，正在验收汇报（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）`,
+              : mode === "partial_complete"
+                ? `部分子任务已完成（${completedCount} 完成，${stillRunning.length} 运行中），正在先行推进`
+                : `子任务已结束，正在验收汇报（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）`,
           ),
           eventAt: now,
         }),
@@ -2680,7 +3143,7 @@ async function wakeParentSession(
   parentRepoId: string,
   parentSessionId: string,
   batch: DelegationRow[],
-  mode: "batch_complete" | "urgent_interrupt" = "batch_complete",
+  mode: "batch_complete" | "partial_complete" | "urgent_interrupt" = "batch_complete",
   stillRunning: DelegationRow[] = [],
 ): Promise<void> {
   await wakeParentSessionWithDeps(parentRepoId, parentSessionId, batch, mode, stillRunning)
@@ -2719,7 +3182,7 @@ async function runDelegationMonitorTick(): Promise<void> {
 
     for (const [parentSessionId, rows] of byParent) {
       const plan = selectDelegationsReadyToWake(rows)
-      if (plan.mode === "batch_complete" || plan.mode === "urgent_interrupt") {
+      if (plan.mode === "batch_complete" || plan.mode === "partial_complete" || plan.mode === "urgent_interrupt") {
         await wakeParentSession(
           plan.ready[0].parentRepoId,
           parentSessionId,

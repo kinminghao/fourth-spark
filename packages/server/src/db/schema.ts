@@ -602,6 +602,16 @@ export type DelegationArtifacts = {
   notes?: string | null
 }
 
+export type DelegationOutputSection = {
+  heading: string
+  level: number
+  startChar: number
+  endChar: number
+  chars: number
+}
+
+export type DelegationWakeMode = "auto" | "batch" | "immediate"
+
 export const taskDelegations = pgTable(
   "task_delegations",
   {
@@ -630,6 +640,7 @@ export const taskDelegations = pgTable(
     todoDone: integer("todo_done").notNull().default(0),
     todoTotal: integer("todo_total").notNull().default(0),
     autoWakeParent: integer("auto_wake_parent").notNull().default(0),
+    wakeMode: text("wake_mode").notNull().default("auto"), // "auto" | "batch" | "immediate"
     parentWokenAt: bigint("parent_woken_at", { mode: "number" }),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
@@ -641,6 +652,16 @@ export const taskDelegations = pgTable(
     index("task_delegations_status_idx").on(t.status),
   ],
 )
+
+export const delegationOutputs = pgTable("delegation_outputs", {
+  delegationId: text("delegation_id")
+    .primaryKey()
+    .references(() => taskDelegations.id, { onDelete: "cascade" }),
+  fullMarkdown: text("full_markdown").notNull(),
+  sections: jsonb("sections").$type<DelegationOutputSection[]>().notNull().default([]),
+  totalChars: integer("total_chars").notNull().default(0),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+})
 
 export const commanderApprovals = pgTable(
   "commander_approvals",

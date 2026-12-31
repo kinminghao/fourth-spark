@@ -7,17 +7,20 @@ import { type CollaboratorAgentDetail, summarizeAgentSystemPrompt } from "../../
 import { COMMANDER_WORKSPACE_ID } from "../../../src/lib/commander-service"
 import {
   buildParentWakePrompt,
+  buildPhaseTransitionPrompt,
   type ClusterNodeInfo,
   type DelegationApiItem,
   deriveDelegationState,
   evaluateDelegatedInputPolicy,
   extractAssistantSummary,
+  formatRepoProfileHintsForChild,
   MAX_DELEGATION_DEPTH,
   MAX_SUMMARY_LENGTH,
   MCP_WAIT_DEFAULT_TIMEOUT_SECONDS,
   MCP_WAIT_MAX_TIMEOUT_SECONDS,
   nodeMatchesRequiredTags,
   normalizeGitUrlForMatch,
+  PARTIAL_WAKE_MERGE_WINDOW_MS,
   parseDelegatedDepthFromPrompt,
   resolveDelegationTarget,
   selectDefaultWorkerAgent,
@@ -538,6 +541,7 @@ describe("MCP instructions & delegation tool registration", () => {
       todoDone: 2,
       todoTotal: 2,
       autoWakeParent: true,
+      wakeMode: "auto",
       parentWokenAt: null,
       createdAt: 1000,
       updatedAt: 2000,
@@ -1057,6 +1061,7 @@ function makeWakeDelegationRow(overrides: Partial<DelegationRow> = {}): Delegati
     todoDone: 2,
     todoTotal: 2,
     autoWakeParent: 1,
+    wakeMode: "auto",
     parentWokenAt: null,
     createdAt: now - 30_000,
     updatedAt: now,
@@ -1233,5 +1238,184 @@ describe("wakeParentSessionWithDeps reliability", () => {
 
     expect(outcome).toBe("deferred")
     expect(released).toEqual([{ ids: ["del_wake_001"], now: 55_000 }])
+  })
+
+  test("selectDelegationsReadyToWake decouples fast L0 / immediate / starved tasks from slow siblings", () => {
+    const now = 2_000_000
+    const l0Done = {
+      id: "del_l0",
+      status: "completed",
+      wakeMode: "auto",
+      riskLevel: "L0",
+      finishedAt: now - 5_000,
+    }
+    const l1Running = {
+      id: "del_l1",
+      status: "running",
+      wakeMode: "auto",
+      riskLevel: "L1",
+      finishedAt: null,
+    }
+    // Mixed risk tier: L0 done + L1 still running -> partial_complete immediately
+    const mixedPlan = selectDelegationsReadyToWake([l0Done, l1Running], now)
+    expect(mixedPlan.mode).toBe("partial_complete")
+    expect(mixedPlan.ready.map((r) => r.id)).toEqual(["del_l0"])
+    expect(mixedPlan.stillRunning.map((r) => r.id)).toEqual(["del_l1"])
+
+    // Explicit batch mode overrides early wake
+    const batchLocked = selectDelegationsReadyToWake(
+      [{ ...l0Done, wakeMode: "batch", finishedAt: now - PARTIAL_WAKE_MERGE_WINDOW_MS - 10_000 }, l1Running],
+      now,
+    )
+    expect(batchLocked.mode).toBe("wait")
+
+    // Explicit immediate mode wakes even when both are L0 and just finished
+    const l0SiblingRunning = { ...l1Running, id: "del_l0_b", riskLevel: "L0" }
+    const immPlan = selectDelegationsReadyToWake([{ ...l0Done, wakeMode: "immediate" }, l0SiblingRunning], now)
+    expect(immPlan.mode).toBe("partial_complete")
+    expect(immPlan.ready.map((r) => r.id)).toEqual(["del_l0"])
+
+    // Same-tier auto waits inside 90s merge window, then wakes after anti-starvation threshold
+    const withinWindow = selectDelegationsReadyToWake([l0Done, l0SiblingRunning], now)
+    expect(withinWindow.mode).toBe("wait")
+
+    const starved = selectDelegationsReadyToWake(
+      [{ ...l0Done, finishedAt: now - PARTIAL_WAKE_MERGE_WINDOW_MS }, l0SiblingRunning],
+      now,
+    )
+    expect(starved.mode).toBe("partial_complete")
+    expect(starved.ready.map((r) => r.id)).toEqual(["del_l0"])
+  })
+
+  test("buildParentWakePrompt renders partial_complete prompt with still-running siblings", () => {
+    const prompt = buildParentWakePrompt({
+      mode: "partial_complete",
+      batch: [
+        {
+          id: "del_dcgm",
+          title: "L0只读核查 T4 监控",
+          status: "completed",
+          targetRepoName: "dophine",
+          targetPeerName: "MacBook-Pro",
+          runtimeType: "antigravity",
+          riskLevel: "L0",
+          followupCount: 0,
+          maxRounds: 3,
+          acceptanceCriteria: ["定位根因"],
+          error: null,
+          resultSummary: "根因已定位，方案 A 完整归档。",
+        },
+      ],
+      stillRunning: [
+        {
+          id: "del_fix",
+          title: "L1代码修复 A+B",
+          runtimeType: "antigravity",
+          targetRepoName: "dophine",
+        },
+      ],
+    })
+    expect(prompt).toContain("[DELEGATED TASK COMPLETED — SIBLINGS STILL RUNNING]")
+    expect(prompt).toContain("context_from")
+    expect(prompt).toContain("del_fix")
+    expect(prompt).toContain("DO NOT re-dispatch or poll them")
+  })
+
+  test("buildPhaseTransitionPrompt lifts L0 read-only restrictions and attaches updated contract", () => {
+    const msg = buildPhaseTransitionPrompt({
+      message: "请直接基于你刚审计的 7 大类问题落地选项 A+B。",
+      newPhase: true,
+      previousRiskLevel: "L0",
+      nextRiskLevel: "L1",
+      title: "L1代码修复 A+B",
+      acceptanceCriteria: ["Go 全仓单测通过", "前端 vitest 全通过"],
+      maxRounds: 3,
+    })
+    expect(msg).toContain("[PHASE TRANSITION — UPDATED CONTRACT]")
+    expect(msg).toContain("Risk Level: L0 -> L1")
+    expect(msg).toContain("Previous read-only L0 restrictions are now lifted")
+    expect(msg).toContain("Go 全仓单测通过")
+  })
+
+  test("formatRepoProfileHintsForChild formats verifyCommands, envConstraints, redlines, and humanNotes", () => {
+    const hints = formatRepoProfileHintsForChild(
+      {
+        verifyCommands: { build: "make build", test: "make test", lint: "make vet" },
+        envConstraints: ["PATH 需包含 ~/go/bin", "pnpm 使用 --config.verify-deps-before-run=false"],
+        redlines: { highRiskPaths: ["services/scheduler-svc"], collaborationRules: ["禁止 force push"] },
+      },
+      "主工作区常有未提交改动，编码优先用 worktree",
+    )
+    expect(hints).toContain("[REPO PROFILE HINTS]")
+    expect(hints).toContain("make build")
+    expect(hints).toContain("PATH 需包含 ~/go/bin")
+    expect(hints).toContain("services/scheduler-svc")
+    expect(hints).toContain("主工作区常有未提交改动")
+  })
+
+  test("MCP tool schemas expose context_from, wake_mode, new_phase, include_full_output, and 600-char acceptance_criteria", async () => {
+    const handler = createMcpHandler(() =>
+      buildGitMcpServer("repo-web", "sess-cmd", {
+        isCommander: true,
+        repoDeps: { listRepos: async () => [] },
+      }),
+    )
+    const callRpc = async (method: string, params: Record<string, unknown>, id: number) => {
+      const res = await handler.fetch(
+        new Request("http://127.0.0.1:3000/api/repos/repo-web/mcp/s/sess-cmd?commander=1", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        }),
+      )
+      const raw = await res.text()
+      return raw.includes("data:")
+        ? JSON.parse(
+            raw
+              .split("\n")
+              .find((l) => l.startsWith("data:"))
+              ?.slice(5)
+              .trim() ?? "{}",
+          )
+        : JSON.parse(raw)
+    }
+
+    const init = await callRpc(
+      "initialize",
+      { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0.0" } },
+      1,
+    )
+    expect(init.result?.instructions).toContain("call_mcp_tool")
+    expect(init.result?.instructions).toContain("context_from")
+    expect(init.result?.instructions).toContain("new_phase=true")
+
+    const listed = await callRpc("tools/list", {}, 2)
+    const tools = new Map(
+      (
+        (listed.result?.tools ?? []) as Array<{
+          name: string
+          inputSchema?: { properties?: Record<string, { items?: { maxLength?: number } }> }
+        }>
+      ).map((t) => [t.name, t]),
+    )
+
+    const dispatchProps = tools.get("dispatch_task")?.inputSchema?.properties ?? {}
+    expect(dispatchProps.context_from).toBeDefined()
+    expect(dispatchProps.wake_mode).toBeDefined()
+    expect(dispatchProps.use_worktree).toBeDefined()
+    expect(dispatchProps.acceptance_criteria?.items?.maxLength).toBe(600)
+
+    const getProps = tools.get("get_delegated_task")?.inputSchema?.properties ?? {}
+    expect(getProps.include_full_output).toBeDefined()
+    expect(getProps.section).toBeDefined()
+    expect(getProps.offset).toBeDefined()
+    expect(getProps.limit).toBeDefined()
+
+    const followupProps = tools.get("followup_delegated_task")?.inputSchema?.properties ?? {}
+    expect(followupProps.new_phase).toBeDefined()
+    expect(followupProps.risk_level).toBeDefined()
+    expect(followupProps.acceptance_criteria?.items?.maxLength).toBe(600)
+    expect(followupProps.context_from).toBeDefined()
+    expect(followupProps.wake_mode).toBeDefined()
   })
 })

@@ -1,5 +1,6 @@
 import { createMcpHandler } from "@modelcontextprotocol/server"
 import { Hono } from "hono"
+import { isCommanderSession } from "../lib/commander-service"
 import { buildGitMcpServer } from "../mcp/git-tools"
 
 // ---------------------------------------------------------------------------
@@ -34,7 +35,8 @@ mcpRoute.all("/s/:sessionId", async (c) => {
   const sessionId = c.req.param("sessionId")
   if (!repoId) return c.json({ error: "Missing repoId" }, 400)
   if (!sessionId) return c.json({ error: "Missing sessionId" }, 400)
-  const forceCommander = c.req.query("commander") === "1"
+  const queryCommander = c.req.query("commander") === "1"
+  const forceCommander = queryCommander || (await isCommanderSession(sessionId, repoId).catch(() => false))
   const handler = getHandler(repoId, sessionId, forceCommander)
   return handler.fetch(c.req.raw)
 })
@@ -43,6 +45,7 @@ mcpRoute.all("/s/:sessionId", async (c) => {
 mcpRoute.all("/", async (c) => {
   const repoId = c.req.param("repoId")
   if (!repoId) return c.json({ error: "Missing repoId" }, 400)
-  const handler = getHandler(repoId)
+  const forceCommander = c.req.query("commander") === "1"
+  const handler = getHandler(repoId, undefined, forceCommander)
   return handler.fetch(c.req.raw)
 })

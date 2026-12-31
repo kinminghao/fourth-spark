@@ -162,6 +162,13 @@
       "when": 1797800000000,
       "tag": "0022_commander_profiles_and_config",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798710000000,
+      "tag": "0023_delegation_handoffs_and_wake_mode",
+      "breakpoints": true
     }
   ]
 }

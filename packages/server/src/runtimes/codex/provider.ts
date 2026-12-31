@@ -5,6 +5,7 @@ import { db } from "../../db/index"
 import { getMessagesFromDB, getSessionFromDB, getTodosFromDB } from "../../db/query"
 import { messages as messagesTable, parts as partsTable } from "../../db/schema"
 import { syncSseEvent } from "../../db/sync"
+import { isCommanderSession } from "../../lib/commander-service"
 import { getServerPort } from "../../lib/config"
 import { getGlobalCommandBlacklist } from "../antigravity/blacklist"
 import { CodexClient } from "./client"
@@ -52,6 +53,7 @@ export function createCodexProvider(serverPort: number | (() => number) = getSer
             urlForSession: (sessionId, opts) =>
               `http://127.0.0.1:${resolveServerPort()}/api/repos/${repoId}/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
           },
+          resolveIsCommander: (sessionId) => isCommanderSession(sessionId, repoId),
           loadSessionConfig: async (sessionId) => {
             const row = await getSessionFromDB(sessionId)
             if (!row) return null

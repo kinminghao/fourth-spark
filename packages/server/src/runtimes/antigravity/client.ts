@@ -112,6 +112,8 @@ export type AntigravityClientOptions = {
     name: string
     urlForSession: (sessionId: string, opts?: { isCommander?: boolean }) => string
   }
+  /** Resolve persisted Commander session identity when restoring a session after restart. */
+  resolveIsCommander?: (sessionId: string) => Promise<boolean> | boolean
 }
 
 type PendingPermission = {
@@ -1023,6 +1025,13 @@ export class AntigravityClient implements RuntimeClient {
     }
     const desiredConfig = mergeConfigTargets(persistedConfig, state.desiredConfig, explicitDesiredConfig)
     if (desiredConfig) state.desiredConfig = desiredConfig
+    if (state.isCommander === undefined && this.options.resolveIsCommander) {
+      try {
+        state.isCommander = Boolean(await this.options.resolveIsCommander(state.id))
+      } catch {
+        // Keep undefined on transient DB error
+      }
+    }
 
     // Preserve display history BEFORE starting ACP restore so failed, empty, or
     // partial replays can never erase or overwrite persisted turns.

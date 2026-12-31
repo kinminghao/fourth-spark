@@ -116,6 +116,7 @@ export type CodexClientOptions = {
     name: string
     urlForSession: (sessionId: string, opts?: { isCommander?: boolean }) => string
   }
+  resolveIsCommander?: (sessionId: string) => Promise<boolean> | boolean
   /** Override binary/args (primarily for tests). */
   binary?: string
   args?: string[]
@@ -1183,6 +1184,11 @@ export class CodexClient implements RuntimeClient {
     }
     const effectiveDesired = mergeConfigTargets(persistedConfig, state.desiredConfig, desiredConfig)
     if (effectiveDesired) state.desiredConfig = effectiveDesired
+    if (state.isCommander === undefined && this.options.resolveIsCommander) {
+      try {
+        state.isCommander = Boolean(await this.options.resolveIsCommander(state.id))
+      } catch {}
+    }
 
     const preset = resolveCodexModePreset(effectiveDesired?.mode ?? state.selectedMode)
     state.selectedMode = preset.id

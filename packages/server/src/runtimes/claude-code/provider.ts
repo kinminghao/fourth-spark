@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import type { RuntimeProvider } from "../../core/runtime-provider"
 import { getMessagesFromDB, getSessionFromDB, getTodosFromDB } from "../../db/query"
 import { syncSseEvent } from "../../db/sync"
+import { isCommanderSession } from "../../lib/commander-service"
 import { getServerPort } from "../../lib/config"
 import { getGlobalCommandBlacklist } from "../antigravity/blacklist"
 import { ClaudeCodeClient } from "./client"
@@ -34,6 +35,7 @@ export function createClaudeCodeProvider(serverPort: number | (() => number) = g
             urlForSession: (sessionId, opts) =>
               `http://127.0.0.1:${resolveServerPort()}/api/repos/${repoId}/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
           },
+          resolveIsCommander: (sessionId) => isCommanderSession(sessionId, repoId),
           loadSessionConfig: async (sessionId) => {
             const row = await getSessionFromDB(sessionId)
             if (!row) return null

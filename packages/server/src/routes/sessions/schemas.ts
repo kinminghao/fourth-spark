@@ -16,6 +16,18 @@ export const CreateSessionBody = z.object({
   customAgentId: z.string().optional(),
   inboxNotifyPolicy: z.enum(["always", "errors_only", "never"]).optional(),
   isDelegatedTask: z.boolean().optional(),
+  useWorktree: z.boolean().optional(),
+  handoffFiles: z
+    .array(
+      z.object({
+        delegationId: z.string().min(1).max(100),
+        title: z.string().min(1).max(200),
+        repoName: z.string().max(200).optional(),
+        markdown: z.string().min(1).max(500_000),
+      }),
+    )
+    .max(10)
+    .optional(),
   configOptions: z
     .array(
       z.object({
