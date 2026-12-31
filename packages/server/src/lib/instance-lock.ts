@@ -12,7 +12,7 @@ export type InstanceLockInfo = {
   pid: number
   token: string
   startedAt: number
-  role: "serve" | "account"
+  role: "serve"
   port?: number
   host?: string
   at: number
@@ -40,7 +40,7 @@ function parseLock(raw: string): InstanceLockInfo | undefined {
     const value = JSON.parse(raw) as Partial<InstanceLockInfo>
     if (typeof value.pid !== "number" || !Number.isInteger(value.pid)) return undefined
     if (typeof value.token !== "string" || value.token.length === 0) return undefined
-    if (value.role !== "serve" && value.role !== "account") return undefined
+    if (value.role !== "serve") return undefined
     return {
       pid: value.pid,
       token: value.token,

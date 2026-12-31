@@ -1,7 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import { SENTINEL_REFRESH } from "./lease-constants"
 import { withFileLock } from "./lockfile"
 
 // Account provider id. The id space is owned by the descriptor registry
@@ -43,7 +42,7 @@ export function applyToken(
   record: StoredAccount,
   token: { refresh: string; access?: string; expires?: number; accountId?: string },
 ): StoredAccount {
-  if (token.refresh !== SENTINEL_REFRESH && token.refresh !== record.refresh) record.refreshMintedAt = Date.now()
+  if (token.refresh !== record.refresh) record.refreshMintedAt = Date.now()
   record.refresh = token.refresh
   record.access = token.access
   record.expires = token.expires
@@ -148,9 +147,7 @@ export async function readApiKeyEntry(entryKey: string): Promise<string | undefi
   return undefined
 }
 
-export type TokenWrite =
-  | { kind: "full"; refresh: string; access?: string; expires?: number; accountId?: string }
-  | { kind: "lease"; access: string; expires: number }
+export type TokenWrite = { kind: "full"; refresh: string; access?: string; expires?: number; accountId?: string }
 
 function resolveRefresh(
   write: TokenWrite | { refresh: string; access?: string; expires?: number; accountId?: string },
@@ -161,12 +158,7 @@ function resolveRefresh(
   accountId?: string
 } {
   if (!("kind" in write)) return write
-  switch (write.kind) {
-    case "full":
-      return { refresh: write.refresh, access: write.access, expires: write.expires, accountId: write.accountId }
-    case "lease":
-      return { refresh: SENTINEL_REFRESH, access: write.access, expires: write.expires }
-  }
+  return { refresh: write.refresh, access: write.access, expires: write.expires, accountId: write.accountId }
 }
 
 async function updateAuthJson(mutate: (auth: AuthJson) => boolean): Promise<void> {

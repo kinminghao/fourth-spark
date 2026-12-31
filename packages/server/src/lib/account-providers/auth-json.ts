@@ -25,7 +25,6 @@ export function createAuthJsonApiKeyAdapter(entryKey: string): ApiKeyCredentialA
       return key === undefined ? undefined : { refresh: key, access: key }
     },
     write: async (token) => {
-      if (token.kind !== "full") throw new Error("lease writes are not supported for api-key providers")
       await writeApiKeyEntry(entryKey, token.refresh)
     },
     clear: () => removeAuthEntry(entryKey),

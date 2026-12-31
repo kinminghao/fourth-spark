@@ -11,19 +11,11 @@ export const openCodeCredentialWriter: CredentialWriter = {
     return readAuthAnthropic()
   },
   async write(token) {
-    if (token.kind === "full") {
-      await writeAuthAnthropic({
-        kind: "full",
-        refresh: token.refresh,
-        access: token.access,
-        expires: token.expires,
-      })
-    } else {
-      await writeAuthAnthropic({
-        kind: "lease",
-        access: token.access,
-        expires: token.expires,
-      })
-    }
+    await writeAuthAnthropic({
+      kind: "full",
+      refresh: token.refresh,
+      access: token.access,
+      expires: token.expires,
+    })
   },
 }

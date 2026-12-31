@@ -578,28 +578,6 @@ export const TranscribeResponse = z
   })
   .meta({ id: "TranscribeResponse" })
 
-export const CloudStatusResponse = z
-  .object({
-    mode: z.enum(["local", "worker"]),
-    masterUrl: z.string().optional(),
-    workerId: z.string().optional(),
-    connected: z.boolean().optional(),
-    heldAccount: z
-      .object({
-        id: z.string(),
-        label: z.string(),
-      })
-      .optional(),
-    defaultWorkerId: z.string().optional(),
-  })
-  .meta({ id: "CloudStatusResponse" })
-
-export const CloudTestResponse = z
-  .object({
-    connected: z.boolean(),
-  })
-  .meta({ id: "CloudTestResponse" })
-
 const UsageAccount = z
   .object({
     id: z.string(),
@@ -615,21 +593,63 @@ export const UsageResponse = z
   .catchall(z.unknown())
   .meta({ id: "UsageResponse" })
 
-export const AuthorizeResponse = z
-  .object({
-    pendingId: z.string(),
-    url: z.string().optional(),
-  })
-  .catchall(z.unknown())
-  .meta({ id: "AuthorizeResponse" })
+const ClaudeCodeQuotaBucket = z.object({
+  id: z.string(),
+  name: z.string(),
+  window: z.string(),
+  remainingFraction: z.number(),
+  remainingPercent: z.number(),
+  usedPercent: z.number(),
+  resetTime: z.string().optional(),
+})
 
-export const ExchangeResponse = z
+const ClaudeCodeQuotaGroup = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  buckets: z.array(ClaudeCodeQuotaBucket),
+})
+
+const ClaudeCodeExtraUsage = z.object({
+  isEnabled: z.boolean(),
+  monthlyLimit: z.number().optional(),
+  usedCredits: z.number().optional(),
+  utilization: z.number().optional(),
+  currency: z.string().optional(),
+})
+
+export const ClaudeCodeUsageResponse = z
+  .object({
+    available: z.boolean(),
+    fetchedAt: z.number(),
+    email: z.string().optional(),
+    orgName: z.string().optional(),
+    subscriptionType: z.string().optional(),
+    authMethod: z.string().optional(),
+    groups: z.array(ClaudeCodeQuotaGroup),
+    extraUsage: ClaudeCodeExtraUsage.optional(),
+    error: z.string().optional(),
+    errorCode: z
+      .enum([
+        "not_installed",
+        "not_authenticated",
+        "unsupported_auth",
+        "token_expired",
+        "rate_limited",
+        "timeout",
+        "command_failed",
+        "parse_failed",
+      ])
+      .optional(),
+  })
+  .meta({ id: "ClaudeCodeUsageResponse" })
+
+export const AccountMutationResponse = z
   .object({
     ok: z.boolean(),
     reason: z.string().optional(),
   })
   .catchall(z.unknown())
-  .meta({ id: "ExchangeResponse" })
+  .meta({ id: "AccountMutationResponse" })
 
 export const AnalyticsSummary = z
   .object({
@@ -949,26 +969,20 @@ export const UpdateRepoAgentsMdBody = z
   })
   .meta({ id: "UpdateRepoAgentsMdBody" })
 
-// cloud.ts
-export const CloudTestBody = z
-  .object({
-    url: z.string().min(1),
-  })
-  .meta({ id: "CloudTestBody" })
-
 // usage.ts
 export const SwitchAccountBody = z
   .object({
     accountId: z.string().min(1),
+    provider: z.string().min(1).optional(),
   })
   .meta({ id: "SwitchAccountBody" })
 
-export const ExchangeBody = z
+export const AddAccountBody = z
   .object({
-    pendingId: z.string().min(1),
-    code: z.string().min(1),
+    provider: z.string().min(1),
+    key: z.string().min(1),
   })
-  .meta({ id: "ExchangeBody" })
+  .meta({ id: "AddAccountBody" })
 
 // fs.ts
 export const BrowseBody = z

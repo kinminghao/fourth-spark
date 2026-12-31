@@ -25,7 +25,7 @@
 │  │  Routes (23 模块)                                    │   │
 │  │  repos · sessions · events · agents · issues · pulls │   │
 │  │  tags · milestones · models · settings · health      │   │
-│  │  workspaces · transcribe · cloud · agent-memories    │   │
+│  │  workspaces · transcribe · agent-memories            │   │
 │  │  analytics · fs · custom-agents · prompt-fragments ..│   │
 │  └──────────────────────┬──────────────────────────────┘   │
 │                         │                                  │
@@ -130,24 +130,14 @@ fourth-spark/
 │   ├── server/                  # 后端 API
 │   │   ├── src/
 │   │   │   ├── index.ts         # Hono 应用入口、路由挂载、静态文件、启动序列
-│   │   │   ├── cli.ts           # CLI 入口 (start/stop/status/account/upgrade/serve)
+│   │   │   ├── cli.ts           # CLI 入口 (start/stop/status/upgrade/serve)
 │   │   │   ├── cli/
 │   │   │   │   ├── start.ts     # 后台启动 (拉起 PostgreSQL + fork server)
 │   │   │   │   ├── stop.ts      # 停止所有服务
 │   │   │   │   ├── status.ts    # 检查运行状态
-│   │   │   │   ├── account.ts   # 账号池生命周期 (serve/start/stop/status)
 │   │   │   │   ├── upgrade.ts   # 自动更新二进制
-│   │   │   │   ├── log-path.ts  # 数据/日志/账号池锁路径
-│   │   │   │   └── paths.ts     # 运行时路径 (PID/端口/日志文件)
-│   │   │   ├── account/                 # pool-only 账号池 Master
-│   │   │   │   ├── main.ts              # 独立监听器入口（无 DB/UI/runtime）
-│   │   │   │   ├── routes.ts            # /v1/* 协议路由（v1/v2）
-│   │   │   │   ├── service.ts           # Master 服务装配 + 用量快照
-│   │   │   │   ├── scheduler.ts         # 选号/续租/容量/冷却/亲和
-│   │   │   │   ├── refresh.ts           # 唯一刷新入口（withAuthLock 事务）
-│   │   │   │   ├── state.ts             # account-pool-state.json 持久化
-│   │   │   │   ├── providers.ts         # ACCOUNT_POOL_PROVIDERS 白名单
-│   │   │   │   └── constants.ts         # 持有上限、租约参数、默认端口
+│   │   │   │   ├── log-path.ts  # 数据/日志路径
+│   │   │   │   └── paths.ts     # 运行时路径 (PID/日志文件)
 │   │   │   ├── core/                    # 运行时抽象层
 │   │   │   │   ├── runtime-manager.ts   # 顶层编排器，路由 repo 到 provider
 │   │   │   │   ├── runtime-client.ts    # 统一会话操作接口 (routes 依赖)
@@ -162,11 +152,11 @@ fourth-spark/
 │   │   │   │   │   ├── credential.ts    # 认证文件读写
 │   │   │   │   │   └── mcp.ts           # opencode.json MCP 注入
 │   │   │   │   └── claude-code/         # Claude Code 运行时 (stdio, 一个子进程/session)
-│   │   │   │       ├── provider.ts      # .mcp.json 注入、binary 检测
+│   │   │   │       ├── provider.ts      # binary 检测、运行时生命周期
 │   │   │   │       ├── client.ts        # StdioRuntimeClient (spawn claude -p)
 │   │   │   │       ├── event-adapter.ts # NDJSON → SSE 事件转换
-│   │   │   │       ├── credential.ts    # Claude 认证文件读写
-│   │   │   │       └── mcp.ts           # .mcp.json MCP 注入
+│   │   │   │       ├── credential.ts    # 空写器（凭证由本机 CLI 独立管理）
+│   │   │   │       └── usage.ts         # 只读 CLI 登录态与 Anthropic OAuth 额度采集
 │   │   │   ├── db/
 │   │   │   │   ├── schema.ts    # Drizzle 表定义 (21 表)
 │   │   │   │   ├── index.ts     # 数据库连接
@@ -178,24 +168,17 @@ fourth-spark/
 │   │   │   │   ├── session-monitor.ts           # 会话状态监控与自动恢复
 │   │   │   │   ├── sync-scheduler.ts            # 每小时全量同步 Issue/PR/Comment/Tag
 │   │   │   │   ├── account-switcher.ts          # 账号切换/冷却（按 provider 参数化）
+│   │   │   │   ├── account-store.ts             # 本地账号增删（单锁写入）
 │   │   │   │   ├── auth-files.ts                # 账号存储：auth.json 凭证条目 + claude-accounts.json
 │   │   │   │   ├── account-providers/           # 账号 Provider 描述符注册表
-│   │   │   │   │   ├── types.ts                 # 描述符与策略接口（oauth/oauth-callback/api-key）
-│   │   │   │   │   ├── auth-json.ts             # v1 凭证适配器（auth.json oauth/api-key 条目）
-│   │   │   │   │   ├── anthropic.ts             # Anthropic (Claude) 描述符
+│   │   │   │   │   ├── types.ts                 # 描述符与策略接口
+│   │   │   │   │   ├── auth-json.ts             # v1 凭证适配器（auth.json api-key 条目）
 │   │   │   │   │   ├── opencode-go.ts           # OpenCode Go 描述符（API Key）
-│   │   │   │   │   ├── openai.ts                # OpenAI (ChatGPT) 描述符（浏览器 OAuth + accountId）
 │   │   │   │   │   └── index.ts                 # 注册表 + DEFAULT_ACCOUNT_PROVIDER
 │   │   │   │   ├── credential-broadcast.ts      # 凭证广播（按 runtime 凭证通道路由）
 │   │   │   │   ├── credential-refresh.ts        # 凭证变更后 dispose account-store 实例
-│   │   │   │   ├── token-refresh.ts             # Anthropic OAuth Token 刷新
-│   │   │   │   ├── claude-usage.ts              # 订阅用量采集（按 provider）
-│   │   │   │   ├── usage-client.ts              # 用量 API 客户端
-│   │   │   │   ├── local-account-pool.ts        # 本地多账号池
-│   │   │   │   ├── lease-client.ts              # Cloud 账号池客户端
-│   │   │   │   ├── lease-keeper.ts              # Lease 续约守护
-│   │   │   │   ├── lease-writer.ts              # Lease 凭证写入
-│   │   │   │   ├── lease-constants.ts           # Lease 常量
+│   │   │   │   ├── claude-usage.ts              # OpenCode Go 订阅用量采集
+│   │   │   │   ├── local-account-pool.ts        # 本地多 Key 轮换池
 │   │   │   │   ├── sensevoice-manager.ts        # SenseVoice 语音转文字模型管理
 │   │   │   │   ├── tls-manager.ts               # 自签 TLS 证书、LAN HTTPS
 │   │   │   │   ├── memory-extractor.ts          # Agent 记忆提取与执行
@@ -208,14 +191,13 @@ fourth-spark/
 │   │   │   │   ├── system-agents.ts             # 内置 Agent 初始化
 │   │   │   │   ├── memory-consolidation.ts      # Agent 记忆合并与归并
 │   │   │   │   ├── log-rotate.ts                # 运行时进程日志轮转
-│   │   │   │   ├── claude-onboard.ts            # Claude OAuth 登录引导 + 账号增删（单锁写入）
 │   │   │   │   ├── api-key-onboard.ts           # API Key 账号添加（校验 → 单锁写入账号与凭证）
 │   │   │   │   ├── child-env.ts                 # 子进程环境变量过滤（黑名单策略）
 │   │   │   │   ├── pagination.ts                # 列表接口分页辅助
 │   │   │   │   ├── validation.ts                # 请求体 Zod 校验辅助
-│   │   │   │   ├── instance-lock.ts             # 心跳启动锁（server.lock / account-pool.lock）
+│   │   │   │   ├── instance-lock.ts             # 心跳启动锁（server.lock）
 │   │   │   │   ├── lockfile.ts                  # 进程锁文件
-│   │   │   │   └── config.ts                    # 环境变量、端口、版本、Worker 配置
+│   │   │   │   └── config.ts                    # 环境变量、端口、版本配置
 │   │   │   ├── mcp/
 │   │   │   │   └── git-tools.ts         # MCP Server: 13 个 Git 平台工具
 │   │   │   ├── routes/                  # Hono 路由 (23 模块)
@@ -234,8 +216,7 @@ fourth-spark/
 │   │   │   │   ├── agents-md.ts         # AGENTS.md 读写 (全局 + 仓库级)
 │   │   │   │   ├── settings.ts          # 全局设置 KV
 │   │   │   │   ├── git-hosts.ts         # Git 平台凭证管理
-│   │   │   │   ├── usage.ts             # 账号与用量 API（按 provider 参数化）
-│   │   │   │   ├── cloud.ts             # Cloud 账号池管理
+│   │   │   │   ├── usage.ts             # 账号与 CLI 额度 API（OpenCode Go / Claude Code / Antigravity / Codex）
 │   │   │   │   ├── transcribe.ts        # 语音转文字 (SenseVoice)
 │   │   │   │   ├── workspaces.ts        # Workspace 管理
 │   │   │   │   ├── analytics.ts          # 费用分析统计
@@ -347,9 +328,8 @@ fourth-spark/
 
 顶层编排器，管理所有已注册的 RuntimeProvider 并路由 repo 生命周期调用：
 
-- **Provider 注册** — `registerProvider()` 注册 OpenCode、Claude Code 等运行时
+- **Provider 注册** — `registerProvider()` 注册 OpenCode、Claude Code、Antigravity、Codex 等运行时
 - **Repo 启动** — 按 `repos.runtimeType` 选择 Provider，调用 `initialize()`，返回 RuntimeClient
-- **Cloud Lease 池** — 管理 LeaseKeeper 生命周期，cloud/local 模式切换
 - **统一接口** — `getClient(repoId)` / `requireClient(repoId)` 让 routes 不关心底层运行时
 
 ### RuntimeClient (`core/runtime-client.ts`)
@@ -400,39 +380,17 @@ routes 依赖的统一会话操作接口，每个 repo 一个实例：
 
 ### AccountSwitcher (`lib/account-switcher.ts`)
 
-账号自动轮换（按 provider 参数化，当前主要服务 Claude 订阅账号）：
+本地多 API Key 账号轮换（按 provider 参数化，服务 OpenCode Go 订阅账号）：
 
-- **Token 刷新** — 通过 provider 描述的刷新策略续期 access_token
 - **冷却机制** — 触发限额的账号进入冷却期，避免反复切换
 - **轮换策略** — 按注册顺序环形选择下一个可用账号
-- **文件同步** — 切换后经 provider 凭证适配器更新认证文件
+- **文件同步** — 切换后经 provider 凭证适配器更新 `auth.json` 并刷新 OpenCode 实例
 
-### AccountProviders (`lib/account-providers/`)
+### AccountProviders 与外部 CLI 额度 (`lib/account-providers/`, `runtimes/*/usage.ts`)
 
-多 provider 账号基础层——每个 provider 注册一个描述符：
-
-- **描述符** — `{ id, label, 凭证适配器, 登录方式, alternateLogins?, 刷新策略, 用量源?, 身份提取?, refreshRuntimesOnSwitch?, removableWhenActive? }`，接口见 `types.ts`；登录方式按 `kind` 判别（`oauth` 粘贴授权码 / `oauth-callback` 浏览器回调 / `oauth-device` 设备码 / `api-key`），`alternateLogins` 承载同一 provider 的额外登录方式，凭证适配器为 `oauth` / `api-key`
-- **已注册 provider** — `anthropic`（Claude，OAuth PKCE）；`opencode-go`（OpenCode Go 订阅，粘贴 API Key，经 models 端点校验、zen usage 采集用量，密钥不轮换）；`openai`（ChatGPT 浏览器 OAuth + 设备码无头登录，凭证带 `accountId`，无公开用量端点）
-- **凭证适配器** — v1 实现读写 OpenCode auth.json 条目（`auth-json.ts`：OAuth 条目 `{type:"oauth",access,refresh,expires,accountId?}`、API Key 条目 `{type:"api",key}`）；v2（SQLite 凭证库）以同一接口替换
-- **注册表** — `index.ts` 的 `getAccountProvider(id)` / `registerAccountProvider`；新增 provider 只需新增描述符模块并注册
-- **凭证路由** — `lib/credential-broadcast.ts` 按 runtime 声明的 `credentialChannel`（`account-store` / `runtime-push`）与 `accountProvider` 绑定做 provider 限定的推送；account-store（opencode runtime）直读 auth.json，runtime-push（claude-code）只接收其绑定 provider 的凭证
-- **账号存储** — `claude-accounts.json` 的 `activeIds: Record<providerId, accountId>` 记录各 provider 的激活账号；旧 `activeId` / `openaiActiveId` 字段在加载时自动迁移；OAuth 账号持久化 refresh/access/expires 与 `accountId`，API Key 账号以 key 作为持久凭证
-- **HTTP 面** — `/api/usage`（`?provider=`）、`/api/usage/switch`（`provider` 可选）、`/api/usage/accounts`（POST 添加 API Key 账号 / DELETE 删除）、`/api/usage/oauth/authorize`（body 的 `method` 可选 `callback` / `device`，默认回调式）、`/api/usage/oauth/:provider/logins/:pendingId`（GET 轮询 / DELETE 取消，设备码追加 `?method=device`）；不带 provider 参数时保持 Anthropic 原契约；worker 模式只改变默认 provider 的账号来源，本地型 provider（opencode-go、openai）照常走本地路径
-- **凭证生效** — opencode 在实例创建时解析 auth.json 并缓存 SDK/语言模型；凭证变更（添加/切换/删除活跃账号）后经 `lib/credential-refresh.ts` 对运行中的 account-store runtime 调用 `POST /instance/dispose` 重建实例状态，新凭证无需重启进程即用于后续会话（进行中的回合可能被中断）。API Key 与声明 `refreshRuntimesOnSwitch` 的 provider（openai）在切换时同样重建；Anthropic 保持原有实时 token 路径
-
-### AccountPool Master (`account/`)
-
-pool-only 账号池服务端——`fourth-spark account serve` 只启动 `/v1/*` 监听器，不加载 DB、Web UI、agent runtime、TLS、migration 或 sync scheduler，因此可与主 server 同机并存：
-
-- **入口** — `account/main.ts` 创建独立 Hono app，挂载池路由与根诊断路由；不使用 `src/index.ts` 的全量启动序列。
-- **模式隔离** — 进程设置 `ACCOUNT_POOL_MASTER=1`，强制 `isWorkerMode()=false`，不会递归连接远端 Master。
-- **路由** — `/v1/health`、`/v1/lease`、`/v1/ratelimit`、`/v1/usage`、`/v1/usage/refresh`；provider 白名单由 `ACCOUNT_POOL_PROVIDERS` 控制（`account/providers.ts`）。
-- **协议** — v1 保持 anthropic 旧契约；v2 增加显式 `provider`、`credential` 凭据包与 `leaseExpiresAt`，仅 v2 返回 `at-capacity`。
-- **调度** — 按 provider 维护租约簿、持有上限、冷却、亲和；`currentAccountId` 幂等续租，`preferredAccountIdPrefix` 点名；sentinel / needsReauth 账号不参与选号。
-- **刷新** — `refresh.ts` 是唯一 lease 刷新入口，`withAuthLock` 覆盖「读取 → 刷新 → 写回」；master 的用量采集跳过刷新；主 server 的用量刷新也走同一把锁并回写旋转后的 token。
-- **状态** — `~/.fourth-spark/account-pool-state.json` 持久化租约/冷却/亲和/Worker 名册；停止时 flush。
-- **生命周期** — `account start` 后台 spawn 并等待 `/v1/health` 就绪；`account stop` 校验进程身份后 SIGTERM/SIGKILL；`account status` 输出池健康与各 provider 账号/租用/需重认证数量。
-- **锁** — pool master 使用独立的 `~/.fourth-spark/account-pool.lock`；主 server 继续使用 `server.lock`，两者互不阻塞。
+- **本地 API Key Provider (`opencode-go`)** — OpenCode Go 订阅账号通过粘贴 API Key 接入，经 `models` 端点校验、`zen usage` 接口采集 5 小时 / 周 / 月用量，通过 `lib/account-store.ts` 与 `auth-json.ts` 管理凭证；凭证变更后经 `lib/credential-refresh.ts` 调用 `POST /instance/dispose` 使运行中的 OpenCode 实例即时生效。
+- **外部 CLI 只读额度采集** — Claude Code（`runtimes/claude-code/usage.ts`）、Antigravity（`runtimes/antigravity/usage.ts`）与 Codex（`runtimes/codex/usage.ts`）的登录态均由各自官方 CLI 管理（`credentialChannel: "external"`）。Fourth Spark 仅执行只读额度探测（如 `claude auth status --json` + 只读读取本机 Keychain/凭证文件访问 Anthropic OAuth Usage API、`agy usage --json`、`codex app-server account/rateLimits/read`），绝不写入、刷新或推送凭证。
+- **HTTP 面** — `/api/usage/claude-code`、`/api/usage/antigravity`、`/api/usage/codex`（均支持 `?refresh=1`）提供三套外部 CLI 的单账号余量查询；`/api/usage`、`/api/usage/switch`、`/api/usage/accounts`（POST/DELETE）服务 OpenCode Go 本地多 Key 管理。
 
 ### SenseVoice (`lib/sensevoice-manager.ts`)
 

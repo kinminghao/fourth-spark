@@ -60,10 +60,9 @@ fourth-spark start              # 拉起 PostgreSQL + 后台启动
 
 ### 6. 账号额度、安全边界与自托管运维
 
-- **多供应商账号与额度管理** — 在设置页面集中管理各运行时的账号接入与用量配额：
-  - **[OpenCode Go 账号](docs/features/opencode-go-accounts.md)**（API Key 接入与 5 小时 / 周 / 月用量窗口）
-  - **[OpenAI (ChatGPT) 账号](docs/features/openai-accounts.md)**（浏览器 OAuth 或无头设备码登录）
-  - **Antigravity 与 Codex 额度面板**（实时查看各模型配额与状态）
+- **多供应商账号与额度管理** — 在设置页面及侧边栏左下角「套餐额度」浮窗中查看各本机 CLI 额度与订阅账号：
+  - **Claude Code / Antigravity / Codex 额度面板**（只读采集本机 `claude`、`agy`、`codex` CLI 当前已登录单账号的窗口配额余量，不修改或刷新 CLI 凭证）
+  - **[OpenCode Go 账号](docs/features/opencode-go-accounts.md)**（API Key 接入、切换/删除与 5 小时 / 周 / 月用量窗口）
 - **安全边界控制** — 支持 Antigravity Bypass 自动审批模式，并为 Antigravity / Codex 提供可配置的 **高危命令黑名单**（支持字符串与正则规则，防止误执行危险命令）。
 - **[智能运维](docs/features/smart-ops.md)** — 会话中断自动恢复、输出截断自动续写（带停滞检测）、空响应自动重试、每小时自动同步 Git 平台数据，以及桌面通知提醒。
 - **费用分析与基础设施** — Analytics 仪表盘按时间、仓库、Agent 维度统计 Token 与费用趋势；TLS Manager 自动签发自签证书提供局域网 HTTPS（`:3443`）访问；内置 `/api/doc` Scalar 交互式 OpenAPI 文档；全量业务数据存入 PostgreSQL（**26 张表**，详见 [数据持久化](docs/features/data-persistence.md)）。
@@ -83,7 +82,7 @@ Server (Bun + Hono :3000 / LAN HTTPS :3443)
     ├── SessionMonitor ────── 状态监控 / 截断续写 / 空响应重试 / 停滞检测
     ├── WorkspaceManager ──── Git Worktree 分支级隔离与生命周期管理
     ├── MCP Server ────────── 32 个内置工具（跨仓库检索 · Issue · PR · 定时任务 · 集群委派）
-    ├── AccountUsage ──────── 多供应商账号接入与额度聚合（OpenCode Go · OpenAI · Antigravity · Codex）
+    ├── AccountUsage ──────── 本地 CLI 额度只读采集（Claude Code · Antigravity · Codex）与 OpenCode Go 账号管理
     ├── SyncScheduler ─────── 每小时自动同步 GitHub / Gitea / GitLab 数据
     ├── SenseVoice & TLS ──── 本地离线语音识别 · 自签 LAN HTTPS 证书
     └── PostgreSQL ────────── 26 张表全量持久化 + pg_trgm 跨仓库全文索引
@@ -97,8 +96,6 @@ fourth-spark serve              同上（显式子命令）
 fourth-spark start [--port N]   后台启动（含 PostgreSQL，默认端口 3000）
 fourth-spark stop               停止所有服务
 fourth-spark status             查看运行状态
-fourth-spark account serve|start|stop|status [--port N] [--host H]
-                                pool-only 账号池 Master（默认 127.0.0.1:8787，可与主 server 并存）
 fourth-spark upgrade [--canary] [--force]  检查并更新到最新版本
 ```
 
@@ -143,7 +140,5 @@ make dev      # 启动 Server (:3000) + Web (:5173)
 | [指挥官编排](docs/features/commander.md) | 角色边界、人工审批闸门（L0–L3）、全局控制室、委派契约与熔断 |
 | [Session 管理](docs/features/session-management.md) | 生命周期、Issue/PR 关联、Workspace 绑定、数据同步 |
 | [智能运维](docs/features/smart-ops.md) | 截断续写、空响应重试、账号轮换、通知系统、参数配置 |
-| [Cloud 账号池](docs/features/cloud-account-pool.md) | Lease 协议、LeaseKeeper、Rate Limit 上报、模式切换 |
 | [OpenCode Go 账号](docs/features/opencode-go-accounts.md) | API Key 接入、切号/删除、用量窗口、运行时感知 |
-| [OpenAI (ChatGPT) 账号](docs/features/openai-accounts.md) | 浏览器 OAuth / 设备码无头、accountId 凭证、切号/删除、运行时感知 |
 | [数据持久化](docs/features/data-persistence.md) | PostgreSQL Schema、同步机制、迁移流程、索引策略 |

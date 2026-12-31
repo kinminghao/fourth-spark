@@ -238,24 +238,6 @@ fourth-spark/
 - PostgreSQL 容器状态
 - Server HTTP 可达性
 
-### `fourth-spark account <serve|start|stop|status> [--port PORT] [--host HOST]`
-
-pool-only 账号池 Master：只启动 `/v1/*` 监听器，不加载 DB、Web UI、agent runtime、TLS、migration 或 sync scheduler，因此可与主 fourth-spark server 同机并存。
-
-- `serve` — 前台启动；默认 `127.0.0.1:8787`
-- `start` — 后台启动，等待 `/v1/health` 就绪后返回；使用独立的 `account.pid` / `account.port` / `account.log`
-- `stop` — 停止后台实例；也能通过启动锁定位并停止前台实例
-- `status` — 池健康、监听地址、各 provider 账号 / 租用 / 需重认证数量
-
-部署约束：
-
-- 默认只绑 `127.0.0.1`；跨机访问需显式 `--host 0.0.0.0` 或具体网卡地址，并放在 Tailscale / 内网 ACL / 反向代理之后（池协议没有应用层认证）。
-- pool master 使用独立的 `~/.fourth-spark/account-pool.lock`，主 server 使用 `server.lock`，两者可以同时运行。
-- 同一个 provider 只能有一个本地刷新者：主 server 在本地使用某 provider 时，不要把它加入 `ACCOUNT_POOL_PROVIDERS`；或让主 server 以 Worker 模式租用该 provider。
-- master 主机必须持有真实账号 refresh token；曾作为 Worker 运行的机器需要重新登录账号后才能发号。
-- 不要与外部 `claude-accounts-pool` 同时管理同一份账号文件。
-- 账号管理仍由主 server 的 Web UI 负责（同一 HOME / 同一账号文件）；pool master 本身无 UI。
-
 ### `fourth-spark upgrade`
 
 检查并更新到最新版本：
@@ -279,16 +261,6 @@ pool-only 账号池 Master：只启动 `/v1/*` 监听器，不加载 DB、Web UI
 | `DEFAULT_VARIANT` | `max` | 默认模型变体 |
 | `STATIC_DIR` | `{二进制目录}/public` | 前端静态文件目录 |
 | `APP_VERSION` | git commit hash | 版本号（构建时注入） |
-
-### 账号池 Master
-
-| 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `ACCOUNT_POOL_PORT` | `8787` | pool-only 监听端口（由 `account serve --port` 设置） |
-| `ACCOUNT_POOL_HOST` | `127.0.0.1` | pool-only 绑定地址（由 `account serve --host` 设置） |
-| `ACCOUNT_POOL_PROVIDERS` | 全部已注册 provider | 允许发号的 provider 白名单，逗号分隔 |
-| `ACCOUNT_POOL_STATE_PATH` | `~/.fourth-spark/account-pool-state.json` | 租约/冷却/亲和状态文件 |
-| `ACCOUNT_POOL_READY_TIMEOUT_MS` | `120000` | `account start` 等待就绪的超时 |
 
 ### 数据库
 
