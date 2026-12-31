@@ -2,20 +2,24 @@ import { execFileSync, execSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { DATA_DIR, LOG_DIR } from "./log-path"
+import { DATA_DIR, getDataDir, getLogDir, getLogFile, LOG_DIR } from "./log-path"
 
-export { DATA_DIR }
+export { DATA_DIR, getDataDir, getLogDir, getLogFile, LOG_DIR }
 
 const MIN_OPENCODE_VERSION = "1.4.0"
 
-export const PID_FILE = join(DATA_DIR, "fourth-spark.pid")
-export const LOG_FILE = process.env.FOURTH_SPARK_LOG_FILE ?? join(LOG_DIR, "server.log")
+export function getPidFile(env: Record<string, string | undefined> = process.env): string {
+  return join(getDataDir(env), "fourth-spark.pid")
+}
+
+export const PID_FILE = getPidFile()
+export const LOG_FILE = getLogFile()
 
 /** Single log file size cap in bytes (5 MB). */
 export const MAX_LOG_BYTES = 5 * 1024 * 1024
 
-export function ensureDataDir(): void {
-  mkdirSync(LOG_DIR, { recursive: true })
+export function ensureDataDir(env: Record<string, string | undefined> = process.env): void {
+  mkdirSync(getLogDir(env), { recursive: true })
 }
 
 export function isProcessRunning(pid: number): boolean {
@@ -81,6 +85,7 @@ export function getDockerComposeCmd(): string[] | null {
 
 type DependencyCheckOptions = {
   checkRuntimes?: boolean
+  requireDocker?: boolean
 }
 
 function isVersionTooOld(raw: string, minimum: string): boolean {
@@ -148,7 +153,7 @@ export async function ensureDependencies(options: DependencyCheckOptions = {}): 
     errors.push("git is not installed\n" + "  Install: https://git-scm.com/downloads")
   }
 
-  if (!process.env.DATABASE_URL) {
+  if (options.requireDocker && !process.env.DATABASE_URL) {
     let dockerOk = false
     try {
       execSync("docker --version", { stdio: "pipe" })

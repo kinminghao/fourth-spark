@@ -23,6 +23,7 @@ import { repos, sessions } from "../../db/schema"
 import { syncMessagesList, syncSessionsList } from "../../db/sync"
 import { childEnv } from "../../lib/child-env"
 import {
+  getServerPort,
   OPENCODE_POLL_INTERVAL_MS,
   OPENCODE_POLL_TIMEOUT_MS,
   OPENCODE_PORT_BASE,
@@ -130,7 +131,8 @@ async function waitForReady(port: number, timeoutMs = OPENCODE_READY_TIMEOUT_MS)
 // Factory
 // ---------------------------------------------------------------------------
 
-export function createOpenCodeProvider(serverPort: number): RuntimeProvider {
+export function createOpenCodeProvider(serverPort: number | (() => number) = getServerPort): RuntimeProvider {
+  const resolveServerPort = typeof serverPort === "function" ? serverPort : () => serverPort
   const managed = new Map<string, ManagedRepo>()
   const startingLocks = new Map<string, Promise<RuntimeClient>>()
   let adoptionPromise: Promise<Map<string, PidRecord>> | undefined
@@ -294,7 +296,7 @@ export function createOpenCodeProvider(serverPort: number): RuntimeProvider {
   async function spawnOpenCode(repoId: string, localPath: string, port: number): Promise<ManagedRepo> {
     logger.info({ repoId, localPath, port }, "spawning opencode serve")
 
-    injectMcpConfig(localPath, repoId, serverPort)
+    injectMcpConfig(localPath, repoId, resolveServerPort())
 
     mkdirSync(PID_DIR, { recursive: true })
     const logFd = getRotatingLogFd()

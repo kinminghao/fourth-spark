@@ -1,32 +1,64 @@
 import { Writable } from "node:stream"
 import type { MiddlewareHandler } from "hono"
 import { pino } from "pino"
-import { LOG_FILE } from "../cli/paths"
-import { initRotatingLog, writeRotatingLog } from "../lib/log-rotate"
+import { getLogFile } from "../cli/log-path"
+import { closeRotatingLog, getRotatingLogPath, initRotatingLog, writeRotatingLog } from "../lib/log-rotate"
 
-function createRotatingDestination(): Writable {
-  initRotatingLog(LOG_FILE)
+function isManagedByDesktop(env: Record<string, string | undefined> = process.env): boolean {
+  return env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1"
+}
+
+/**
+ * Lazily-initialized rotating file stream.
+ * Does NOT create directories or open file descriptors at module import time;
+ * resolves `getLogFile()` (honoring `FOURTH_SPARK_DATA_DIR`) on first write.
+ * When `FOURTH_SPARK_MANAGED_BY_DESKTOP=1`, never writes ordinary logs to stdout.
+ */
+function createLazyDestination(): Writable {
   return new Writable({
     write(chunk: Buffer, _encoding, callback) {
+      let wroteToFile = false
       try {
+        const targetLogFile = getLogFile()
+        if (getRotatingLogPath() !== targetLogFile) {
+          initRotatingLog(targetLogFile)
+        }
         writeRotatingLog(chunk)
-        callback()
-      } catch (err) {
-        callback(err instanceof Error ? err : new Error(String(err)))
+        wroteToFile = true
+      } catch {
+        // If log file creation/write fails (e.g. read-only HOME or restricted
+        // environment), fall back to stderr rather than crashing callers;
+        // never write ordinary logs to stdout.
+        process.stderr.write(chunk)
       }
+
+      // In desktop-managed mode, if developer requested pretty/console logs,
+      // mirror to stderr instead of stdout to protect the stdout handshake protocol.
+      if (wroteToFile && isManagedByDesktop() && process.env.LOG_PRETTY === "1") {
+        process.stderr.write(chunk)
+      }
+      callback()
     },
   })
 }
 
 function createLogger() {
   const level = process.env.LOG_LEVEL ?? "info"
-  if (process.env.LOG_PRETTY === "1") {
+  if (process.env.LOG_PRETTY === "1" && !isManagedByDesktop()) {
     return pino({
       level,
       transport: { target: "pino-pretty", options: { colorize: true } },
     })
   }
-  return pino({ level }, createRotatingDestination())
+  return pino({ level }, createLazyDestination())
+}
+
+/**
+ * Close any open rotating log descriptor so the next log write binds to the
+ * updated `FOURTH_SPARK_DATA_DIR` / `FOURTH_SPARK_LOG_FILE`.
+ */
+export function reconfigureLogger(): void {
+  closeRotatingLog()
 }
 
 export const logger = createLogger()

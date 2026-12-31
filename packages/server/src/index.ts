@@ -3,24 +3,27 @@ import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { apiReference } from "@scalar/hono-api-reference"
 import { Hono } from "hono"
+import { getDataDir } from "./cli/log-path"
 import { initRegistry } from "./core/registry"
+import { type EmbeddedPgProgressEvent, type EmbeddedPostgresHandle, startEmbeddedPostgres } from "./db/embedded-pg"
+import { closeDb, initDb } from "./db/index"
 import { DatabaseDowngradeError, runMigrations } from "./db/migrate"
 import { ensureCommanderWorkspace } from "./lib/commander-service"
-import { BIND_HOST, PORT } from "./lib/config"
+import { getBindHost, getServerPort, setServerPort } from "./lib/config"
 import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
-import { acquireInstanceLock } from "./lib/instance-lock"
+import { acquireInstanceLock, type InstanceLock } from "./lib/instance-lock"
 import { qualifyRemoteRepoPayload } from "./lib/peers/federation"
 import { isPeerForwardedRequest, peerManager } from "./lib/peers/peer-manager"
 import { flushPendingAssetPush, initAssetSyncHooks } from "./lib/peers/sync-engine"
 import { parseQualifiedId } from "./lib/peers/types"
-import { runtimeManager } from "./lib/process-manager"
+import { initRuntimeProviders, runtimeManager } from "./lib/process-manager"
 import { startScheduledTaskEngine, stopScheduledTaskEngine } from "./lib/scheduled-task-service"
 import { resolveStaticAssetSource, serveStaticRequest } from "./lib/static-assets"
 import { startSyncScheduler, stopSyncScheduler } from "./lib/sync-scheduler"
 import { seedSystemAgents } from "./lib/system-agents"
 import { corsMiddleware } from "./middleware/cors"
 import { onError } from "./middleware/errors"
-import { logger, requestLogger } from "./middleware/logger"
+import { logger, reconfigureLogger, requestLogger } from "./middleware/logger"
 import { generateOpenApiSpec } from "./openapi/index"
 import { agentMemoryRoutes, agentSessionRoutes } from "./routes/agent-memories"
 import { agents } from "./routes/agents"
@@ -56,260 +59,406 @@ import { tagRoutes } from "./routes/tags"
 import { usageRoutes } from "./routes/usage"
 import { workRoutes } from "./routes/work"
 import { workspaceRoutes } from "./routes/workspaces"
-import "./db/index"
 
-const app = new Hono()
+export interface StartServerOptions {
+  port?: number
+  host?: string
+  dataDir?: string
+  databaseUrl?: string
+  managedByDesktop?: boolean
+  skipSignalHandlers?: boolean
+  onPgProgress?: (event: EmbeddedPgProgressEvent) => void
+}
 
-app.use("*", corsMiddleware)
-app.use("*", requestLogger)
-app.onError(onError)
+export interface RunningServer {
+  port: number
+  host?: string
+  dbMode: "external" | "embedded"
+  pgPort?: number
+  databaseUrl: string
+  stop: (signal?: string) => Promise<void>
+}
 
-// Authenticate peer-to-peer forwarded requests (except handshake which verifies body.token).
-app.use("/api/*", async (c, next) => {
-  if (!isPeerForwardedRequest(c.req.raw)) return next()
-  const path = new URL(c.req.url).pathname
-  if (path === "/api/peers/handshake") return next()
-  const auth = await peerManager.verifyIncomingPeerAuth(c.req.raw)
-  if (!auth.ok) {
-    return c.json({ error: "Unauthorized peer request" }, 401)
-  }
-  return next()
-})
+export function createApp(): Hono {
+  const app = new Hono()
 
-// Transparently proxy per-repo routes targeting a remote peer (repoId = peer~<peerId>~<remoteRepoId>).
-async function proxyQualifiedRepoMiddleware(
-  c: { req: { param: (name: string) => string; raw: Request; url: string } },
-  next: () => Promise<void>,
-) {
-  const rawRepoId = c.req.param("repoId")
-  const parsed = parseQualifiedId(rawRepoId)
-  if (!parsed) return next()
-  const reqUrl = new URL(c.req.url)
-  const encodedRaw = encodeURIComponent(rawRepoId)
-  let rewrittenPath = reqUrl.pathname
-  if (rewrittenPath.includes(`/api/repos/${encodedRaw}`)) {
-    rewrittenPath = rewrittenPath.replace(
-      `/api/repos/${encodedRaw}`,
-      `/api/repos/${encodeURIComponent(parsed.innerId)}`,
+  app.use("*", corsMiddleware)
+  app.use("*", requestLogger)
+  app.onError(onError)
+
+  // Authenticate peer-to-peer forwarded requests (except handshake which verifies body.token).
+  app.use("/api/*", async (c, next) => {
+    if (!isPeerForwardedRequest(c.req.raw)) return next()
+    const path = new URL(c.req.url).pathname
+    if (path === "/api/peers/handshake") return next()
+    const auth = await peerManager.verifyIncomingPeerAuth(c.req.raw)
+    if (!auth.ok) {
+      return c.json({ error: "Unauthorized peer request" }, 401)
+    }
+    return next()
+  })
+
+  // Transparently proxy per-repo routes targeting a remote peer (repoId = peer~<peerId>~<remoteRepoId>).
+  async function proxyQualifiedRepoMiddleware(
+    c: { req: { param: (name: string) => string; raw: Request; url: string } },
+    next: () => Promise<void>,
+  ) {
+    const rawRepoId = c.req.param("repoId")
+    const parsed = parseQualifiedId(rawRepoId)
+    if (!parsed) return next()
+    const reqUrl = new URL(c.req.url)
+    const encodedRaw = encodeURIComponent(rawRepoId)
+    let rewrittenPath = reqUrl.pathname
+    if (rewrittenPath.includes(`/api/repos/${encodedRaw}`)) {
+      rewrittenPath = rewrittenPath.replace(
+        `/api/repos/${encodedRaw}`,
+        `/api/repos/${encodeURIComponent(parsed.innerId)}`,
+      )
+    } else {
+      rewrittenPath = rewrittenPath.replace(
+        `/api/repos/${rawRepoId}`,
+        `/api/repos/${encodeURIComponent(parsed.innerId)}`,
+      )
+    }
+    // Ensure freshly created/updated Custom Agents are pushed before creating a remote session
+    if (c.req.raw.method.toUpperCase() === "POST" && rewrittenPath.endsWith("/sessions")) {
+      await flushPendingAssetPush()
+    }
+    return peerManager.proxyRequestToPeer(parsed.peerId, `${rewrittenPath}${reqUrl.search}`, c.req.raw, (json, peer) =>
+      qualifyRemoteRepoPayload(json, peer.id, peer.name, rawRepoId, parsed.innerId),
     )
-  } else {
-    rewrittenPath = rewrittenPath.replace(`/api/repos/${rawRepoId}`, `/api/repos/${encodeURIComponent(parsed.innerId)}`)
   }
-  // Ensure freshly created/updated Custom Agents are pushed before creating a remote session
-  if (c.req.raw.method.toUpperCase() === "POST" && rewrittenPath.endsWith("/sessions")) {
-    await flushPendingAssetPush()
-  }
-  return peerManager.proxyRequestToPeer(parsed.peerId, `${rewrittenPath}${reqUrl.search}`, c.req.raw, (json, peer) =>
-    qualifyRemoteRepoPayload(json, peer.id, peer.name, rawRepoId, parsed.innerId),
+  app.use("/api/repos/:repoId", proxyQualifiedRepoMiddleware)
+  app.use("/api/repos/:repoId/*", proxyQualifiedRepoMiddleware)
+
+  // ---------------------------------------------------------------------------
+  // OpenAPI documentation
+  // ---------------------------------------------------------------------------
+  let cachedSpec: ReturnType<typeof generateOpenApiSpec> | null = null
+  app.get("/api/doc.json", (c) => {
+    if (!cachedSpec) cachedSpec = generateOpenApiSpec()
+    return c.json(cachedSpec as unknown as Record<string, unknown>)
+  })
+  app.get(
+    "/api/doc",
+    apiReference({
+      spec: { url: "/api/doc.json" },
+      pageTitle: "Fourth Spark API",
+      theme: "kepler",
+    }),
   )
-}
-app.use("/api/repos/:repoId", proxyQualifiedRepoMiddleware)
-app.use("/api/repos/:repoId/*", proxyQualifiedRepoMiddleware)
 
-// ---------------------------------------------------------------------------
-// OpenAPI documentation
-// ---------------------------------------------------------------------------
-let cachedSpec: ReturnType<typeof generateOpenApiSpec> | null = null
-app.get("/api/doc.json", (c) => {
-  if (!cachedSpec) cachedSpec = generateOpenApiSpec()
-  return c.json(cachedSpec as unknown as Record<string, unknown>)
-})
-app.get(
-  "/api/doc",
-  apiReference({
-    spec: { url: "/api/doc.json" },
-    pageTitle: "Fourth Spark API",
-    theme: "kepler",
-  }),
-)
+  // ---------------------------------------------------------------------------
+  // Global routes
+  // ---------------------------------------------------------------------------
+  app.route("/api/repos", repoRoutes)
+  app.route("/api/peers", peerRoutes)
+  app.route("/api/commander", commanderRoutes)
+  app.route("/api/delegations", delegationRoutes)
+  app.route("/api/runtimes", runtimeRoutes)
+  app.route("/api/fs", fsRoutes)
+  app.route("/api/settings", settingsRoutes)
+  app.route("/api/git-hosts", gitHostRoutes)
+  app.route("/api/health", health)
+  app.route("/api/usage", usageRoutes)
+  app.route("/api/analytics", analyticsRoutes)
+  app.route("/api/inbox", inboxRoutes)
+  app.route("/api/work", workRoutes)
+  app.route("/api/dev", devRoutes)
+  app.route("/api/run", runRoutes)
+  app.route("/api/board", boardRoutes)
+  app.route("/api/scheduled-tasks", scheduledTaskRoutes)
+  app.route("/api/search", searchRoutes)
+  app.route("/api/agents-md", globalAgentsMd)
+  app.route("/api/base-agents", baseAgents)
+  app.route("/api/custom-agents", globalCustomAgents)
+  app.route("/api/custom-agents/:agentId/memories", agentMemoryRoutes)
+  app.route("/api/custom-agents/:agentId/sessions", agentSessionRoutes)
+  app.route("/api/prompt-fragments", globalFragments)
+  app.route("/api/repos", repoAgentsMd)
 
-// ---------------------------------------------------------------------------
-// Global routes
-// ---------------------------------------------------------------------------
-app.route("/api/repos", repoRoutes)
-app.route("/api/peers", peerRoutes)
-app.route("/api/commander", commanderRoutes)
-app.route("/api/delegations", delegationRoutes)
-app.route("/api/runtimes", runtimeRoutes)
-app.route("/api/fs", fsRoutes)
-app.route("/api/settings", settingsRoutes)
-app.route("/api/git-hosts", gitHostRoutes)
-app.route("/api/health", health)
-app.route("/api/usage", usageRoutes)
-app.route("/api/analytics", analyticsRoutes)
-app.route("/api/inbox", inboxRoutes)
-app.route("/api/work", workRoutes)
-app.route("/api/dev", devRoutes)
-app.route("/api/run", runRoutes)
-app.route("/api/board", boardRoutes)
-app.route("/api/scheduled-tasks", scheduledTaskRoutes)
-app.route("/api/search", searchRoutes)
-app.route("/api/agents-md", globalAgentsMd)
-app.route("/api/base-agents", baseAgents)
-app.route("/api/custom-agents", globalCustomAgents)
-app.route("/api/custom-agents/:agentId/memories", agentMemoryRoutes)
-app.route("/api/custom-agents/:agentId/sessions", agentSessionRoutes)
-app.route("/api/prompt-fragments", globalFragments)
-app.route("/api/repos", repoAgentsMd)
+  // ---------------------------------------------------------------------------
+  // Per-repo routes — all nested under /api/repos/:repoId/
+  // ---------------------------------------------------------------------------
+  const repoScoped = new Hono()
 
-// ---------------------------------------------------------------------------
-// Per-repo routes — all nested under /api/repos/:repoId/
-// ---------------------------------------------------------------------------
-const repoScoped = new Hono()
+  // Sessions + events share the sessions base path (events owns /:id/events).
+  repoScoped.route("/sessions", sessions)
+  repoScoped.route("/sessions", events)
+  repoScoped.route("/events", globalEvents)
+  repoScoped.route("/agents", agents)
+  repoScoped.route("/custom-agents", repoCustomAgents)
+  repoScoped.route("/prompt-fragments", repoFragments)
+  repoScoped.route("/models", modelRoutes)
+  repoScoped.route("/issues", issueRoutes)
+  repoScoped.route("/tags", tagRoutes)
+  repoScoped.route("/milestones", milestoneRoutes)
+  repoScoped.route("/pulls", pullRoutes)
+  repoScoped.route("/mcp", mcpRoute)
+  repoScoped.route("/health", repoHealth)
+  repoScoped.route("/workspaces", workspaceRoutes)
 
-// Sessions + events share the sessions base path (events owns /:id/events).
-repoScoped.route("/sessions", sessions)
-repoScoped.route("/sessions", events)
-repoScoped.route("/events", globalEvents)
-repoScoped.route("/agents", agents)
-repoScoped.route("/custom-agents", repoCustomAgents)
-repoScoped.route("/prompt-fragments", repoFragments)
-repoScoped.route("/models", modelRoutes)
-repoScoped.route("/issues", issueRoutes)
-repoScoped.route("/tags", tagRoutes)
-repoScoped.route("/milestones", milestoneRoutes)
-repoScoped.route("/pulls", pullRoutes)
-repoScoped.route("/mcp", mcpRoute)
-repoScoped.route("/health", repoHealth)
-repoScoped.route("/workspaces", workspaceRoutes)
+  app.route("/api/repos/:repoId", repoScoped)
 
-app.route("/api/repos/:repoId", repoScoped)
+  // ---------------------------------------------------------------------------
+  // Static file serving (production build)
+  // ---------------------------------------------------------------------------
+  const staticSource = resolveStaticAssetSource()
 
-// ---------------------------------------------------------------------------
-// Static file serving (production build)
-// ---------------------------------------------------------------------------
-const staticSource = resolveStaticAssetSource()
+  if (staticSource.mode !== "none") {
+    if (staticSource.mode === "embedded") {
+      logger.info({ mode: "embedded", assets: Object.keys(staticSource.assets).length }, "serving static frontend")
+    } else {
+      logger.info({ mode: "disk", dir: staticSource.dir, reason: staticSource.reason }, "serving static frontend")
+    }
 
-if (staticSource.mode !== "none") {
-  if (staticSource.mode === "embedded") {
-    logger.info({ mode: "embedded", assets: Object.keys(staticSource.assets).length }, "serving static frontend")
+    app.get("*", async (c) => {
+      const response = await serveStaticRequest(staticSource, new URL(c.req.url).pathname)
+      return response ?? c.notFound()
+    })
   } else {
-    logger.info({ mode: "disk", dir: staticSource.dir, reason: staticSource.reason }, "serving static frontend")
+    app.get("/", (c) => c.json({ name: "fourth-spark server", status: "ok" }))
   }
 
-  app.get("*", async (c) => {
-    const response = await serveStaticRequest(staticSource, new URL(c.req.url).pathname)
-    return response ?? c.notFound()
-  })
-} else {
-  app.get("/", (c) => c.json({ name: "fourth-spark server", status: "ok" }))
+  return app
 }
 
-// ---------------------------------------------------------------------------
-// Startup — sync database schema, then spawn opencode for all repos
-// ---------------------------------------------------------------------------
-const _registry = initRegistry()
-const instanceLock = await acquireInstanceLock("serve", {
-  port: PORT,
-  ...(BIND_HOST ? { host: BIND_HOST } : {}),
-}).catch((err) => {
-  logger.fatal({ err }, "startup blocked by instance lock")
-  console.error(err instanceof Error ? err.message : String(err))
-  process.exit(1)
-})
+/**
+ * Start the Fourth Spark server following strict initialization order:
+ * 1. Acquire single-instance lock (prevents concurrent dual embedded PG on same $PGDATA)
+ * 2. Resolve DB mode: external DATABASE_URL or managed embedded PG 16
+ * 3. initDb(effectiveUrl) -> runMigrations(effectiveUrl) (blocks on DatabaseDowngradeError)
+ * 4. seedSystemAgents(), ensureCommanderWorkspace(), initRegistry()
+ * 5. Bun.serve -> setServerPort(actualPort) -> initRuntimeProviders(actualPort) -> update lock
+ * 6. runtimeManager.startAll(), schedulers, peerManager.start()
+ *
+ * Shutdown executes in exact reverse order, terminating embedded PG via SIGINT (Fast Shutdown).
+ */
+export async function startServer(options: StartServerOptions = {}): Promise<RunningServer> {
+  if (options.dataDir) {
+    process.env.FOURTH_SPARK_DATA_DIR = resolve(options.dataDir)
+    reconfigureLogger()
+  }
+  if (options.managedByDesktop) {
+    process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = "1"
+    reconfigureLogger()
+  }
+  if (options.databaseUrl) {
+    process.env.DATABASE_URL = options.databaseUrl
+  }
 
-logger.info({ port: PORT }, "fourth-spark server starting")
+  const requestedPort = options.port ?? getServerPort()
+  const bindHost = options.host ?? getBindHost()
+  const dataDir = getDataDir()
 
-// Ordered startup: migrations MUST complete before any DB queries.
-async function startup() {
-  // 1. Sync database schema — dev mode pushes directly, prod applies SQL migrations.
-  const drizzleConfigPath = resolve("./drizzle.config.ts")
-  if (existsSync(drizzleConfigPath)) {
-    try {
-      execSync("bunx drizzle-kit push --force", {
-        cwd: resolve("./"),
-        stdio: "pipe",
-        timeout: 30_000,
+  // Step 1: Acquire single-instance lock BEFORE starting embedded PostgreSQL.
+  let instanceLock: InstanceLock
+  try {
+    instanceLock = await acquireInstanceLock("serve", {
+      port: requestedPort,
+      ...(bindHost ? { host: bindHost } : {}),
+    })
+  } catch (err) {
+    logger.fatal({ err }, "startup blocked by instance lock")
+    throw err
+  }
+
+  let embeddedPg: EmbeddedPostgresHandle | null = null
+  let httpServer: ReturnType<typeof Bun.serve<WsClientData>> | null = null
+  let schedulersStarted = false
+  let runtimesStarted = false
+  let shutdownPromise: Promise<void> | null = null
+
+  const stopAll = async (signal = "STOP", keepOpencode = false): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise
+    shutdownPromise = (async () => {
+      logger.info({ signal }, "shutting down fourth-spark server")
+
+      if (schedulersStarted) {
+        stopSyncScheduler()
+        stopScheduledTaskEngine()
+        stopDelegationMonitor()
+        peerManager.stop()
+      }
+
+      eventWsHub.closeAll()
+
+      if (runtimesStarted && !keepOpencode) {
+        await Promise.race([runtimeManager.stopAll(), new Promise<void>((r) => setTimeout(r, 10_000))])
+      }
+
+      if (httpServer) {
+        httpServer.stop(true)
+        httpServer = null
+      }
+
+      await closeDb().catch((err) => {
+        logger.warn({ err }, "error while closing database pool")
       })
-      logger.info("database schema synced (dev mode)")
-    } catch (err) {
-      logger.warn({ err }, "schema push failed — continuing with existing schema")
+
+      if (embeddedPg) {
+        logger.info(
+          { pid: embeddedPg.pid, port: embeddedPg.port },
+          "stopping embedded PostgreSQL (SIGINT fast shutdown)",
+        )
+        await embeddedPg.stop().catch((err) => {
+          logger.warn({ err }, "error while stopping embedded PostgreSQL")
+        })
+        embeddedPg = null
+      }
+
+      await instanceLock.release().catch(() => undefined)
+    })()
+    return shutdownPromise
+  }
+
+  try {
+    logger.info({ requestedPort, dataDir }, "fourth-spark server starting")
+
+    // Step 2: Resolve database mode (external vs managed embedded PG 16).
+    const explicitUrl = options.databaseUrl?.trim() || process.env.DATABASE_URL?.trim()
+    let dbMode: "external" | "embedded"
+    let effectiveUrl: string
+    let pgPort: number | undefined
+
+    if (explicitUrl) {
+      dbMode = "external"
+      effectiveUrl = explicitUrl
+      logger.info({ dbMode }, "using external PostgreSQL from DATABASE_URL")
+    } else {
+      dbMode = "embedded"
+      embeddedPg = await startEmbeddedPostgres({
+        dataDir,
+        onProgress: options.onPgProgress,
+      })
+      pgPort = embeddedPg.port
+      effectiveUrl = embeddedPg.connectionUrl
+      process.env.DATABASE_URL = effectiveUrl
+      logger.info({ dbMode, pgPort, pgPid: embeddedPg.pid }, "embedded PostgreSQL started")
     }
-  } else {
+
+    // Step 3: Initialize DB pool & apply schema migrations.
+    initDb(effectiveUrl)
+
+    const drizzleConfigPath = resolve("./drizzle.config.ts")
+    if (existsSync(drizzleConfigPath) && process.env.FOURTH_SPARK_FORCE_MIGRATIONS !== "1") {
+      try {
+        execSync("bunx drizzle-kit push --force", {
+          cwd: resolve("./"),
+          stdio: "pipe",
+          timeout: 30_000,
+          env: { ...process.env, DATABASE_URL: effectiveUrl },
+        })
+        logger.info("database schema synced (dev mode)")
+      } catch (err) {
+        logger.warn({ err }, "schema push failed — continuing with existing schema")
+      }
+    } else {
+      try {
+        const ran = await runMigrations(effectiveUrl, {
+          pgBinDir: embeddedPg?.binDir,
+          dataDir,
+        })
+        if (ran) logger.info("database migrations applied")
+      } catch (err) {
+        if (err instanceof DatabaseDowngradeError) {
+          throw err
+        }
+        logger.warn({ err }, "migration failed — continuing with existing schema")
+      }
+    }
+
+    // Step 4: Core DB seeds & registry initialization.
+    initRegistry()
+
     try {
-      const ran = await runMigrations()
-      if (ran) logger.info("database migrations applied")
+      await seedSystemAgents()
+      logger.info("system agents seeded")
     } catch (err) {
-      if (err instanceof DatabaseDowngradeError) {
-        throw err
-      }
-      logger.warn({ err }, "migration failed — continuing with existing schema")
+      logger.error({ err }, "failed to seed system agents after retries — continuing")
     }
-  }
 
-  try {
-    await seedSystemAgents()
-    logger.info("system agents seeded")
-  } catch (err) {
-    logger.error({ err }, "failed to seed system agents after retries — continuing")
-  }
+    try {
+      await ensureCommanderWorkspace()
+      logger.info("commander control room workspace ready")
+    } catch (err) {
+      logger.warn({ err }, "failed to initialize commander workspace — will retry on demand")
+    }
 
-  try {
-    await ensureCommanderWorkspace()
-    logger.info("commander control room workspace ready")
-  } catch (err) {
-    logger.warn({ err }, "failed to initialize commander workspace — will retry on demand")
-  }
+    // Step 5: Bind HTTP server, obtain actual port, wire runtime providers & update lock.
+    const app = createApp()
+    httpServer = Bun.serve<WsClientData>({
+      port: requestedPort,
+      ...(bindHost ? { hostname: bindHost } : {}),
+      idleTimeout: 0,
+      async fetch(req, server) {
+        const url = new URL(req.url)
 
-  await runtimeManager.startAll()
-  logger.info("all repos initialized")
+        if (url.pathname === "/api/ws" && (url.searchParams.has("peerId") || isPeerForwardedRequest(req))) {
+          const auth = await peerManager.verifyIncomingPeerAuth(req)
+          if (!auth.ok) return Response.json({ error: "Unauthorized peer WebSocket" }, { status: 401 })
+        }
 
-  startSyncScheduler()
-  startScheduledTaskEngine()
-  startDelegationMonitor()
-  initAssetSyncHooks()
-  await peerManager.start()
+        const upgraded = eventWsHub.handleUpgrade(req, server)
+        if (upgraded !== null) return upgraded
 
-  // Start HTTP server only after all initialization is complete.
-  // This prevents clients from hitting 500s during the startup window.
-  Bun.serve<WsClientData>({
-    port: PORT,
-    ...(BIND_HOST ? { hostname: BIND_HOST } : {}),
-    idleTimeout: 0,
-    async fetch(req, server) {
-      const url = new URL(req.url)
+        return app.fetch(req)
+      },
+      websocket: eventWsHub.websocketHandler,
+    })
 
-      if (url.pathname === "/api/ws" && (url.searchParams.has("peerId") || isPeerForwardedRequest(req))) {
-        const auth = await peerManager.verifyIncomingPeerAuth(req)
-        if (!auth.ok) return Response.json({ error: "Unauthorized peer WebSocket" }, { status: 401 })
+    const actualPort = httpServer.port ?? requestedPort
+    setServerPort(actualPort)
+    initRuntimeProviders(actualPort)
+    await instanceLock.updateInfo({
+      port: actualPort,
+      ...(bindHost ? { host: bindHost } : {}),
+    })
+
+    logger.info({ port: actualPort, dbMode, ...(pgPort ? { pgPort } : {}) }, "HTTP server ready")
+
+    // Step 6: Start runtime processes, schedulers, and peer federation.
+    await runtimeManager.startAll()
+    runtimesStarted = true
+    logger.info("all repos initialized")
+
+    startSyncScheduler()
+    startScheduledTaskEngine()
+    startDelegationMonitor()
+    initAssetSyncHooks()
+    await peerManager.start()
+    schedulersStarted = true
+
+    if (!options.skipSignalHandlers) {
+      const handleSignal = (signal: string) => {
+        void stopAll(signal).finally(() => process.exit(0))
       }
+      process.once("SIGINT", () => handleSignal("SIGINT"))
+      process.once("SIGTERM", () => handleSignal("SIGTERM"))
+      process.once("SIGHUP", () => {
+        logger.info("SIGHUP received (bun --watch) — keeping opencode processes alive")
+        void stopAll("SIGHUP", true).finally(() => process.exit(0))
+      })
+    }
 
-      const upgraded = eventWsHub.handleUpgrade(req, server)
-      if (upgraded !== null) return upgraded
+    return {
+      port: actualPort,
+      ...(bindHost ? { host: bindHost } : {}),
+      dbMode,
+      ...(pgPort !== undefined ? { pgPort } : {}),
+      databaseUrl: effectiveUrl,
+      stop: (signal?: string) => stopAll(signal),
+    }
+  } catch (err) {
+    await stopAll("STARTUP_FAILED").catch(() => undefined)
+    throw err
+  }
+}
 
-      return app.fetch(req)
-    },
-    websocket: eventWsHub.websocketHandler,
+if (import.meta.main) {
+  void startServer().catch((err) => {
+    logger.fatal({ err }, "startup failed")
+    console.error(err instanceof Error ? err.message : String(err))
+    process.exit(1)
   })
-
-  logger.info({ port: PORT }, "HTTP server ready")
 }
-
-startup().catch(async (err) => {
-  logger.fatal({ err }, "startup failed")
-  console.error(err instanceof Error ? err.message : String(err))
-  await instanceLock.release().catch(() => undefined)
-  process.exit(1)
-})
-
-// ---------------------------------------------------------------------------
-// Graceful shutdown — covers SIGINT (Ctrl-C), SIGTERM (kill), SIGHUP (bun --watch)
-// ---------------------------------------------------------------------------
-async function gracefulShutdown(signal: string) {
-  logger.info({ signal }, "shutting down — stopping all opencode processes")
-  stopSyncScheduler()
-  stopScheduledTaskEngine()
-  stopDelegationMonitor()
-  peerManager.stop()
-  eventWsHub.closeAll()
-  await Promise.race([runtimeManager.stopAll(), new Promise<void>((resolve) => setTimeout(resolve, 10_000))])
-  await instanceLock.release().catch(() => undefined)
-  process.exit(0)
-}
-
-process.on("SIGINT", () => gracefulShutdown("SIGINT"))
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"))
-process.on("SIGHUP", () => {
-  logger.info("SIGHUP received (bun --watch) — keeping opencode processes alive")
-  void instanceLock.release().finally(() => process.exit(0))
-})
