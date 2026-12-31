@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { verifyBundleFiles } from "./bundle-guard.mjs"
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const desktopDir = resolve(scriptDir, "..")
@@ -54,7 +55,10 @@ async function runBundle(): Promise<void> {
   copyFileSync(join(desktopDir, "src", "boot", "boot.html"), join(distDir, "boot.html"))
   copyFileSync(join(desktopDir, "src", "boot", "boot.css"), join(distDir, "boot.css"))
 
-  console.log(`Bundled desktop shell to ${distDir}`)
+  // Fail loudly if Bun.build inlined __dirname/__filename or any build-machine absolute path
+  verifyBundleFiles(distDir, [desktopDir])
+
+  console.log(`Bundled and verified desktop shell in ${distDir}`)
 }
 
 await runBundle()

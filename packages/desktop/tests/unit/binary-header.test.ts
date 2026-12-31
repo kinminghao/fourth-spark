@@ -92,20 +92,33 @@ describe("verifySidecarBinaryHeader", () => {
     expect(() => verifyIcoHeader(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))).toThrow(/ICO header/)
   })
 
-  test("afterPack validates win32 resources (ELF64 sidecar + icon.ico) and rejects PE sidecar", async () => {
+  test("afterPack validates win32 resources (ELF64 sidecar + icon.ico + clean bundles) and rejects PE sidecar or inlined __dirname", async () => {
     const appOutDir = makeTempDir()
     const binDir = join(appOutDir, "resources", "bin")
     const trayDir = join(appOutDir, "resources", "tray")
+    const appDistDir = join(appOutDir, "resources", "app", "dist")
     mkdirSync(binDir, { recursive: true })
     mkdirSync(trayDir, { recursive: true })
+    mkdirSync(appDistDir, { recursive: true })
 
     const sidecarPath = join(binDir, "fourth-spark-linux-x64")
     const icoPath = join(trayDir, "icon.ico")
+    const mainCjsPath = join(appDistDir, "main.cjs")
+    const preloadCjsPath = join(appDistDir, "preload.cjs")
     writeFileSync(sidecarPath, makeElf64Header(0x003e, 2048))
     writeFileSync(icoPath, Uint8Array.from([0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0, 0, 0, 0]))
+    writeFileSync(mainCjsPath, "const appRoot = app.getAppPath(); console.log(appRoot);\n")
+    writeFileSync(preloadCjsPath, "contextBridge.exposeInMainWorld('fourthSparkDesktop', {});\n")
 
     expect(readBinaryHeader(sidecarPath, 64).length).toBe(64)
     await afterPack({ electronPlatformName: "win32", arch: 1, appOutDir })
+
+    // Verify afterPack rejects inlined __dirname in main.cjs
+    writeFileSync(mainCjsPath, 'var __dirname = "/Users/runner/work/packages/desktop/src/main";\n')
+    await expect(afterPack({ electronPlatformName: "win32", arch: 1, appOutDir })).rejects.toThrow(
+      /inlined var __dirname/,
+    )
+    writeFileSync(mainCjsPath, "const appRoot = app.getAppPath();\n")
 
     // Swap in a Windows PE executable and verify afterPack rejects it
     writeFileSync(sidecarPath, makePeHeader(2048))

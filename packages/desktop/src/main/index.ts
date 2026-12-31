@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { mkdirSync } from "node:fs"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { app, clipboard, dialog, shell } from "electron"
 import {
   buildMacElevatedSymlinkOsascriptArgs,
@@ -22,6 +22,9 @@ import { WindowManager } from "./window-manager"
 // Aligned above LocalSidecarAdapter escalation total (12s stdin + 5s SIGTERM + 2s SIGKILL = 19s)
 const MAX_QUIT_WAIT_MS = 20_000
 
+// Ensure Electron derives userData as ".../Fourth Spark" instead of workspace package name "desktop"
+app.setName("Fourth Spark")
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
@@ -30,9 +33,12 @@ if (!gotSingleInstanceLock) {
 }
 
 function bootstrapDesktopApp(): void {
-  const distDir = __dirname
-  const devRepoRoot = app.isPackaged ? undefined : resolve(distDir, "../../..")
-  const devBuildResourcesDir = resolve(distDir, "../build-resources")
+  // Never use __dirname here: Bun.build({ target: "node", format: "cjs" }) statically
+  // inlines __dirname to the CI/build machine's source path, breaking packaged apps.
+  const appRoot = app.getAppPath()
+  const distDir = join(appRoot, "dist")
+  const devRepoRoot = app.isPackaged ? undefined : resolve(appRoot, "../..")
+  const devBuildResourcesDir = join(appRoot, "build-resources")
   const resourcesPath = app.isPackaged ? process.resourcesPath : undefined
   const appVersion = app.getVersion()
 

@@ -1,6 +1,11 @@
 import { chmodSync, existsSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { readBinaryHeader, verifyIcoHeader, verifySidecarBinaryHeader } from "./binary-header.mjs"
+import { verifyPackagedBundles } from "./bundle-guard.mjs"
+
+const scriptDir = dirname(fileURLToPath(import.meta.url))
+const desktopDir = resolve(scriptDir, "..")
 
 const ARCH_NAMES = {
   0: "ia32",
@@ -69,4 +74,7 @@ export default async function afterPack(context) {
     const icoInfo = verifyIcoHeader(icoHeader)
     console.log(`[after-pack] Verified ${icoPath} (ICO, ${icoInfo.count} images)`)
   }
+
+  const verifiedBundles = verifyPackagedBundles(resourcesDir, [desktopDir])
+  console.log(`[after-pack] Verified packaged desktop bundles (${verifiedBundles}, zero inlined __dirname/build paths)`)
 }
