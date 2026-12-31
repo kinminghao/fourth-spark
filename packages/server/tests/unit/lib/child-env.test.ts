@@ -71,9 +71,15 @@ describe("childEnv", () => {
       "CONSOLIDATION_DRY_RUN",
       "MEMORY_DEBUG",
       "MIGRATIONS_DIR",
+      "FOURTH_SPARK_PG_BIN_DIR",
+      "FOURTH_SPARK_PG_MIRROR",
+      "FOURTH_SPARK_DATA_DIR",
+      "FOURTH_SPARK_MANAGED_BY_DESKTOP",
     ]
-    // Set all blocklisted vars
+    // Save pre-existing values, then set all blocklisted vars
+    const savedBlocklist: Record<string, string | undefined> = {}
     for (const key of blocklist) {
+      savedBlocklist[key] = process.env[key]
       process.env[key] = "test-value"
     }
 
@@ -83,9 +89,10 @@ describe("childEnv", () => {
       expect(env[key]).toBeUndefined()
     }
 
-    // Cleanup
+    // Restore pre-existing values
     for (const key of blocklist) {
-      delete process.env[key]
+      if (savedBlocklist[key] === undefined) delete process.env[key]
+      else process.env[key] = savedBlocklist[key]
     }
   })
 })

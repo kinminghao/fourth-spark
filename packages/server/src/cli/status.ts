@@ -1,24 +1,28 @@
 import { execSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { APP_VERSION, PORT } from "../lib/config"
-import { isProcessRunning, LOG_FILE, PID_FILE } from "./paths"
+import { APP_VERSION, getServerPort } from "../lib/config"
+import { getLogFile, getPidFile, isProcessRunning } from "./paths"
 
 export async function statusCommand(): Promise<void> {
+  const pidFile = getPidFile()
+  const logFile = getLogFile()
+  const port = getServerPort()
+
   console.log(`fourth-spark ${APP_VERSION}`)
   console.log("")
 
   let serverPid: number | null = null
   let serverRunning = false
 
-  if (existsSync(PID_FILE)) {
-    serverPid = parseInt(readFileSync(PID_FILE, "utf-8").trim(), 10)
+  if (existsSync(pidFile)) {
+    serverPid = parseInt(readFileSync(pidFile, "utf-8").trim(), 10)
     serverRunning = !Number.isNaN(serverPid) && isProcessRunning(serverPid)
   }
 
   console.log(serverRunning ? `Server:     running (PID ${serverPid})` : "Server:     stopped")
 
   try {
-    const res = await fetch(`http://127.0.0.1:${PORT}/api/health`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
       signal: AbortSignal.timeout(2000),
     })
     if (res.ok) {
@@ -47,5 +51,5 @@ export async function statusCommand(): Promise<void> {
   }
 
   console.log("")
-  console.log(`Logs: ${LOG_FILE}`)
+  console.log(`Logs: ${logFile}`)
 }

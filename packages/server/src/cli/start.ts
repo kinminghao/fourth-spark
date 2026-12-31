@@ -6,10 +6,10 @@ import {
   ensureDependencies,
   findDockerCompose,
   getDockerComposeCmd,
+  getLogFile,
+  getPidFile,
   isProcessRunning,
-  LOG_FILE,
   MAX_LOG_BYTES,
-  PID_FILE,
 } from "./paths"
 
 const DEFAULT_PORT = 3000
@@ -82,8 +82,11 @@ export async function startCommand(args: string[]): Promise<void> {
   await ensureDependencies({ checkRuntimes: false })
   ensureDataDir()
 
-  if (existsSync(PID_FILE)) {
-    const pid = parseInt(readFileSync(PID_FILE, "utf-8").trim(), 10)
+  const pidFile = getPidFile()
+  const logFile = getLogFile()
+
+  if (existsSync(pidFile)) {
+    const pid = parseInt(readFileSync(pidFile, "utf-8").trim(), 10)
     if (!Number.isNaN(pid) && isProcessRunning(pid)) {
       console.log(`fourth-spark is already running (PID ${pid})`)
       console.log("Run 'fourth-spark stop' first.")
@@ -173,13 +176,13 @@ export async function startCommand(args: string[]): Promise<void> {
   console.log("→ Starting fourth-spark server...")
   const binary = process.execPath
   try {
-    if (existsSync(LOG_FILE) && statSync(LOG_FILE).size > MAX_LOG_BYTES) {
-      truncateSync(LOG_FILE, 0)
+    if (existsSync(logFile) && statSync(logFile).size > MAX_LOG_BYTES) {
+      truncateSync(logFile, 0)
     }
   } catch {
     // best-effort
   }
-  const logFd = openSync(LOG_FILE, "a")
+  const logFd = openSync(logFile, "a")
   const child = spawn(binary, ["serve"], {
     detached: true,
     stdio: ["ignore", logFd, logFd],
@@ -193,7 +196,7 @@ export async function startCommand(args: string[]): Promise<void> {
     process.exit(1)
   }
 
-  writeFileSync(PID_FILE, String(pid))
+  writeFileSync(pidFile, String(pid))
 
   await new Promise((r) => setTimeout(r, 1000))
   if (isProcessRunning(pid)) {
@@ -202,12 +205,12 @@ export async function startCommand(args: string[]): Promise<void> {
     console.log(`  PID:  ${pid}`)
     console.log(`  URL:  http://localhost:${port}`)
     console.log(`  DB:   localhost:${pgPort}`)
-    console.log(`  Logs: ${LOG_FILE}`)
+    console.log(`  Logs: ${logFile}`)
     console.log("")
     console.log("  fourth-spark stop    — stop all services")
     console.log("  fourth-spark status  — check status")
   } else {
-    console.error(`ERROR: Server failed to start. Check ${LOG_FILE}`)
+    console.error(`ERROR: Server failed to start. Check ${logFile}`)
     process.exit(1)
   }
 }

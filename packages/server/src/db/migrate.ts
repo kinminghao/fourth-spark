@@ -1,12 +1,29 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
+import { execFileSync } from "node:child_process"
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import postgres from "postgres"
+import { getDataDir, getLogDir } from "../cli/log-path"
 import { EMBEDDED_MIGRATION_JOURNAL, EMBEDDED_MIGRATION_SQL } from "../generated/embedded-assets"
+import { APP_VERSION } from "../lib/version"
+import { resolveEmbeddedPgBinDir } from "./embedded-pg"
 
 export const DEFAULT_DATABASE_URL = "postgresql://fourth_spark:fourth_spark@localhost:5460/fourth_spark"
+export const DEFAULT_MAX_PRE_MIGRATE_BACKUPS = 5
 
 const DRIZZLE_TAG_SEQUENCE_RE = /^(\d{4,})[_-][a-zA-Z0-9][a-zA-Z0-9_-]*$/
+const PRE_MIGRATE_BACKUP_RE = /^pre-migrate-.*\.dump$/
 
 export interface JournalEntry {
   idx: number
@@ -26,6 +43,13 @@ export interface LoadMigrationsOptions {
   cwd?: string
   embeddedJournal?: string | null
   embeddedSql?: Record<string, string>
+}
+
+export interface RunMigrationsOptions extends LoadMigrationsOptions {
+  pgBinDir?: string
+  dataDir?: string
+  maxBackups?: number
+  skipBackup?: boolean
 }
 
 export interface LoadedMigrations {
@@ -145,6 +169,175 @@ export function assertNoDatabaseDowngrade(
     throw new DatabaseDowngradeError(newerMigrations, maxSupportedTag)
   }
 }
+
+// ---------------------------------------------------------------------------
+// Pre-migration backup (`pg_dump -Fc`) with rolling retention
+// ---------------------------------------------------------------------------
+
+/**
+ * Locate `pg_dump` in priority order:
+ * 1. Explicit `pgBinDir`
+ * 2. Managed embedded PG 16 runtime `bin/pg_dump`
+ * 3. `pg_dump` on `PATH`
+ */
+export function resolvePgDumpBin(options?: {
+  pgBinDir?: string
+  dataDir?: string
+  env?: Record<string, string | undefined>
+  whichFn?: (cmd: string) => string | null
+}): string | null {
+  const env = options?.env ?? process.env
+  const dataDir = options?.dataDir ?? getDataDir(env)
+
+  if (options?.pgBinDir) {
+    const candidate = join(resolve(options.pgBinDir), "pg_dump")
+    if (existsSync(candidate)) return candidate
+  }
+
+  const embeddedBinDir = resolveEmbeddedPgBinDir(dataDir, env)
+  if (embeddedBinDir) {
+    const candidate = join(embeddedBinDir, "pg_dump")
+    if (existsSync(candidate)) return candidate
+  }
+
+  const which = options?.whichFn ?? ((cmd: string) => Bun.which(cmd))
+  return which("pg_dump") ?? null
+}
+
+/**
+ * Keep only the most recent `maxBackups` pre-migration `.dump` files in `backupDir`.
+ * Returns the list of pruned file paths.
+ */
+export function prunePreMigrateBackups(backupDir: string, maxBackups = DEFAULT_MAX_PRE_MIGRATE_BACKUPS): string[] {
+  if (!existsSync(backupDir)) return []
+  const entries = readdirSync(backupDir)
+    .filter((name) => PRE_MIGRATE_BACKUP_RE.test(name))
+    .map((name) => {
+      const fullPath = join(backupDir, name)
+      let mtimeMs = 0
+      try {
+        mtimeMs = statSync(fullPath).mtimeMs
+      } catch {
+        mtimeMs = 0
+      }
+      return { name, fullPath, mtimeMs }
+    })
+
+  // Newest first (mtime desc, tie-break by filename desc)
+  entries.sort((a, b) => {
+    if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs
+    return b.name.localeCompare(a.name)
+  })
+
+  const keepCount = Math.max(0, maxBackups)
+  const pruned: string[] = []
+  for (const old of entries.slice(keepCount)) {
+    try {
+      rmSync(old.fullPath, { force: true })
+      pruned.push(old.fullPath)
+    } catch {
+      // best-effort cleanup
+    }
+  }
+  return pruned
+}
+
+export interface CreatePreMigrateBackupOptions {
+  pgBinDir?: string
+  dataDir?: string
+  env?: Record<string, string | undefined>
+  version?: string
+  maxBackups?: number
+  timestamp?: string
+  whichFn?: (cmd: string) => string | null
+  execFileSyncFn?: (file: string, args: string[]) => void
+}
+
+export interface PreMigrateBackupResult {
+  backupPath: string | null
+  pruned: string[]
+  warning?: string
+}
+
+/**
+ * Redact PostgreSQL connection URL passwords (`postgresql://user:secret@host`)
+ * and `password=...` connection parameters before logging errors or warnings.
+ */
+export function redactDatabaseUrlCredentials(input: string): string {
+  return input
+    .replace(/(postgres(?:ql)?:\/\/[^:/@\s]+:)([^@\s]+)(@)/gi, "$1***$3")
+    .replace(/(\bpassword\s*=\s*)('(?:\\'|[^'])*'|"(?:\\"|[^"])*"|[^\s;]+)/gi, "$1***")
+}
+
+/**
+ * Create a PostgreSQL custom-format (`-Fc`) snapshot prior to applying pending
+ * migrations, then prune old snapshots to keep the latest `maxBackups` (default 5).
+ * Never throws when `pg_dump` is missing (returns a warning instead).
+ */
+export function createPreMigrateBackup(
+  databaseUrl: string,
+  options: CreatePreMigrateBackupOptions = {},
+): PreMigrateBackupResult {
+  const env = options.env ?? process.env
+  const dataDir = options.dataDir ? resolve(options.dataDir) : getDataDir(env)
+  const pgDumpBin = resolvePgDumpBin({
+    pgBinDir: options.pgBinDir,
+    dataDir,
+    env,
+    whichFn: options.whichFn,
+  })
+
+  if (!pgDumpBin) {
+    return {
+      backupPath: null,
+      pruned: [],
+      warning: "pg_dump not found in embedded runtime or PATH — skipping pre-migration backup",
+    }
+  }
+
+  const backupDir = join(dataDir, "backups")
+  mkdirSync(backupDir, { recursive: true, mode: 0o700 })
+  chmodSync(backupDir, 0o700)
+
+  const safeVersion = (options.version ?? APP_VERSION).replace(/[^a-zA-Z0-9._-]/g, "_") || "unknown"
+  const timestamp = options.timestamp ?? new Date().toISOString().replace(/[:.]/g, "-")
+  const backupPath = join(backupDir, `pre-migrate-${safeVersion}-${timestamp}.dump`)
+
+  // Pre-create with 0o600 so dump contents are never world-readable even briefly.
+  closeSync(openSync(backupPath, "w", 0o600))
+
+  const runDump =
+    options.execFileSyncFn ??
+    ((file: string, args: string[]) => {
+      execFileSync(file, args, { stdio: "pipe", timeout: 120_000 })
+    })
+
+  try {
+    runDump(pgDumpBin, ["-Fc", "-f", backupPath, databaseUrl])
+    chmodSync(backupPath, 0o600)
+  } catch (err) {
+    rmSync(backupPath, { force: true })
+    const rawDetail =
+      err && typeof err === "object" && "stderr" in err && err.stderr
+        ? `${err instanceof Error ? err.message : String(err)}: ${String((err as { stderr: Buffer | string }).stderr).trim()}`
+        : err instanceof Error
+          ? err.message
+          : String(err)
+    const sanitized = redactDatabaseUrlCredentials(rawDetail)
+    return {
+      backupPath: null,
+      pruned: [],
+      warning: `pre-migration pg_dump failed (${sanitized}) — continuing without backup`,
+    }
+  }
+
+  const pruned = prunePreMigrateBackups(backupDir, options.maxBackups ?? DEFAULT_MAX_PRE_MIGRATE_BACKUPS)
+  return { backupPath, pruned }
+}
+
+// ---------------------------------------------------------------------------
+// Migration loading & idempotent DDL rewriting
+// ---------------------------------------------------------------------------
 
 function resolveAssetsDir(
   env: Record<string, string | undefined>,
@@ -268,9 +461,13 @@ export function makeIdempotent(sql: string): string {
  * later switch to file-based migrations — the standard migrator would
  * fail on "relation already exists".
  *
+ * Before applying pending migrations to a database that already has user tables,
+ * creates an automatic `pg_dump -Fc` snapshot under `<dataDir>/backups/` (keeping
+ * the latest 5 snapshots).
+ *
  * Returns true if any migrations were applied.
  */
-export async function runMigrations(databaseUrl?: string, options?: LoadMigrationsOptions): Promise<boolean> {
+export async function runMigrations(databaseUrl?: string, options?: RunMigrationsOptions): Promise<boolean> {
   const loaded = await loadMigrations(options)
   if (loaded.source === "none") {
     console.warn(`[migrate] migration journal not found at ${loaded.location ?? "(unknown)"} — skipping migrations`)
@@ -278,9 +475,11 @@ export async function runMigrations(databaseUrl?: string, options?: LoadMigratio
   }
   if (loaded.entries.length === 0) return false
 
-  const effectiveDatabaseUrl = resolveDatabaseUrl(databaseUrl, options?.env)
+  const env = options?.env ?? process.env
+  const effectiveDatabaseUrl = resolveDatabaseUrl(databaseUrl, env)
 
-  const logDir = join(homedir(), ".fourth-spark", "logs")
+  const dataDir = options?.dataDir ? resolve(options.dataDir) : getDataDir(env)
+  const logDir = getLogDir({ ...env, FOURTH_SPARK_DATA_DIR: dataDir })
   mkdirSync(logDir, { recursive: true })
   const logFile = join(logDir, "migration.log")
 
@@ -306,11 +505,37 @@ export async function runMigrations(databaseUrl?: string, options?: LoadMigratio
     assertNoDatabaseDowngrade(loaded.entries, applied)
 
     const appliedSet = new Set(applied.map((r) => r.hash))
+    const pendingEntries = loaded.entries.filter((entry) => !appliedSet.has(entry.tag))
+    if (pendingEntries.length === 0) return false
+
+    if (!options?.skipBackup) {
+      const existingTables = await client<{ tablename: string }[]>`
+        SELECT tablename
+        FROM pg_tables
+        WHERE schemaname = 'public' AND tablename <> '__drizzle_migrations'
+        LIMIT 1
+      `
+      if (existingTables.length > 0) {
+        const backupResult = createPreMigrateBackup(effectiveDatabaseUrl, {
+          pgBinDir: options?.pgBinDir,
+          dataDir,
+          env,
+          maxBackups: options?.maxBackups,
+        })
+        if (backupResult.warning) {
+          console.warn(`[migrate] ${backupResult.warning}`)
+          appendFileSync(logFile, `[${new Date().toISOString()}] WARNING: ${backupResult.warning}\n`)
+        } else if (backupResult.backupPath) {
+          appendFileSync(
+            logFile,
+            `[${new Date().toISOString()}] INFO: Pre-migration backup created at ${backupResult.backupPath}\n`,
+          )
+        }
+      }
+    }
 
     let count = 0
-    for (const entry of loaded.entries) {
-      if (appliedSet.has(entry.tag)) continue
-
+    for (const entry of pendingEntries) {
       const sql = await loaded.readSql(entry.tag)
       if (sql === null) continue
 

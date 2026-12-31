@@ -30,6 +30,11 @@ const SERVER_INTERNAL_ENV = new Set([
   "MEMORY_DEBUG",
   // Server migration paths
   "MIGRATIONS_DIR",
+  // Embedded PostgreSQL & data directory / desktop mode internals
+  "FOURTH_SPARK_PG_BIN_DIR",
+  "FOURTH_SPARK_PG_MIRROR",
+  "FOURTH_SPARK_DATA_DIR",
+  "FOURTH_SPARK_MANAGED_BY_DESKTOP",
 ])
 
 /**

@@ -1,16 +1,31 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { EMBEDDED_PG_VERSION } from "../../../src/db/embedded-pg"
 import {
   assertNoDatabaseDowngrade,
+  createPreMigrateBackup,
   DatabaseDowngradeError,
   DEFAULT_DATABASE_URL,
   type JournalEntry,
   loadMigrations,
   makeIdempotent,
   parseMigrationSequence,
+  prunePreMigrateBackups,
+  redactDatabaseUrlCredentials,
   resolveDatabaseUrl,
+  resolvePgDumpBin,
 } from "../../../src/db/migrate"
 
 const tempDirs: string[] = []
@@ -230,5 +245,176 @@ describe("makeIdempotent", () => {
     expect(makeIdempotent('CREATE UNIQUE INDEX "idx" ON "foo" ("bar");')).toBe(
       'CREATE UNIQUE INDEX IF NOT EXISTS "idx" ON "foo" ("bar");',
     )
+  })
+})
+
+describe("pre-migration backup & rolling retention", () => {
+  test("resolvePgDumpBin prefers explicit pgBinDir, then embedded runtime, then PATH", () => {
+    const dataDir = makeTempDir("fs-mig-pgdump-data-")
+    const explicitBin = makeTempDir("fs-mig-pgdump-explicit-")
+    const embeddedBin = join(dataDir, "pg", "runtime", EMBEDDED_PG_VERSION, "bin")
+    mkdirSync(embeddedBin, { recursive: true })
+
+    writeFileSync(join(explicitBin, "pg_dump"), "#!/bin/sh\n")
+    writeFileSync(join(embeddedBin, "postgres"), "#!/bin/sh\n")
+    writeFileSync(join(embeddedBin, "pg_dump"), "#!/bin/sh\n")
+
+    expect(
+      resolvePgDumpBin({
+        pgBinDir: explicitBin,
+        dataDir,
+        env: {},
+        whichFn: () => "/usr/bin/pg_dump",
+      }),
+    ).toBe(join(explicitBin, "pg_dump"))
+
+    expect(
+      resolvePgDumpBin({
+        dataDir,
+        env: {},
+        whichFn: () => "/usr/bin/pg_dump",
+      }),
+    ).toBe(join(embeddedBin, "pg_dump"))
+
+    const emptyDataDir = makeTempDir("fs-mig-pgdump-empty-")
+    expect(
+      resolvePgDumpBin({
+        dataDir: emptyDataDir,
+        env: {},
+        whichFn: () => "/usr/local/bin/pg_dump",
+      }),
+    ).toBe("/usr/local/bin/pg_dump")
+
+    expect(
+      resolvePgDumpBin({
+        dataDir: emptyDataDir,
+        env: {},
+        whichFn: () => null,
+      }),
+    ).toBeNull()
+  })
+
+  test("prunePreMigrateBackups keeps the 5 newest snapshots and ignores unrelated files", () => {
+    const backupDir = makeTempDir("fs-mig-prune-")
+    const baseTime = Date.now() - 100_000
+
+    for (let i = 1; i <= 7; i++) {
+      const p = join(backupDir, `pre-migrate-0.5.0-2026-01-0${i}T00-00-00Z.dump`)
+      writeFileSync(p, `dump-${i}`)
+      const t = new Date(baseTime + i * 1000)
+      utimesSync(p, t, t)
+    }
+    const unrelated = join(backupDir, "docker-migrate-manual.dump")
+    writeFileSync(unrelated, "keep-me")
+
+    const pruned = prunePreMigrateBackups(backupDir, 5)
+    expect(pruned.length).toBe(2)
+
+    const remaining = readdirSync(backupDir).sort()
+    expect(remaining).toEqual([
+      "docker-migrate-manual.dump",
+      "pre-migrate-0.5.0-2026-01-03T00-00-00Z.dump",
+      "pre-migrate-0.5.0-2026-01-04T00-00-00Z.dump",
+      "pre-migrate-0.5.0-2026-01-05T00-00-00Z.dump",
+      "pre-migrate-0.5.0-2026-01-06T00-00-00Z.dump",
+      "pre-migrate-0.5.0-2026-01-07T00-00-00Z.dump",
+    ])
+  })
+
+  test("createPreMigrateBackup runs pg_dump -Fc and enforces 5-backup retention", () => {
+    const dataDir = makeTempDir("fs-mig-bkp-")
+    const fakeBin = makeTempDir("fs-mig-bin-")
+    const pgDumpPath = join(fakeBin, "pg_dump")
+    writeFileSync(pgDumpPath, "#!/bin/sh\nexit 0\n")
+    chmodSync(pgDumpPath, 0o755)
+
+    const backupDir = join(dataDir, "backups")
+    mkdirSync(backupDir, { recursive: true })
+    const oldTime = Date.now() - 60_000
+    for (let i = 1; i <= 5; i++) {
+      const p = join(backupDir, `pre-migrate-0.4.0-2026-01-0${i}.dump`)
+      writeFileSync(p, "old")
+      const t = new Date(oldTime + i * 1000)
+      utimesSync(p, t, t)
+    }
+
+    const calls: Array<{ file: string; args: string[] }> = []
+    const res = createPreMigrateBackup("postgresql://fourth_spark@127.0.0.1:5460/fourth_spark", {
+      pgBinDir: fakeBin,
+      dataDir,
+      version: "0.5.0",
+      timestamp: "2026-12-31T12-00-00Z",
+      execFileSyncFn: (file, args) => {
+        calls.push({ file, args })
+        const outIdx = args.indexOf("-f")
+        if (outIdx !== -1 && args[outIdx + 1]) {
+          writeFileSync(args[outIdx + 1], "PGDMP-fake-custom-archive")
+        }
+      },
+    })
+
+    expect(res.warning).toBeUndefined()
+    expect(res.backupPath).toBe(join(backupDir, "pre-migrate-0.5.0-2026-12-31T12-00-00Z.dump"))
+    expect(existsSync(res.backupPath!)).toBe(true)
+    expect(calls).toEqual([
+      {
+        file: pgDumpPath,
+        args: ["-Fc", "-f", res.backupPath!, "postgresql://fourth_spark@127.0.0.1:5460/fourth_spark"],
+      },
+    ])
+    expect(res.pruned.length).toBe(1)
+    expect(readdirSync(backupDir).length).toBe(5)
+    expect(statSync(backupDir).mode & 0o777).toBe(0o700)
+    expect(statSync(res.backupPath!).mode & 0o777).toBe(0o600)
+  })
+
+  test("createPreMigrateBackup redacts DATABASE_URL passwords on pg_dump failure", () => {
+    const dataDir = makeTempDir("fs-mig-redact-")
+    const fakeBin = makeTempDir("fs-mig-redact-bin-")
+    writeFileSync(join(fakeBin, "pg_dump"), "#!/bin/sh\nexit 1\n")
+    chmodSync(join(fakeBin, "pg_dump"), 0o755)
+
+    const secretUrl = "postgresql://admin:Sup3rS3cret!Pass@db.internal:5432/fourth_spark"
+    const res = createPreMigrateBackup(secretUrl, {
+      pgBinDir: fakeBin,
+      dataDir,
+      version: "0.5.0",
+      timestamp: "2026-12-31T12-00-00Z",
+      execFileSyncFn: () => {
+        const err = new Error(`Command failed: pg_dump -Fc ${secretUrl}`) as Error & { stderr?: string }
+        err.stderr = `pg_dump: error: connection to ${secretUrl} failed (password=Sup3rS3cret!Pass)`
+        throw err
+      },
+    })
+
+    expect(res.backupPath).toBeNull()
+    expect(res.warning).toBeDefined()
+    expect(res.warning).not.toContain("Sup3rS3cret!Pass")
+    expect(res.warning).toContain("postgresql://admin:***@db.internal:5432/fourth_spark")
+    expect(res.warning).toContain("password=***")
+    // Partial dump file must be removed
+    expect(readdirSync(join(dataDir, "backups"))).toEqual([])
+  })
+
+  test("redactDatabaseUrlCredentials scrubs postgres/postgresql URLs and keyword passwords", () => {
+    expect(redactDatabaseUrlCredentials("connect postgres://u:my%20pass@127.0.0.1:5432/app failed")).toBe(
+      "connect postgres://u:***@127.0.0.1:5432/app failed",
+    )
+    expect(redactDatabaseUrlCredentials("host=localhost password='secret value' dbname=test")).toBe(
+      "host=localhost password=*** dbname=test",
+    )
+  })
+
+  test("createPreMigrateBackup warns without blocking when pg_dump is unavailable", () => {
+    const dataDir = makeTempDir("fs-mig-nobin-")
+    const res = createPreMigrateBackup("postgresql://fourth_spark@127.0.0.1:5460/fourth_spark", {
+      dataDir,
+      env: {},
+      whichFn: () => null,
+    })
+
+    expect(res.backupPath).toBeNull()
+    expect(res.pruned).toEqual([])
+    expect(res.warning).toContain("pg_dump not found")
   })
 })
