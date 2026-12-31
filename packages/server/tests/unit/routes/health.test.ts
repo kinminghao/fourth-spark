@@ -1,24 +1,27 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { Hono } from "hono"
+import { createRepoHealthRoute, health } from "../../../src/routes/health"
 
-// Mock process-manager to avoid heavy runtime initialization
-const mockGetClient = mock(() => null)
-const mockHealthCheck = mock(() => Promise.resolve({ reachable: false }))
-mock.module("../../../src/lib/process-manager", () => ({
-  runtimeManager: {
-    getClient: mockGetClient,
-    healthCheck: mockHealthCheck,
-  },
-}))
+const mockGetClient = mock((): { directory: string } | null => null)
+const mockHealthCheck = mock(
+  (): Promise<{ reachable: boolean; details?: Record<string, unknown> }> => Promise.resolve({ reachable: false }),
+)
+const repoHealth = createRepoHealthRoute({
+  getClient: mockGetClient,
+  healthCheck: mockHealthCheck,
+})
 
 // Mock global fetch for GitHub API version check
 const originalFetch = globalThis.fetch
-
-const { health, repoHealth } = await import("../../../src/routes/health")
 
 describe("health route — GET /", () => {
   beforeEach(() => {
     mockGetClient.mockReset()
     mockHealthCheck.mockReset()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
   })
 
   test("returns status ok with version", async () => {
@@ -32,8 +35,6 @@ describe("health route — GET /", () => {
     expect(res.status).toBe(200)
     expect(body.status).toBe("ok")
     expect(typeof body.version).toBe("string")
-
-    globalThis.fetch = originalFetch
   })
 
   test("returns null latestVersion on fetch failure", async () => {
@@ -44,8 +45,6 @@ describe("health route — GET /", () => {
 
     expect(res.status).toBe(200)
     expect(body.status).toBe("ok")
-
-    globalThis.fetch = originalFetch
   })
 })
 
@@ -59,7 +58,6 @@ describe("repoHealth route — GET /", () => {
     mockGetClient.mockImplementation(() => null)
 
     // repoHealth expects :repoId param — mount it under a parent
-    const { Hono } = await import("hono")
     const app = new Hono()
     app.route("/repos/:repoId/health", repoHealth)
 
@@ -75,7 +73,6 @@ describe("repoHealth route — GET /", () => {
     mockGetClient.mockImplementation(() => ({ directory: "/tmp/repo-1" }))
     mockHealthCheck.mockImplementation(() => Promise.resolve({ reachable: true, details: { port: 8081 } }))
 
-    const { Hono } = await import("hono")
     const app = new Hono()
     app.route("/repos/:repoId/health", repoHealth)
 

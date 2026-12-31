@@ -2,6 +2,14 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import {
+  createGlobalAgentsMdRoute,
+  createRepoAgentsMdRoute,
+  globalInstructionPath,
+  instructionFileName,
+  instructionSymlinkEnabled,
+  type RepoAgentsMdDeps,
+} from "../../../src/routes/agents-md"
 
 interface MockRepoRow {
   id: string
@@ -11,23 +19,18 @@ interface MockRepoRow {
 
 let mockRepoRows: MockRepoRow[] = []
 
-mock.module("../../../src/db/index", () => ({
+const mockRecordAgentsMdUpdated = mock(() => Promise.resolve())
+const mockNotifyAssetChanged = mock(() => {})
+
+const repoAgentsMd = createRepoAgentsMdRoute({
   db: {
     select: mock(() => ({
       from: mock(() => ({
         where: mock(() => Promise.resolve([...mockRepoRows])),
       })),
     })),
-  },
-}))
-
-const {
-  createGlobalAgentsMdRoute,
-  globalInstructionPath,
-  instructionFileName,
-  instructionSymlinkEnabled,
-  repoAgentsMd,
-} = await import("../../../src/routes/agents-md")
+  } as unknown as RepoAgentsMdDeps["db"],
+})
 
 describe("agents-md helpers", () => {
   test("resolves instruction file names per runtime", () => {
@@ -63,7 +66,10 @@ describe("agents-md routes (isolated fs + mocked db)", () => {
   })
 
   test("global route reads and writes Antigravity ~/.gemini/AGENTS.md", async () => {
-    const app = createGlobalAgentsMdRoute((rt) => globalInstructionPath(rt, tempDir))
+    const app = createGlobalAgentsMdRoute((rt) => globalInstructionPath(rt, tempDir), {
+      recordAgentsMdUpdated: mockRecordAgentsMdUpdated,
+      notifyAssetChanged: mockNotifyAssetChanged,
+    })
 
     const initial = await app.request("/?runtimeType=antigravity")
     expect(initial.status).toBe(200)
