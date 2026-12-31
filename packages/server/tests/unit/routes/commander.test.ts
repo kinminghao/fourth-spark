@@ -480,6 +480,7 @@ describe("commander node diagnostic routes", () => {
     tracker.recordFailure("peer-remote", "codex", "Invalid API key")
 
     const refreshCatalogSpy = mock(async () => makeCatalog(["antigravity", "claude-code"]))
+    const refreshDeepHealthSpy = mock(async () => ({}))
     const remotePeerRow: PeerRow = {
       id: "peer-remote",
       name: "GPU-Box",
@@ -520,6 +521,7 @@ describe("commander node diagnostic routes", () => {
     const app = createCommanderRoutes({
       getLocalPeerIdentity: mock(async () => makeSelf()),
       refreshLocalRuntimeCatalog: refreshCatalogSpy,
+      refreshLocalDeepHealth: refreshDeepHealthSpy,
       resetNodeHealth: (peerId, rt) => tracker.resetNodeHealth(peerId, rt),
       buildLocalRuntimeHealth: (cat, peerId) => tracker.buildLocalRuntimeHealth(cat, peerId),
       resolveNodeRuntimeHealth: (node) => tracker.resolveNodeRuntimeHealth(node),
@@ -529,20 +531,26 @@ describe("commander node diagnostic routes", () => {
       toPeerInfo,
     })
 
-    // Local probe resets breaker and refreshes catalog
+    // Local probe resets breaker and refreshes catalog + deep health
     const localRes = await app.request("/nodes/peer-local/probe", { method: "POST" })
     expect(localRes.status).toBe(200)
     expect(refreshCatalogSpy).toHaveBeenCalledTimes(1)
+    expect(refreshDeepHealthSpy).toHaveBeenCalledTimes(1)
     const localBody = (await localRes.json()) as { ok: boolean; node: CommanderNodeSummary }
     expect(localBody.ok).toBe(true)
     expect(localBody.node.runtimeHealth["claude-code"].health).toBe("healthy")
     expect(localBody.node.runtimeHealth.opencode.health).toBe("unavailable")
 
-    // Remote probe resets breaker and pings peer
+    // Remote probe resets breaker and pings peer with refresh=true
     now += 1_000
-    const remoteRes = await app.request("/nodes/peer-remote/probe", { method: "POST" })
+    const remoteRes = await app.request("/nodes/peer-remote/probe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runtimeType: "codex" }),
+    })
     expect(remoteRes.status).toBe(200)
     expect(pingPeerSpy).toHaveBeenCalledTimes(1)
+    expect(pingPeerSpy).toHaveBeenCalledWith(remotePeerRow, { refresh: true, runtimeType: "codex" })
     const remoteBody = (await remoteRes.json()) as { ok: boolean; online: boolean; node: CommanderNodeSummary }
     expect(remoteBody.ok).toBe(true)
     expect(remoteBody.online).toBe(true)

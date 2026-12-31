@@ -1,6 +1,20 @@
-import type { PeerCapabilities, PeerSyncScope, RuntimeHealthEntry, RuntimeHealthLevel } from "../../db/schema"
+import type {
+  PeerCapabilities,
+  PeerSyncScope,
+  RuntimeAuthStatus,
+  RuntimeHealthEntry,
+  RuntimeHealthLevel,
+  RuntimeQuotaStatus,
+} from "../../db/schema"
 
-export type { PeerCapabilities, PeerSyncScope, RuntimeHealthEntry, RuntimeHealthLevel }
+export type {
+  PeerCapabilities,
+  PeerSyncScope,
+  RuntimeAuthStatus,
+  RuntimeHealthEntry,
+  RuntimeHealthLevel,
+  RuntimeQuotaStatus,
+}
 
 export const PEER_ID_PREFIX = "peer~"
 export const PEER_ID_SEP = "~"
@@ -16,6 +30,8 @@ export const DEFAULT_SYNC_SCOPE: PeerSyncScope = {
   agentsMd: true,
   settings: true,
   gitHosts: true,
+  commanderConfig: true,
+  commanderProfiles: true,
   commanderAssets: true,
 }
 

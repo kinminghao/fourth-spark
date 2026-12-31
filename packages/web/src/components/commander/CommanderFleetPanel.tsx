@@ -28,6 +28,7 @@ import type {
   CommanderRepoProfileStatus,
 } from "../../lib/api-client"
 import * as api from "../../lib/api-client"
+import { usePeerStore } from "../../stores/peer-store"
 import { useToastStore } from "../../stores/toast-store"
 import { Button, CountBadge, EmptyState, SearchInput, SegmentedControl, SelectInput, StatusPill } from "../ui"
 import { CommanderProfileDrawer } from "./CommanderProfileDrawer"
@@ -77,6 +78,7 @@ function computeFleetSummary(profiles: readonly CommanderRepoProfile[]): Command
 
 export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL_MS }: CommanderFleetPanelProps) {
   const addToast = useToastStore((s) => s.addToast)
+  const commanderProfilesSyncVersion = usePeerStore((s) => s.commanderProfilesSyncVersion)
 
   const [profiles, setProfiles] = useState<CommanderRepoProfile[]>([])
   const [loading, setLoading] = useState(true)
@@ -142,6 +144,13 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
   useEffect(() => {
     void loadData(false)
   }, [loadData])
+
+  const lastSeenProfilesSyncVersionRef = useRef(commanderProfilesSyncVersion)
+  useEffect(() => {
+    if (commanderProfilesSyncVersion === lastSeenProfilesSyncVersionRef.current) return
+    lastSeenProfilesSyncVersionRef.current = commanderProfilesSyncVersion
+    void loadData(false)
+  }, [commanderProfilesSyncVersion, loadData])
 
   // Poll active refresh job while running
   const activeJobId = activeJob?.id ?? null

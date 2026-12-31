@@ -31,6 +31,7 @@ import type {
 } from "../../lib/api-client"
 import * as api from "../../lib/api-client"
 import { useCustomAgentStore } from "../../stores/custom-agent-store"
+import { usePeerStore } from "../../stores/peer-store"
 import { useToastStore } from "../../stores/toast-store"
 import {
   Button,
@@ -241,6 +242,7 @@ function resolveBoundAgent(
 export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSettingsPanelProps) {
   const navigate = useNavigate()
   const addToast = useToastStore((s) => s.addToast)
+  const commanderConfigSyncVersion = usePeerStore((s) => s.commanderConfigSyncVersion)
 
   const [loading, setLoading] = useState(true)
   const [reloading, setReloading] = useState(false)
@@ -275,9 +277,9 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
   }, [])
 
   const loadAll = useCallback(
-    async (manual = false) => {
-      if (manual) setReloading(true)
-      else setLoading(true)
+    async (mode: "initial" | "manual" | "silent" = "initial") => {
+      if (mode === "manual") setReloading(true)
+      else if (mode === "initial") setLoading(true)
       setLoadError(null)
 
       try {
@@ -301,8 +303,8 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
       } catch (err) {
         if (!mountedRef.current) return
         const message = err instanceof Error ? err.message : "加载指挥官配置失败"
-        setLoadError(message)
-        if (manual) {
+        if (mode !== "silent") setLoadError(message)
+        if (mode === "manual") {
           addToast(message, "error")
         }
       } finally {
@@ -316,7 +318,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
   )
 
   useEffect(() => {
-    void loadAll(false)
+    void loadAll("initial")
   }, [loadAll])
 
   // If CommanderPage finishes loading bootstrap commanders after initial mount and we didn't find an agent yet, hydrate lazily
@@ -420,6 +422,20 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
   }, [config, configDraft])
 
   const isConfigDirty = configDirtySections.length > 0
+
+  const isAnyDirtyRef = useRef(false)
+  isAnyDirtyRef.current = isConfigDirty || isAgentDirty
+  const lastSeenSyncVersionRef = useRef(commanderConfigSyncVersion)
+
+  useEffect(() => {
+    if (commanderConfigSyncVersion === lastSeenSyncVersionRef.current) return
+    lastSeenSyncVersionRef.current = commanderConfigSyncVersion
+    if (isAnyDirtyRef.current) {
+      addToast("收到来自其他设备的指挥官配置更新，点击「刷新」可加载最新配置", "info")
+      return
+    }
+    void loadAll("silent")
+  }, [commanderConfigSyncVersion, loadAll, addToast])
 
   const isDefaultFallback = useMemo(() => {
     if (!configDraft) return true
@@ -641,7 +657,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
           title="加载指挥官配置失败"
           description={loadError || "未能获取到指挥官策略配置，请检查服务连接后重试。"}
           action={
-            <Button variant="primary" size="sm" onClick={() => void loadAll(true)}>
+            <Button variant="primary" size="sm" onClick={() => void loadAll("manual")}>
               <RefreshCw className="h-3.5 w-3.5" />
               重新加载
             </Button>
@@ -676,7 +692,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => void loadAll(true)} disabled={reloading}>
+            <Button variant="secondary" size="sm" onClick={() => void loadAll("manual")} disabled={reloading}>
               <RefreshCw className={clsx("h-3.5 w-3.5", reloading && "animate-spin")} />
               刷新
             </Button>

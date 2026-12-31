@@ -32,6 +32,7 @@ import { getLocalPeerIdentity, updateLocalPeerIdentity } from "../lib/peers/iden
 import { type PeerRow, peerManager } from "../lib/peers/peer-manager"
 import type { PeerInfo } from "../lib/peers/types"
 import { runtimeManager } from "../lib/process-manager"
+import { runtimeDeepProbe } from "../lib/runtime-deep-probe"
 import { LOCAL_NODE_KEY, type NodeHealthSource, runtimeHealthTracker } from "../lib/runtime-health"
 import { launchSession, SessionLaunchError } from "../lib/session-launcher"
 import { COMMANDER_AGENT_ID } from "../lib/system-agents"
@@ -360,6 +361,7 @@ export interface CommanderRouteDeps {
   getLocalPeerIdentity?: typeof getLocalPeerIdentity
   updateLocalPeerIdentity?: typeof updateLocalPeerIdentity
   refreshLocalRuntimeCatalog?: () => Promise<RuntimeCatalogResponse>
+  refreshLocalDeepHealth?: (catalog: RuntimeCatalogResponse, runtimeType?: string) => Promise<unknown>
   resetNodeHealth?: (peerId: string, runtimeType?: string) => void
   buildLocalRuntimeHealth?: (
     catalog: RuntimeCatalogResponse,
@@ -367,7 +369,7 @@ export interface CommanderRouteDeps {
   ) => Record<string, RuntimeHealthEntry>
   resolveNodeRuntimeHealth?: (node: NodeHealthSource) => Record<string, RuntimeHealthEntry>
   getPeerRow?: (peerId: string) => Promise<PeerRow | null>
-  pingPeer?: (peer: PeerRow) => Promise<boolean>
+  pingPeer?: (peer: PeerRow, options?: { refresh?: boolean; runtimeType?: string }) => Promise<boolean>
   toPeerInfo?: (peer: PeerRow) => PeerInfo
   broadcastPeerChange?: (reason: string) => void
 }
@@ -393,6 +395,10 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
     updateLocalPeerIdentity: deps.updateLocalPeerIdentity ?? updateLocalPeerIdentity,
     refreshLocalRuntimeCatalog:
       deps.refreshLocalRuntimeCatalog ?? (() => runtimeDiscovery.getCatalog({ refresh: true })),
+    refreshLocalDeepHealth:
+      deps.refreshLocalDeepHealth ??
+      ((catalog: RuntimeCatalogResponse, runtimeType?: string) =>
+        runtimeDeepProbe.refresh({ catalog, runtimeType, forceRefresh: true })),
     resetNodeHealth:
       deps.resetNodeHealth ??
       ((peerId: string, runtimeType?: string) => runtimeHealthTracker.resetNodeHealth(peerId, runtimeType)),
@@ -404,7 +410,9 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
       deps.resolveNodeRuntimeHealth ??
       ((node: NodeHealthSource) => runtimeHealthTracker.resolveNodeRuntimeHealth(node)),
     getPeerRow: deps.getPeerRow ?? ((peerId: string) => peerManager.getPeerRow(peerId)),
-    pingPeer: deps.pingPeer ?? ((peer: PeerRow) => peerManager.pingPeer(peer)),
+    pingPeer:
+      deps.pingPeer ??
+      ((peer: PeerRow, options?: { refresh?: boolean; runtimeType?: string }) => peerManager.pingPeer(peer, options)),
     toPeerInfo: deps.toPeerInfo ?? ((peer: PeerRow) => peerManager.toPeerInfo(peer)),
     broadcastPeerChange:
       deps.broadcastPeerChange ??
@@ -615,6 +623,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
       nodeService.resetNodeHealth(self.peerId, runtimeType)
 
       const catalog = await nodeService.refreshLocalRuntimeCatalog()
+      await nodeService.refreshLocalDeepHealth(catalog, runtimeType).catch(() => undefined)
       const clusterNodes = await nodeService.listClusterNodes().catch(() => [] as ClusterNodeInfo[])
       const foundLocal = clusterNodes.find((n) => n.isLocal)
       const refreshedHealth = nodeService.buildLocalRuntimeHealth(catalog, self.peerId)
@@ -649,7 +658,7 @@ export function createCommanderRoutes(deps: CommanderRouteDeps = {}): Hono {
     }
 
     nodeService.resetNodeHealth(peer.id, runtimeType)
-    const online = await nodeService.pingPeer(peer)
+    const online = await nodeService.pingPeer(peer, { refresh: true, runtimeType })
     const refreshedPeer = (await nodeService.getPeerRow(rawPeerId)) ?? peer
     const info = nodeService.toPeerInfo(refreshedPeer)
     const runtimes = info.capabilities?.runtimes ?? []

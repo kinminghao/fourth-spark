@@ -279,7 +279,7 @@ describe("CommanderPage 4-tab independent workbench", () => {
       nodesBtn?.click()
       await new Promise((resolve) => setTimeout(resolve, 25))
     })
-    expect(view.container.textContent).toContain("集群节点与运行时三维健康矩阵")
+    expect(view.container.textContent).toContain("集群节点与运行时健康矩阵")
     expect(view.container.textContent).toContain("MacBook-Pro")
 
     // Click 指挥官配置 tab

@@ -106,10 +106,32 @@ describe("commander_config DB persistence", () => {
     await recordSyncTombstone("commander_config", "custom-deleted-cfg", 2_000, "peer-local")
     await recordSyncTombstone("custom_agent", "deleted-agent-1", 2_000, "peer-local")
 
-    const exportedDisabled = await exportSyncDelta(0, { ...DEFAULT_SYNC_SCOPE, commanderAssets: false })
+    const exportedDisabled = await exportSyncDelta(0, {
+      ...DEFAULT_SYNC_SCOPE,
+      commanderConfig: false,
+      commanderProfiles: false,
+      commanderAssets: false,
+    })
     expect(exportedDisabled.tombstones.map((t) => t.entityType)).toEqual(["custom_agent"])
+    expect(exportedDisabled.commanderConfigs).toEqual([])
+    expect(exportedDisabled.commanderRepoProfiles).toEqual([])
 
-    const exportedEnabled = await exportSyncDelta(0, { ...DEFAULT_SYNC_SCOPE, commanderAssets: true })
+    const exportedConfigOnly = await exportSyncDelta(0, {
+      ...DEFAULT_SYNC_SCOPE,
+      commanderConfig: true,
+      commanderProfiles: false,
+      commanderAssets: false,
+    })
+    expect(exportedConfigOnly.tombstones.map((t) => t.entityType).sort()).toEqual(["commander_config", "custom_agent"])
+    expect(exportedConfigOnly.commanderConfigs?.length).toBeGreaterThan(0)
+    expect(exportedConfigOnly.commanderRepoProfiles).toEqual([])
+
+    const exportedEnabled = await exportSyncDelta(0, {
+      ...DEFAULT_SYNC_SCOPE,
+      commanderConfig: true,
+      commanderProfiles: true,
+      commanderAssets: true,
+    })
     expect(exportedEnabled.tombstones.map((t) => t.entityType).sort()).toEqual([
       "commander_config",
       "commander_repo_profile",
@@ -145,7 +167,7 @@ describe("commander_config DB persistence", () => {
           },
         ],
       },
-      { ...DEFAULT_SYNC_SCOPE, commanderAssets: false },
+      { ...DEFAULT_SYNC_SCOPE, commanderConfig: false, commanderProfiles: false, commanderAssets: false },
     )
     expect(applyDisabled.details.tombstones).toBe(0)
     expect(await getRepoProfile(repoKey)).not.toBeNull()

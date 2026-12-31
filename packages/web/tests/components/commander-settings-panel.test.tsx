@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
 import { CommanderSettingsPanel } from "../../src/components/commander/CommanderSettingsPanel"
 import type { CommanderConfig, CommanderRepoProfile, CustomAgent } from "../../src/lib/api-client"
+import { usePeerStore } from "../../src/stores/peer-store"
 import { useToastStore } from "../../src/stores/toast-store"
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -659,5 +660,64 @@ describe("CommanderSettingsPanel", () => {
     expect("description" in agentUpdates[0].body).toBe(false)
     expect("systemPrompt" in agentUpdates[0].body).toBe(false)
     expect(onSaved).toHaveBeenCalledTimes(1)
+  })
+
+  test("silently reloads config when commanderConfigSyncVersion increments without unsaved local edits", async () => {
+    let fetchCount = 0
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? "GET"
+      if (url.startsWith("/api/commander/config") && method === "GET") {
+        fetchCount += 1
+        const cfg =
+          fetchCount === 1
+            ? makeConfig({
+                governancePolicy: {
+                  defaultMaxRounds: 3,
+                  requirePlanApprovalForL3: true,
+                  globalRedlines: ["初始红线"],
+                },
+              })
+            : makeConfig({
+                governancePolicy: {
+                  defaultMaxRounds: 6,
+                  requirePlanApprovalForL3: true,
+                  globalRedlines: ["来自对端设备的新红线"],
+                },
+              })
+        return new Response(JSON.stringify(cfg), { status: 200, headers: { "Content-Type": "application/json" } })
+      }
+      if (url === "/api/custom-agents" && method === "GET") {
+        return new Response(JSON.stringify([makeCommanderAgent()]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/commander/profiles" && method === "GET") {
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      if (url === "/api/runtimes" && method === "GET") {
+        return new Response(JSON.stringify({ runtimes: [], defaultRuntime: "claude-code" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as unknown as typeof fetch
+
+    const view = render(<CommanderSettingsPanel />)
+    await flushPromises()
+    expect(view.container.textContent).toContain("初始红线")
+
+    act(() => {
+      usePeerStore.setState((s) => ({ commanderConfigSyncVersion: s.commanderConfigSyncVersion + 1 }))
+    })
+    await flushPromises()
+
+    expect(fetchCount).toBe(2)
+    expect(view.container.textContent).toContain("来自对端设备的新红线")
   })
 })

@@ -17,25 +17,51 @@ import {
   ShieldCheck,
 } from "lucide-react"
 import { useEffect, useState } from "react"
-import type { PeerInfo, PeerSyncScope } from "../lib/api-client"
+import type { PeerInfo, PeerSyncScope, PeerSyncSummary } from "../lib/api-client"
 import { usePeerStore } from "../stores/peer-store"
 import { useToastStore } from "../stores/toast-store"
 import { InlineConfirm } from "./InlineConfirm"
 import { Button, SectionCard } from "./ui"
 
-const SYNC_ITEMS: Array<{ key: keyof PeerSyncScope; label: string; description: string }> = [
-  { key: "customAgents", label: "自定义 Agent", description: "全局协作者定义、模型选择、Prompt 与片段组合" },
+type SyncScopeToggleKey = Exclude<keyof PeerSyncScope, "commanderAssets">
+
+const SYNC_ITEMS: Array<{ key: SyncScopeToggleKey; label: string; description: string }> = [
+  {
+    key: "customAgents",
+    label: "自定义 Agent",
+    description: "全局协作者定义（含指挥官本体）、模型选择、Prompt 与片段组合",
+  },
   { key: "promptFragments", label: "Prompt 片段", description: "全局可复用提示词片段" },
   { key: "agentMemories", label: "Agent 记忆", description: "跨会话积累的经验、偏好与决策记忆" },
   { key: "agentsMd", label: "全局 AGENTS.md / CLAUDE.md", description: "各运行时的全局指令文件" },
   { key: "gitHosts", label: "Git 源站与凭证", description: "GitHub / Gitea / GitLab 地址与访问令牌" },
   { key: "settings", label: "通用配置与运维规则", description: "钉选模型、智能运维参数、命令黑名单等偏好" },
   {
-    key: "commanderAssets",
-    label: "指挥官画像与配置",
-    description: "仓库画像、人工备注与钉选字段，以及指挥官路由与治理策略",
+    key: "commanderConfig",
+    label: "指挥官配置",
+    description: "指挥官路由策略、风险等级映射、治理红线与管辖仓库范围",
+  },
+  {
+    key: "commanderProfiles",
+    label: "指挥官仓库画像",
+    description: "跨设备共享的仓库画像、人工备注与钉选字段",
   },
 ]
+
+function formatSyncSummaryDetails(summary: PeerSyncSummary): string[] {
+  const d = summary.details
+  const parts: string[] = []
+  if (d.commanderConfigs) parts.push(`指挥官配置 ${d.commanderConfigs}`)
+  if (d.commanderRepoProfiles) parts.push(`仓库画像 ${d.commanderRepoProfiles}`)
+  if (d.customAgents) parts.push(`Agent ${d.customAgents}`)
+  if (d.promptFragments) parts.push(`Prompt 片段 ${d.promptFragments}`)
+  if (d.agentMemories) parts.push(`记忆 ${d.agentMemories}`)
+  if (d.gitHosts) parts.push(`Git 源站 ${d.gitHosts}`)
+  if (d.settings) parts.push(`通用配置 ${d.settings}`)
+  if (d.agentsMd) parts.push(`AGENTS.md ${d.agentsMd}`)
+  if (d.tombstones) parts.push(`删除同步 ${d.tombstones}`)
+  return parts
+}
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : String(err ?? "")
@@ -183,7 +209,7 @@ export function PeersSettingsSection() {
     }
   }
 
-  const handleToggleSyncItem = async (key: keyof PeerSyncScope) => {
+  const handleToggleSyncItem = async (key: SyncScopeToggleKey) => {
     if (!self) return
     const nextValue = !self.syncScope[key]
     try {
@@ -629,6 +655,19 @@ export function PeersSettingsSection() {
                               className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-fg-3"
                             >
                               {rt}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {peer.lastSyncSummary && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-fg-4">
+                          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-emerald-400">
+                            拉取 {peer.lastSyncSummary.pulled} · 推送 {peer.lastSyncSummary.pushed}
+                          </span>
+                          {formatSyncSummaryDetails(peer.lastSyncSummary).map((chip) => (
+                            <span key={chip} className="rounded bg-elevated px-1.5 py-0.5 text-fg-3">
+                              {chip}
                             </span>
                           ))}
                         </div>

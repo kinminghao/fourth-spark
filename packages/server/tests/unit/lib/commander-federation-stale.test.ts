@@ -105,12 +105,14 @@ function makeSyncConfig(overrides: Partial<SyncCommanderConfigPayload> = {}): Sy
 }
 
 describe("PeerSyncScope backward compatibility", () => {
-  test("parseSyncScope defaults commanderAssets to true for null, invalid, and legacy configs", () => {
+  test("parseSyncScope defaults commanderConfig & commanderProfiles to true and migrates legacy commanderAssets", () => {
+    expect(DEFAULT_SYNC_SCOPE.commanderConfig).toBe(true)
+    expect(DEFAULT_SYNC_SCOPE.commanderProfiles).toBe(true)
     expect(DEFAULT_SYNC_SCOPE.commanderAssets).toBe(true)
     expect(parseSyncScope(null)).toEqual(DEFAULT_SYNC_SCOPE)
     expect(parseSyncScope("not-valid-json")).toEqual(DEFAULT_SYNC_SCOPE)
 
-    // Legacy peer_sync_scope JSON saved before commanderAssets existed
+    // Legacy peer_sync_scope JSON saved before commanderConfig/commanderProfiles existed
     const legacyJson = JSON.stringify({
       customAgents: true,
       promptFragments: false,
@@ -127,13 +129,23 @@ describe("PeerSyncScope backward compatibility", () => {
       agentsMd: true,
       settings: false,
       gitHosts: true,
+      commanderConfig: true,
+      commanderProfiles: true,
       commanderAssets: true,
     })
 
-    // Explicit false is respected
+    // Legacy combined false disables both split flags
     const disabled = parseSyncScope(JSON.stringify({ commanderAssets: false }))
+    expect(disabled.commanderConfig).toBe(false)
+    expect(disabled.commanderProfiles).toBe(false)
     expect(disabled.commanderAssets).toBe(false)
     expect(disabled.customAgents).toBe(true)
+
+    // Split flags can be toggled independently
+    const split = parseSyncScope(JSON.stringify({ commanderConfig: true, commanderProfiles: false }))
+    expect(split.commanderConfig).toBe(true)
+    expect(split.commanderProfiles).toBe(false)
+    expect(split.commanderAssets).toBe(false)
   })
 })
 
@@ -436,6 +448,17 @@ describe("commander_repo_profiles & commander_config LWW + Tombstone sync", () =
       "commander_config",
       "prompt_fragment",
     ])
+    // Independent split scope filtering
+    expect(
+      filterSyncTombstonesByScope(mixedTombstones, { commanderConfig: true, commanderProfiles: false }).map(
+        (t) => t.entityType,
+      ),
+    ).toEqual(["custom_agent", "commander_config", "prompt_fragment"])
+    expect(
+      filterSyncTombstonesByScope(mixedTombstones, { commanderConfig: false, commanderProfiles: true }).map(
+        (t) => t.entityType,
+      ),
+    ).toEqual(["custom_agent", "commander_repo_profile", "prompt_fragment"])
 
     // Undefined arrays from older peer payload do not throw
     const legacyPeerRes = await applyCommanderAssetsDelta({
