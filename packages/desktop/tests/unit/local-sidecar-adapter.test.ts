@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   LocalSidecarAdapter,
   MAX_STDERR_TAIL_LINES,
@@ -311,7 +311,7 @@ emit({
       binaryPath: script,
       platform: "darwin",
       env: { ...process.env, HOME: "/Users/tester" },
-      resolvePathFn: async () => "/usr/bin:/bin",
+      resolvePathFn: async () => `${dirname(process.execPath)}:/usr/bin:/bin`,
     })
 
     const progressMessages: string[] = []
