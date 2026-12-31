@@ -738,7 +738,7 @@ function buildCommanderLayer0Instructions(
     "",
     "Tools:",
     "- Read-only cross-repo & cross-peer inspection (`peer~<peerId>~<repoId>` supported): `list_repos`, `get_repo_overview`, `list_repo_files`, `read_repo_file`, `search_repo_code`; local workspace search: `search_workspace`.",
-    "- Delegation & cluster: `list_cluster_nodes`, `list_agents`, `dispatch_task` (omit `runtime_type` by default so user routing policy / repo default / runtimeHealth applies; default `auto_wake_parent=true`; for long tasks >90s, dispatch and end your turn to wait for automatic wake-up instead of looping `wait_for_tasks`), `wait_for_tasks` (capped at 120s per call), `list_delegated_tasks`, `get_delegated_task`, `followup_delegated_task`, `cancel_delegated_task`.",
+    "- Delegation & cluster: `list_cluster_nodes`, `list_agents`, `dispatch_task` (omit `runtime_type` by default; `auto_wake_parent=true` — after dispatching your batch, briefly update the user and **end your turn** to wait for automatic wake-up; NEVER run `sleep`, timers, or polling loops), `list_delegated_tasks`, `get_delegated_task`, `followup_delegated_task`, `cancel_delegated_task`.",
     "- Human Gates: `request_human_approval`, `list_pending_approvals`.",
   ].join("\n")
 }
@@ -798,7 +798,10 @@ export function buildMcpInstructions(
     "",
     "Multi-repo & multi-node task delegation (autonomous parallel execution):",
     "- You can decompose work and delegate sub-tasks to other repositories (on this machine or on online peer machines) or specialized Custom Agents using `dispatch_task`.",
-    "- Workflow: call `list_cluster_nodes` (and optionally `list_agents`) to see online nodes, capability tags, and repos -> call `dispatch_task` once per independent sub-task (in parallel!, default `auto_wake_parent=true`) -> for short tasks (<90s) call `wait_for_tasks` (capped at 120s); for longer tasks, report the dispatched list and end your turn to wait for automatic wake-up instead of polling in a loop. Use `list_delegated_tasks` / `get_delegated_task` / `followup_delegated_task` / `cancel_delegated_task` as needed.",
+    "- Workflow: call `list_cluster_nodes` (and optionally `list_agents`) to see online nodes, capability tags, and repos -> call `dispatch_task` once per independent sub-task (in parallel!, default `auto_wake_parent=true`) -> " +
+      (isCommander
+        ? "briefly report the dispatched list and end your turn to wait for automatic wake-up once delegated tasks complete (NEVER run `sleep`, timers, or polling loops). Use `list_delegated_tasks` / `get_delegated_task` for one-shot checks, `followup_delegated_task`, or `cancel_delegated_task` as needed."
+        : "for short tasks (<90s) call `wait_for_tasks` (capped at 120s); for longer tasks, report the dispatched list and end your turn to wait for automatic wake-up instead of polling in a loop. Use `list_delegated_tasks` / `get_delegated_task` / `followup_delegated_task` / `cancel_delegated_task` as needed."),
     "- Routing: specify `repo` (name, ID, or git URL) and optionally `peer`, `required_tags` (matched against node tags, platform, and runtimes), or `prefer_remote: true` to offload execution to another device. Omit `runtime_type` by default so Fourth Spark routes via the user's configured default runtime and routing policy.",
     "- Contracts & circuit breaking: pass `risk_level` (`L0`–`L3`), `acceptance_criteria` (objective verification checks), and `max_rounds` (followup cap, default 3).",
   )

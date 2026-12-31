@@ -27,7 +27,9 @@ export const gitToolProvider: McpToolProvider = {
     registerIssueTools(server as McpServer, context.repoId, context.sessionId)
     registerPrTools(server as McpServer, context.repoId, context.sessionId)
     registerScheduleTools(server as McpServer, context.repoId, context.sessionId)
-    registerDelegationTools(server as McpServer, context.repoId, context.sessionId)
+    registerDelegationTools(server as McpServer, context.repoId, context.sessionId, {
+      isCommander: context.isCommander,
+    })
     registerCommanderProfileTools(server as McpServer, context.repoId, context.sessionId)
   },
 }
@@ -129,13 +131,13 @@ export async function buildGitMcpServer(
     registerIssueTools(server, repoId, sessionId)
     registerPrTools(server, repoId, sessionId)
     registerScheduleTools(server, repoId, sessionId, opts?.scheduleDeps)
-    registerDelegationTools(server, repoId, sessionId)
+    registerDelegationTools(server, repoId, sessionId, { isCommander: commanderMode })
     registerCommanderProfileTools(server, repoId, sessionId, opts?.profileDeps)
     if (commanderMode) {
       registerCommanderTools(server, repoId, sessionId)
     }
   } else {
-    gitToolProvider.register(server, { repoId, sessionId })
+    gitToolProvider.register(server, { repoId, sessionId, isCommander: commanderMode })
     if (commanderMode) {
       registerCommanderTools(server, repoId, sessionId)
     }
