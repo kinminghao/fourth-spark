@@ -57,6 +57,7 @@ export type EngineLifecycleState = "idle" | "starting" | "ready" | "degraded" | 
 export type EngineBootPhase =
   | "wsl_check"
   | "wsl_sync"
+  | "db_migrating"
   | "connecting"
   | "pg_download"
   | "pg_init"
@@ -116,7 +117,29 @@ export interface EngineCapabilities {
   canRestart: boolean
   canOpenLocalLogs: boolean
   canInstallCli: boolean
+  canMigrateFromDocker: boolean
   supportsPgProgress: boolean
+}
+
+export interface DockerMigrationReport {
+  container: string
+  dumpPath: string
+  sourceTables: string[]
+  targetTables: string[]
+  missingTables: string[]
+  preMigrateBackupPath?: string | null
+  autoStartedContainer?: boolean
+  migrationsApplied?: boolean
+}
+
+export interface DockerMigrationProgress {
+  step?: string
+  message: string
+}
+
+export interface DockerMigrationResult {
+  report: DockerMigrationReport
+  message: string
 }
 
 export interface EngineStartOptions {
@@ -145,6 +168,10 @@ export interface EngineAdapter {
   getStatus(): EngineStatusSnapshot
   onEvent(listener: (event: EngineAdapterEvent) => void): () => void
   getLogLocation(): Promise<EngineLogLocation | null>
+  migrateFromDocker?(
+    onProgress?: (event: DockerMigrationProgress) => void,
+    options?: { dataDir?: string; wslDistro?: string },
+  ): Promise<DockerMigrationResult>
 }
 
 export interface DesktopPublicConfig {

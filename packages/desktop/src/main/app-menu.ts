@@ -14,6 +14,9 @@ export interface AppMenuActions {
   openLogs: () => void
   copyDiagnostics: () => void
   installCli: () => void
+  canMigrateFromDocker?: boolean
+  migrateFromDockerEnabled?: boolean
+  migrateFromDocker?: () => void
   quitApp: () => void
 }
 
@@ -145,6 +148,15 @@ export function installApplicationMenu(actions: AppMenuActions): void {
           label: isWin ? "在 WSL 中安装 CLI 到 PATH..." : "安装 CLI 到 PATH...",
           click: () => actions.installCli(),
         },
+        ...(actions.canMigrateFromDocker && actions.migrateFromDocker
+          ? [
+              {
+                label: "从旧版 Docker 迁移数据...",
+                enabled: actions.migrateFromDockerEnabled ?? true,
+                click: () => actions.migrateFromDocker?.(),
+              },
+            ]
+          : []),
       ],
     },
     {

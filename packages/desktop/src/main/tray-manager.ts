@@ -14,6 +14,7 @@ export interface TrayActions {
   restartLocal: () => void
   openLogs: () => void
   installCli: () => void
+  migrateFromDocker?: () => void
   quitApp: () => void
 }
 
@@ -172,6 +173,15 @@ export class TrayManager {
         enabled: snapshot.capabilities.canInstallCli,
         click: () => this.actions.installCli(),
       },
+      ...(snapshot.capabilities.canMigrateFromDocker && this.actions.migrateFromDocker
+        ? [
+            {
+              label: "从旧版 Docker 迁移数据...",
+              enabled: snapshot.state !== "stopping" && snapshot.phase !== "db_migrating",
+              click: () => this.actions.migrateFromDocker?.(),
+            },
+          ]
+        : []),
       { type: "separator" },
       {
         label: "完全退出 Fourth Spark",
@@ -245,6 +255,9 @@ function formatTrayStatusLabel(appVersion: string, snapshot: EngineStatusSnapsho
         ? `${enginePrefix} · 运行中 (${snapshot.ready.host}:${snapshot.ready.port})`
         : `${enginePrefix} · 运行中`
     case "starting":
+      if (snapshot.phase === "db_migrating") {
+        return `${enginePrefix} · 正在迁移旧版数据...`
+      }
       return snapshot.progress !== undefined
         ? `${enginePrefix} · 启动中 (${snapshot.progress}%)`
         : `${enginePrefix} · 启动中...`

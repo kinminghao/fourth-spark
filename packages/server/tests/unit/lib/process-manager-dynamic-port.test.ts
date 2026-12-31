@@ -291,6 +291,7 @@ describe("cli/db migrate-from-docker helpers", () => {
       dataDir: "/tmp/my-data",
       dockerUser: "fourth_spark",
       dockerDb: "fourth_spark",
+      json: false,
     })
 
     expect(buildDockerDumpArgs("fourth-spark-db", "fourth_spark", "fourth_spark")).toEqual([
@@ -304,8 +305,6 @@ describe("cli/db migrate-from-docker helpers", () => {
     ])
 
     expect(buildPgRestoreArgs("postgresql://fourth_spark@127.0.0.1:5499/fourth_spark", "/tmp/a.dump")).toEqual([
-      "--clean",
-      "--if-exists",
       "--no-owner",
       "--no-privileges",
       "-d",

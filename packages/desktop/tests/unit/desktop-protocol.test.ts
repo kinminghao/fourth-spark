@@ -4,7 +4,11 @@ import {
   type DesktopEventEnvelope,
   DesktopProtocolLineParser,
   formatDesktopShutdownCommand,
+  MIGRATE_EVENT_PREFIX,
+  type MigrateEventEnvelope,
+  MigrateProtocolLineParser,
   parseDesktopEventLine,
+  parseMigrateEventLine,
 } from "../../src/shared/desktop-protocol"
 
 describe("desktop-protocol", () => {
@@ -128,5 +132,75 @@ describe("desktop-protocol", () => {
 
   test("formatDesktopShutdownCommand returns NDJSON shutdown command", () => {
     expect(formatDesktopShutdownCommand()).toBe('{"type":"shutdown"}\n')
+  })
+
+  test("parseMigrateEventLine and MigrateProtocolLineParser handle progress, done, error, half-packets, and noise", () => {
+    const events: MigrateEventEnvelope[] = []
+    const noise: string[] = []
+    const parser = new MigrateProtocolLineParser({
+      onEvent: (ev) => events.push(ev),
+      onNoiseLine: (line) => noise.push(line),
+    })
+
+    const progressLine = `${MIGRATE_EVENT_PREFIX}${JSON.stringify({
+      protocol: 1,
+      type: "progress",
+      step: "docker_start",
+      message: "Starting stopped container",
+    })}`
+    const doneLine = `${MIGRATE_EVENT_PREFIX}${JSON.stringify({
+      protocol: 1,
+      type: "done",
+      step: "done",
+      message: "Done",
+      report: {
+        container: "fourth-spark-db",
+        dumpPath: "/tmp/a.dump",
+        sourceTables: ["users"],
+        targetTables: ["users"],
+        missingTables: [],
+      },
+    })}`
+    const errorLine = `${MIGRATE_EVENT_PREFIX}${JSON.stringify({
+      protocol: 1,
+      type: "error",
+      errorCode: "DOCKER_UNAVAILABLE",
+      message: "Docker not running",
+    })}`
+
+    parser.feed(progressLine.slice(0, 30))
+    expect(events).toHaveLength(0)
+
+    parser.feed(`${progressLine.slice(30)}\r\nrandom noise\n${doneLine}\n${errorLine}`)
+    parser.flush()
+
+    expect(noise).toEqual(["random noise"])
+    expect(events).toHaveLength(3)
+    expect(events[0]).toEqual({
+      protocol: 1,
+      type: "progress",
+      step: "docker_start",
+      message: "Starting stopped container",
+    })
+    expect(events[1].type).toBe("done")
+    expect(events[1].report?.sourceTables).toEqual(["users"])
+    expect(events[2]).toEqual({
+      protocol: 1,
+      type: "error",
+      errorCode: "DOCKER_UNAVAILABLE",
+      message: "Docker not running",
+    })
+
+    // Reject done frame without valid report or wrong protocol version
+    expect(
+      parseMigrateEventLine(
+        `${MIGRATE_EVENT_PREFIX}${JSON.stringify({ protocol: 1, type: "done", message: "no report" })}`,
+      ),
+    ).toBeNull()
+    expect(
+      parseMigrateEventLine(
+        `${MIGRATE_EVENT_PREFIX}${JSON.stringify({ protocol: 99, type: "progress", message: "x" })}`,
+      ),
+    ).toBeNull()
   })
 })

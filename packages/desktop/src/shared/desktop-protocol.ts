@@ -201,3 +201,145 @@ export class DesktopProtocolLineParser {
 export function formatDesktopShutdownCommand(): string {
   return '{"type":"shutdown"}\n'
 }
+
+export const MIGRATE_EVENT_PREFIX = "__FOURTH_SPARK_MIGRATE__ "
+export const MIGRATE_PROTOCOL_VERSION = 1
+
+export interface MigrateReportPayload {
+  container: string
+  dumpPath: string
+  sourceTables: string[]
+  targetTables: string[]
+  missingTables: string[]
+  preMigrateBackupPath?: string | null
+  autoStartedContainer?: boolean
+  migrationsApplied?: boolean
+}
+
+export interface MigrateEventEnvelope {
+  protocol: typeof MIGRATE_PROTOCOL_VERSION
+  type: "progress" | "done" | "error"
+  step?: string
+  message: string
+  report?: MigrateReportPayload
+  errorCode?: string
+  preMigrateBackupPath?: string | null
+}
+
+function parseStringArray(val: unknown): string[] | null {
+  if (!Array.isArray(val)) return null
+  if (!val.every((item) => typeof item === "string")) return null
+  return val as string[]
+}
+
+function parseMigrateReportPayload(raw: unknown): MigrateReportPayload | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const obj = raw as Record<string, unknown>
+  const sourceTables = parseStringArray(obj.sourceTables)
+  const targetTables = parseStringArray(obj.targetTables)
+  const missingTables = parseStringArray(obj.missingTables)
+  if (
+    typeof obj.container !== "string" ||
+    typeof obj.dumpPath !== "string" ||
+    !sourceTables ||
+    !targetTables ||
+    !missingTables
+  ) {
+    return undefined
+  }
+  return {
+    container: obj.container,
+    dumpPath: obj.dumpPath,
+    sourceTables,
+    targetTables,
+    missingTables,
+    ...(typeof obj.preMigrateBackupPath === "string" || obj.preMigrateBackupPath === null
+      ? { preMigrateBackupPath: obj.preMigrateBackupPath }
+      : {}),
+    ...(typeof obj.autoStartedContainer === "boolean" ? { autoStartedContainer: obj.autoStartedContainer } : {}),
+    ...(typeof obj.migrationsApplied === "boolean" ? { migrationsApplied: obj.migrationsApplied } : {}),
+  }
+}
+
+/**
+ * Parse a single stdout line emitted by `fourth-spark db migrate-from-docker --json`.
+ * Returns `null` for non-protocol noise lines or malformed frames.
+ */
+export function parseMigrateEventLine(line: string): MigrateEventEnvelope | null {
+  const trimmed = line.replace(/\r?\n$/, "")
+  if (!trimmed.startsWith(MIGRATE_EVENT_PREFIX)) return null
+
+  const jsonPart = trimmed.slice(MIGRATE_EVENT_PREFIX.length)
+  try {
+    const parsed = JSON.parse(jsonPart) as Record<string, unknown>
+    if (typeof parsed !== "object" || parsed === null) return null
+    if (parsed.protocol !== MIGRATE_PROTOCOL_VERSION) return null
+    if (parsed.type !== "progress" && parsed.type !== "done" && parsed.type !== "error") return null
+    if (typeof parsed.message !== "string") return null
+
+    const report = parseMigrateReportPayload(parsed.report)
+    if (parsed.type === "done" && !report) return null
+
+    return {
+      protocol: MIGRATE_PROTOCOL_VERSION,
+      type: parsed.type,
+      ...(typeof parsed.step === "string" ? { step: parsed.step } : {}),
+      message: parsed.message,
+      ...(report ? { report } : {}),
+      ...(typeof parsed.errorCode === "string" ? { errorCode: parsed.errorCode } : {}),
+      ...(typeof parsed.preMigrateBackupPath === "string" || parsed.preMigrateBackupPath === null
+        ? { preMigrateBackupPath: parsed.preMigrateBackupPath }
+        : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+export interface MigrateLineParserCallbacks {
+  onEvent: (event: MigrateEventEnvelope) => void
+  onNoiseLine?: (line: string) => void
+}
+
+/**
+ * Line-buffered NDJSON parser for `db migrate-from-docker --json` stdout frames.
+ */
+export class MigrateProtocolLineParser {
+  private buffer = ""
+  private readonly callbacks: MigrateLineParserCallbacks
+
+  constructor(callbacks: MigrateLineParserCallbacks) {
+    this.callbacks = callbacks
+  }
+
+  feed(chunk: string): void {
+    if (!chunk) return
+    this.buffer += chunk
+    let newlineIdx = this.buffer.indexOf("\n")
+    while (newlineIdx !== -1) {
+      const line = this.buffer.slice(0, newlineIdx).replace(/\r$/, "")
+      this.buffer = this.buffer.slice(newlineIdx + 1)
+      this.handleLine(line)
+      newlineIdx = this.buffer.indexOf("\n")
+    }
+  }
+
+  flush(): void {
+    if (this.buffer.length === 0) return
+    const remaining = this.buffer.replace(/\r$/, "")
+    this.buffer = ""
+    if (remaining.length > 0) {
+      this.handleLine(remaining)
+    }
+  }
+
+  private handleLine(line: string): void {
+    if (line.length === 0) return
+    const event = parseMigrateEventLine(line)
+    if (event) {
+      this.callbacks.onEvent(event)
+    } else {
+      this.callbacks.onNoiseLine?.(line)
+    }
+  }
+}

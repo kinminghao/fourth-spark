@@ -8,9 +8,12 @@ import {
   type DesktopEventEnvelope,
   DesktopProtocolLineParser,
   formatDesktopShutdownCommand,
+  MigrateProtocolLineParser,
 } from "../shared/desktop-protocol"
 import type {
   CliInstallResult,
+  DockerMigrationProgress,
+  DockerMigrationResult,
   EngineAdapter,
   EngineAdapterEvent,
   EngineCapabilities,
@@ -36,6 +39,7 @@ export const MAX_WSL_STDERR_TAIL_LINES = 80
 export const DEFAULT_WSL_SYNC_TIMEOUT_MS = 60_000
 export const DEFAULT_WSL_HEALTH_PROBE_TIMEOUT_MS = 3_000
 export const DEFAULT_WSL_SHUTDOWN_TIMEOUT_MS = 12_000
+export const DEFAULT_WSL_MIGRATION_SHUTDOWN_TIMEOUT_MS = 10_000
 export const DEFAULT_WSL_EOF_TIMEOUT_MS = 5_000
 export const DEFAULT_WSL_KILL_TIMEOUT_MS = 2_000
 
@@ -77,6 +81,14 @@ export const STATIC_WSL_SYNC_SCRIPT = [
 export const STATIC_WSL_SERVE_SCRIPT = [
   'PATH="$HOME/.fourth-spark/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"',
   "export PATH",
+  'exec "$HOME/.fourth-spark/bin/fourth-spark" "$@"',
+].join("; ")
+
+export const STATIC_WSL_MIGRATE_SCRIPT = [
+  'PATH="$HOME/.fourth-spark/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:$PATH"',
+  "export PATH",
+  "export FOURTH_SPARK_MANAGED_BY_DESKTOP=1",
+  "export FOURTH_SPARK_NO_UPDATE_CHECK=1",
   'exec "$HOME/.fourth-spark/bin/fourth-spark" "$@"',
 ].join("; ")
 
@@ -139,6 +151,7 @@ export interface WslBridgeAdapterOptions {
   syncTimeoutMs?: number
   healthProbeTimeoutMs?: number
   shutdownTimeoutMs?: number
+  migrationShutdownTimeoutMs?: number
   eofTimeoutMs?: number
   killTimeoutMs?: number
   /** Dependency injection hooks for headless cross-platform unit tests. */
@@ -283,6 +296,7 @@ export class WslBridgeAdapter implements EngineAdapter {
     canRestart: true,
     canOpenLocalLogs: true,
     canInstallCli: true,
+    canMigrateFromDocker: true,
     supportsPgProgress: true,
   }
 
@@ -294,6 +308,10 @@ export class WslBridgeAdapter implements EngineAdapter {
   private childExitPromise: Promise<void> | null = null
   private readonly childStopPromises = new WeakMap<ChildProcess, Promise<void>>()
   private stopInFlight: Promise<void> | null = null
+  private migrationChild: ChildProcess | null = null
+  private migrationExitPromise: Promise<void> | null = null
+  private migrationStopInFlight: Promise<void> | null = null
+  private migrationAborted = false
   private stoppingIntentionally = false
   private attachedExisting = false
   private startSeq = 0
@@ -803,6 +821,12 @@ export class WslBridgeAdapter implements EngineAdapter {
       }
     }
 
+    if (this.migrationStopInFlight) {
+      await this.migrationStopInFlight
+    } else if (this.migrationChild && this.migrationExitPromise) {
+      await this.stopMigrationChild(reason)
+    }
+
     if (this.stopInFlight) {
       return this.stopInFlight
     }
@@ -843,6 +867,341 @@ export class WslBridgeAdapter implements EngineAdapter {
     })
 
     return this.stopInFlight
+  }
+
+  private async stopMigrationChild(reason: string): Promise<void> {
+    if (this.migrationStopInFlight) {
+      return this.migrationStopInFlight
+    }
+    const child = this.migrationChild
+    const exitPromise = this.migrationExitPromise
+    if (!child || !exitPromise) {
+      return
+    }
+
+    this.migrationAborted = true
+    this.updateStatus({
+      mode: "wsl",
+      state: "stopping",
+      message: `正在中止 WSL2 数据迁移并等待清理完成 (${reason})...`,
+    })
+
+    const shutdownTimeoutMs = this.options.migrationShutdownTimeoutMs ?? DEFAULT_WSL_MIGRATION_SHUTDOWN_TIMEOUT_MS
+    const killTimeoutMs = this.options.killTimeoutMs ?? DEFAULT_WSL_KILL_TIMEOUT_MS
+
+    this.migrationStopInFlight = (async () => {
+      try {
+        // Stage 1: Close stdin so Linux-side EOF Watchdog inside WSL triggers clean embedded PG / lock / Docker teardown
+        try {
+          if (child.stdin && !child.stdin.destroyed) {
+            child.stdin.end()
+          }
+        } catch {
+          // ignore
+        }
+
+        if (await waitWithTimeout(exitPromise, shutdownTimeoutMs)) {
+          return
+        }
+
+        // Stage 2: Timeout fallback — terminate wsl.exe process
+        try {
+          child.kill()
+        } catch {
+          // ignore
+        }
+
+        await waitWithTimeout(exitPromise, killTimeoutMs)
+      } finally {
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        this.migrationStopInFlight = null
+      }
+    })()
+
+    return this.migrationStopInFlight
+  }
+
+  async migrateFromDocker(
+    onProgress?: (event: DockerMigrationProgress) => void,
+    options?: { wslDistro?: string },
+  ): Promise<DockerMigrationResult> {
+    if (this.migrationChild || this.migrationStopInFlight) {
+      await this.stopMigrationChild("RESTART")
+    }
+
+    const seq = ++this.startSeq
+    const assertNotAborted = () => {
+      if (seq !== this.startSeq) {
+        throw createCodeError("START_ABORTED", "WSL2 数据迁移已取消")
+      }
+    }
+
+    this.stderrTail = []
+    this.stderrBuffer = ""
+    this.migrationAborted = false
+
+    this.updateStatus({
+      mode: "wsl",
+      state: "starting",
+      phase: "db_migrating",
+      message: "正在检查 WSL2 环境以准备数据迁移...",
+    })
+
+    let requestedDistro: string | null = null
+    if (options?.wslDistro !== undefined && options.wslDistro !== null) {
+      requestedDistro = assertValidWslDistroName(options.wslDistro)
+    }
+
+    let distro = requestedDistro ?? this.activeDistro
+    if (!distro) {
+      const preflight = await this.detectEnvironment(null)
+      assertNotAborted()
+      if (preflight.code !== "WSL_READY" || !preflight.selectedDistro) {
+        const error = buildPreflightErrorInfo(preflight)
+        this.updateStatus({ mode: "wsl", state: "error", phase: "wsl_check", error })
+        throw createEngineError(error)
+      }
+      distro = preflight.selectedDistro
+    }
+
+    distro = assertValidWslDistroName(distro)
+    this.activeDistro = distro
+
+    // Ensure WSL binary is synced before running db migrate-from-docker
+    const probe = await this.probeWslRuntime(distro)
+    assertNotAborted()
+
+    const normalizedArch = normalizeWslArch(probe.arch)
+    if (!normalizedArch) {
+      const error: EngineErrorInfo = {
+        code: "WSL_ARCH_UNSUPPORTED",
+        message: `当前 WSL 发行版 (${distro}) 架构为 ${probe.arch}，暂不受内置 Linux 引擎支持。`,
+        fatal: true,
+      }
+      this.updateStatus({ mode: "wsl", state: "error", phase: "db_migrating", error })
+      throw createEngineError(error)
+    }
+
+    if (probe.uid === "0") {
+      const error: EngineErrorInfo = {
+        code: "ROOT_NOT_ALLOWED",
+        message: `WSL 发行版 (${distro}) 当前默认用户为 root (uid=0)，PostgreSQL 禁止以 root 运行。`,
+        fatal: true,
+      }
+      this.updateStatus({ mode: "wsl", state: "error", phase: "db_migrating", error })
+      throw createEngineError(error)
+    }
+
+    const sourceBinary = resolveWslLinuxBinaryPath({
+      binaryPath: this.options.binaryPath,
+      resourcesPath: this.options.resourcesPath,
+      devRepoRoot: this.options.devRepoRoot,
+      env: this.options.env,
+      wslArch: normalizedArch,
+    })
+
+    if (!sourceBinary) {
+      const error: EngineErrorInfo = {
+        code: "SIDECAR_NOT_FOUND",
+        message: `未找到内置 Linux (${normalizedArch}) fourth-spark 引擎二进制文件。`,
+        fatal: true,
+      }
+      this.updateStatus({ mode: "wsl", state: "error", phase: "db_migrating", error })
+      throw createEngineError(error)
+    }
+
+    const { sha256: localSha256, size: localSize } = await this.computeLocalSha256(sourceBinary)
+    assertNotAborted()
+
+    if (probe.currentSha !== localSha256) {
+      await this.syncBinaryToWsl(distro, sourceBinary, localSha256, localSize, seq, {
+        emitStatusProgress: true,
+        bindActiveAbort: true,
+      })
+      assertNotAborted()
+    }
+
+    this.updateStatus({
+      mode: "wsl",
+      state: "starting",
+      phase: "db_migrating",
+      message: `正在 WSL (${distro}) 中执行旧版 Docker 数据迁移...`,
+    })
+
+    const baseEnv = this.options.env ?? process.env
+    const wslExe = resolveWslExecutablePath(baseEnv, this.options.platform)
+    const spawnFn = this.options.spawnFn ?? spawn
+    const args = [
+      "-d",
+      distro,
+      "--",
+      "sh",
+      "-c",
+      STATIC_WSL_MIGRATE_SCRIPT,
+      "fs-wsl-migrate",
+      "db",
+      "migrate-from-docker",
+      "--json",
+    ]
+
+    return new Promise<DockerMigrationResult>((resolveMigrate, rejectMigrate) => {
+      let settled = false
+      let doneResult: DockerMigrationResult | null = null
+      let lastMigrateError: EngineErrorInfo | null = null
+
+      const fail = (error: EngineErrorInfo) => {
+        if (settled) return
+        settled = true
+        if (error.code !== "START_ABORTED") {
+          this.updateStatus({ mode: "wsl", state: "error", phase: "db_migrating", error })
+        }
+        rejectMigrate(createEngineError(error))
+      }
+
+      const succeed = (result: DockerMigrationResult) => {
+        if (settled) return
+        settled = true
+        resolveMigrate(result)
+      }
+
+      let child: ChildProcess
+      try {
+        // Keep stdin pipe open so stop() can close stdin to trigger WSL Linux-side EOF watchdog cleanly
+        child = spawnFn(wslExe, args, {
+          stdio: ["pipe", "pipe", "pipe"],
+          env: buildWslChildEnv(baseEnv),
+          windowsHide: true,
+          shell: false,
+        })
+      } catch (err) {
+        fail({
+          code: "MIGRATION_FAILED",
+          message: `无法启动 wsl.exe 执行数据迁移：${err instanceof Error ? err.message : String(err)}`,
+          fatal: true,
+        })
+        return
+      }
+
+      this.migrationChild = child
+      let resolveExit!: () => void
+      this.migrationExitPromise = new Promise<void>((r) => {
+        resolveExit = r
+      })
+
+      child.stdin?.on("error", () => {
+        // ignore EPIPE if WSL child exits before stdin closes
+      })
+
+      const parser = new MigrateProtocolLineParser({
+        onEvent: (event) => {
+          if (event.type === "progress") {
+            this.updateStatus({
+              mode: "wsl",
+              state: "starting",
+              phase: "db_migrating",
+              message: event.message,
+            })
+            onProgress?.({ step: event.step, message: event.message })
+          } else if (event.type === "done" && event.report) {
+            doneResult = { report: event.report, message: event.message }
+            this.updateStatus({
+              mode: "wsl",
+              state: "starting",
+              phase: "db_migrating",
+              message: event.message,
+            })
+            onProgress?.({ step: "done", message: event.message })
+          } else if (event.type === "error") {
+            lastMigrateError = {
+              code: event.errorCode ?? "MIGRATION_FAILED",
+              message: event.message,
+              fatal: true,
+            }
+          }
+        },
+        onNoiseLine: (line) => {
+          this.emit({ type: "log", stream: "stdout", line })
+        },
+      })
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        const text = Buffer.isBuffer(chunk) ? decodeWslOutput(chunk) : chunk
+        parser.feed(text)
+      })
+
+      // P2-2: Reuse bounded 80-line ring buffer (MAX_WSL_STDERR_TAIL_LINES) instead of unbounded Buffer[] accumulation
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        const text = Buffer.isBuffer(chunk) ? decodeWslOutput(chunk) : chunk
+        this.appendStderr(text)
+      })
+
+      child.on("error", (err) => {
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        resolveExit()
+        if (this.migrationAborted || seq !== this.startSeq) {
+          fail({
+            code: "START_ABORTED",
+            message: "WSL2 数据迁移已取消",
+            fatal: false,
+          })
+          return
+        }
+        fail({
+          code: "MIGRATION_FAILED",
+          message: `WSL 数据迁移进程启动失败：${err.message}`,
+          fatal: true,
+        })
+      })
+
+      child.on("close", (code, signal) => {
+        parser.flush()
+        this.flushStderr()
+
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        resolveExit()
+
+        const stderrLines = this.getStderrTail()
+
+        if (this.migrationAborted || seq !== this.startSeq) {
+          fail({
+            code: "START_ABORTED",
+            message: "WSL2 数据迁移已取消",
+            fatal: false,
+          })
+          return
+        }
+
+        if (code === 0 && doneResult) {
+          succeed(doneResult)
+          return
+        }
+
+        if (lastMigrateError) {
+          fail({
+            ...lastMigrateError,
+            ...(stderrLines.length > 0 ? { stderrTail: stderrLines } : {}),
+          })
+          return
+        }
+
+        const detail = signal ? `信号 ${signal}` : `退出码 ${code ?? "unknown"}`
+        fail({
+          code: "MIGRATION_FAILED",
+          message: `在 WSL (${distro}) 中迁移旧版 Docker 数据失败（${detail}）`,
+          fatal: true,
+          ...(stderrLines.length > 0 ? { stderrTail: stderrLines } : {}),
+        })
+      })
+    })
   }
 
   /**

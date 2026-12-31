@@ -50,6 +50,8 @@ const api: FourthSparkDesktopApi = {
 
   installCliToPath: (options) => ipcRenderer.invoke(IPC_CHANNELS.INSTALL_CLI, options),
 
+  migrateFromDocker: () => ipcRenderer.invoke(IPC_CHANNELS.MIGRATE_FROM_DOCKER),
+
   openExternal: (url) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_EXTERNAL, url),
 
   returnToApp: () => ipcRenderer.invoke(IPC_CHANNELS.RETURN_TO_APP),

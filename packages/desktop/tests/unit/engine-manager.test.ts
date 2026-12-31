@@ -5,6 +5,8 @@ import { join } from "node:path"
 import { loadDesktopConfig } from "../../src/engine/desktop-config"
 import { EngineManager } from "../../src/engine/engine-manager"
 import type {
+  DockerMigrationProgress,
+  DockerMigrationResult,
   EngineAdapter,
   EngineAdapterEvent,
   EngineLogLocation,
@@ -24,20 +26,30 @@ function makeTempDir(): string {
 
 class StubAdapter implements EngineAdapter {
   readonly mode: EngineMode
-  readonly capabilities = {
-    canRestart: true,
-    canOpenLocalLogs: true,
-    canInstallCli: true,
-    supportsPgProgress: true,
+  readonly capabilities: {
+    canRestart: boolean
+    canOpenLocalLogs: boolean
+    canInstallCli: boolean
+    canMigrateFromDocker: boolean
+    supportsPgProgress: boolean
   }
   stopCalls: string[] = []
   startCalls: EngineStartOptions[] = []
+  migrateCalls = 0
+  migrateImpl?: (onProgress?: (ev: DockerMigrationProgress) => void) => Promise<DockerMigrationResult>
 
   private listeners = new Set<(event: EngineAdapterEvent) => void>()
   private status: EngineStatusSnapshot
 
   constructor(mode: EngineMode) {
     this.mode = mode
+    this.capabilities = {
+      canRestart: true,
+      canOpenLocalLogs: mode !== "remote",
+      canInstallCli: mode !== "remote",
+      canMigrateFromDocker: mode !== "remote",
+      supportsPgProgress: mode !== "remote",
+    }
     this.status = { mode, state: "idle", capabilities: { ...this.capabilities }, updatedAt: Date.now() }
   }
 
@@ -62,6 +74,7 @@ class StubAdapter implements EngineAdapter {
       version: "0.21.0",
       host: this.mode === "wsl" ? "172.24.160.15" : "127.0.0.1",
       port: 3000,
+      ...(options.attachIfRunning ? { attachedExisting: true } : {}),
       ...(this.mode === "wsl"
         ? {
             wslDistro: options.wslDistro ?? "Ubuntu-24.04",
@@ -76,6 +89,26 @@ class StubAdapter implements EngineAdapter {
   async stop(reason = "STOP"): Promise<void> {
     this.stopCalls.push(reason)
     this.setStatus({ mode: this.mode, state: "stopped" })
+  }
+
+  async migrateFromDocker(onProgress?: (ev: DockerMigrationProgress) => void): Promise<DockerMigrationResult> {
+    this.migrateCalls++
+    if (this.migrateImpl) {
+      return this.migrateImpl(onProgress)
+    }
+    onProgress?.({ step: "docker_dump", message: "正在导出旧版 Docker 快照..." })
+    return {
+      message: "迁移完成",
+      report: {
+        container: "fourth-spark-db",
+        dumpPath: "/tmp/docker-migrate.dump",
+        sourceTables: ["projects", "users"],
+        targetTables: ["projects", "users"],
+        missingTables: [],
+        autoStartedContainer: true,
+        migrationsApplied: true,
+      },
+    }
   }
 
   private setStatus(partial: Omit<EngineStatusSnapshot, "updatedAt" | "capabilities">): void {
@@ -203,11 +236,23 @@ describe("EngineManager", () => {
 
     const slowLocalAdapter: EngineAdapter = {
       mode: "local",
-      capabilities: { canRestart: true, canOpenLocalLogs: true, canInstallCli: true, supportsPgProgress: true },
+      capabilities: {
+        canRestart: true,
+        canOpenLocalLogs: true,
+        canInstallCli: true,
+        canMigrateFromDocker: true,
+        supportsPgProgress: true,
+      },
       getStatus: () => ({
         mode: "local",
         state: slowStartStopped ? "stopped" : "starting",
-        capabilities: { canRestart: true, canOpenLocalLogs: true, canInstallCli: true, supportsPgProgress: true },
+        capabilities: {
+          canRestart: true,
+          canOpenLocalLogs: true,
+          canInstallCli: true,
+          canMigrateFromDocker: true,
+          supportsPgProgress: true,
+        },
         phase: "pg_download",
         progress: 12,
         updatedAt: Date.now(),
@@ -245,5 +290,117 @@ describe("EngineManager", () => {
 
     await manager.stop("DESKTOP_SHUTDOWN")
     expect(manager.getStatus().state).toBe("stopped")
+  })
+
+  test("migrateFromDocker stops server, runs migration with db_migrating progress, and auto-restarts", async () => {
+    const dataDir = makeTempDir()
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+    const stub = new StubAdapter("local")
+
+    const manager = new EngineManager({
+      env,
+      appVersion: "0.21.0",
+      createAdapter: () => stub,
+    })
+
+    await manager.start()
+    expect(stub.startCalls).toHaveLength(1)
+
+    const snapshots: EngineStatusSnapshot[] = []
+    manager.onStatus((snap) => snapshots.push(snap))
+
+    const { ready, migration } = await manager.migrateFromDocker()
+    expect(stub.stopCalls).toEqual(["DOCKER_MIGRATION"])
+    expect(stub.migrateCalls).toBe(1)
+    expect(stub.startCalls).toHaveLength(2)
+    expect(ready.url).toBe("http://127.0.0.1:3000")
+    expect(migration.report.sourceTables).toEqual(["projects", "users"])
+    expect(snapshots.some((s) => s.phase === "db_migrating" && s.message?.includes("正在停止当前服务"))).toBe(true)
+    expect(snapshots.some((s) => s.phase === "db_migrating" && s.message?.includes("正在导出旧版 Docker 快照"))).toBe(
+      true,
+    )
+    expect(manager.getStatus().state).toBe("ready")
+  })
+
+  test("migrateFromDocker exposes structured error state on failure and recovers cleanly via restart()", async () => {
+    const dataDir = makeTempDir()
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+    const stub = new StubAdapter("local")
+    stub.migrateImpl = async () => {
+      const err = new Error("Docker Desktop 未启动")
+      ;(err as Error & { code?: string }).code = "DOCKER_UNAVAILABLE"
+      throw err
+    }
+
+    const manager = new EngineManager({
+      env,
+      createAdapter: () => stub,
+    })
+
+    await manager.start()
+    await expect(manager.migrateFromDocker()).rejects.toThrow(/Docker Desktop 未启动/)
+
+    const errStatus = manager.getStatus()
+    expect(errStatus.state).toBe("error")
+    expect(errStatus.phase).toBe("db_migrating")
+    expect(errStatus.error?.code).toBe("DOCKER_UNAVAILABLE")
+
+    // Clicking "直接启动应用" calls restart() and restores normal ready state
+    const recovered = await manager.restart()
+    expect(recovered.url).toBe("http://127.0.0.1:3000")
+    expect(manager.getStatus().state).toBe("ready")
+  })
+
+  test("migrateFromDocker refuses when attached to external CLI or in remote mode", async () => {
+    const dataDir = makeTempDir()
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+
+    const manager = new EngineManager({
+      env,
+      createAdapter: (mode) => new StubAdapter(mode),
+    })
+
+    await manager.start({ attachIfRunning: true })
+    await expect(manager.migrateFromDocker()).rejects.toThrow(/外部运行中的 CLI/)
+
+    await manager.switchToRemote("https://spark.example.com")
+    expect(manager.getStatus().capabilities.canMigrateFromDocker).toBe(false)
+    await expect(manager.migrateFromDocker()).rejects.toThrow(/不支持从旧版 Docker 迁移/)
+  })
+
+  test("P2-2: does not duplicate error status broadcast when adapter already emitted error snapshot", async () => {
+    const dataDir = makeTempDir()
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+    const stub = new StubAdapter("local")
+    stub.migrateImpl = async () => {
+      // Simulate real LocalSidecarAdapter/WslBridgeAdapter emitting error snapshot before rejecting
+      const errInfo = { code: "CONTAINER_NOT_FOUND", message: "未找到旧版容器", fatal: true }
+      ;(stub as unknown as { setStatus: (p: Record<string, unknown>) => void }).setStatus({
+        mode: "local",
+        state: "error",
+        phase: "db_migrating",
+        error: errInfo,
+      })
+      const err = new Error(errInfo.message)
+      ;(err as Error & { code?: string; engineError?: typeof errInfo }).code = errInfo.code
+      ;(err as Error & { code?: string; engineError?: typeof errInfo }).engineError = errInfo
+      throw err
+    }
+
+    const manager = new EngineManager({
+      env,
+      createAdapter: () => stub,
+    })
+
+    const errorBroadcasts: EngineStatusSnapshot[] = []
+    manager.onStatus((snap) => {
+      if (snap.state === "error") {
+        errorBroadcasts.push(snap)
+      }
+    })
+
+    await expect(manager.migrateFromDocker()).rejects.toThrow(/未找到旧版容器/)
+    expect(errorBroadcasts).toHaveLength(1)
+    expect(errorBroadcasts[0].error?.code).toBe("CONTAINER_NOT_FOUND")
   })
 })
