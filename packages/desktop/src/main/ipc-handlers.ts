@@ -16,8 +16,13 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   const { engineManager, windowManager, installCli } = deps
 
   const assertTrustedSender = (event: IpcMainInvokeEvent) => {
-    const senderUrl = event.senderFrame?.url || event.sender.getURL()
-    assertTrustedBootOrigin(senderUrl, windowManager.getBootFileUrl())
+    // P1-3: Require a valid mainFrame senderFrame and never fall back to webContents.getURL()
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      const err = new Error("Untrusted IPC sender: only mainFrame is allowed")
+      ;(err as Error & { code?: string }).code = "UNTRUSTED_IPC_ORIGIN"
+      throw err
+    }
+    assertTrustedBootOrigin(event.senderFrame.url, windowManager.getBootFileUrl())
   }
 
   ipcMain.handle(IPC_CHANNELS.GET_ENGINE_STATUS, (event) => {
@@ -92,6 +97,18 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
       return false
     }
     await shell.openExternal(url)
+    return true
+  })
+
+  // P2-2: Return to the already-running engine UI without restarting the active engine
+  ipcMain.handle(IPC_CHANNELS.RETURN_TO_APP, async (event): Promise<boolean> => {
+    assertTrustedSender(event)
+    const readyUrl = engineManager.getStatus().ready?.url
+    if (!readyUrl || !isSafeExternalUrl(readyUrl)) {
+      return false
+    }
+    windowManager.setSuppressAutoNavigate(false)
+    await windowManager.loadEngineUrl(readyUrl)
     return true
   })
 }

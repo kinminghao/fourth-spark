@@ -213,7 +213,7 @@ function initBootPage(): void {
   const renderSnapshot = (snapshot: EngineStatusSnapshot) => {
     latestSnapshot = snapshot
     modePillEl.textContent = MODE_LABELS[snapshot.mode] ?? snapshot.mode
-    bootOpenLogsBtn.classList.toggle("hidden", snapshot.mode === "remote")
+    bootOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs)
 
     if (showRemotePanel) {
       remoteCancelBtn.classList.toggle("hidden", !snapshot.ready)
@@ -239,8 +239,9 @@ function initBootPage(): void {
         attachExistingBtn.textContent = `直接连接到运行中的本地实例 (${err.existingInstanceUrl})`
       }
 
-      switchLocalBtn.classList.toggle("hidden", snapshot.mode === "local")
-      errorOpenLogsBtn.classList.toggle("hidden", snapshot.mode === "remote")
+      retryBtn.classList.toggle("hidden", !snapshot.capabilities.canRestart)
+      switchLocalBtn.classList.toggle("hidden", snapshot.mode !== "remote")
+      errorOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs)
 
       currentGuideUrl = hint.guideUrl ?? null
       openGuideBtn.classList.toggle("hidden", !currentGuideUrl)
@@ -262,7 +263,9 @@ function initBootPage(): void {
       errorAdvice.textContent = "后端服务已就绪，但加载 Web 页面时出现异常。请点击重试或切换模式。"
       errorRawMessage.textContent = loadErrorParam
       attachExistingBtn.classList.add("hidden")
-      switchLocalBtn.classList.toggle("hidden", snapshot.mode === "local")
+      retryBtn.classList.toggle("hidden", !snapshot.capabilities.canRestart)
+      switchLocalBtn.classList.toggle("hidden", snapshot.mode !== "remote")
+      errorOpenLogsBtn.classList.toggle("hidden", !snapshot.capabilities.canOpenLocalLogs)
       openGuideBtn.classList.add("hidden")
       stderrDetails.classList.add("hidden")
       showOnly("error")
@@ -281,7 +284,7 @@ function initBootPage(): void {
 
     bootMessage.textContent = snapshot.message || "正在初始化运行环境..."
 
-    if (snapshot.phase === "pg_download") {
+    if (snapshot.capabilities.supportsPgProgress && snapshot.phase === "pg_download") {
       const pct = snapshot.progress !== undefined ? Math.max(0, Math.min(100, snapshot.progress)) : 0
       pgProgressBox.classList.remove("hidden")
       pgProgressPct.textContent = `${pct}%`
@@ -358,10 +361,13 @@ function initBootPage(): void {
   switchLocalBtn.addEventListener("click", handleSwitchLocal)
   remoteBackLocalBtn.addEventListener("click", handleSwitchLocal)
 
-  remoteCancelBtn.addEventListener("click", () => {
+  remoteCancelBtn.addEventListener("click", async () => {
     showRemotePanel = false
     if (latestSnapshot?.ready?.url) {
-      void api.restartEngine().catch(() => undefined)
+      const returned = await api.returnToApp().catch(() => false)
+      if (!returned && latestSnapshot) {
+        renderSnapshot(latestSnapshot)
+      }
     } else if (latestSnapshot) {
       renderSnapshot(latestSnapshot)
     }
@@ -381,10 +387,20 @@ function initBootPage(): void {
     showOnly("boot")
     bootHeadline.textContent = "正在连接远程服务器..."
     bootMessage.textContent = raw
+    const snapshotUpdatedAtBefore = latestSnapshot?.updatedAt ?? 0
     try {
       await api.switchToRemoteMode(raw)
     } catch (err) {
-      remoteFormError.textContent = err instanceof Error ? err.message : String(err)
+      // P2-2: If main rejected synchronously (e.g. invalid URL) before emitting a new error snapshot,
+      // return to the remote form with the validation message instead of stalling on the spinner.
+      const gotNewErrorSnapshot =
+        latestSnapshot?.state === "error" && (latestSnapshot?.updatedAt ?? 0) > snapshotUpdatedAtBefore
+      if (!gotNewErrorSnapshot) {
+        showRemotePanel = true
+        showOnly("remote")
+        remoteFormError.textContent = err instanceof Error ? err.message : String(err)
+        remoteFormError.classList.remove("hidden")
+      }
     } finally {
       remoteConnectBtn.disabled = false
     }

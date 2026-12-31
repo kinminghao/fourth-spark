@@ -1,9 +1,25 @@
 import { spawn } from "node:child_process"
 import { homedir } from "node:os"
-import { delimiter, join, resolve } from "node:path"
+import { basename, delimiter, join, resolve } from "node:path"
 
 export const SHELL_PATH_MARKER = "__FS_PATH__"
 export const DEFAULT_SHELL_PROBE_TIMEOUT_MS = 3_000
+
+const POSIX_COMPATIBLE_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"])
+
+/**
+ * Select a POSIX-compatible shell for probing login PATH.
+ * Non-POSIX user shells (`fish`, `csh`, `tcsh`, `nu`, `nushell`, `elvish`, etc.)
+ * do not support POSIX `printf ... "$PATH"` syntax or `-ilc` reliably, so we
+ * fall back to `/bin/zsh` on macOS or `/bin/sh` on Linux.
+ */
+export function resolveProbeShell(shellEnv: string | undefined, platform: NodeJS.Platform = process.platform): string {
+  const fallback = platform === "darwin" ? "/bin/zsh" : "/bin/sh"
+  const candidate = shellEnv?.trim()
+  if (!candidate) return fallback
+  const name = basename(candidate).toLowerCase()
+  return POSIX_COMPATIBLE_SHELLS.has(name) ? candidate : fallback
+}
 
 export interface ShellProbeResult {
   stdout: string
@@ -163,7 +179,7 @@ export async function resolveShellPath(options: ResolveShellPathOptions = {}): P
     return mergePathLists([env.PATH, fallbackPath])
   }
 
-  const shell = env.SHELL?.trim() || (platform === "darwin" ? "/bin/zsh" : "/bin/sh")
+  const shell = resolveProbeShell(env.SHELL, platform)
   const probeCommand = `printf "${SHELL_PATH_MARKER}%s${SHELL_PATH_MARKER}" "$PATH"`
 
   let probedPath: string | null = null

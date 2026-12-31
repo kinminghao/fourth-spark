@@ -101,7 +101,7 @@ export class TrayManager {
         label: "切换到远程服务器...",
         click: () => this.actions.switchToRemote(),
       },
-      ...(snapshot.mode !== "local"
+      ...(snapshot.mode === "remote"
         ? [
             {
               label: "切回本地托管引擎",
@@ -110,17 +110,18 @@ export class TrayManager {
           ]
         : []),
       {
-        label: "重启本地引擎",
-        enabled: snapshot.mode === "local",
+        label: snapshot.mode === "remote" ? "重新连接远程服务器" : "重启引擎",
+        enabled: snapshot.capabilities.canRestart,
         click: () => this.actions.restartLocal(),
       },
       {
         label: "查看日志",
-        enabled: snapshot.mode === "local",
+        enabled: snapshot.capabilities.canOpenLocalLogs,
         click: () => this.actions.openLogs(),
       },
       {
         label: "安装 CLI 到 PATH...",
+        enabled: snapshot.capabilities.canInstallCli,
         click: () => this.actions.installCli(),
       },
       { type: "separator" },

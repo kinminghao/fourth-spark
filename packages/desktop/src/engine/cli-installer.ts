@@ -149,6 +149,51 @@ function ensureSafeSymlink(
   return { created: true }
 }
 
+export function shellQuotePosix(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+/**
+ * Build a POSIX-safe manual sudo command that guards against overwriting an
+ * existing regular file and uses `ln -sfn` so symlinks to directories are never
+ * dereferenced.
+ */
+export function buildSafeSystemSymlinkCommand(destBinary: string, systemBinLink: string): string {
+  const qSrc = shellQuotePosix(destBinary)
+  const qDst = shellQuotePosix(systemBinLink)
+  const qDir = shellQuotePosix(dirname(systemBinLink))
+  return `sudo sh -c 'if [ ! -e "$2" ] || [ -L "$2" ]; then mkdir -p "$3" && ln -sfn "$1" "$2"; else echo "Refusing to overwrite existing regular file: $2" >&2; exit 1; fi' -- ${qSrc} ${qDst} ${qDir}`
+}
+
+/**
+ * Build `osascript` argv for macOS elevated symlink creation using `on run argv`
+ * and AppleScript's `quoted form of`, completely eliminating AppleScript/shell
+ * string interpolation vulnerabilities.
+ */
+export function buildMacElevatedSymlinkOsascriptArgs(sourceBinary: string, linkPath: string): string[] {
+  const targetDir = dirname(linkPath)
+  return [
+    "-e",
+    "on run argv",
+    "-e",
+    "set srcPath to item 1 of argv",
+    "-e",
+    "set dstPath to item 2 of argv",
+    "-e",
+    "set dstDir to item 3 of argv",
+    "-e",
+    'set shellCmd to "if [ ! -e " & quoted form of dstPath & " ] || [ -L " & quoted form of dstPath & " ]; then mkdir -p " & quoted form of dstDir & " && ln -sfn " & quoted form of srcPath & " " & quoted form of dstPath & "; else echo \'Refusing to overwrite existing regular file\' >&2; exit 1; fi"',
+    "-e",
+    "do shell script shellCmd with administrator privileges",
+    "-e",
+    "end run",
+    "--",
+    sourceBinary,
+    linkPath,
+    targetDir,
+  ]
+}
+
 function isWritableDirectory(dirPath: string): boolean {
   try {
     const stat = lstatSync(dirPath)
@@ -224,27 +269,49 @@ export function installCliFromBundledBinary(options: InstallCliOptions): CliInst
     })
   }
 
-  // On macOS, also link /usr/local/bin/fourth-spark when writable (unless target === "user")
+  // On macOS, also link /usr/local/bin/fourth-spark when safe and writable (unless target === "user")
   if (platform === "darwin" && options.target !== "user") {
     const systemBinDir = options.systemBinDir ?? "/usr/local/bin"
     const systemBinLink = join(systemBinDir, "fourth-spark")
-    if (isWritableDirectory(systemBinDir)) {
-      try {
-        const sysRes = ensureSafeSymlink(destBinary, systemBinLink)
-        if (sysRes.created) {
-          symlinks.push(systemBinLink)
-        } else if (sysRes.skipped) {
-          skippedTargets.push(sysRes.skipped)
-        }
-      } catch (err) {
+
+    // P1-1: Check for an existing regular file/directory BEFORE checking directory writability
+    // so elevated installation never bypasses the non-overwrite invariant.
+    let blockedByExistingRegularFile = false
+    try {
+      const existingStat = lstatSync(systemBinLink)
+      if (!existingStat.isSymbolicLink()) {
+        blockedByExistingRegularFile = true
         skippedTargets.push({
           path: systemBinLink,
-          reason: err instanceof Error ? err.message : String(err),
+          reason: "Target already exists as a regular file or directory (refusing to overwrite)",
         })
       }
-    } else {
-      needsElevation = true
-      elevationCommand = `sudo ln -sf "${destBinary}" "${systemBinLink}"`
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        // Unreadable/permission-restricted parent dir; allow writability check below to handle elevation.
+      }
+    }
+
+    if (!blockedByExistingRegularFile) {
+      if (isWritableDirectory(systemBinDir)) {
+        try {
+          const sysRes = ensureSafeSymlink(destBinary, systemBinLink)
+          if (sysRes.created) {
+            symlinks.push(systemBinLink)
+          } else if (sysRes.skipped) {
+            skippedTargets.push(sysRes.skipped)
+          }
+        } catch (err) {
+          skippedTargets.push({
+            path: systemBinLink,
+            reason: err instanceof Error ? err.message : String(err),
+          })
+        }
+      } else {
+        needsElevation = true
+        elevationCommand = buildSafeSystemSymlinkCommand(destBinary, systemBinLink)
+      }
     }
   }
 

@@ -155,8 +155,8 @@ export class WindowManager {
       return { action: "deny" }
     })
 
-    // Guard top-level navigation: only allow built-in boot.html or active engine origin
-    win.webContents.on("will-navigate", (event, url) => {
+    // Guard top-level navigation and HTTP 301/302 redirects: only allow built-in boot.html or active engine origin
+    const guardNavigation = (event: Electron.Event, url: string) => {
       const allowed = isAllowedNavigationTarget(url, {
         activeEngineUrl: this.activeEngineUrl,
         trustedBootFileUrl: this.getBootFileUrl(),
@@ -167,7 +167,9 @@ export class WindowManager {
           void shell.openExternal(url)
         }
       }
-    })
+    }
+    win.webContents.on("will-navigate", guardNavigation)
+    win.webContents.on("will-redirect", guardNavigation)
 
     // If loading the active web app fails, recover to built-in boot/diagnostics screen
     win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
@@ -234,17 +236,23 @@ export class WindowManager {
     if (this.permissionHandlerInstalled) return
     this.permissionHandlerInstalled = true
 
-    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
       if (!ALLOWED_PERMISSIONS.has(permission)) {
         callback(false)
         return
       }
-      const url = webContents.getURL()
-      const allowed = isAllowedNavigationTarget(url, {
+      const guardContext = {
         activeEngineUrl: this.activeEngineUrl,
         trustedBootFileUrl: this.getBootFileUrl(),
-      })
-      callback(allowed)
+      }
+      // P1-3: Validate the actual requesting frame URL (prevents cross-origin embedded iframes from requesting permissions)
+      const requestingUrl = details?.requestingUrl
+      if (!requestingUrl || !isAllowedNavigationTarget(requestingUrl, guardContext)) {
+        callback(false)
+        return
+      }
+      const topLevelUrl = webContents.getURL()
+      callback(isAllowedNavigationTarget(topLevelUrl, guardContext))
     })
   }
 

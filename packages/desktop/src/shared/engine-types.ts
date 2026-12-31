@@ -48,6 +48,7 @@ export interface EngineErrorInfo {
 export interface EngineStatusSnapshot {
   mode: EngineMode
   state: EngineLifecycleState
+  capabilities: EngineCapabilities
   phase?: EngineBootPhase
   progress?: number
   message?: string

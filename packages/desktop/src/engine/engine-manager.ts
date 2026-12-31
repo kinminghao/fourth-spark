@@ -48,6 +48,7 @@ export class EngineManager {
   private readonly statusListeners = new Set<(snapshot: EngineStatusSnapshot) => void>()
   private readonly logListeners = new Set<(event: { stream: "stderr" | "stdout"; line: string }) => void>()
   private opQueue: Promise<unknown> = Promise.resolve()
+  private generation = 0
 
   constructor(options: EngineManagerOptions = {}) {
     this.env = options.env ?? process.env
@@ -117,21 +118,45 @@ export class EngineManager {
   }
 
   start(options?: { attachIfRunning?: boolean }): Promise<EngineReadyInfo> {
+    const gen = ++this.generation
     return this.enqueue(async () => {
+      if (gen !== this.generation) {
+        throw createAbortedError()
+      }
       return this.startCurrentAdapter(options)
     })
   }
 
   restart(options?: { attachIfRunning?: boolean }): Promise<EngineReadyInfo> {
+    const gen = ++this.generation
+    // P1-2: Preempt any in-flight start() immediately before queueing the restart
+    const preempted = this.adapter
+    const preemptPromise = this.preemptAdapter(preempted, "RESTART")
     return this.enqueue(async () => {
-      await this.adapter.stop("RESTART")
+      await preemptPromise
+      if (this.adapter !== preempted) {
+        await this.adapter.stop("RESTART")
+      }
+      if (gen !== this.generation) {
+        throw createAbortedError()
+      }
       return this.startCurrentAdapter(options)
     })
   }
 
   switchToLocal(options?: { attachIfRunning?: boolean; preferredPort?: number }): Promise<EngineReadyInfo> {
+    const gen = ++this.generation
+    // P1-2: Preempt any in-flight start() (e.g. remote connect or slow boot) immediately
+    const preempted = this.adapter
+    const preemptPromise = this.preemptAdapter(preempted, "SWITCH_MODE")
     return this.enqueue(async () => {
-      await this.adapter.stop("SWITCH_MODE")
+      await preemptPromise
+      if (this.adapter !== preempted) {
+        await this.adapter.stop("SWITCH_MODE")
+      }
+      if (gen !== this.generation) {
+        throw createAbortedError()
+      }
       this.config = {
         ...this.config,
         mode: "local",
@@ -145,8 +170,18 @@ export class EngineManager {
 
   switchToRemote(remoteUrl: string): Promise<EngineReadyInfo> {
     const normalized = normalizeRemoteServerUrl(remoteUrl)
+    const gen = ++this.generation
+    // P1-2: Preempt any in-flight local pg_download / start() immediately
+    const preempted = this.adapter
+    const preemptPromise = this.preemptAdapter(preempted, "SWITCH_MODE")
     return this.enqueue(async () => {
-      await this.adapter.stop("SWITCH_MODE")
+      await preemptPromise
+      if (this.adapter !== preempted) {
+        await this.adapter.stop("SWITCH_MODE")
+      }
+      if (gen !== this.generation) {
+        throw createAbortedError()
+      }
       this.config = {
         ...this.config,
         mode: "remote",
@@ -159,8 +194,15 @@ export class EngineManager {
   }
 
   stop(reason = "DESKTOP_SHUTDOWN"): Promise<void> {
+    ++this.generation
+    // P1-2: Interrupt an in-flight start() immediately so app quit never blocks on pg_download
+    const preempted = this.adapter
+    const preemptPromise = this.preemptAdapter(preempted, reason)
     return this.enqueue(async () => {
-      await this.adapter.stop(reason)
+      await preemptPromise
+      if (this.adapter !== preempted) {
+        await this.adapter.stop(reason)
+      }
     })
   }
 
@@ -263,6 +305,10 @@ export class EngineManager {
     }
   }
 
+  private preemptAdapter(target: EngineAdapter, reason: string): Promise<void> {
+    return target.stop(reason).catch(() => undefined)
+  }
+
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.opQueue.then(fn, fn)
     this.opQueue = next.then(
@@ -271,4 +317,10 @@ export class EngineManager {
     )
     return next
   }
+}
+
+function createAbortedError(): Error {
+  const err = new Error("Engine operation superseded or cancelled")
+  ;(err as Error & { code?: string }).code = "START_ABORTED"
+  return err
 }

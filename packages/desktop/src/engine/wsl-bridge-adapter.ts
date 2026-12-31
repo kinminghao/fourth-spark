@@ -30,11 +30,17 @@ export class WslBridgeAdapter implements EngineAdapter {
   private status: EngineStatusSnapshot = {
     mode: "wsl",
     state: "idle",
+    capabilities: {
+      canRestart: true,
+      canOpenLocalLogs: true,
+      canInstallCli: true,
+      supportsPgProgress: true,
+    },
     updatedAt: Date.now(),
   }
 
   getStatus(): EngineStatusSnapshot {
-    return { ...this.status }
+    return { ...this.status, capabilities: { ...this.capabilities } }
   }
 
   onEvent(listener: (event: EngineAdapterEvent) => void): () => void {
@@ -57,6 +63,7 @@ export class WslBridgeAdapter implements EngineAdapter {
     this.status = {
       mode: "wsl",
       state: "error",
+      capabilities: { ...this.capabilities },
       error,
       updatedAt: Date.now(),
     }
@@ -76,6 +83,7 @@ export class WslBridgeAdapter implements EngineAdapter {
     this.status = {
       mode: "wsl",
       state: "stopped",
+      capabilities: { ...this.capabilities },
       updatedAt: Date.now(),
     }
   }

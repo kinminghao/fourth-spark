@@ -13,6 +13,7 @@ export const IPC_CHANNELS = {
   COPY_DIAGNOSTICS: "desktop:copy-diagnostics",
   INSTALL_CLI: "desktop:install-cli",
   OPEN_EXTERNAL: "desktop:open-external",
+  RETURN_TO_APP: "desktop:return-to-app",
 } as const
 
 export interface OpenLogsResult {
@@ -34,4 +35,5 @@ export interface FourthSparkDesktopApi {
   copyDiagnostics(): Promise<void>
   installCliToPath(options?: { target?: "user" | "system" }): Promise<CliInstallResult>
   openExternal(url: string): Promise<boolean>
+  returnToApp(): Promise<boolean>
 }

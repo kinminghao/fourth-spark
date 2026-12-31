@@ -38,11 +38,7 @@ export class RemoteServerAdapter implements EngineAdapter {
 
   private readonly options: RemoteServerAdapterOptions
   private readonly listeners = new Set<(event: EngineAdapterEvent) => void>()
-  private status: EngineStatusSnapshot = {
-    mode: "remote",
-    state: "idle",
-    updatedAt: Date.now(),
-  }
+  private status: EngineStatusSnapshot
 
   private activeUrl: string | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
@@ -51,11 +47,18 @@ export class RemoteServerAdapter implements EngineAdapter {
 
   constructor(options: RemoteServerAdapterOptions = {}) {
     this.options = options
+    this.status = {
+      mode: "remote",
+      state: "idle",
+      capabilities: { ...this.capabilities },
+      updatedAt: Date.now(),
+    }
   }
 
   getStatus(): EngineStatusSnapshot {
     return {
       ...this.status,
+      capabilities: { ...this.capabilities },
       ...(this.status.ready ? { ready: { ...this.status.ready } } : {}),
       ...(this.status.error ? { error: { ...this.status.error } } : {}),
     }
@@ -255,9 +258,10 @@ export class RemoteServerAdapter implements EngineAdapter {
     }
   }
 
-  private updateStatus(partial: Omit<EngineStatusSnapshot, "updatedAt">): void {
+  private updateStatus(partial: Omit<EngineStatusSnapshot, "updatedAt" | "capabilities">): void {
     this.status = {
       ...partial,
+      capabilities: { ...this.capabilities },
       updatedAt: Date.now(),
     }
     for (const listener of this.listeners) {

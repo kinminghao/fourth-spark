@@ -38,11 +38,11 @@ class StubAdapter implements EngineAdapter {
 
   constructor(mode: EngineMode) {
     this.mode = mode
-    this.status = { mode, state: "idle", updatedAt: Date.now() }
+    this.status = { mode, state: "idle", capabilities: { ...this.capabilities }, updatedAt: Date.now() }
   }
 
   getStatus(): EngineStatusSnapshot {
-    return { ...this.status }
+    return { ...this.status, capabilities: { ...this.capabilities } }
   }
 
   onEvent(listener: (event: EngineAdapterEvent) => void): () => void {
@@ -72,8 +72,8 @@ class StubAdapter implements EngineAdapter {
     this.setStatus({ mode: this.mode, state: "stopped" })
   }
 
-  private setStatus(partial: Omit<EngineStatusSnapshot, "updatedAt">): void {
-    this.status = { ...partial, updatedAt: Date.now() }
+  private setStatus(partial: Omit<EngineStatusSnapshot, "updatedAt" | "capabilities">): void {
+    this.status = { ...partial, capabilities: { ...this.capabilities }, updatedAt: Date.now() }
     for (const listener of this.listeners) {
       listener({ type: "status", snapshot: this.getStatus() })
     }
@@ -147,5 +147,63 @@ describe("EngineManager", () => {
     expect(manager.getConfig().mode).toBe("wsl")
     await expect(manager.start()).rejects.toThrow(/Phase 3/)
     expect(manager.getStatus().error?.code).toBe("WSL_NOT_IMPLEMENTED")
+    expect(manager.getStatus().capabilities.canOpenLocalLogs).toBe(true)
+  })
+
+  test("P1-2: switchToRemote and stop() preempt an in-flight slow start() immediately without deadlocking opQueue", async () => {
+    const dataDir = makeTempDir()
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+
+    let rejectSlowStart!: (err: Error) => void
+    let slowStartStopped = false
+    let slowStartEntered!: () => void
+    const slowStartReadyGate = new Promise<void>((r) => {
+      slowStartEntered = r
+    })
+
+    const slowLocalAdapter: EngineAdapter = {
+      mode: "local",
+      capabilities: { canRestart: true, canOpenLocalLogs: true, canInstallCli: true, supportsPgProgress: true },
+      getStatus: () => ({
+        mode: "local",
+        state: slowStartStopped ? "stopped" : "starting",
+        capabilities: { canRestart: true, canOpenLocalLogs: true, canInstallCli: true, supportsPgProgress: true },
+        phase: "pg_download",
+        progress: 12,
+        updatedAt: Date.now(),
+      }),
+      onEvent: () => () => {},
+      getLogLocation: async () => null,
+      start: () => {
+        slowStartEntered()
+        return new Promise<EngineReadyInfo>((_resolve, reject) => {
+          rejectSlowStart = reject
+        })
+      },
+      stop: async () => {
+        slowStartStopped = true
+        rejectSlowStart?.(new Error("aborted by preemption"))
+      },
+    }
+
+    const remoteStub = new StubAdapter("remote")
+    const manager = new EngineManager({
+      env,
+      createAdapter: (mode) => (mode === "local" ? slowLocalAdapter : remoteStub),
+    })
+
+    // Start slow local pg_download that would otherwise never resolve on its own
+    const pendingLocalStart = manager.start()
+    await slowStartReadyGate
+
+    // Preempt immediately with switchToRemote
+    const remoteReady = await manager.switchToRemote("https://remote.example.com")
+    expect(slowStartStopped).toBe(true)
+    expect(remoteReady.mode).toBe("remote")
+    expect(remoteReady.url).toBe("https://remote.example.com")
+    await expect(pendingLocalStart).rejects.toThrow(/aborted by preemption/)
+
+    await manager.stop("DESKTOP_SHUTDOWN")
+    expect(manager.getStatus().state).toBe("stopped")
   })
 })

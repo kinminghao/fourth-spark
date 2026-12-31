@@ -3,6 +3,7 @@ import {
   extractMarkedShellPath,
   isDirInPath,
   mergePathLists,
+  resolveProbeShell,
   resolveShellPath,
   SHELL_PATH_MARKER,
 } from "../../src/engine/shell-path"
@@ -62,5 +63,30 @@ describe("shell-path", () => {
     expect(parts).not.toContain("/should/be/ignored")
     expect(parts).toContain("/opt/homebrew/bin")
     expect(parts).toContain("/Users/alice/.local/bin")
+  })
+
+  test("P2-3: falls back to POSIX shell when $SHELL is fish, csh, tcsh, or nu", async () => {
+    expect(resolveProbeShell("/opt/homebrew/bin/fish", "darwin")).toBe("/bin/zsh")
+    expect(resolveProbeShell("/usr/bin/fish", "linux")).toBe("/bin/sh")
+    expect(resolveProbeShell("/bin/tcsh", "darwin")).toBe("/bin/zsh")
+    expect(resolveProbeShell("/usr/local/bin/nu", "linux")).toBe("/bin/sh")
+    expect(resolveProbeShell("/bin/bash", "linux")).toBe("/bin/bash")
+    expect(resolveProbeShell("/bin/zsh", "darwin")).toBe("/bin/zsh")
+
+    let invokedShell = ""
+    await resolveShellPath({
+      platform: "darwin",
+      homeDir: "/Users/alice",
+      env: { SHELL: "/opt/homebrew/bin/fish", PATH: "/usr/bin:/bin" },
+      execShell: async (shell) => {
+        invokedShell = shell
+        return {
+          stdout: `${SHELL_PATH_MARKER}/opt/homebrew/bin:/usr/bin${SHELL_PATH_MARKER}`,
+          timedOut: false,
+          exitCode: 0,
+        }
+      },
+    })
+    expect(invokedShell).toBe("/bin/zsh")
   })
 })

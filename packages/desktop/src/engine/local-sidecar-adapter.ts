@@ -126,17 +126,14 @@ export class LocalSidecarAdapter implements EngineAdapter {
 
   private readonly options: LocalSidecarAdapterOptions
   private readonly listeners = new Set<(event: EngineAdapterEvent) => void>()
-  private status: EngineStatusSnapshot = {
-    mode: "local",
-    state: "idle",
-    updatedAt: Date.now(),
-  }
+  private status: EngineStatusSnapshot
 
   private child: ChildProcess | null = null
   private childExitPromise: Promise<void> | null = null
   private stopInFlight: Promise<void> | null = null
   private stoppingIntentionally = false
   private attachedExisting = false
+  private startSeq = 0
   private activeDataDir: string
   private stderrTail: string[] = []
   private stderrBuffer = ""
@@ -145,11 +142,18 @@ export class LocalSidecarAdapter implements EngineAdapter {
   constructor(options: LocalSidecarAdapterOptions = {}) {
     this.options = options
     this.activeDataDir = getDesktopDataDir(options.env ?? process.env)
+    this.status = {
+      mode: "local",
+      state: "idle",
+      capabilities: { ...this.capabilities },
+      updatedAt: Date.now(),
+    }
   }
 
   getStatus(): EngineStatusSnapshot {
     return {
       ...this.status,
+      capabilities: { ...this.capabilities },
       ...(this.status.ready ? { ready: { ...this.status.ready } } : {}),
       ...(this.status.error
         ? {
@@ -196,6 +200,15 @@ export class LocalSidecarAdapter implements EngineAdapter {
       await this.stop("RESTART")
     }
 
+    const seq = ++this.startSeq
+    const assertNotAborted = () => {
+      if (seq !== this.startSeq) {
+        const err = new Error("本地引擎启动已取消")
+        ;(err as Error & { code?: string }).code = "START_ABORTED"
+        throw err
+      }
+    }
+
     const baseEnv = this.options.env ?? process.env
     const dataDir = startOptions.dataDir ? resolve(startOptions.dataDir) : getDesktopDataDir(baseEnv)
     this.activeDataDir = dataDir
@@ -214,6 +227,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
     // Optional attach-if-running mode: connect directly to a healthy external CLI instance
     if (startOptions.attachIfRunning) {
       const existing = await this.probeExisting(dataDir)
+      assertNotAborted()
       if (existing) {
         this.attachedExisting = true
         const ready: EngineReadyInfo = {
@@ -266,6 +280,8 @@ export class LocalSidecarAdapter implements EngineAdapter {
         : resolveShellPath({ env: baseEnv, platform: this.options.platform }),
       this.options.pickPortFn ? this.options.pickPortFn(preferredPort) : pickLocalPort({ preferredPort }),
     ])
+    // P1-2: Never spawn an orphan sidecar if stop() or a newer start() preempted us during async setup
+    assertNotAborted()
 
     const args = [
       ...sidecar.argsPrefix,
@@ -412,6 +428,9 @@ export class LocalSidecarAdapter implements EngineAdapter {
   }
 
   async stop(reason = "DESKTOP_SHUTDOWN"): Promise<void> {
+    // P1-2: Invalidate any in-flight pre-spawn start() immediately
+    this.startSeq++
+
     if (this.stopInFlight) {
       return this.stopInFlight
     }
@@ -624,9 +643,10 @@ export class LocalSidecarAdapter implements EngineAdapter {
     return [...this.stderrTail]
   }
 
-  private updateStatus(partial: Omit<EngineStatusSnapshot, "updatedAt">): void {
+  private updateStatus(partial: Omit<EngineStatusSnapshot, "updatedAt" | "capabilities">): void {
     this.status = {
       ...partial,
+      capabilities: { ...this.capabilities },
       updatedAt: Date.now(),
     }
     this.emit({ type: "status", snapshot: this.getStatus() })

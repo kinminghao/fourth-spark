@@ -2,7 +2,11 @@ import { execFile } from "node:child_process"
 import { mkdirSync } from "node:fs"
 import { resolve } from "node:path"
 import { app, clipboard, dialog, shell } from "electron"
-import { installCliFromBundledBinary, syncInstalledCliIfNeeded } from "../engine/cli-installer"
+import {
+  buildMacElevatedSymlinkOsascriptArgs,
+  installCliFromBundledBinary,
+  syncInstalledCliIfNeeded,
+} from "../engine/cli-installer"
 import { EngineManager } from "../engine/engine-manager"
 import { LocalSidecarAdapter, resolveSidecarCommand } from "../engine/local-sidecar-adapter"
 import { RemoteServerAdapter } from "../engine/remote-server-adapter"
@@ -15,7 +19,8 @@ import { registerIpcHandlers } from "./ipc-handlers"
 import { TrayManager } from "./tray-manager"
 import { WindowManager } from "./window-manager"
 
-const MAX_QUIT_WAIT_MS = 15_000
+// Aligned above LocalSidecarAdapter escalation total (12s stdin + 5s SIGTERM + 2s SIGKILL = 19s)
+const MAX_QUIT_WAIT_MS = 20_000
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
@@ -33,6 +38,7 @@ function bootstrapDesktopApp(): void {
 
   let isQuitting = false
   let cleanShutdownDone = false
+  let shutdownInFlight: Promise<void> | null = null
 
   const engineManager = new EngineManager({
     appVersion,
@@ -226,13 +232,15 @@ function bootstrapDesktopApp(): void {
     if (cleanShutdownDone) return
     event.preventDefault()
     isQuitting = true
+    if (shutdownInFlight) return
 
-    void Promise.race([
+    shutdownInFlight = Promise.race([
       engineManager.stop("DESKTOP_SHUTDOWN"),
       new Promise<void>((resolveTimer) => setTimeout(resolveTimer, MAX_QUIT_WAIT_MS)),
     ]).finally(() => {
       trayManager?.destroy()
       cleanShutdownDone = true
+      shutdownInFlight = null
       app.quit()
     })
   })
@@ -327,11 +335,9 @@ function bootstrapDesktopApp(): void {
 }
 
 function runMacElevatedSymlink(sourceBinary: string, linkPath: string): Promise<{ ok: boolean; error?: string }> {
-  const escapedSrc = sourceBinary.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
-  const escapedDst = linkPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
-  const script = `do shell script "mkdir -p /usr/local/bin && ln -sf \\"${escapedSrc}\\" \\"${escapedDst}\\"" with administrator privileges`
+  const args = buildMacElevatedSymlinkOsascriptArgs(sourceBinary, linkPath)
   return new Promise((resolvePromise) => {
-    execFile("/usr/bin/osascript", ["-e", script], { timeout: 60_000 }, (err) => {
+    execFile("/usr/bin/osascript", args, { timeout: 60_000 }, (err) => {
       if (err) {
         resolvePromise({ ok: false, error: err.message })
       } else {

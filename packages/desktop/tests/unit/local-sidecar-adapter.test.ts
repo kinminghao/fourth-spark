@@ -238,4 +238,40 @@ process.exit(1)
     await adapter.stop("DESKTOP_SHUTDOWN")
     expect(adapter.getStatus().state).toBe("stopped")
   })
+
+  test("P1-2: stop() during pre-spawn async setup aborts start() without spawning an orphan sidecar", async () => {
+    const root = makeTempDir()
+    const fakeBin = writeFakeSidecar(root, "never-spawned.ts", "process.exit(0)")
+    let releasePathProbe!: () => void
+    const pathProbeGate = new Promise<string>((resolve) => {
+      releasePathProbe = () => resolve(process.env.PATH ?? "")
+    })
+
+    let spawnCalls = 0
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: fakeBin,
+      resolvePathFn: () => pathProbeGate,
+      pickPortFn: async () => 3459,
+      spawnFn: ((..._args: unknown[]) => {
+        spawnCalls++
+        throw new Error("spawnFn must never be called after stop()")
+      }) as unknown as typeof import("node:child_process").spawn,
+    })
+
+    expect(adapter.getStatus().capabilities).toEqual({
+      canRestart: true,
+      canOpenLocalLogs: true,
+      canInstallCli: true,
+      supportsPgProgress: true,
+    })
+
+    const startPromise = adapter.start({ dataDir: join(root, "data") })
+    // Stop while start() is still blocked inside resolvePathFn()
+    await adapter.stop("DESKTOP_SHUTDOWN")
+    releasePathProbe()
+
+    await expect(startPromise).rejects.toThrow(/取消/)
+    expect(spawnCalls).toBe(0)
+    expect(adapter.getStatus().state).toBe("stopped")
+  })
 })
