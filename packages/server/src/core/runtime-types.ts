@@ -163,11 +163,7 @@ export class RuntimeError extends Error {
 
 export interface CredentialWriter {
   read(): Promise<{ access?: string; refresh?: string; expires?: number } | undefined>
-  write(
-    token:
-      | { kind: "full"; refresh: string; access?: string; expires?: number }
-      | { kind: "lease"; access: string; expires: number },
-  ): Promise<void>
+  write(token: { kind: "full"; refresh: string; access?: string; expires?: number }): Promise<void>
 }
 
 // How a runtime receives account credentials:
@@ -176,5 +172,7 @@ export interface CredentialWriter {
 //   * "runtime-push" — the runtime owns a separate credential store and
 //     receives tokens through its CredentialWriter.
 //   * "external" — the runtime owns authentication end to end (official CLI
-//     login/keyring); fourth-spark must never read or push credentials.
+//     login/keyring); fourth-spark may perform read-only quota probes against
+//     the CLI or its local credentials, but must never write, refresh, or push
+//     credentials.
 export type RuntimeCredentialChannel = "account-store" | "runtime-push" | "external"

@@ -15,8 +15,6 @@ import {
 } from "./auth-files"
 import { broadcastCredentialToRuntimes } from "./credential-broadcast"
 import { refreshAccountStoreRuntimes } from "./credential-refresh"
-import { SENTINEL_REFRESH } from "./lease-constants"
-import { RefreshRevokedError } from "./token-refresh"
 
 const COOLDOWN_FILE = join("/tmp", "fourth-spark", "cooldown.json")
 
@@ -147,7 +145,7 @@ export async function switchToAccount(provider: ProviderId, targetId: string): P
     if (index < 0) throw new Error("account not found")
 
     const account = file.accounts[index]
-    if (providerOf(account) !== provider) throw new Error("该账号与目标 provider 不一致,拒绝写入 Claude 登录态")
+    if (providerOf(account) !== provider) throw new Error("该账号与目标 provider 不一致，拒绝切换")
     if (account.needsReauth) throw new Error("account needs reauth")
 
     const descriptor = getAccountProvider(provider)
@@ -157,13 +155,7 @@ export async function switchToAccount(provider: ProviderId, targetId: string): P
     // Static api-key credentials never rotate; adopting the live key would
     // corrupt the outgoing record's identity (hash id/label keep pointing at
     // the original key while the secret becomes a foreign one).
-    if (
-      credentialAdapter.kind === "oauth" &&
-      activeId &&
-      activeId !== targetId &&
-      liveAuth?.refresh &&
-      liveAuth.refresh !== SENTINEL_REFRESH
-    ) {
+    if (credentialAdapter.kind === "oauth" && activeId && activeId !== targetId && liveAuth?.refresh) {
       const outIdx = file.accounts.findIndex((a) => a.id === activeId)
       if (outIdx >= 0) {
         applyToken(file.accounts[outIdx], {
@@ -180,29 +172,8 @@ export async function switchToAccount(provider: ProviderId, targetId: string): P
         const fresh = await refresh.refresh(account.refresh)
         applyToken(account, fresh)
       } catch (err) {
-        if (err instanceof RefreshRevokedError) {
-          const latest = await loadAccounts()
-          const rec = latest.accounts.find((a) => a.id === targetId)
-          if (rec && !rec.needsReauth && rec.refresh !== err.refresh) {
-            logger.info({ id: targetId }, "adopted foreign rotation during switch")
-            applyToken(account, {
-              refresh: rec.refresh,
-              access: rec.access,
-              expires: rec.expires,
-              accountId: rec.accountId,
-            })
-          } else {
-            if (rec && !rec.needsReauth) {
-              rec.needsReauth = true
-              await saveAccounts(latest)
-            }
-            logger.warn({ id: targetId }, "account refresh revoked, needs reauth")
-            throw err
-          }
-        } else {
-          logger.warn({ err, id: targetId }, "failed to refresh target account token")
-          throw err
-        }
+        logger.warn({ err, id: targetId }, "failed to refresh target account token")
+        throw err
       }
     }
 

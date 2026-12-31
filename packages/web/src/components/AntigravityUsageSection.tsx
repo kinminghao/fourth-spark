@@ -129,7 +129,7 @@ function QuotaGroupCard({ group }: { group: AntigravityQuotaGroup }) {
   )
 }
 
-export function AntigravityUsageSection({ localOnly = false }: { localOnly?: boolean }) {
+export function AntigravityUsageSection() {
   const [data, setData] = useState<AntigravityUsageResult | null>(antigravityUsageCache?.data ?? null)
   const [loading, setLoading] = useState(!antigravityUsageCache)
   const [error, setError] = useState<string | null>(null)
@@ -181,9 +181,6 @@ export function AntigravityUsageSection({ localOnly = false }: { localOnly?: boo
           <span className="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-4">
             /usage
           </span>
-          {localOnly && (
-            <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] font-medium text-fg-4">仅本地</span>
-          )}
         </span>
       }
       description="来自本机 agy CLI 的账号配额余量，登录状态由官方 CLI 管理。"

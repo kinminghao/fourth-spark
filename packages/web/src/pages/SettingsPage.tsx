@@ -31,10 +31,11 @@ import {
   Zap,
 } from "lucide-react"
 import type { ReactNode } from "react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { AntigravityBlacklistSection } from "../components/AntigravityBlacklistSection"
 import { AntigravityUsageSection } from "../components/AntigravityUsageSection"
+import { ClaudeCodeUsageSection } from "../components/ClaudeCodeUsageSection"
 import { CodexUsageSection } from "../components/CodexUsageSection"
 import { InlineConfirm } from "../components/InlineConfirm"
 import { PeersSettingsSection } from "../components/PeersSettingsSection"
@@ -148,7 +149,6 @@ function AccountCard({
   onDelete,
   deleting,
   mutedError,
-  usageUnavailable,
 }: {
   account: AccountUsage
   onSwitch?: (id: string) => void
@@ -156,7 +156,6 @@ function AccountCard({
   onDelete?: (id: string) => void
   deleting?: boolean
   mutedError?: boolean
-  usageUnavailable?: boolean
 }) {
   const active = account.active
   return (
@@ -226,7 +225,7 @@ function AccountCard({
         </div>
       )}
 
-      {((mutedError && account.error) || (usageUnavailable && !account.error)) && !account.usage ? (
+      {mutedError && account.error && !account.usage ? (
         <div className="mt-3 text-[11px] text-fg-5">用量暂不可用</div>
       ) : account.error && !account.usage ? (
         <div className="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
@@ -371,7 +370,6 @@ function ProviderAccountSection({
   iconTone = "accent",
   addLabel,
   emptyText,
-  usageUnavailable = false,
   renderLoginModal,
 }: {
   provider: string
@@ -381,7 +379,6 @@ function ProviderAccountSection({
   iconTone?: TileTone
   addLabel: string
   emptyText: string
-  usageUnavailable?: boolean
   renderLoginModal: (onClose: () => void, onSuccess: () => void) => ReactNode
 }) {
   const [data, setData] = useState<UsageResult | null>(null)
@@ -467,7 +464,6 @@ function ProviderAccountSection({
               onDelete={handleDelete}
               deleting={deletingId === account.id}
               mutedError
-              usageUnavailable={usageUnavailable}
             />
           ))
         ) : null}
@@ -527,268 +523,6 @@ function OpencodeGoSection() {
         </>
       }
       renderLoginModal={(onClose, onSuccess) => <ApiKeyLoginModal onClose={onClose} onSuccess={onSuccess} />}
-    />
-  )
-}
-
-type OpenAiLoginMethod = "callback" | "device"
-type ActiveOpenAiLogin = { method: OpenAiLoginMethod; login: api.OAuthLoginStart }
-
-function OpenAiLoginModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
-  const requestId = useRef(0)
-  const closed = useRef(false)
-  const openedUrl = useRef<string | null>(null)
-  const started = useRef(false)
-  const [method, setMethod] = useState<OpenAiLoginMethod>("callback")
-  const [active, setActive] = useState<ActiveOpenAiLogin | null>(null)
-  const [starting, setStarting] = useState(true)
-  const [error, setError] = useState("")
-  const [complete, setComplete] = useState(false)
-
-  const begin = useCallback((nextMethod: OpenAiLoginMethod) => {
-    const id = ++requestId.current
-    closed.current = false
-    setMethod(nextMethod)
-    setStarting(true)
-    setActive(null)
-    setError("")
-    setComplete(false)
-    openedUrl.current = null
-    void api
-      .startOAuthLogin("openai", nextMethod)
-      .then((login) => {
-        if (closed.current) {
-          void api.cancelOAuthLogin("openai", login.pendingId, nextMethod).catch(() => {})
-          return
-        }
-        if (id === requestId.current) setActive({ method: nextMethod, login })
-      })
-      .catch((cause: unknown) => {
-        if (id === requestId.current) setError(cause instanceof Error ? cause.message : String(cause))
-      })
-      .finally(() => {
-        if (id === requestId.current) setStarting(false)
-      })
-  }, [])
-
-  useEffect(() => {
-    if (started.current) return
-    started.current = true
-    begin("callback")
-  }, [begin])
-
-  const login = active?.login
-
-  useEffect(() => {
-    if (!login || openedUrl.current === login.url) return
-    openedUrl.current = login.url
-    window.open(login.url, "_blank", "noopener,noreferrer")
-  }, [login])
-
-  useEffect(() => {
-    if (!active || error || complete) return
-    let cancelled = false
-    const poll = async () => {
-      try {
-        const state = await api.getOAuthLoginState("openai", active.login.pendingId, active.method)
-        if (cancelled || state.state === "pending") return
-        if (state.result.ok) {
-          setComplete(true)
-          onSuccess()
-          return
-        }
-        const message =
-          {
-            unknown: "登录会话已失效，请重试",
-            expired: "登录会话已失效，请重试",
-            "exchange-failed": "授权完成，但换取凭证失败，请重试",
-            "profile-failed": "无法识别 ChatGPT 账号，请重试",
-          }[state.result.reason] ??
-          state.result.detail ??
-          state.result.reason
-        setError(message)
-      } catch (cause) {
-        if (cancelled) return
-        const message = cause instanceof Error ? cause.message : String(cause)
-        setError(message.includes("unknown login session") ? "登录会话已失效，请重试" : message)
-      }
-    }
-    const interval = setInterval(() => void poll(), 1_500)
-    void poll()
-    return () => {
-      cancelled = true
-      clearInterval(interval)
-    }
-  }, [active, complete, error, onSuccess])
-
-  const close = useCallback(() => {
-    closed.current = true
-    if (active && !complete) {
-      void api.cancelOAuthLogin("openai", active.login.pendingId, active.method).catch(() => {})
-    }
-    onClose()
-  }, [active, complete, onClose])
-
-  const changeMethod = useCallback(
-    (nextMethod: OpenAiLoginMethod) => {
-      if (nextMethod === method || starting) return
-      if (active && !complete) {
-        void api.cancelOAuthLogin("openai", active.login.pendingId, active.method).catch(() => {})
-      }
-      begin(nextMethod)
-    },
-    [active, begin, complete, method, starting],
-  )
-
-  useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close()
-    }
-    window.addEventListener("keydown", handleKey)
-    return () => window.removeEventListener("keydown", handleKey)
-  }, [close])
-
-  const methodButtonClass = (value: OpenAiLoginMethod) =>
-    clsx(
-      "rounded-md px-2 py-1.5 text-xs font-medium transition-colors disabled:opacity-40",
-      method === value ? "bg-surface text-fg shadow-sm" : "text-fg-4 hover:text-fg-3",
-    )
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="openai-login-title"
-      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
-      onClick={close}
-    >
-      <div
-        className="flex w-full max-w-lg flex-col rounded-t-2xl border border-line bg-surface p-5 shadow-2xl sm:rounded-xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <h2 id="openai-login-title" className="text-sm font-semibold text-fg">
-            添加 ChatGPT 账号
-          </h2>
-          <button
-            type="button"
-            onClick={close}
-            className="rounded-md p-1 text-fg-4 transition-colors hover:bg-elevated hover:text-fg-3"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-line bg-base p-1">
-          <button
-            type="button"
-            onClick={() => changeMethod("callback")}
-            disabled={starting}
-            className={methodButtonClass("callback")}
-          >
-            浏览器授权
-          </button>
-          <button
-            type="button"
-            onClick={() => changeMethod("device")}
-            disabled={starting}
-            className={methodButtonClass("device")}
-          >
-            设备码（无头）
-          </button>
-        </div>
-        <div className="mt-4 space-y-4">
-          {starting ? (
-            <div className="flex items-center gap-2 text-xs text-fg-4">
-              <Loader2 className="h-4 w-4 fs-spin" />
-              正在发起登录…
-            </div>
-          ) : login ? (
-            login.mode === "oauth-device" ? (
-              <>
-                <p className="text-xs text-fg-3">在浏览器打开下方页面，输入设备码完成授权：</p>
-                <div className="rounded-lg border border-line bg-base px-3 py-3 text-center font-mono text-lg tracking-[0.2em] text-fg">
-                  {login.userCode}
-                </div>
-                <a
-                  href={login.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex text-xs text-blue-500 hover:underline"
-                >
-                  打开 ChatGPT 设备授权页面
-                </a>
-                <p className="text-[11px] text-fg-5">适用于远程或容器环境。等待浏览器授权…</p>
-              </>
-            ) : (
-              <>
-                <p className="text-xs text-fg-3">
-                  请在浏览器中完成 ChatGPT 授权。等待浏览器授权…若未自动打开，请点击下方链接。
-                </p>
-                <a
-                  href={login.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex text-xs text-blue-500 hover:underline"
-                >
-                  打开 ChatGPT 授权页面
-                </a>
-              </>
-            )
-          ) : null}
-          {error && (
-            <div className="flex items-start gap-1.5 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
-              <span className="text-xs text-red-400">{error}</span>
-            </div>
-          )}
-          <div className="flex justify-end gap-2">
-            {error && (
-              <button
-                type="button"
-                onClick={() => begin(method)}
-                className="rounded-md border border-line px-3 py-2 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
-              >
-                重新发起
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={close}
-              className="rounded-md border border-line px-3 py-2 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function OpenAiSection() {
-  return (
-    <ProviderAccountSection
-      provider="openai"
-      title="OpenAI (ChatGPT)"
-      description={
-        <>
-          使用 ChatGPT 账号登录，凭证写入本机 opencode，供 Codex/OpenAI 模型使用。{" "}
-          <a
-            href="https://chatgpt.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-blue-500 hover:underline"
-          >
-            ChatGPT
-          </a>
-        </>
-      }
-      icon={Sparkles}
-      iconTone="purple"
-      addLabel="添加 ChatGPT 账号"
-      emptyText="尚未添加 ChatGPT 账号，点击下方按钮登录。"
-      usageUnavailable
-      renderLoginModal={(onClose, onSuccess) => <OpenAiLoginModal onClose={onClose} onSuccess={onSuccess} />}
     />
   )
 }
@@ -1460,10 +1194,10 @@ function ServerSection() {
 function AccountSection() {
   return (
     <div className="space-y-4">
+      <ClaudeCodeUsageSection />
       <AntigravityUsageSection />
       <CodexUsageSection />
       <OpencodeGoSection />
-      <OpenAiSection />
     </div>
   )
 }

@@ -6,8 +6,8 @@
 
 import { logger } from "../middleware/logger"
 import { getAccountProvider } from "./account-providers"
+import { upsertAccountWithCredential } from "./account-store"
 import type { ProviderId } from "./auth-files"
-import { upsertAccountWithCredential } from "./claude-onboard"
 import { invalidateUsageCache } from "./claude-usage"
 import { refreshAccountStoreRuntimes } from "./credential-refresh"
 

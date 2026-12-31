@@ -2,17 +2,14 @@ import { execFileSync, execSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { ACCOUNT_LOCK_FILE, ACCOUNT_LOG_FILE, DATA_DIR, LOG_DIR } from "./log-path"
+import { DATA_DIR, LOG_DIR } from "./log-path"
 
-export { ACCOUNT_LOCK_FILE, ACCOUNT_LOG_FILE, DATA_DIR }
+export { DATA_DIR }
 
 const MIN_OPENCODE_VERSION = "1.4.0"
 
 export const PID_FILE = join(DATA_DIR, "fourth-spark.pid")
 export const LOG_FILE = process.env.FOURTH_SPARK_LOG_FILE ?? join(LOG_DIR, "server.log")
-
-export const ACCOUNT_PID_FILE = join(DATA_DIR, "account.pid")
-export const ACCOUNT_PORT_FILE = join(DATA_DIR, "account.port")
 
 /** Single log file size cap in bytes (5 MB). */
 export const MAX_LOG_BYTES = 5 * 1024 * 1024

@@ -118,11 +118,11 @@ const allNamedSchemas: ZodType[] = [
   S.BrowseResponse,
   S.TranscribeStatusResponse,
   S.TranscribeResponse,
-  S.CloudStatusResponse,
-  S.CloudTestResponse,
   S.UsageResponse,
-  S.AuthorizeResponse,
-  S.ExchangeResponse,
+  S.ClaudeCodeUsageResponse,
+  S.AntigravityUsageResponse,
+  S.CodexUsageResponse,
+  S.AccountMutationResponse,
   S.AnalyticsSummary,
   S.AnalyticsGroup,
   S.AnalyticsResponse,
@@ -158,9 +158,8 @@ const allNamedSchemas: ZodType[] = [
   S.ExtractMemoriesBody,
   S.UpdateGlobalAgentsMdBody,
   S.UpdateRepoAgentsMdBody,
-  S.CloudTestBody,
   S.SwitchAccountBody,
-  S.ExchangeBody,
+  S.AddAccountBody,
   S.BrowseBody,
   S.SetIssueTagsBody,
   ...namedRouteBodies.values(),
@@ -1516,47 +1515,81 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/usage/claude-code",
+  tags: ["Usage"],
+  summary: "Fetch local Claude Code CLI quota usage (read-only)",
+  request: {
+    query: z.object({
+      refresh: z.string().optional(),
+    }),
+  },
+  responses: { 200: jsonResp(S.ClaudeCodeUsageResponse, "Claude Code CLI usage") },
+})
+
+registry.registerPath({
+  method: "get",
+  path: "/api/usage/antigravity",
+  tags: ["Usage"],
+  summary: "Fetch local Antigravity CLI quota usage",
+  request: {
+    query: z.object({
+      refresh: z.string().optional(),
+    }),
+  },
+  responses: { 200: jsonResp(S.AntigravityUsageResponse, "Antigravity CLI usage") },
+})
+
+registry.registerPath({
+  method: "get",
+  path: "/api/usage/codex",
+  tags: ["Usage"],
+  summary: "Fetch local Codex CLI quota usage",
+  request: {
+    query: z.object({
+      refresh: z.string().optional(),
+    }),
+  },
+  responses: { 200: jsonResp(S.CodexUsageResponse, "Codex CLI usage") },
+})
+
+registry.registerPath({
+  method: "get",
   path: "/api/usage",
   tags: ["Usage"],
-  summary: "Fetch usage data (Claude Code accounts)",
-  responses: { 200: jsonResp(S.UsageResponse, "Usage") },
+  summary: "Fetch local provider usage data (e.g. OpenCode Go)",
+  request: {
+    query: z.object({
+      provider: z.string().optional(),
+    }),
+  },
+  responses: {
+    200: jsonResp(S.UsageResponse, "Usage"),
+    400: errorResp("Unknown account provider"),
+  },
 })
 
 registry.registerPath({
   method: "post",
   path: "/api/usage/switch",
   tags: ["Usage"],
-  summary: "Switch active Claude account (or lease from cloud master)",
+  summary: "Switch active local provider account (e.g. OpenCode Go)",
   request: { body: jsonBody(S.SwitchAccountBody) },
   responses: {
     200: jsonResp(S.UsageResponse, "Switched"),
     400: errorResp("Bad request"),
-    500: errorResp("Worker config unavailable"),
-    502: errorResp("Master returned stale lease"),
   },
 })
 
 registry.registerPath({
   method: "post",
-  path: "/api/usage/authorize",
+  path: "/api/usage/accounts",
   tags: ["Usage"],
-  summary: "Begin OAuth PKCE authorization",
+  summary: "Add an API-key provider account (e.g. OpenCode Go)",
+  request: { body: jsonBody(S.AddAccountBody) },
   responses: {
-    200: jsonResp(S.AuthorizeResponse, "Authorization payload"),
-    400: errorResp("Not available in worker mode"),
-  },
-})
-
-registry.registerPath({
-  method: "post",
-  path: "/api/usage/exchange",
-  tags: ["Usage"],
-  summary: "Exchange OAuth code for tokens",
-  request: { body: jsonBody(S.ExchangeBody) },
-  responses: {
-    200: jsonResp(S.ExchangeResponse, "Exchanged"),
-    400: errorResp("Exchange failed"),
-    429: errorResp("Throttled"),
+    200: jsonResp(S.AccountMutationResponse, "Added"),
+    400: errorResp("Invalid key or unsupported provider"),
+    502: errorResp("Provider verification endpoint unreachable"),
   },
 })
 
@@ -1564,41 +1597,12 @@ registry.registerPath({
   method: "delete",
   path: "/api/usage/accounts/{id}",
   tags: ["Usage"],
-  summary: "Remove a stored Claude account",
+  summary: "Remove a stored local provider account",
   request: { params: IdParam },
   responses: {
-    200: jsonResp(S.ExchangeResponse, "Removed"),
-    400: errorResp("Not available in worker mode"),
+    200: jsonResp(S.AccountMutationResponse, "Removed"),
+    400: errorResp("Bad request"),
   },
-})
-
-// ---------------------------------------------------------------------------
-// Cloud
-// ---------------------------------------------------------------------------
-
-registry.registerPath({
-  method: "get",
-  path: "/api/cloud/status",
-  tags: ["Cloud"],
-  summary: "Cloud (worker) mode status",
-  responses: { 200: jsonResp(S.CloudStatusResponse, "Status") },
-})
-
-registry.registerPath({
-  method: "post",
-  path: "/api/cloud/reload",
-  tags: ["Cloud"],
-  summary: "Reload cloud pool config",
-  responses: { 200: jsonResp(S.CloudStatusResponse, "Reloaded status") },
-})
-
-registry.registerPath({
-  method: "post",
-  path: "/api/cloud/test",
-  tags: ["Cloud"],
-  summary: "Test master URL connectivity",
-  request: { body: jsonBody(S.CloudTestBody) },
-  responses: { 200: jsonResp(S.CloudTestResponse, "Test result") },
 })
 
 // ---------------------------------------------------------------------------
@@ -1732,8 +1736,10 @@ export function generateOpenApiSpec(): import("openapi3-ts/oas31").OpenAPIObject
       { name: "Prompt Fragments", description: "Reusable prompt snippets for custom agents" },
       { name: "Agent Memories", description: "Agent memory CRUD, extraction, and consolidation" },
       { name: "Agents MD", description: "Global and per-repo instruction files (AGENTS.md / CLAUDE.md)" },
-      { name: "Usage", description: "Claude account usage, switching, and OAuth onboarding" },
-      { name: "Cloud", description: "Cloud/worker mode status and configuration" },
+      {
+        name: "Usage",
+        description: "Local CLI quota usage (Claude Code, Antigravity, Codex) and OpenCode Go account management",
+      },
       { name: "Analytics", description: "Cost and token usage analytics with groupBy dimensions" },
       { name: "File System", description: "Local filesystem directory browsing" },
       { name: "Transcribe", description: "Speech-to-text via SenseVoice" },

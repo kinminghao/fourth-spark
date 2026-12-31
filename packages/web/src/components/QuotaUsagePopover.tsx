@@ -1,14 +1,8 @@
 import clsx from "clsx"
-import { AlertTriangle, Clock, Gauge, Loader2, RefreshCw, Settings2, Sparkles, Terminal, User } from "lucide-react"
+import { Clock, Gauge, Loader2, RefreshCw, Settings2, Sparkles, Terminal } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import type {
-  AccountUsage,
-  AntigravityUsageResult,
-  CodexUsageResult,
-  UsageResult,
-  UsageWindow,
-} from "../lib/api-client"
+import type { AntigravityUsageResult, ClaudeCodeUsageResult, CodexUsageResult } from "../lib/api-client"
 import * as api from "../lib/api-client"
 import {
   formatAntigravityBucketLabel,
@@ -16,13 +10,14 @@ import {
   formatAntigravityReset,
   remainingBarColor,
 } from "./AntigravityUsageSection"
+import { formatClaudeExtraUsageSummary } from "./ClaudeCodeUsageSection"
 import { RailLabel, railIconBoxClass, railRowClass } from "./rail-ui"
 
 const CACHE_TTL_MS = 60_000
 const HOVER_CLOSE_DELAY_MS = 180
 
 export interface QuotaSnapshot {
-  claude: UsageResult | null
+  claude: ClaudeCodeUsageResult | null
   claudeError: string | null
   antigravity: AntigravityUsageResult | null
   antigravityError: string | null
@@ -50,37 +45,6 @@ function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, Math.round(value)))
 }
 
-export function extractClaudeQuotaBars(account: AccountUsage): CompactQuotaBarItem[] {
-  const usage = account.usage
-  if (!usage) return []
-  const bars: CompactQuotaBarItem[] = []
-  const pushWindow = (id: string, label: string, w: UsageWindow | null | undefined) => {
-    if (!w) return
-    const used = clampPercent(w.utilization)
-    bars.push({
-      id,
-      label,
-      usedPercent: used,
-      remainingPercent: clampPercent(100 - w.utilization),
-      resetTime: w.resets_at,
-    })
-  }
-  pushWindow("five_hour", "5 小时窗口", usage.five_hour)
-  pushWindow("seven_day", "7 天窗口", usage.seven_day)
-  pushWindow("monthly", "每月窗口", usage.monthly)
-  for (const s of usage.scoped ?? []) {
-    pushWindow(`scoped:${s.label}`, s.label, s)
-  }
-  return bars
-}
-
-export function sortClaudeAccounts(accounts: readonly AccountUsage[]): AccountUsage[] {
-  return [...accounts].sort((a, b) => {
-    if (a.active !== b.active) return a.active ? -1 : 1
-    return a.label.localeCompare(b.label)
-  })
-}
-
 export function computeLowestRemainingPercent(
   snapshot: Pick<QuotaSnapshot, "claude" | "antigravity" | "codex">,
 ): number | null {
@@ -90,13 +54,10 @@ export function computeLowestRemainingPercent(
     if (lowest === null || pct < lowest) lowest = pct
   }
 
-  if (snapshot.claude) {
-    const activeAccounts = snapshot.claude.accounts.filter((a) => a.active && a.usage)
-    const targetAccounts =
-      activeAccounts.length > 0 ? activeAccounts : snapshot.claude.accounts.filter((a) => !a.excluded && a.usage)
-    for (const acc of targetAccounts) {
-      for (const bar of extractClaudeQuotaBars(acc)) {
-        consider(bar.remainingPercent)
+  if (snapshot.claude?.available) {
+    for (const g of snapshot.claude.groups) {
+      for (const b of g.buckets) {
+        consider(b.remainingPercent)
       }
     }
   }
@@ -122,10 +83,9 @@ export function computeLowestRemainingPercent(
 
 export async function fetchAllBaseQuotas(options?: { refresh?: boolean }): Promise<QuotaSnapshot> {
   const refresh = Boolean(options?.refresh)
-  // Strictly query only Claude (anthropic), Antigravity, and Codex base plans.
-  // OpenCode Go and ChatGPT (openai) are intentionally excluded.
+  // Strictly query only the three local external CLI quotas: Claude Code, Antigravity, and Codex.
   const [claudeRes, agyRes, codexRes] = await Promise.allSettled([
-    api.fetchUsage("anthropic"),
+    api.fetchClaudeCodeUsage({ refresh }),
     api.fetchAntigravityUsage({ refresh }),
     api.fetchCodexUsage({ refresh }),
   ])
@@ -200,9 +160,12 @@ function CompactQuotaBar({ bar }: { bar: CompactQuotaBarItem }) {
   )
 }
 
-function unavailableLabel(errorCode?: string, fallback?: string): string {
+export function unavailableLabel(errorCode?: string, fallback?: string): string {
   if (errorCode === "not_installed") return "未安装"
   if (errorCode === "not_authenticated") return "未登录"
+  if (errorCode === "unsupported_auth") return "不支持当前认证"
+  if (errorCode === "token_expired") return "凭证已过期"
+  if (errorCode === "rate_limited") return "请求限流"
   if (errorCode === "timeout") return "超时"
   return fallback || "不可用"
 }
@@ -322,12 +285,8 @@ export function QuotaUsagePopover({
   }
 
   const lowestRemaining = useMemo(() => (snapshot ? computeLowestRemainingPercent(snapshot) : null), [snapshot])
-  const claudeAccounts = useMemo(
-    () => (snapshot?.claude?.accounts ? sortClaudeAccounts(snapshot.claude.accounts) : []),
-    [snapshot?.claude?.accounts],
-  )
 
-  const hasClaude = claudeAccounts.length > 0
+  const hasClaude = Boolean(snapshot?.claude?.available)
   const hasAntigravity = Boolean(snapshot?.antigravity?.available)
   const hasCodex = Boolean(snapshot?.codex?.available)
   const anyAvailable = hasClaude || hasAntigravity || hasCodex
@@ -335,7 +294,12 @@ export function QuotaUsagePopover({
   const unavailableNotes: Array<{ name: string; reason: string }> = []
   if (snapshot) {
     if (!hasClaude) {
-      unavailableNotes.push({ name: "Claude", reason: snapshot.claudeError ? "查询失败" : "未登录" })
+      unavailableNotes.push({
+        name: "Claude Code",
+        reason: snapshot.claudeError
+          ? "查询失败"
+          : unavailableLabel(snapshot.claude?.errorCode, snapshot.claude?.error),
+      })
     }
     if (!hasAntigravity) {
       unavailableNotes.push({
@@ -352,6 +316,8 @@ export function QuotaUsagePopover({
       })
     }
   }
+
+  const claudeExtraUsageSummary = formatClaudeExtraUsageSummary(snapshot?.claude?.extraUsage)
 
   const focused = hoveredIndex === dockIndex || isOpen
   const statusDotColor =
@@ -374,7 +340,7 @@ export function QuotaUsagePopover({
         aria-label="套餐 Token 额度检查"
         aria-expanded={isOpen}
         aria-haspopup="dialog"
-        title={expanded ? undefined : "套餐额度检查 (Claude · Antigravity · Codex)"}
+        title={expanded ? undefined : "套餐额度检查 (Claude Code · Antigravity · Codex)"}
         className={railRowClass({ active: isOpen, focused })}
       >
         <span className={railIconBoxClass({ dockIndex, hoveredIndex, active: isOpen, focused })}>
@@ -415,7 +381,7 @@ export function QuotaUsagePopover({
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-fg">套餐 Token 额度</p>
-                  <p className="truncate text-[10px] text-fg-4">Claude · Antigravity · Codex</p>
+                  <p className="truncate text-[10px] text-fg-4">Claude Code · Antigravity · Codex</p>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -444,66 +410,65 @@ export function QuotaUsagePopover({
                 </div>
               ) : !anyAvailable ? (
                 <div className="rounded-lg border border-dashed border-line px-3 py-6 text-center">
-                  <p className="text-xs font-medium text-fg-3">暂未检测到可用的基础套餐</p>
+                  <p className="text-xs font-medium text-fg-3">暂未检测到可用的本地 CLI 套餐</p>
                   <p className="mt-1 text-[11px] text-fg-5">
-                    在「系统设置 → 账号」登录 Claude，或在终端登录 Antigravity / Codex CLI 后即可查看余量。
+                    请在终端登录 Claude Code / Antigravity / Codex CLI 后刷新查看余量。
                   </p>
                 </div>
               ) : (
                 <>
-                  {/* 1. Claude (Anthropic) */}
-                  {hasClaude && (
+                  {/* 1. Claude Code CLI */}
+                  {hasClaude && snapshot?.claude && (
                     <div className="rounded-xl border border-line bg-base p-3">
                       <div className="mb-2 flex items-center gap-1.5">
                         <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-400" />
-                        <span className="text-xs font-semibold text-fg">Claude</span>
-                        <span className="ml-auto font-mono text-[10px] text-fg-5">{claudeAccounts.length} 账号</span>
+                        <span className="text-xs font-semibold text-fg">Claude Code</span>
+                        {snapshot.claude.subscriptionType && (
+                          <span className="rounded bg-blue-500/12 px-1.5 py-0.25 font-mono text-[10px] uppercase text-blue-400">
+                            {snapshot.claude.subscriptionType}
+                          </span>
+                        )}
+                        {snapshot.claude.email && (
+                          <span className="ml-auto min-w-0 truncate text-[10px] text-fg-5">
+                            {snapshot.claude.email}
+                          </span>
+                        )}
                       </div>
-                      <div className="space-y-2.5">
-                        {claudeAccounts.map((acc) => {
-                          const bars = extractClaudeQuotaBars(acc)
-                          return (
+                      {snapshot.claude.groups.length > 0 ? (
+                        <div className="space-y-2.5">
+                          {snapshot.claude.groups.map((group) => (
                             <div
-                              key={acc.id}
-                              className={clsx(
-                                "rounded-lg border px-2.5 py-2",
-                                acc.active ? "border-blue-500/30 bg-blue-500/5" : "border-line/70 bg-surface/60",
-                              )}
+                              key={group.name}
+                              className="rounded-lg border border-line/70 bg-surface/60 px-2.5 py-2"
                             >
-                              <div className="flex items-center gap-1.5">
-                                <User className="h-3 w-3 shrink-0 text-fg-4" />
-                                <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-fg">
-                                  {acc.label}
-                                </span>
-                                {acc.active && (
-                                  <span className="shrink-0 rounded-full bg-blue-500/15 px-1.5 py-0.25 text-[9px] font-semibold text-blue-400">
-                                    当前
-                                  </span>
-                                )}
-                                {acc.needsReauth && (
-                                  <span className="shrink-0 rounded-full bg-red-500/15 px-1.5 py-0.25 text-[9px] font-medium text-red-400">
-                                    需重登
-                                  </span>
-                                )}
-                              </div>
-                              {bars.length > 0 ? (
+                              <div className="truncate text-[11px] font-medium text-fg">{group.name}</div>
+                              {group.buckets.length > 0 ? (
                                 <div className="mt-2 space-y-2">
-                                  {bars.map((bar) => (
-                                    <CompactQuotaBar key={bar.id} bar={bar} />
+                                  {group.buckets.map((bucket) => (
+                                    <CompactQuotaBar
+                                      key={bucket.id}
+                                      bar={{
+                                        id: bucket.id,
+                                        label: formatAntigravityBucketLabel(bucket),
+                                        remainingPercent: bucket.remainingPercent,
+                                        usedPercent: bucket.usedPercent,
+                                        resetTime: bucket.resetTime,
+                                      }}
+                                    />
                                   ))}
                                 </div>
-                              ) : acc.error ? (
-                                <p className="mt-1.5 flex items-center gap-1 text-[10px] text-red-400">
-                                  <AlertTriangle className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">{acc.error}</span>
-                                </p>
                               ) : (
                                 <p className="mt-1 text-[10px] text-fg-5">暂无额度窗口数据</p>
                               )}
                             </div>
-                          )
-                        })}
-                      </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-fg-5">当前账号无按窗口限流配额</p>
+                      )}
+                      {claudeExtraUsageSummary && (
+                        <p className="mt-2 text-[10px] text-fg-4">额外用量：{claudeExtraUsageSummary}</p>
+                      )}
                     </div>
                   )}
 

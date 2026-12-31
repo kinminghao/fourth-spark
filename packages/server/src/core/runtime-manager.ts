@@ -7,19 +7,11 @@
 
 import { eq } from "drizzle-orm"
 import { db } from "../db/index"
-import { repos, settings } from "../db/schema"
-import { parseResetMsFromMessage } from "../lib/account-switcher"
-import { getWorkerConfig, isWorkerMode, reloadWorkerConfig } from "../lib/config"
-import { createLeaseClient, type LeaseClient, type LeaseFailure } from "../lib/lease-client"
-import { createLeaseKeeper, type LeaseKeeper } from "../lib/lease-keeper"
-import { writeLease } from "../lib/lease-writer"
-import { localAccountPool } from "../lib/local-account-pool"
+import { repos } from "../db/schema"
 import { sessionMonitor } from "../lib/session-monitor"
 import { logger } from "../middleware/logger"
-import { getRegistry } from "./registry"
 import type { RuntimeClient } from "./runtime-client"
 import { needsCredentialPush, type RuntimeHealth, type RuntimeProvider } from "./runtime-provider"
-import type { AccountPool, AcquireResult } from "./types"
 
 export interface RuntimeManager {
   registerProvider(provider: RuntimeProvider): void
@@ -41,61 +33,6 @@ export interface RuntimeManager {
   isRunning(repoId: string, runtimeId?: string): boolean
   healthCheck(repoId: string, runtimeId?: string): Promise<RuntimeHealth>
   onClientStarted?(listener: (repoId: string, providerId: string, client: RuntimeClient) => void): () => void
-
-  getHeldAccountId(): string | undefined
-  adoptHeldAccount(accountId: string): void
-  reloadCloudPool(): Promise<void>
-}
-
-// ---------------------------------------------------------------------------
-// Cloud lease pool — mirror of the previous process-manager implementation.
-// Lives here because the RuntimeManager owns the pool switch during
-// startAll/reloadCloudPool. The OpenCodeProvider only cares about spawning
-// the runtime process.
-// ---------------------------------------------------------------------------
-
-const LEASE_FAILURE_MESSAGES: Record<LeaseFailure["kind"], string> = {
-  "no-account": "云端账号池暂无可用账号",
-  unreachable: "连不上云端账号池，无法切号",
-  "bad-response": "云端账号池返回了无法识别的响应",
-  refused: "云端账号池拒绝了本次租借请求",
-}
-
-function createLeaseAccountPool(leaseClient: LeaseClient, keeper: LeaseKeeper): AccountPool {
-  return {
-    async acquire(ctx): Promise<AcquireResult> {
-      const outcome = await leaseClient.lease({
-        reason: "ratelimit",
-        ...(ctx.currentAccountId ? { currentAccountId: ctx.currentAccountId } : {}),
-      })
-      if (!outcome.ok) {
-        return { ok: false, reason: LEASE_FAILURE_MESSAGES[outcome.failure.kind] }
-      }
-      const { lease } = outcome
-      if (lease.expiresAt <= Date.now()) {
-        return { ok: false, reason: "stale lease" }
-      }
-      await writeLease({ access: lease.access, expires: lease.expiresAt, accountId: lease.accountId })
-      keeper.adoptAccount(lease.accountId)
-      return {
-        ok: true,
-        accountId: lease.accountId,
-        credential: { access: lease.access },
-        expiresAt: lease.expiresAt,
-      }
-    },
-    async reportLimit(ctx): Promise<void> {
-      const resetsAt = parseResetMsFromMessage(ctx.message)
-      await leaseClient.reportRateLimit({
-        accountId: ctx.accountId,
-        headers: {},
-        ...(resetsAt !== undefined ? { resetsAt } : {}),
-      })
-    },
-    async getActiveId(): Promise<string | undefined> {
-      return keeper.heldAccountId()
-    },
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -118,7 +55,6 @@ export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {})
   const repoDefaultRuntime = new Map<string, string>()
   const clientStartedListeners = new Set<(repoId: string, providerId: string, client: RuntimeClient) => void>()
   let defaultProviderId: string | undefined
-  let activeLeaseKeeper: LeaseKeeper | undefined
 
   function resolveProviderId(runtimeId?: string): string {
     if (runtimeId) return runtimeId
@@ -194,21 +130,13 @@ export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {})
       const adapter = getAccountProvider(accountProvider).credentialAdapter
       try {
         const auth = await adapter.read()
-        if (auth?.access) {
-          if (auth.refresh) {
-            await provider.credentialWriter.write({
-              kind: "full",
-              refresh: auth.refresh,
-              access: auth.access,
-              expires: auth.expires,
-            })
-          } else if (auth.expires !== undefined) {
-            await provider.credentialWriter.write({
-              kind: "lease",
-              access: auth.access,
-              expires: auth.expires,
-            })
-          }
+        if (auth?.access && auth.refresh) {
+          await provider.credentialWriter.write({
+            kind: "full",
+            refresh: auth.refresh,
+            access: auth.access,
+            expires: auth.expires,
+          })
           logger.info({ repoId, providerId }, "synced active credential to runtime")
         }
       } catch {}
@@ -370,21 +298,6 @@ export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {})
           logger.warn({ err }, "runtime manager startup hook failed"),
         )
       }
-      if (isWorkerMode()) {
-        const cfg = getWorkerConfig()
-        if (!cfg) throw new Error("Worker config unavailable despite worker mode being active")
-        logger.info({ masterUrl: cfg.masterUrl, workerId: cfg.workerId }, "cloud worker mode: initializing")
-        const client = createLeaseClient(cfg.masterUrl, cfg.workerId)
-        const healthy = await client.healthCheck()
-        if (healthy) logger.info("cloud worker: master health check passed")
-        else logger.warn("cloud worker: master health check failed, lease-keeper will retry")
-
-        const keeper = createLeaseKeeper(client)
-        activeLeaseKeeper = keeper
-        await keeper.startup().catch((err) => logger.warn({ err }, "cloud worker: startup lease failed"))
-
-        getRegistry().accountPool = createLeaseAccountPool(client, keeper)
-      }
 
       const allRepos = await db.select().from(repos)
       logger.info({ count: allRepos.length }, "checking already-running runtimes for repos (on-demand mode)")
@@ -433,10 +346,6 @@ export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {})
 
     async stopAll(): Promise<void> {
       sessionMonitor.stop()
-      if (activeLeaseKeeper) {
-        activeLeaseKeeper.dispose()
-        activeLeaseKeeper = undefined
-      }
       const repoIds = new Set<string>()
       for (const key of runtimeClients.keys()) {
         repoIds.add(key.slice(0, key.lastIndexOf(":")))
@@ -457,58 +366,11 @@ export function createDefaultRuntimeManager(options: RuntimeManagerOptions = {})
     },
 
     killAllSync(): void {
-      if (activeLeaseKeeper) {
-        activeLeaseKeeper.dispose()
-        activeLeaseKeeper = undefined
-      }
       for (const provider of providers.values()) {
         provider.killAllSync()
       }
       runtimeClients.clear()
       repoDefaultRuntime.clear()
-    },
-
-    getHeldAccountId(): string | undefined {
-      return activeLeaseKeeper?.heldAccountId()
-    },
-
-    adoptHeldAccount(accountId: string): void {
-      activeLeaseKeeper?.adoptAccount(accountId)
-    },
-
-    async reloadCloudPool(): Promise<void> {
-      if (activeLeaseKeeper) {
-        activeLeaseKeeper.dispose()
-        activeLeaseKeeper = undefined
-        logger.info("cloud pool: disposed previous lease-keeper")
-      }
-      getRegistry().accountPool = localAccountPool
-
-      const getSetting = async (key: string) => {
-        const rows = await db.select().from(settings).where(eq(settings.key, key))
-        return rows[0]?.value
-      }
-      await reloadWorkerConfig(getSetting)
-
-      if (!isWorkerMode()) {
-        logger.info("cloud pool: switched to local mode")
-        return
-      }
-
-      const cfg = getWorkerConfig()
-      if (!cfg) throw new Error("Worker config unavailable despite worker mode being active")
-      logger.info({ masterUrl: cfg.masterUrl, workerId: cfg.workerId }, "cloud pool: reconnecting")
-      const client = createLeaseClient(cfg.masterUrl, cfg.workerId)
-      const healthy = await client.healthCheck()
-      if (healthy) logger.info("cloud pool: master health check passed")
-      else logger.warn("cloud pool: master health check failed, lease-keeper will retry")
-
-      const keeper = createLeaseKeeper(client)
-      activeLeaseKeeper = keeper
-      await keeper.startup().catch((err) => logger.warn({ err }, "cloud pool: startup lease failed"))
-
-      getRegistry().accountPool = createLeaseAccountPool(client, keeper)
-      logger.info("cloud pool: reload complete")
     },
   }
 

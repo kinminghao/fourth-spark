@@ -9,6 +9,7 @@ import { db } from "../db/index"
 import { customAgents, sessions as sessionsTable } from "../db/schema"
 import { syncMessagesList } from "../db/sync"
 import { logger } from "../middleware/logger"
+import { DEFAULT_ACCOUNT_PROVIDER } from "./account-providers"
 import { isUsageLimit } from "./account-switcher"
 import { isValidAgent, resolveAgent } from "./agent-validator"
 import { DEFAULT_VARIANT } from "./config"
@@ -103,6 +104,52 @@ function dedup(key: string): boolean {
   return true
 }
 
+function extractMessageProviderId(msg: Message | undefined): string | undefined {
+  if (!msg?.info || typeof msg.info !== "object") return undefined
+  const info = msg.info as { providerID?: unknown; model?: { providerID?: unknown } }
+  if (typeof info.providerID === "string" && info.providerID.trim()) return info.providerID.trim()
+  if (typeof info.model?.providerID === "string" && info.model.providerID.trim()) return info.model.providerID.trim()
+  return undefined
+}
+
+export async function resolveSessionProviderId(client: RuntimeClient, sessionId: string): Promise<string | undefined> {
+  try {
+    const messages = await client.getMessages(sessionId)
+    if (messages.length > 0) {
+      // Only inspect the current turn (from the latest user message onward, or
+      // the latest message when no user message exists). Never walk back into
+      // previous turns, because the user may have switched models/providers.
+      let lastUserIdx = -1
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === "user") {
+          lastUserIdx = i
+          break
+        }
+      }
+      const turnStart = lastUserIdx >= 0 ? lastUserIdx : messages.length - 1
+      for (let i = messages.length - 1; i >= turnStart; i--) {
+        const providerId = extractMessageProviderId(messages[i])
+        if (providerId) return providerId
+      }
+    }
+  } catch {
+    // Fall back to session metadata below
+  }
+  try {
+    const session = await client.getSession(sessionId)
+    const providerId = session?.model?.providerID
+    if (typeof providerId === "string" && providerId.trim()) return providerId.trim()
+  } catch {
+    // Unable to determine provider
+  }
+  return undefined
+}
+
+export async function isPooledAccountSession(client: RuntimeClient, sessionId: string): Promise<boolean> {
+  const providerId = await resolveSessionProviderId(client, sessionId)
+  return providerId === DEFAULT_ACCOUNT_PROVIDER
+}
+
 async function getLastUserPrompt(
   client: RuntimeClient,
   sessionId: string,
@@ -121,12 +168,16 @@ async function getLastUserPrompt(
         const assistantAfter = messages.slice(i + 1).find((m) => m.role === "assistant")
         const rawAgent = assistantAfter?.info?.agent
         const agent = (await isValidAgent(client, rawAgent)) ? rawAgent : undefined
+        const userInfo = msg.info as { model?: { providerID?: string; modelID?: string } } | undefined
+        const model = assistantAfter?.info?.modelID
+          ? `${assistantAfter.info.providerID ?? "anthropic"}/${assistantAfter.info.modelID}`
+          : userInfo?.model?.modelID && userInfo?.model?.providerID
+            ? `${userInfo.model.providerID}/${userInfo.model.modelID}`
+            : undefined
         return {
           content: text,
           agent,
-          model: assistantAfter?.info?.modelID
-            ? `${assistantAfter.info.providerID ?? "anthropic"}/${assistantAfter.info.modelID}`
-            : undefined,
+          model,
         }
       }
     }
@@ -176,7 +227,11 @@ async function autoRetryEmptyResponse(client: RuntimeClient, sessionId: string):
 }
 
 /** Returns true if auto-retry was triggered (caller should `continue`). */
-async function handleEmptyResponse(client: RuntimeClient, sessionId: string): Promise<boolean> {
+export async function handleEmptyResponse(
+  client: RuntimeClient,
+  sessionId: string,
+  options?: { settleMs?: number },
+): Promise<boolean> {
   if (!allowsAutomation(client)) return false
   const isEmpty = await detectEmptyResponse(client, sessionId)
   if (!isEmpty) return false
@@ -187,27 +242,35 @@ async function handleEmptyResponse(client: RuntimeClient, sessionId: string): Pr
     return true
   }
 
-  // Retries exhausted — attempt account switch (empty responses are often
-  // caused by rate-limit throttling that doesn't produce a clean error).
-  const pool = getRegistry().accountPool
-  if (pool && Date.now() - lastSwitchAt >= RECENT_SWITCH_GUARD_MS) {
-    const activeId = await pool.getActiveId()
-    await pool.reportLimit({
-      accountId: activeId ?? "",
-      message: "empty response after retries (suspected rate limit)",
-    })
-    const result = await pool.acquire({ reason: "ratelimit", currentAccountId: activeId ?? "" })
-    if (result.ok) {
-      lastSwitchAt = Date.now()
-      emptyRetryCounts.delete(sessionId)
-      logger.info(
-        { from: activeId, to: result.accountId, sessionId },
-        "account switched after empty-response retries exhausted",
-      )
-      await repromptSession(client, sessionId)
-      return true
+  // Retries exhausted — attempt account switch only when the session uses
+  // the pooled account provider (opencode-go); never cool down or rotate
+  // OpenCode Go keys for sessions running other providers.
+  if (await isPooledAccountSession(client, sessionId)) {
+    const pool = getRegistry().accountPool
+    if (pool && Date.now() - lastSwitchAt >= RECENT_SWITCH_GUARD_MS) {
+      const activeId = await pool.getActiveId()
+      await pool.reportLimit({
+        accountId: activeId ?? "",
+        message: "empty response after retries (suspected rate limit)",
+      })
+      const result = await pool.acquire({ reason: "ratelimit", currentAccountId: activeId ?? "" })
+      if (result.ok) {
+        lastSwitchAt = Date.now()
+        emptyRetryCounts.delete(sessionId)
+        logger.info(
+          { from: activeId, to: result.accountId, sessionId },
+          "account switched after empty-response retries exhausted",
+        )
+        await repromptSession(client, sessionId, options?.settleMs)
+        return true
+      }
+      logger.warn({ reason: result.reason, sessionId }, "account switch failed after empty-response retries")
     }
-    logger.warn({ reason: result.reason, sessionId }, "account switch failed after empty-response retries")
+  } else {
+    logger.debug(
+      { sessionId, pooledProvider: DEFAULT_ACCOUNT_PROVIDER },
+      "skipping account switch after empty-response retries: session provider is not pooled",
+    )
   }
 
   logger.warn({ sessionId, retryCount }, "empty-response retry limit exhausted")
@@ -398,7 +461,7 @@ function hasSubstantialProgress(messages: Message[]): boolean {
   })
 }
 
-async function repromptSession(client: RuntimeClient, sessionId: string): Promise<void> {
+async function repromptSession(client: RuntimeClient, sessionId: string, settleMs = REPROMPT_SETTLE_MS): Promise<void> {
   if (!allowsAutomation(client)) return
   if (repromptInFlight.has(sessionId)) return
   repromptInFlight.add(sessionId)
@@ -408,7 +471,9 @@ async function repromptSession(client: RuntimeClient, sessionId: string): Promis
     } catch {
       // stream may already be settled
     }
-    await new Promise((r) => setTimeout(r, REPROMPT_SETTLE_MS))
+    if (settleMs > 0) {
+      await new Promise((r) => setTimeout(r, settleMs))
+    }
 
     let messages: Message[]
     try {
@@ -658,6 +723,65 @@ function processNextExtraction(repoId: string): void {
 let pollCount = 0
 let polling = false
 
+export async function handleRateLimitRetry(
+  client: RuntimeClient,
+  repoId: string,
+  sessionId: string,
+  message: string,
+  options?: { settleMs?: number },
+): Promise<boolean> {
+  if (!isUsageLimit(message)) return false
+
+  if (!(await isPooledAccountSession(client, sessionId))) {
+    logger.debug(
+      { sessionId, repoId, pooledProvider: DEFAULT_ACCOUNT_PROVIDER },
+      "skipping account switch on rate limit: session provider is not pooled",
+    )
+    return false
+  }
+
+  const dedupKey = `${sessionId}:${message.slice(0, 80)}`
+  if (!dedup(dedupKey)) return false
+
+  if (Date.now() - lastSwitchAt < RECENT_SWITCH_GUARD_MS) {
+    logger.debug({ sessionId, repoId }, "skipping switch, recent switch guard active")
+    await repromptSession(client, sessionId, options?.settleMs)
+    return true
+  }
+
+  logger.info({ sessionId, repoId, message: message.slice(0, 120) }, "rate limit detected, switching account")
+
+  const pool = getRegistry().accountPool
+  if (!pool) {
+    logger.warn({ sessionId }, "no account pool configured, cannot switch")
+    return false
+  }
+  const activeId = await pool.getActiveId()
+  await pool.reportLimit({ accountId: activeId ?? "", message })
+  const result = await pool.acquire({ reason: "ratelimit", currentAccountId: activeId ?? "" })
+  if (result.ok) {
+    lastSwitchAt = Date.now()
+    logger.info({ from: activeId, to: result.accountId, sessionId }, "account switched successfully")
+    await repromptSession(client, sessionId, options?.settleMs)
+    return true
+  }
+  logger.warn({ reason: result.reason, sessionId }, "account switch failed, session remains in retry")
+  return false
+}
+
+export function resetSessionMonitorTestState(): void {
+  handled.clear()
+  repromptInFlight.clear()
+  userAborted.clear()
+  autoContinueCounts.clear()
+  emptyRetryCounts.clear()
+  idleResponseCounts.clear()
+  lastUserMessageIds.clear()
+  todoFingerprints.clear()
+  prevStatuses.clear()
+  lastSwitchAt = 0
+}
+
 async function pollOnce(): Promise<void> {
   if (polling) return
   polling = true
@@ -682,7 +806,7 @@ async function pollOnce(): Promise<void> {
           prevStatuses.set(sessionId, "idle")
           {
             const pool = getRegistry().accountPool
-            if (pool?.release) {
+            if (pool?.release && (await isPooledAccountSession(client, sessionId))) {
               const id = await pool.getActiveId()
               if (id) await pool.release(id)
             }
@@ -712,7 +836,7 @@ async function pollOnce(): Promise<void> {
         if (status.type === "idle") {
           {
             const pool = getRegistry().accountPool
-            if (pool?.release) {
+            if (pool?.release && (await isPooledAccountSession(client, sessionId))) {
               const id = await pool.getActiveId()
               if (id) await pool.release(id)
             }
@@ -744,34 +868,7 @@ async function pollOnce(): Promise<void> {
         }
 
         const message = (status as { message?: string }).message ?? ""
-        if (!isUsageLimit(message)) continue
-
-        const dedupKey = `${sessionId}:${message.slice(0, 80)}`
-        if (!dedup(dedupKey)) continue
-
-        if (Date.now() - lastSwitchAt < RECENT_SWITCH_GUARD_MS) {
-          logger.debug({ sessionId, repoId }, "skipping switch, recent switch guard active")
-          await repromptSession(client, sessionId)
-          continue
-        }
-
-        logger.info({ sessionId, repoId, message: message.slice(0, 120) }, "rate limit detected, switching account")
-
-        const pool = getRegistry().accountPool
-        if (!pool) {
-          logger.warn({ sessionId }, "no account pool configured, cannot switch")
-          continue
-        }
-        const activeId = await pool.getActiveId()
-        await pool.reportLimit({ accountId: activeId ?? "", message })
-        const result = await pool.acquire({ reason: "ratelimit", currentAccountId: activeId ?? "" })
-        if (result.ok) {
-          lastSwitchAt = Date.now()
-          logger.info({ from: activeId, to: result.accountId, sessionId }, "account switched successfully")
-          await repromptSession(client, sessionId)
-        } else {
-          logger.warn({ reason: result.reason, sessionId }, "account switch failed, session remains in retry")
-        }
+        await handleRateLimitRetry(client, repoId, sessionId, message)
       }
     }
   } finally {

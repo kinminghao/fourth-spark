@@ -26,8 +26,7 @@ import {
   writeAuthEntry,
 } from ${JSON.stringify(join(SRC, "lib/auth-files"))}
 import { switchToAccount } from ${JSON.stringify(join(SRC, "lib/account-switcher"))}
-import { writeLease } from ${JSON.stringify(join(SRC, "lib/lease-writer"))}
-import { removeAccount } from ${JSON.stringify(join(SRC, "lib/claude-onboard"))}
+import { removeAccount } from ${JSON.stringify(join(SRC, "lib/account-store"))}
 
 const home = process.env.HOME
 const xdg = process.env.XDG_DATA_HOME
@@ -73,10 +72,9 @@ writeFileSync(
   JSON.stringify({
     version: 1,
     activeId: "acc-a",
-    openaiActiveId: "acc-b",
     accounts: [
       { id: "acc-a", label: "A", refresh: "rA" },
-      { id: "acc-b", label: "B", refresh: "rB", provider: "openai" },
+      { id: "acc-go-1", label: "Go 1", refresh: "oc_sk_1", access: "oc_sk_1", provider: "opencode-go" },
     ],
   }),
 )
@@ -94,61 +92,37 @@ result.savedShape = {
   hasOpenaiActiveId: "openaiActiveId" in saved,
 }
 
-const future = Date.now() + 3600_000
 writeFileSync(
   accountsPath,
   JSON.stringify({
     version: 1,
-    activeIds: { anthropic: "acc-a" },
+    activeIds: { "opencode-go": "go-1" },
     accounts: [
-      { id: "acc-a", label: "A", refresh: "rA", access: "aA-live", expires: future },
-      { id: "acc-b", label: "B", refresh: "rB", access: "aB", expires: future },
+      { id: "go-1", label: "Go 1", refresh: "oc_sk_1", access: "oc_sk_1", provider: "opencode-go" },
+      { id: "go-2", label: "Go 2", refresh: "oc_sk_2", access: "oc_sk_2", provider: "opencode-go" },
+      { id: "acc-legacy", label: "Legacy", refresh: "rA" },
     ],
   }),
 )
-writeFileSync(authPath, JSON.stringify({ anthropic: { type: "oauth", access: "aA-live", refresh: "rA", expires: future } }))
+writeFileSync(authPath, JSON.stringify({ "opencode-go": { type: "api", key: "oc_sk_1" } }))
 
-const switched = await switchToAccount("anthropic", "acc-b")
+const switched = await switchToAccount("opencode-go", "go-2")
 const afterAccounts = readJson(accountsPath)
 const afterAuth = readJson(authPath)
 result.switch = {
   returnedId: switched.id,
-  activeIdAfter: afterAccounts.activeIds.anthropic,
-  outgoingRefresh: afterAccounts.accounts.find((a) => a.id === "acc-a").refresh,
-  outgoingAccess: afterAccounts.accounts.find((a) => a.id === "acc-a").access,
-  authAccess: afterAuth.anthropic.access,
-  authRefresh: afterAuth.anthropic.refresh,
+  activeIdAfter: afterAccounts.activeIds["opencode-go"],
+  authKey: afterAuth["opencode-go"].key,
 }
 
 try {
-  await switchToAccount("openai", "acc-a")
+  await switchToAccount("opencode-go", "acc-legacy")
   result.mismatchError = null
 } catch (err) {
   result.mismatchError = String(err.message)
 }
 
-await writeLease({ access: "lease-access", expires: future, accountId: "acc-leased" })
-const afterLeaseAuth = readJson(authPath)
-const afterLeaseAccounts = readJson(accountsPath)
-result.lease = {
-  entryRefresh: afterLeaseAuth.anthropic.refresh,
-  entryAccess: afterLeaseAuth.anthropic.access,
-  activeId: afterLeaseAccounts.activeIds.anthropic,
-}
-
-writeFileSync(
-  accountsPath,
-  JSON.stringify({
-    version: 1,
-    activeId: "acc-a",
-    openaiActiveId: "acc-o",
-    accounts: [
-      { id: "acc-a", label: "A", refresh: "rA" },
-      { id: "acc-o", label: "O", refresh: "rO", provider: "openai" },
-    ],
-  }),
-)
-result.removeActive = await removeAccount("acc-o")
+result.removeActive = await removeAccount("go-2")
 
 console.log("FIXTURE_RESULT:" + JSON.stringify(result))
 `
@@ -169,13 +143,9 @@ type FixtureResult = {
   switch: {
     returnedId: string
     activeIdAfter: string
-    outgoingRefresh: string
-    outgoingAccess: string
-    authAccess: string
-    authRefresh: string
+    authKey: string
   }
   mismatchError: string | null
-  lease: { entryRefresh: string; entryAccess: string; activeId: string }
   removeActive: { ok: true; label: string } | { ok: false; reason: string }
 }
 
@@ -205,12 +175,12 @@ describe("auth-files and account switching in an isolated process", () => {
     rmSync(workDir, { recursive: true, force: true })
   })
 
-  test("writeAuthEntry for anthropic matches the legacy auth.json bytes", () => {
+  test("writeAuthEntry matches the auth.json bytes", () => {
     expect(result.expectedByteEqual).toBe(true)
     expect(result.wrapperBareByteEqual).toBe(true)
   })
 
-  test("readAuthEntry reads the anthropic entry and ignores missing keys", () => {
+  test("readAuthEntry reads stored oauth entry and ignores missing keys", () => {
     expect(result.entryRead).toEqual({ access: "a1", refresh: "r1", expires: 111 })
     expect(result.anthropicRead).toEqual({ access: "a1", refresh: "r1", expires: 111 })
     expect(result.missingEntry).toBeNull()
@@ -230,7 +200,7 @@ describe("auth-files and account switching in an isolated process", () => {
   })
 
   test("loadAccounts migrates legacy activeId fields into activeIds", () => {
-    expect(result.migration).toEqual({ anthropic: "acc-a", openai: "acc-b" })
+    expect(result.migration).toEqual({ anthropic: "acc-a" })
   })
 
   test("activeIds override legacy fields when both are present", () => {
@@ -238,31 +208,22 @@ describe("auth-files and account switching in an isolated process", () => {
   })
 
   test("saveAccounts writes the activeIds shape without legacy fields", () => {
-    expect(result.savedShape.activeIds).toEqual({ anthropic: "acc-a", openai: "acc-b" })
+    expect(result.savedShape.activeIds).toEqual({ anthropic: "acc-a" })
     expect(result.savedShape.hasActiveId).toBe(false)
     expect(result.savedShape.hasOpenaiActiveId).toBe(false)
   })
 
-  test("switchToAccount captures the outgoing token and writes the target token", () => {
-    expect(result.switch.returnedId).toBe("acc-b")
-    expect(result.switch.activeIdAfter).toBe("acc-b")
-    expect(result.switch.outgoingRefresh).toBe("rA")
-    expect(result.switch.outgoingAccess).toBe("aA-live")
-    expect(result.switch.authAccess).toBe("aB")
-    expect(result.switch.authRefresh).toBe("rB")
+  test("switchToAccount writes the target opencode-go key to auth.json", () => {
+    expect(result.switch.returnedId).toBe("go-2")
+    expect(result.switch.activeIdAfter).toBe("go-2")
+    expect(result.switch.authKey).toBe("oc_sk_2")
   })
 
   test("switchToAccount rejects accounts of a different provider", () => {
-    expect(result.mismatchError).toBe("该账号与目标 provider 不一致,拒绝写入 Claude 登录态")
+    expect(result.mismatchError).toBe("该账号与目标 provider 不一致，拒绝切换")
   })
 
-  test("writeLease writes the sentinel refresh and records the leased active id", () => {
-    expect(result.lease.entryRefresh).toBe("claude-accounts-pool/cloud-lease/not-a-refresh-token")
-    expect(result.lease.entryAccess).toBe("lease-access")
-    expect(result.lease.activeId).toBe("acc-leased")
-  })
-
-  test("removeAccount allows removing the active openai account", () => {
-    expect(result.removeActive).toEqual({ ok: true, label: "O" })
+  test("removeAccount allows removing the active opencode-go account", () => {
+    expect(result.removeActive).toEqual({ ok: true, label: "Go 2" })
   })
 })

@@ -6,7 +6,7 @@ import { Hono } from "hono"
 import { initRegistry } from "./core/registry"
 import { runMigrations } from "./db/migrate"
 import { ensureCommanderWorkspace } from "./lib/commander-service"
-import { BIND_HOST, HTTPS_PORT, initWorkerConfig, isAccountPoolMaster, PORT } from "./lib/config"
+import { BIND_HOST, HTTPS_PORT, PORT } from "./lib/config"
 import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
 import { acquireInstanceLock } from "./lib/instance-lock"
 import { qualifyRemoteRepoPayload } from "./lib/peers/federation"
@@ -29,7 +29,6 @@ import { globalAgentsMd, repoAgentsMd } from "./routes/agents-md"
 import { analyticsRoutes } from "./routes/analytics"
 import { baseAgents } from "./routes/base-agents"
 import { boardRoutes } from "./routes/board"
-import { cloudRoutes } from "./routes/cloud"
 import { commanderRoutes } from "./routes/commander"
 import { globalCustomAgents, repoCustomAgents } from "./routes/custom-agents"
 import { delegationRoutes } from "./routes/delegations"
@@ -109,12 +108,6 @@ async function proxyQualifiedRepoMiddleware(
 app.use("/api/repos/:repoId", proxyQualifiedRepoMiddleware)
 app.use("/api/repos/:repoId/*", proxyQualifiedRepoMiddleware)
 
-if (isAccountPoolMaster()) {
-  logger.fatal("ACCOUNT_POOL_MASTER is reserved for `fourth-spark account serve`; refusing to start the full server")
-  console.error("Use `fourth-spark account serve` to run the pool-only account master.")
-  process.exit(1)
-}
-
 // ---------------------------------------------------------------------------
 // OpenAPI documentation
 // ---------------------------------------------------------------------------
@@ -145,7 +138,6 @@ app.route("/api/settings", settingsRoutes)
 app.route("/api/git-hosts", gitHostRoutes)
 app.route("/api/health", health)
 app.route("/api/usage", usageRoutes)
-app.route("/api/cloud", cloudRoutes)
 app.route("/api/analytics", analyticsRoutes)
 app.route("/api/inbox", inboxRoutes)
 app.route("/api/work", workRoutes)
@@ -251,15 +243,6 @@ let httpsReady = false
 
 logger.info({ port: PORT }, "fourth-spark server starting")
 
-import { eq } from "drizzle-orm"
-import { db } from "./db/index"
-import { settings } from "./db/schema"
-
-async function getSetting(key: string): Promise<string | undefined> {
-  const rows = await db.select().from(settings).where(eq(settings.key, key))
-  return rows[0]?.value
-}
-
 // Ordered startup: migrations MUST complete before any DB queries.
 async function startup() {
   // 1. Sync database schema — dev mode pushes directly, prod applies SQL migrations.
@@ -310,7 +293,6 @@ async function startup() {
     logger.warn({ err }, "TLS certificate setup failed — HTTPS disabled")
   }
 
-  await initWorkerConfig(getSetting)
   await runtimeManager.startAll()
   logger.info("all repos initialized")
 

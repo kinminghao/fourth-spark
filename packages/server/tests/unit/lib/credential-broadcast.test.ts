@@ -51,7 +51,7 @@ describe("pushCredentialToProviders", () => {
     expect(written).toEqual([{ id: "claude-code", token: { kind: "full", refresh: "r", access: "a", expires: 1 } }])
   })
 
-  test("pushes lease tokens to runtime-push runtimes", async () => {
+  test("pushes full tokens to runtime-push runtimes", async () => {
     const written: TokenWrite[] = []
     const providers = [
       stubProvider(
@@ -60,13 +60,13 @@ describe("pushCredentialToProviders", () => {
         async (token) => {
           written.push(token)
         },
-        "anthropic",
+        "opencode-go",
       ),
     ]
 
-    await pushCredentialToProviders(providers, "anthropic", { kind: "lease", access: "a", expires: 2 })
+    await pushCredentialToProviders(providers, "opencode-go", { kind: "full", refresh: "r", access: "a", expires: 2 })
 
-    expect(written).toEqual([{ kind: "lease", access: "a", expires: 2 }])
+    expect(written).toEqual([{ kind: "full", refresh: "r", access: "a", expires: 2 }])
   })
 
   test("swallows writer failures and continues", async () => {
@@ -78,7 +78,7 @@ describe("pushCredentialToProviders", () => {
         async () => {
           throw new Error("boom")
         },
-        "anthropic",
+        "opencode-go",
       ),
       stubProvider(
         "claude-code",
@@ -86,11 +86,11 @@ describe("pushCredentialToProviders", () => {
         async () => {
           written.push("claude-code")
         },
-        "anthropic",
+        "opencode-go",
       ),
     ]
 
-    await pushCredentialToProviders(providers, "anthropic", { kind: "lease", access: "a", expires: 2 })
+    await pushCredentialToProviders(providers, "opencode-go", { kind: "full", refresh: "r", access: "a", expires: 2 })
 
     expect(written).toEqual(["claude-code"])
   })
@@ -140,6 +140,6 @@ describe("pushCredentialToProviders", () => {
   })
 
   test("empty provider set is a no-op", async () => {
-    await pushCredentialToProviders([], "anthropic", { kind: "lease", access: "a", expires: 2 })
+    await pushCredentialToProviders([], "opencode-go", { kind: "full", refresh: "r", access: "a", expires: 2 })
   })
 })
