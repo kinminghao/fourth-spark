@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
+import { isCommanderSession } from "../../lib/commander-service"
 import {
   cancelDelegatedTask,
   type DelegationApiItem,
@@ -11,6 +12,7 @@ import {
   MAX_DELEGATION_DEPTH,
   MCP_WAIT_DEFAULT_TIMEOUT_SECONDS,
   MCP_WAIT_MAX_TIMEOUT_SECONDS,
+  respondToDelegatedInput,
   waitForDelegations,
 } from "../../lib/delegation-service"
 import { logger } from "../../middleware/logger"
@@ -324,6 +326,81 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
       try {
         const updated = await followupDelegatedTask(args.id, args.message)
         return textResult(formatDelegationForMcp(updated))
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  // ── respond_delegated_input ──────────────────────────────────────────────
+  server.registerTool(
+    "respond_delegated_input",
+    {
+      description:
+        "Review and resolve a pending permission prompt or clarifying question on a delegated sub-task in 'needs_input' state (local or remote). Use action='reject' (optionally with followup_message) to immediately block unsafe or mistaken worker commands (e.g. git rebase / git push --force) and steer the worker. Use action='approve' for safe non-blacklisted permissions or action='answer' for clarifying questions. Blacklisted high-risk commands cannot be silently approved by Commander without a human-approved approval_id from request_human_approval.",
+      inputSchema: z.object({
+        id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
+        request_id: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Pending request ID (from get_delegated_task pendingRequests or wake prompt). Optional when only one request is pending.",
+          ),
+        action: z
+          .enum(["approve", "reject", "answer"])
+          .describe(
+            "'reject' to deny the permission/question (always allowed immediately, including blacklisted commands); 'approve' to grant a non-blacklisted permission (or a blacklisted one with approval_id); 'answer' to reply to a clarifying question.",
+          ),
+        option: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional option ID/label for single-choice approve/answer (e.g. 'allow_once', 'accept')."),
+        answers: z
+          .array(z.array(z.string()))
+          .optional()
+          .describe("Structured answers array for multi-question clarifying prompts (action='answer')."),
+        followup_message: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Optional corrective follow-up instruction sent to the child immediately after rejecting/answering (e.g. 'Do not use git rebase or force push; sync with git merge and normal git push instead').",
+          ),
+        approval_id: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Approved human gate ID from request_human_approval — required when approving a high-risk blacklisted command.",
+          ),
+      }),
+    },
+    async (args) => {
+      try {
+        const resolvedSessionId = await resolveSessionId(repoId, sessionId)
+        const callerIsCommander = resolvedSessionId
+          ? await isCommanderSession(resolvedSessionId, repoId).catch(() => false)
+          : repoId === "__commander__"
+        const result = await respondToDelegatedInput({
+          id: args.id,
+          requestId: args.request_id,
+          action: args.action,
+          option: args.option,
+          answers: args.answers,
+          followupMessage: args.followup_message,
+          approvalId: args.approval_id,
+          callerIsCommander,
+        })
+        return textResult({
+          ok: true,
+          action: result.action,
+          resolvedRequest: result.resolvedRequest,
+          followupSent: result.followupSent,
+          ...(result.followupError ? { followupError: result.followupError } : {}),
+          delegation: formatDelegationForMcp(result.delegation),
+        })
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }

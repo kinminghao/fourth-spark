@@ -214,6 +214,43 @@ describe("Antigravity command blacklist matching", () => {
     ).toBeNull()
   })
 
+  test("blocks git global-flag, reordered-flag, refspec, compound-command, and rebase bypass variants", () => {
+    const rules = DEFAULT_ANTIGRAVITY_COMMAND_BLACKLIST
+    expect(rules).toContain("git rebase")
+
+    const blockedCommands = [
+      // Exact bypass observed in production session: -C before push + --force-with-lease
+      "git -C /tmp/fs-wt-phase1b push --force-with-lease origin feat/phase1b-embedded-pg",
+      "cd /tmp/wt && git -C /tmp/wt push origin feat/x --force",
+      "git push origin feat/x --force-with-lease=feat/x:abc123",
+      "git push origin feat/x --force-if-includes",
+      "git push origin feat/x -f",
+      "git -c user.name=bot push -fu origin main",
+      "git --git-dir=/tmp/repo/.git push origin +HEAD:main",
+      "git push origin +feat/branch",
+      "git -C /tmp/fs-wt-phase1b rebase origin/feat/phase1a-embedded-assets",
+      "GIT_EDITOR=true git -C /tmp/fs-wt-phase1b rebase --continue",
+      "git -C /tmp/fs-wt-phase1b reset --hard HEAD~1",
+    ]
+    for (const cmd of blockedCommands) {
+      const match = matchCommandBlacklist({ name: "run_command", rawInput: { CommandLine: cmd } }, rules)
+      expect(match, `expected command to be blocked: ${cmd}`).not.toBeNull()
+    }
+
+    const safeCommands = [
+      "git -C /tmp/fs-wt-phase1b push -u origin feat/phase1b-embedded-pg",
+      "git -C /tmp/fs-wt-phase1b merge --no-edit origin/feat/phase1a-embedded-assets",
+      "git push origin feat/x --no-force-with-lease",
+      "git -C /tmp/fs-wt-phase1b rebase --abort",
+      "git rebase --show-current-patch",
+      "git -C /tmp/fs-wt-phase1b reset --soft HEAD~1",
+    ]
+    for (const cmd of safeCommands) {
+      const match = matchCommandBlacklist({ name: "run_command", rawInput: { CommandLine: cmd } }, rules)
+      expect(match, `expected command to be allowed: ${cmd}`).toBeNull()
+    }
+  })
+
   test("augmentModeConfigOptions injects virtual bypass mode once and projects active state", () => {
     const base = {
       configOptions: [

@@ -130,5 +130,8 @@ describe("commander-service pure helpers", () => {
     expect(COMMANDER_SYSTEM_PROMPT).toContain("默认不要手动填写 `runtime_type`")
     expect(COMMANDER_SYSTEM_PROMPT).toContain("list_agents")
     expect(COMMANDER_SYSTEM_PROMPT).toContain("system-default")
+    expect(COMMANDER_SYSTEM_PROMPT).toContain("respond_delegated_input")
+    expect(COMMANDER_SYSTEM_PROMPT).toContain("git merge")
+    expect(COMMANDER_SYSTEM_PROMPT).toContain("git rebase")
   })
 })
