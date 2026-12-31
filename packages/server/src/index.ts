@@ -1,24 +1,22 @@
 import { execSync } from "node:child_process"
-import { existsSync, realpathSync, unlinkSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { apiReference } from "@scalar/hono-api-reference"
 import { Hono } from "hono"
 import { initRegistry } from "./core/registry"
 import { runMigrations } from "./db/migrate"
 import { ensureCommanderWorkspace } from "./lib/commander-service"
-import { BIND_HOST, HTTPS_PORT, PORT } from "./lib/config"
+import { BIND_HOST, PORT } from "./lib/config"
 import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
 import { acquireInstanceLock } from "./lib/instance-lock"
 import { qualifyRemoteRepoPayload } from "./lib/peers/federation"
-import { isPeerForwardedRequest, peerManager, shouldBypassLanHttpsRedirect } from "./lib/peers/peer-manager"
+import { isPeerForwardedRequest, peerManager } from "./lib/peers/peer-manager"
 import { flushPendingAssetPush, initAssetSyncHooks } from "./lib/peers/sync-engine"
 import { parseQualifiedId } from "./lib/peers/types"
 import { runtimeManager } from "./lib/process-manager"
 import { startScheduledTaskEngine, stopScheduledTaskEngine } from "./lib/scheduled-task-service"
-import { ensureSenseVoice } from "./lib/sensevoice-manager"
 import { startSyncScheduler, stopSyncScheduler } from "./lib/sync-scheduler"
 import { seedSystemAgents } from "./lib/system-agents"
-import { ensureTlsCert, getLocalIPs, getTlsPaths, isLocalClient } from "./lib/tls-manager"
 import { corsMiddleware } from "./middleware/cors"
 import { onError } from "./middleware/errors"
 import { logger, requestLogger } from "./middleware/logger"
@@ -54,7 +52,6 @@ import { searchRoutes } from "./routes/search"
 import { sessions } from "./routes/sessions"
 import { settingsRoutes } from "./routes/settings"
 import { tagRoutes } from "./routes/tags"
-import { transcribeRoute } from "./routes/transcribe"
 import { usageRoutes } from "./routes/usage"
 import { workRoutes } from "./routes/work"
 import { workspaceRoutes } from "./routes/workspaces"
@@ -146,7 +143,6 @@ app.route("/api/run", runRoutes)
 app.route("/api/board", boardRoutes)
 app.route("/api/scheduled-tasks", scheduledTaskRoutes)
 app.route("/api/search", searchRoutes)
-app.route("/api/transcribe", transcribeRoute)
 app.route("/api/agents-md", globalAgentsMd)
 app.route("/api/base-agents", baseAgents)
 app.route("/api/custom-agents", globalCustomAgents)
@@ -238,8 +234,6 @@ const instanceLock = await acquireInstanceLock("serve", {
   console.error(err instanceof Error ? err.message : String(err))
   process.exit(1)
 })
-const localIPs = getLocalIPs()
-let httpsReady = false
 
 logger.info({ port: PORT }, "fourth-spark server starting")
 
@@ -281,18 +275,6 @@ async function startup() {
     logger.warn({ err }, "failed to initialize commander workspace — will retry on demand")
   }
 
-  try {
-    await ensureSenseVoice()
-  } catch (err) {
-    logger.warn({ err }, "SenseVoice model download failed — speech-to-text will be unavailable")
-  }
-
-  try {
-    httpsReady = await ensureTlsCert(localIPs)
-  } catch (err) {
-    logger.warn({ err }, "TLS certificate setup failed — HTTPS disabled")
-  }
-
   await runtimeManager.startAll()
   logger.info("all repos initialized")
 
@@ -302,66 +284,14 @@ async function startup() {
   initAssetSyncHooks()
   await peerManager.start()
 
-  // Start HTTP/HTTPS servers only after all initialization is complete.
+  // Start HTTP server only after all initialization is complete.
   // This prevents clients from hitting 500s during the startup window.
-  if (httpsReady) {
-    const tls = getTlsPaths()
-    try {
-      Bun.serve<WsClientData>({
-        port: HTTPS_PORT,
-        ...(BIND_HOST ? { hostname: BIND_HOST } : {}),
-        idleTimeout: 0,
-        tls: {
-          cert: Bun.file(tls.cert),
-          key: Bun.file(tls.key),
-        },
-        async fetch(req, server) {
-          const reqUrl = new URL(req.url)
-          if (reqUrl.pathname === "/api/ws" && (reqUrl.searchParams.has("peerId") || isPeerForwardedRequest(req))) {
-            const auth = await peerManager.verifyIncomingPeerAuth(req)
-            if (!auth.ok) return Response.json({ error: "Unauthorized peer WebSocket" }, { status: 401 })
-          }
-          const upgraded = eventWsHub.handleUpgrade(req, server)
-          if (upgraded !== null) return upgraded
-          return app.fetch(req)
-        },
-        websocket: eventWsHub.websocketHandler,
-      })
-      logger.info({ port: HTTPS_PORT, ips: [...localIPs] }, "HTTPS server started for LAN access")
-    } catch (err) {
-      logger.warn({ err }, "HTTPS server failed to start (bad TLS cert?) — removing cert and falling back to HTTP-only")
-      try {
-        unlinkSync(tls.cert)
-      } catch {}
-      try {
-        unlinkSync(tls.key)
-      } catch {}
-    }
-  }
-
   Bun.serve<WsClientData>({
     port: PORT,
     ...(BIND_HOST ? { hostname: BIND_HOST } : {}),
     idleTimeout: 0,
     async fetch(req, server) {
       const url = new URL(req.url)
-      const hostname = url.hostname
-
-      if (
-        !shouldBypassLanHttpsRedirect(req, url) &&
-        hostname !== "localhost" &&
-        hostname !== "127.0.0.1" &&
-        hostname !== "::1" &&
-        localIPs.has(hostname)
-      ) {
-        const clientAddr = server.requestIP(req)?.address
-        if (isLocalClient(clientAddr, localIPs)) {
-          return Response.redirect(`http://localhost:${PORT}${url.pathname}${url.search}`, 302)
-        }
-        if (httpsReady) {
-          return Response.redirect(`https://${hostname}:${HTTPS_PORT}${url.pathname}${url.search}`, 302)
-        }
-      }
 
       if (url.pathname === "/api/ws" && (url.searchParams.has("peerId") || isPeerForwardedRequest(req))) {
         const auth = await peerManager.verifyIncomingPeerAuth(req)

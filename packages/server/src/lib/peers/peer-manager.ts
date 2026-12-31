@@ -112,20 +112,9 @@ export function isPeerForwardedRequest(req: Request): boolean {
 }
 
 /**
- * Returns true when an incoming HTTP/WS request is a peer-to-peer server call
- * that MUST NOT be redirected from HTTP (:3000) to self-signed LAN HTTPS (:3443).
- */
-export function shouldBypassLanHttpsRedirect(req: Request, url: URL): boolean {
-  if (isPeerForwardedRequest(req)) return true
-  if (url.pathname.startsWith("/api/peers/")) return true
-  if (url.pathname === "/api/ws" && url.searchParams.has("peerId")) return true
-  return false
-}
-
-/**
  * Fetch wrapper for peer-to-peer calls on Tailscale/LAN.
- * Allows connecting to peers serving Fourth Spark's self-signed LAN HTTPS (:3443)
- * in addition to plain HTTP (:3000), while relying on pairToken authentication.
+ * Allows connecting to peers over HTTPS (including private/LAN reverse proxies)
+ * in addition to plain HTTP, while relying on pairToken authentication.
  */
 function peerFetch(url: string, init?: RequestInit): Promise<Response> {
   if (url.startsWith("https://")) {

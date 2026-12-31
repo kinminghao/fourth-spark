@@ -11,7 +11,6 @@ import {
   useState,
 } from "react"
 import { useInputHistory } from "../hooks/use-input-history"
-import { useVoiceInput } from "../hooks/use-voice-input"
 import type { Message, ModelInfo, PromptFile, RuntimeCapabilities, Session, SessionConfig } from "../lib/api-client"
 import { ApiError, getSessionConfig, getSettings, listModels, setSessionConfig } from "../lib/api-client"
 import { classifyPart, getQuestions, isQuestionPendingInMessages } from "../lib/message-parts"
@@ -24,8 +23,6 @@ import { EMPTY_MESSAGES, useSessionStore } from "../stores/session-store"
 import { useToastStore } from "../stores/toast-store"
 import { AttachButton, AttachmentStrip, shouldFoldText, useAttachments } from "./Attachments"
 import { ReviewCommentTray } from "./ReviewCommentTray"
-import { VoiceButton } from "./VoiceButton"
-import { VoiceOverlay, VoiceStatusBar } from "./VoiceOverlay"
 
 const MAX_HEIGHT_PX = 200
 
@@ -334,18 +331,6 @@ export function InputBar({
     resetKey: activeSessionId,
   })
 
-  const handleVoiceSubmit = useCallback(
-    async (text: string) => {
-      if (!activeRepoId) return false
-      const ok = await dispatchMessage(text, selectedModel || undefined, selectedVariant || undefined)
-      if (!ok) return false
-      inputHistory.record(text)
-    },
-    [activeRepoId, dispatchMessage, inputHistory, selectedModel, selectedVariant],
-  )
-
-  const voice = useVoiceInput(handleVoiceSubmit)
-
   useEffect(() => {
     if (!activeRepoId) {
       setPinnedModels([])
@@ -431,8 +416,7 @@ export function InputBar({
   useEffect(() => {
     setValue(activeSessionId ? (useDraftStore.getState().drafts[activeSessionId] ?? "") : "")
     clear()
-    voice.stt.stop()
-  }, [activeSessionId, clear, voice.stt.stop])
+  }, [activeSessionId, clear])
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(event.clipboardData.files)
@@ -548,17 +532,6 @@ export function InputBar({
 
   return (
     <div data-guide="run-input-bar" className="relative border-t border-line bg-base/80 px-4 py-3.5 backdrop-blur-sm">
-      <VoiceOverlay
-        phase={voice.stt.phase}
-        transcript={voice.stt.transcript}
-        interimTranscript={voice.stt.interimTranscript}
-        editText={voice.editText}
-        onEditTextChange={voice.setEditText}
-        onTextareaKeyDown={voice.handleTextareaKeyDown}
-        textareaRef={voice.textareaRef}
-        wrapperClassName="fs-glass absolute bottom-full left-0 right-0 z-20 border-t border-line"
-      />
-
       {enableParagraphComments && activeSessionId && (
         <ReviewCommentTray
           sessionId={activeSessionId}
@@ -631,12 +604,6 @@ export function InputBar({
         {attachmentsSupported && (
           <AttachButton onFiles={(files) => void addFiles(files)} disabled={disabled} allowed={imagesAllowed} />
         )}
-        <VoiceButton
-          isListening={voice.stt.isListening}
-          disabled={disabled}
-          onStart={voice.stt.start}
-          onStop={() => void voice.stt.stop()}
-        />
         <button
           type="button"
           onClick={submit}
@@ -707,54 +674,40 @@ export function InputBar({
         </div>
       )}
 
-      {voice.stt.phase === "idle" ? (
-        <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-1">
-          {voice.stt.error && <span className="font-mono text-[10px] text-danger">{voice.stt.error}</span>}
-          <span className="font-mono text-[10px] text-fg-5">⏎ 发送 · shift+⏎ 换行 · {inputHistory.shortcutHint}</span>
-          <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
-            {!usesSessionConfig && (
-              <select
-                value={selectedVariant}
-                onChange={(e) => {
-                  if (activeSessionId) setSessionVariant(activeSessionId, e.target.value)
-                }}
-                className="fs-input w-18 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
-              >
-                <option value="">默认</option>
-                <option value="max">max</option>
-                <option value="high">high</option>
-              </select>
-            )}
-            {capabilities?.models && !usesSessionConfig && pinnedModels.length > 0 && (
-              <select
-                value={selectedModel}
-                onChange={(e) => {
-                  if (activeSessionId) setSessionModel(activeSessionId, e.target.value)
-                }}
-                className="fs-input w-28 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
-              >
-                <option value="">默认模型</option>
-                {pinnedModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name || m.id}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+      <div className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-1">
+        <span className="font-mono text-[10px] text-fg-5">⏎ 发送 · shift+⏎ 换行 · {inputHistory.shortcutHint}</span>
+        <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
+          {!usesSessionConfig && (
+            <select
+              value={selectedVariant}
+              onChange={(e) => {
+                if (activeSessionId) setSessionVariant(activeSessionId, e.target.value)
+              }}
+              className="fs-input w-18 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
+            >
+              <option value="">默认</option>
+              <option value="max">max</option>
+              <option value="high">high</option>
+            </select>
+          )}
+          {capabilities?.models && !usesSessionConfig && pinnedModels.length > 0 && (
+            <select
+              value={selectedModel}
+              onChange={(e) => {
+                if (activeSessionId) setSessionModel(activeSessionId, e.target.value)
+              }}
+              className="fs-input w-28 min-w-0 px-1.5 py-0.5 font-mono text-[11px] text-fg-3"
+            >
+              <option value="">默认模型</option>
+              {pinnedModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || m.id}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
-      ) : (
-        <VoiceStatusBar
-          phase={voice.stt.phase}
-          volumeLevel={voice.stt.volumeLevel}
-          elapsed={voice.elapsed}
-          editText={voice.editText}
-          error={voice.stt.error}
-          onCancel={voice.cancel}
-          onConfirm={() => void voice.confirm()}
-          className="mx-auto mt-1.5 flex max-w-4xl items-center gap-3 pl-5"
-        />
-      )}
+      </div>
     </div>
   )
 }

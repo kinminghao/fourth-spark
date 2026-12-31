@@ -27,7 +27,6 @@ make dev      # 启动 Server + Web（前台）
 - **PostgreSQL** 通过 `docker-compose` 运行（容器名 `fourth-spark-db`）
 - **Server** 和 **Web** 在宿主机直接运行，不在容器里
 - Server 启动时会自动为数据库中所有已注册的 repo 拉起独立的 Agent 运行时进程（OpenCode 或 Claude Code，由 `repos.runtimeType` 决定）
-- 首次启动会自动下载 SenseVoice 语音识别模型（~240 MB），下载到 `~/.fourth-spark/models/sensevoice/`
 
 ### 热重载
 
@@ -105,7 +104,6 @@ make db-migrate    # 执行 migration
 ├── health                     服务健康检查
 ├── usage                      用量统计 + 账号切换
 ├── cloud                      Cloud 账号池管理
-├── transcribe                 语音转文字 (SenseVoice)
 ├── agents-md                  全局 AGENTS.md
 ├── custom-agents              全局自定义 Agent
 ├── custom-agents/:id/memories Agent 记忆 CRUD
@@ -175,11 +173,3 @@ make stop-opencode           # 杀死所有 opencode 进程
 ### PID 文件
 
 OpenCode 运行时维护 `/tmp/fourth-spark/pid-map.opencode.json`，记录所有 opencode 子进程的 PID、端口和 repoId。Server 启动时会检查此文件，收养存活的旧进程或杀死孤儿进程。Claude Code 运行时不使用 PID 文件（每个 session 按需 spawn 子进程）。
-
-### SenseVoice 模型
-
-语音识别模型存放在 `~/.fourth-spark/models/sensevoice/`，首次启动自动下载。支持 linux-x64、linux-arm64、darwin-arm64 三个平台。可通过 `HF_MIRROR` 环境变量配置 HuggingFace 镜像地址。
-
-### TLS 证书
-
-自签 TLS 证书存放在 `~/.fourth-spark/tls/`，自动生成。当本机 IP 变化时会自动重新生成。可通过 `TLS_CERT` / `TLS_KEY` 环境变量指定自定义证书。
