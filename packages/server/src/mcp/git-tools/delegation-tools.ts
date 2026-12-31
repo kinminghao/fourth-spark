@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
+import { isCommanderWorkspaceId } from "../../lib/commander-service"
 import {
   cancelDelegatedTask,
   type DelegationApiItem,
@@ -15,6 +16,16 @@ import {
 } from "../../lib/delegation-service"
 import { logger } from "../../middleware/logger"
 import { errorResult, resolveSessionId, textResult } from "./helpers"
+
+export interface RegisterDelegationToolsOptions {
+  isCommander?: boolean
+}
+
+const COMMANDER_DISPATCH_INSTRUCTION =
+  "Sub-task started asynchronously with auto_wake_parent=true. If you have more independent sub-tasks for this batch, dispatch them now; otherwise briefly inform the user what was dispatched and END YOUR TURN immediately. NEVER run shell sleep, timers, or polling loops — Fourth Spark will automatically wake this Commander session once delegated tasks finish (or need attention) so you can verify evidence and report back."
+
+const COMMANDER_FOLLOWUP_INSTRUCTION =
+  "Follow-up sent and sub-task is running again with auto_wake_parent=true. NEVER run shell sleep, timers, or polling loops — end your turn and wait for Fourth Spark to automatically wake you once the delegated task finishes."
 
 const MCP_PROMPT_PREVIEW_LEN = 200
 
@@ -46,7 +57,13 @@ export function clampMcpWaitTimeoutSeconds(raw?: number): number {
   return Math.min(Math.max(Math.trunc(requested), 5), MCP_WAIT_MAX_TIMEOUT_SECONDS)
 }
 
-export function registerDelegationTools(server: McpServer, repoId: string, sessionId?: string): void {
+export function registerDelegationTools(
+  server: McpServer,
+  repoId: string,
+  sessionId?: string,
+  opts?: RegisterDelegationToolsOptions,
+): void {
+  const isCommander = opts?.isCommander ?? isCommanderWorkspaceId(repoId)
   // ── list_cluster_nodes ───────────────────────────────────────────────────
   server.registerTool(
     "list_cluster_nodes",
@@ -93,8 +110,9 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
   server.registerTool(
     "dispatch_task",
     {
-      description:
-        "Delegate an autonomous sub-task to a repository on the local machine or on a remote peer node, running in its own isolated session (and git worktree when enabled). Use this to parallelize work across multiple repositories, assign specialized Custom Agents, or offload work to a peer with matching hardware/environment tags (e.g. gpu, linux, macos, docker). Returns immediately with a delegation ID so you can dispatch multiple tasks in parallel and then call wait_for_tasks.",
+      description: isCommander
+        ? "Delegate an autonomous sub-task to a repository on the local machine or on a remote peer node, running in its own isolated session (and git worktree when enabled). Returns immediately with a delegation ID so you can dispatch multiple independent sub-tasks in parallel. Once your batch is dispatched, briefly inform the user and END YOUR TURN — NEVER run shell sleep, timers, or polling loops; Fourth Spark automatically wakes this Commander session once delegated tasks complete (or need immediate attention)."
+        : "Delegate an autonomous sub-task to a repository on the local machine or on a remote peer node, running in its own isolated session (and git worktree when enabled). Use this to parallelize work across multiple repositories, assign specialized Custom Agents, or offload work to a peer with matching hardware/environment tags (e.g. gpu, linux, macos, docker). Returns immediately with a delegation ID so you can dispatch multiple tasks in parallel and then call wait_for_tasks.",
       inputSchema: z.object({
         title: z.string().min(1).max(160).describe("Short human-readable title for the delegated sub-task"),
         prompt: z
@@ -199,7 +217,10 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
           },
           "MCP: dispatched delegated task",
         )
-        return textResult(formatDelegationForMcp(created))
+        const compact = formatDelegationForMcp(created)
+        return textResult(
+          isCommander && created.autoWakeParent ? { ...compact, instruction: COMMANDER_DISPATCH_INSTRUCTION } : compact,
+        )
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }
@@ -210,8 +231,9 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
   server.registerTool(
     "list_delegated_tasks",
     {
-      description:
-        "List sub-tasks delegated from the current session (with live refreshed status, todo progress, and result summaries).",
+      description: isCommander
+        ? "List sub-tasks delegated from the current session (with live refreshed status, todo progress, and result summaries). Use for one-shot status inspection only — NEVER call this in a sleep/polling loop to wait for running tasks; end your turn and wait for automatic wake-up."
+        : "List sub-tasks delegated from the current session (with live refreshed status, todo progress, and result summaries).",
       inputSchema: z.object({
         status: z
           .enum(["running", "needs_input", "completed", "failed", "cancelled"])
@@ -245,8 +267,9 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
   server.registerTool(
     "get_delegated_task",
     {
-      description:
-        "Get the latest live status, todo progress, error details, and final result summary of a delegated sub-task by ID.",
+      description: isCommander
+        ? "Get the latest live status, todo progress, error details, and final result summary of a delegated sub-task by ID. Use for one-shot status inspection only — NEVER poll this in a sleep loop; end your turn and wait for automatic wake-up."
+        : "Get the latest live status, todo progress, error details, and final result summary of a delegated sub-task by ID.",
       inputSchema: z.object({
         id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
       }),
@@ -262,59 +285,62 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
     },
   )
 
-  // ── wait_for_tasks ───────────────────────────────────────────────────────
-  server.registerTool(
-    "wait_for_tasks",
-    {
-      description:
-        "Wait briefly for one or more delegated sub-tasks to finish (completed/failed/cancelled) and return their summaries. Returns early if any task enters 'needs_input'. Capped at 120s per call (default 90s) to stay safely under MCP transport timeouts (~180s). For long-running tasks with auto_wake_parent=true (default), do NOT loop wait_for_tasks — briefly update the user and end your turn to wait for automatic wake-up.",
-      inputSchema: z.object({
-        ids: z
-          .array(z.string().min(1))
-          .min(1)
-          .max(20)
-          .describe("Delegation IDs to wait for (returned by dispatch_task)"),
-        timeout_seconds: z
-          .number()
-          .int()
-          .min(5)
-          .max(1800)
-          .optional()
-          .describe(
-            `Maximum wait time in seconds for this MCP call (default ${MCP_WAIT_DEFAULT_TIMEOUT_SECONDS}, capped at ${MCP_WAIT_MAX_TIMEOUT_SECONDS} to avoid MCP client timeouts)`,
-          ),
-      }),
-    },
-    async (args) => {
-      try {
-        const effectiveSeconds = clampMcpWaitTimeoutSeconds(args.timeout_seconds)
-        const result = await waitForDelegations(args.ids, {
-          timeoutMs: effectiveSeconds * 1000,
-        })
-        const runningWithAutoWake = result.tasks.some((t) => t.status === "running" && t.autoWakeParent)
-        const hint = result.timedOut
-          ? runningWithAutoWake
-            ? "Tasks are still running and have auto_wake_parent=true. Do NOT poll wait_for_tasks in a loop — briefly report current status to the user and end your turn; Fourth Spark will automatically wake you when they finish."
-            : "Tasks are still running after the MCP wait window. Check later with get_delegated_task or list_delegated_tasks."
-          : undefined
-        return textResult({
-          ...result,
-          tasks: result.tasks.map(formatDelegationForMcp),
-          effectiveTimeoutSeconds: effectiveSeconds,
-          ...(hint ? { hint } : {}),
-        })
-      } catch (err) {
-        return errorResult(err instanceof Error ? err.message : String(err))
-      }
-    },
-  )
+  // ── wait_for_tasks (worker sessions only; Commander relies on async auto-wake) ──
+  if (!isCommander) {
+    server.registerTool(
+      "wait_for_tasks",
+      {
+        description:
+          "Wait briefly for one or more delegated sub-tasks to finish (completed/failed/cancelled) and return their summaries. Returns early if any task enters 'needs_input'. Capped at 120s per call (default 90s) to stay safely under MCP transport timeouts (~180s). For long-running tasks with auto_wake_parent=true (default), do NOT loop wait_for_tasks — briefly update the user and end your turn to wait for automatic wake-up.",
+        inputSchema: z.object({
+          ids: z
+            .array(z.string().min(1))
+            .min(1)
+            .max(20)
+            .describe("Delegation IDs to wait for (returned by dispatch_task)"),
+          timeout_seconds: z
+            .number()
+            .int()
+            .min(5)
+            .max(1800)
+            .optional()
+            .describe(
+              `Maximum wait time in seconds for this MCP call (default ${MCP_WAIT_DEFAULT_TIMEOUT_SECONDS}, capped at ${MCP_WAIT_MAX_TIMEOUT_SECONDS} to avoid MCP client timeouts)`,
+            ),
+        }),
+      },
+      async (args) => {
+        try {
+          const effectiveSeconds = clampMcpWaitTimeoutSeconds(args.timeout_seconds)
+          const result = await waitForDelegations(args.ids, {
+            timeoutMs: effectiveSeconds * 1000,
+          })
+          const runningWithAutoWake = result.tasks.some((t) => t.status === "running" && t.autoWakeParent)
+          const hint = result.timedOut
+            ? runningWithAutoWake
+              ? "Tasks are still running and have auto_wake_parent=true. Do NOT poll wait_for_tasks in a loop — briefly report current status to the user and end your turn; Fourth Spark will automatically wake you when they finish."
+              : "Tasks are still running after the MCP wait window. Check later with get_delegated_task or list_delegated_tasks."
+            : undefined
+          return textResult({
+            ...result,
+            tasks: result.tasks.map(formatDelegationForMcp),
+            effectiveTimeoutSeconds: effectiveSeconds,
+            ...(hint ? { hint } : {}),
+          })
+        } catch (err) {
+          return errorResult(err instanceof Error ? err.message : String(err))
+        }
+      },
+    )
+  }
 
   // ── followup_delegated_task ──────────────────────────────────────────────
   server.registerTool(
     "followup_delegated_task",
     {
-      description:
-        "Send a follow-up instruction or review feedback to an existing delegated sub-task session (local or remote) to continue working in its same workspace.",
+      description: isCommander
+        ? "Send a follow-up instruction or review feedback to an existing delegated sub-task session (local or remote) to continue working in its same workspace. After sending follow-up(s), end your turn and wait for automatic wake-up — NEVER run sleep or polling loops."
+        : "Send a follow-up instruction or review feedback to an existing delegated sub-task session (local or remote) to continue working in its same workspace.",
       inputSchema: z.object({
         id: z.string().min(1).describe("Delegation ID (e.g. 'del_...')"),
         message: z.string().min(1).describe("Follow-up instruction to send to the child agent"),
@@ -323,7 +349,10 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
     async (args) => {
       try {
         const updated = await followupDelegatedTask(args.id, args.message)
-        return textResult(formatDelegationForMcp(updated))
+        const compact = formatDelegationForMcp(updated)
+        return textResult(
+          isCommander && updated.autoWakeParent ? { ...compact, instruction: COMMANDER_FOLLOWUP_INSTRUCTION } : compact,
+        )
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }

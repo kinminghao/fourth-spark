@@ -16,6 +16,7 @@ import type { GitIssueClient, Platform } from "../lib/git-provider"
 export interface ToolContext {
   repoId: string
   sessionId?: string
+  isCommander?: boolean
 }
 
 export interface McpToolProvider {

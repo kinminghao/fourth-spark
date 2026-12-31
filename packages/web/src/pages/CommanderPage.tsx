@@ -172,16 +172,16 @@ function buildCommanderConfigOverrides(agent: CustomAgent | undefined, runtime: 
 
 function runtimeCapabilityHint(runtime: string): string {
   if (runtime === "opencode") {
-    return "OpenCode：原生免审执行，支持子任务完成后后台自动唤醒（autoWakeParent）。"
+    return "OpenCode：原生免审执行，支持子任务完成后自动唤醒指挥官回来验收汇报（autoWakeParent）。"
   }
   if (runtime === "codex") {
-    return "Codex：指挥官默认开启 Bypass（免审 + 高危命令黑名单）；子任务推荐配合 wait_for_tasks 同步验收或收件箱提醒。"
+    return "Codex：指挥官默认开启 Bypass（免审 + 高危命令黑名单），支持子任务完成后自动唤醒指挥官回来验收汇报。"
   }
   if (runtime === "claude-code") {
-    return "Claude Code：指挥官默认开启 Bypass（免审 + 高危命令黑名单），支持原生 MCP 与费用统计。"
+    return "Claude Code：指挥官默认开启 Bypass（免审 + 高危命令黑名单），支持原生 MCP、费用统计与子任务完成自动唤醒。"
   }
   if (runtime === "antigravity") {
-    return "Antigravity：指挥官默认开启 Bypass（免审 + 高危命令黑名单），支持会话级实时思考档位切换。"
+    return "Antigravity：指挥官默认开启 Bypass（免审 + 高危命令黑名单），支持实时思考档位切换与子任务完成自动唤醒。"
   }
   return ""
 }
