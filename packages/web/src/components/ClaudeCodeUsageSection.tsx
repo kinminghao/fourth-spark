@@ -11,10 +11,50 @@ import * as api from "../lib/api-client"
 import { formatAntigravityBucketLabel, formatAntigravityReset, remainingBarColor } from "./AntigravityUsageSection"
 import { IconButton, SectionCard } from "./ui"
 
+const CACHE_TTL_MS = 60_000
+
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  "BIF",
+  "CLP",
+  "DJF",
+  "GNF",
+  "ISK",
+  "JPY",
+  "KMF",
+  "KRW",
+  "MGA",
+  "PYG",
+  "RWF",
+  "UGX",
+  "VND",
+  "VUV",
+  "XAF",
+  "XOF",
+  "XPF",
+])
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  JPY: "¥",
+  KRW: "₩",
+  CNY: "¥",
+}
+
 let claudeCodeUsageCache: { data: ClaudeCodeUsageResult; fetchedAt: number } | null = null
 
 export function clearClaudeCodeUsageCache(): void {
   claudeCodeUsageCache = null
+}
+
+function getFreshCache(now = Date.now()): { data: ClaudeCodeUsageResult; fetchedAt: number } | null {
+  if (!claudeCodeUsageCache) return null
+  if (now - claudeCodeUsageCache.fetchedAt >= CACHE_TTL_MS) {
+    claudeCodeUsageCache = null
+    return null
+  }
+  return claudeCodeUsageCache
 }
 
 function formatElapsed(ts: number, now = Date.now()): string {
@@ -32,16 +72,31 @@ function formatResetTooltip(resetTime: string | undefined): string | undefined {
   return `重置时间：${date.toLocaleString()}`
 }
 
+/**
+ * Format an Anthropic `extra_usage` credit amount expressed in minor currency
+ * units (e.g., USD cents `1200` -> `"$12.00"`, zero-decimal JPY `1200` -> `"¥1200"`).
+ */
+export function formatClaudeExtraUsageAmount(minorUnits: number, currency = "USD"): string {
+  const code = currency.trim().toUpperCase() || "USD"
+  const decimals = ZERO_DECIMAL_CURRENCIES.has(code) ? 0 : 2
+  const major = decimals === 0 ? minorUnits : minorUnits / 10 ** decimals
+  const formatted = decimals === 0 ? Math.round(major).toString() : major.toFixed(decimals)
+  const symbol = CURRENCY_SYMBOLS[code]
+  return symbol ? `${symbol}${formatted}` : `${formatted} ${code}`
+}
+
 export function formatClaudeExtraUsageSummary(extraUsage: ClaudeCodeExtraUsage | undefined): string | null {
   if (!extraUsage?.isEnabled) return null
   const currency = extraUsage.currency ?? "USD"
   const parts: string[] = []
   if (extraUsage.usedCredits !== undefined && extraUsage.monthlyLimit !== undefined) {
-    parts.push(`${extraUsage.usedCredits} / ${extraUsage.monthlyLimit} ${currency}`)
+    parts.push(
+      `${formatClaudeExtraUsageAmount(extraUsage.usedCredits, currency)} / ${formatClaudeExtraUsageAmount(extraUsage.monthlyLimit, currency)}`,
+    )
   } else if (extraUsage.usedCredits !== undefined) {
-    parts.push(`已用 ${extraUsage.usedCredits} ${currency}`)
+    parts.push(`已用 ${formatClaudeExtraUsageAmount(extraUsage.usedCredits, currency)}`)
   } else if (extraUsage.monthlyLimit !== undefined) {
-    parts.push(`月上限 ${extraUsage.monthlyLimit} ${currency}`)
+    parts.push(`月上限 ${formatClaudeExtraUsageAmount(extraUsage.monthlyLimit, currency)}`)
   }
   if (extraUsage.utilization !== undefined) {
     parts.push(`${Math.round(extraUsage.utilization)}%`)
@@ -116,10 +171,11 @@ function ClaudeCodeQuotaGroupCard({ group }: { group: ClaudeCodeQuotaGroup }) {
 }
 
 export function ClaudeCodeUsageSection() {
-  const [data, setData] = useState<ClaudeCodeUsageResult | null>(claudeCodeUsageCache?.data ?? null)
-  const [loading, setLoading] = useState(!claudeCodeUsageCache)
+  const initialCache = getFreshCache()
+  const [data, setData] = useState<ClaudeCodeUsageResult | null>(initialCache?.data ?? null)
+  const [loading, setLoading] = useState(!initialCache)
   const [error, setError] = useState<string | null>(null)
-  const [cachedAt, setCachedAt] = useState<number | null>(claudeCodeUsageCache?.fetchedAt ?? null)
+  const [cachedAt, setCachedAt] = useState<number | null>(initialCache?.fetchedAt ?? null)
   const [, setTick] = useState(0)
   const requestSeq = useRef(0)
 
@@ -134,6 +190,8 @@ export function ClaudeCodeUsageSection() {
         const fetchedAt = result.fetchedAt || Date.now()
         if (result.available) {
           claudeCodeUsageCache = { data: result, fetchedAt }
+        } else {
+          claudeCodeUsageCache = null
         }
         setData(result)
         setCachedAt(fetchedAt)
@@ -148,7 +206,7 @@ export function ClaudeCodeUsageSection() {
   }, [])
 
   useEffect(() => {
-    if (!claudeCodeUsageCache) load(false)
+    if (!getFreshCache()) load(false)
     return () => {
       requestSeq.current += 1
     }

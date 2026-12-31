@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { homedir, userInfo } from "node:os"
+import { join } from "node:path"
 import type { Subprocess } from "bun"
 import { childEnv } from "../../lib/child-env"
 import { logger } from "../../middleware/logger"
@@ -72,6 +72,14 @@ export interface ClaudeStoredCredential {
 
 export type ClaudeCredentialReader = () => Promise<ClaudeStoredCredential | null>
 
+export interface ClaudeKeychainQueryResult {
+  exitCode: number | null
+  stdout: string
+  timedOut?: boolean
+}
+
+export type ClaudeKeychainRunner = (args: string[], timeoutMs: number) => Promise<ClaudeKeychainQueryResult>
+
 export interface ClaudeUsageFetchOutput {
   ok: boolean
   status: number
@@ -105,11 +113,13 @@ const KEYCHAIN_TIMEOUT_MS = 4_000
 const USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage"
 const OAUTH_BETA_HEADER = "oauth-2025-04-20"
 const KEYCHAIN_SERVICE_BASE = "Claude Code-credentials"
+const UNIX_MS_THRESHOLD = 1e12
 const AUTH_ERROR_RE =
   /authentication required|not signed in|unauthenticated|please sign in|login required|not logged in|unauthorized/i
 
 let cachedUsage: ClaudeCodeUsageResult | null = null
 let inflightRequest: Promise<ClaudeCodeUsageResult> | null = null
+let latestRequestSeq = 0
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value)
@@ -121,6 +131,12 @@ function asString(value: unknown): string | undefined {
 
 function asFiniteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+export function normalizeExpiresAtMs(raw: unknown): number | undefined {
+  const num = asFiniteNumber(raw)
+  if (num === undefined || num <= 0) return undefined
+  return num < UNIX_MS_THRESHOLD ? num * 1000 : num
 }
 
 function normalizeResetTime(raw: unknown): string | undefined {
@@ -156,29 +172,58 @@ function extractJsonObject(raw: string): unknown {
   }
 }
 
-function expandHomePath(input: string, homeDir = homedir()): string {
-  if (input === "~") return homeDir
-  if (input.startsWith("~/")) return join(homeDir, input.slice(2))
-  return input
+/**
+ * Resolve the effective Claude Code secure-storage config directory aligned
+ * with Claude CLI 2.1.x semantics:
+ * - If `CLAUDE_SECURESTORAGE_CONFIG_DIR` is explicitly set (including `""`),
+ *   it takes precedence over `CLAUDE_CONFIG_DIR`; an explicit `""` means
+ *   default storage (`undefined`).
+ * - Non-empty paths are NFC-normalized verbatim (no `trim()` or `resolve()`,
+ *   preserving trailing slash semantics).
+ */
+export function resolveClaudeSecureConfigDir(
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(env, "CLAUDE_SECURESTORAGE_CONFIG_DIR")) {
+    const override = env.CLAUDE_SECURESTORAGE_CONFIG_DIR
+    if (override !== undefined) {
+      return override.length > 0 ? override.normalize("NFC") : undefined
+    }
+  }
+  const configDir = env.CLAUDE_CONFIG_DIR
+  if (typeof configDir === "string" && configDir.length > 0) {
+    return configDir.normalize("NFC")
+  }
+  return undefined
 }
 
-export function getClaudeKeychainServiceName(
-  env: Record<string, string | undefined> = process.env,
-  homeDir = homedir(),
-): string {
-  const customDir = env.CLAUDE_SECURESTORAGE_CONFIG_DIR?.trim() || env.CLAUDE_CONFIG_DIR?.trim()
-  if (!customDir) return KEYCHAIN_SERVICE_BASE
-  const normalizedDir = resolve(expandHomePath(customDir, homeDir))
-  const suffix = createHash("sha256").update(normalizedDir).digest("hex").slice(0, 8)
+export function getClaudeKeychainServiceName(env: Record<string, string | undefined> = process.env): string {
+  const effectiveDir = resolveClaudeSecureConfigDir(env)
+  if (!effectiveDir) return KEYCHAIN_SERVICE_BASE
+  const suffix = createHash("sha256").update(effectiveDir).digest("hex").slice(0, 8)
   return `${KEYCHAIN_SERVICE_BASE}-${suffix}`
+}
+
+export function getClaudeKeychainAccountName(
+  env: Record<string, string | undefined> = process.env,
+  fallbackUsername?: string,
+): string | undefined {
+  if (typeof env.USER === "string" && env.USER.length > 0) return env.USER
+  if (typeof fallbackUsername === "string" && fallbackUsername.length > 0) return fallbackUsername
+  try {
+    const name = userInfo().username
+    return name || undefined
+  } catch {
+    return undefined
+  }
 }
 
 export function getClaudeCredentialsFilePath(
   env: Record<string, string | undefined> = process.env,
   homeDir = homedir(),
 ): string {
-  const customDir = env.CLAUDE_CONFIG_DIR?.trim()
-  const baseDir = customDir ? resolve(expandHomePath(customDir, homeDir)) : join(homeDir, ".claude")
+  const effectiveDir = resolveClaudeSecureConfigDir(env)
+  const baseDir = effectiveDir ?? join(homeDir, ".claude")
   return join(baseDir, ".credentials.json")
 }
 
@@ -188,7 +233,7 @@ export function parseClaudeStoredCredential(raw: string): ClaudeStoredCredential
   const oauth = isRecord(parsed.claudeAiOauth) ? parsed.claudeAiOauth : undefined
   if (!oauth) return null
   const accessToken = asString(oauth.accessToken)
-  const expiresAt = asFiniteNumber(oauth.expiresAt)
+  const expiresAt = normalizeExpiresAtMs(oauth.expiresAt)
   const subscriptionType = asString(oauth.subscriptionType)
   return {
     ...(accessToken ? { accessToken } : {}),
@@ -369,17 +414,17 @@ async function runClaudeAuthStatusCommand(timeoutMs: number): Promise<ClaudeStat
   }
 }
 
-async function readKeychainCredential(serviceName: string): Promise<ClaudeStoredCredential | null> {
+async function defaultKeychainRunner(args: string[], timeoutMs: number): Promise<ClaudeKeychainQueryResult> {
   let proc: Subprocess<"ignore", "pipe", "pipe">
   try {
-    proc = Bun.spawn(["security", "find-generic-password", "-s", serviceName, "-w"], {
+    proc = Bun.spawn(["security", ...args], {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
       env: childEnv(),
     }) as Subprocess<"ignore", "pipe", "pipe">
   } catch {
-    return null
+    return { exitCode: null, stdout: "" }
   }
 
   let timedOut = false
@@ -388,19 +433,41 @@ async function readKeychainCredential(serviceName: string): Promise<ClaudeStored
     try {
       proc.kill()
     } catch {}
-  }, KEYCHAIN_TIMEOUT_MS)
+  }, timeoutMs)
 
   try {
     const stdoutPromise = proc.stdout ? new Response(proc.stdout).text() : Promise.resolve("")
     const stderrPromise = proc.stderr ? new Response(proc.stderr).text() : Promise.resolve("")
     const [exitCode, stdout] = await Promise.all([proc.exited, stdoutPromise, stderrPromise])
-    if (timedOut || exitCode !== 0 || !stdout.trim()) return null
-    return parseClaudeStoredCredential(stdout)
+    return { exitCode, stdout, timedOut }
   } catch {
-    return null
+    return { exitCode: null, stdout: "", timedOut }
   } finally {
     clearTimeout(timer)
   }
+}
+
+export async function readKeychainCredential(
+  serviceName: string,
+  accountName?: string,
+  runner: ClaudeKeychainRunner = defaultKeychainRunner,
+): Promise<ClaudeStoredCredential | null> {
+  const queries: string[][] = accountName
+    ? [
+        ["find-generic-password", "-a", accountName, "-s", serviceName, "-w"],
+        ["find-generic-password", "-s", serviceName, "-w"],
+      ]
+    : [["find-generic-password", "-s", serviceName, "-w"]]
+
+  for (const args of queries) {
+    const output = await runner(args, KEYCHAIN_TIMEOUT_MS)
+    if (output.timedOut) return null
+    if (output.exitCode === 0 && output.stdout.trim()) {
+      const parsed = parseClaudeStoredCredential(output.stdout)
+      if (parsed?.accessToken) return parsed
+    }
+  }
+  return null
 }
 
 async function readFileCredential(filePath: string): Promise<ClaudeStoredCredential | null> {
@@ -415,7 +482,8 @@ async function readFileCredential(filePath: string): Promise<ClaudeStoredCredent
 async function defaultCredentialReader(): Promise<ClaudeStoredCredential | null> {
   if (process.platform === "darwin") {
     const serviceName = getClaudeKeychainServiceName()
-    const fromKeychain = await readKeychainCredential(serviceName)
+    const accountName = getClaudeKeychainAccountName()
+    const fromKeychain = await readKeychainCredential(serviceName, accountName)
     if (fromKeychain?.accessToken) return fromKeychain
   }
   return readFileCredential(getClaudeCredentialsFilePath())
@@ -578,6 +646,8 @@ export async function collectClaudeCodeUsage(
     return inflightRequest
   }
 
+  const requestSeq = ++latestRequestSeq
+
   const execute = async (): Promise<ClaudeCodeUsageResult> => {
     const statusRunner = options.statusRunner ?? runClaudeAuthStatusCommand
     const statusOutput = await statusRunner(timeoutMs)
@@ -609,7 +679,8 @@ export async function collectClaudeCodeUsage(
       )
     }
 
-    if (credential.expiresAt !== undefined && credential.expiresAt > 0 && credential.expiresAt <= credCheckedAt) {
+    const expiresAtMs = normalizeExpiresAtMs(credential.expiresAt)
+    if (expiresAtMs !== undefined && expiresAtMs <= credCheckedAt) {
       logger.debug({ errorCode: "token_expired" }, "claude-code-usage: local access token expired")
       return failResult(
         credCheckedAt,
@@ -654,7 +725,7 @@ export async function collectClaudeCodeUsage(
     }
 
     const parsed = parseClaudeCodeUsageResponse(fetchOutput.body, meta, fetchedAt)
-    if (parsed.available) {
+    if (parsed.available && requestSeq === latestRequestSeq) {
       cachedUsage = parsed
     }
     return parsed
@@ -672,4 +743,5 @@ export async function collectClaudeCodeUsage(
 export function clearClaudeCodeUsageCache(): void {
   cachedUsage = null
   inflightRequest = null
+  latestRequestSeq += 1
 }

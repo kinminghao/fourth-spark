@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { resolve } from "node:path"
 import { usageRoutes } from "../../../../src/routes/usage"
 import {
+  type ClaudeKeychainQueryResult,
   type ClaudeStatusCommandOutput,
   clearClaudeCodeUsageCache,
   collectClaudeCodeUsage,
   getClaudeCredentialsFilePath,
+  getClaudeKeychainAccountName,
   getClaudeKeychainServiceName,
+  normalizeExpiresAtMs,
   parseClaudeCodeUsageResponse,
   parseClaudeStoredCredential,
+  readKeychainCredential,
+  resolveClaudeSecureConfigDir,
 } from "../../../../src/runtimes/claude-code/usage"
 
 const LOGGED_IN_STATUS = JSON.stringify({
@@ -64,33 +68,97 @@ describe("Claude Code /usage parser and collector", () => {
     }
   })
 
-  test("computes Keychain service name and credentials file path with and without custom config dir", () => {
-    expect(getClaudeKeychainServiceName({}, "/Users/tester")).toBe("Claude Code-credentials")
+  test("aligns Keychain service, account, and credentials file path with Claude CLI rules", () => {
+    // Default storage
+    expect(resolveClaudeSecureConfigDir({})).toBeUndefined()
+    expect(getClaudeKeychainServiceName({})).toBe("Claude Code-credentials")
     expect(getClaudeCredentialsFilePath({}, "/Users/tester")).toBe("/Users/tester/.claude/.credentials.json")
 
-    const customDir = "/tmp/custom-claude-dir/"
-    const normalized = resolve(customDir)
-    const expectedHash = createHash("sha256").update(normalized).digest("hex").slice(0, 8)
-    expect(getClaudeKeychainServiceName({ CLAUDE_CONFIG_DIR: customDir }, "/Users/tester")).toBe(
-      `Claude Code-credentials-${expectedHash}`,
+    // Trailing slash is preserved verbatim (NOT trimmed/resolved)
+    const dirWithSlash = "/tmp/custom-claude-dir/"
+    const dirWithoutSlash = "/tmp/custom-claude-dir"
+    const hashWithSlash = createHash("sha256").update(dirWithSlash).digest("hex").slice(0, 8)
+    const hashWithoutSlash = createHash("sha256").update(dirWithoutSlash).digest("hex").slice(0, 8)
+    expect(hashWithSlash).not.toBe(hashWithoutSlash)
+    expect(getClaudeKeychainServiceName({ CLAUDE_CONFIG_DIR: dirWithSlash })).toBe(
+      `Claude Code-credentials-${hashWithSlash}`,
     )
-    expect(getClaudeCredentialsFilePath({ CLAUDE_CONFIG_DIR: customDir }, "/Users/tester")).toBe(
-      `${normalized}/.credentials.json`,
+    expect(getClaudeKeychainServiceName({ CLAUDE_CONFIG_DIR: dirWithoutSlash })).toBe(
+      `Claude Code-credentials-${hashWithoutSlash}`,
+    )
+    expect(getClaudeCredentialsFilePath({ CLAUDE_CONFIG_DIR: dirWithSlash }, "/Users/tester")).toBe(
+      "/tmp/custom-claude-dir/.credentials.json",
     )
 
-    const secureDir = "~/secure-claude"
-    const normalizedSecure = resolve("/Users/tester/secure-claude")
-    const expectedSecureHash = createHash("sha256").update(normalizedSecure).digest("hex").slice(0, 8)
-    expect(
-      getClaudeKeychainServiceName(
-        { CLAUDE_CONFIG_DIR: customDir, CLAUDE_SECURESTORAGE_CONFIG_DIR: secureDir },
-        "/Users/tester",
-      ),
-    ).toBe(`Claude Code-credentials-${expectedSecureHash}`)
+    // NFC normalization is applied without trimming
+    const nfdDir = "/tmp/cafe\u0301/"
+    const nfcDir = nfdDir.normalize("NFC")
+    const nfcHash = createHash("sha256").update(nfcDir).digest("hex").slice(0, 8)
+    expect(getClaudeKeychainServiceName({ CLAUDE_CONFIG_DIR: nfdDir })).toBe(`Claude Code-credentials-${nfcHash}`)
+
+    // Explicit empty CLAUDE_SECURESTORAGE_CONFIG_DIR="" overrides CLAUDE_CONFIG_DIR to default storage
+    const emptyOverrideEnv = { CLAUDE_CONFIG_DIR: dirWithSlash, CLAUDE_SECURESTORAGE_CONFIG_DIR: "" }
+    expect(resolveClaudeSecureConfigDir(emptyOverrideEnv)).toBeUndefined()
+    expect(getClaudeKeychainServiceName(emptyOverrideEnv)).toBe("Claude Code-credentials")
+    expect(getClaudeCredentialsFilePath(emptyOverrideEnv, "/Users/tester")).toBe(
+      "/Users/tester/.claude/.credentials.json",
+    )
+
+    // Dual-config: non-empty CLAUDE_SECURESTORAGE_CONFIG_DIR overrides CLAUDE_CONFIG_DIR for BOTH keychain and file fallback
+    const dualEnv = { CLAUDE_CONFIG_DIR: "/tmp/claude-a", CLAUDE_SECURESTORAGE_CONFIG_DIR: "/tmp/claude-b/" }
+    const dualHash = createHash("sha256").update("/tmp/claude-b/").digest("hex").slice(0, 8)
+    expect(getClaudeKeychainServiceName(dualEnv)).toBe(`Claude Code-credentials-${dualHash}`)
+    expect(getClaudeCredentialsFilePath(dualEnv, "/Users/tester")).toBe("/tmp/claude-b/.credentials.json")
+
+    // Account name prefers USER env
+    expect(getClaudeKeychainAccountName({ USER: "alice" }, "bob")).toBe("alice")
+    expect(getClaudeKeychainAccountName({}, "bob")).toBe("bob")
   })
 
-  test("parses local claudeAiOauth credentials JSON safely", () => {
-    const parsed = parseClaudeStoredCredential(
+  test("readKeychainCredential queries with -a <account> first and falls back without -a when needed", async () => {
+    const callsWithAccountHit: string[][] = []
+    const hit = await readKeychainCredential("Claude Code-credentials-12345678", "alice", async (args) => {
+      callsWithAccountHit.push(args)
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ claudeAiOauth: { accessToken: "tok-alice", expiresAt: 1_900_000_000_000 } }),
+      }
+    })
+    expect(hit?.accessToken).toBe("tok-alice")
+    expect(callsWithAccountHit).toEqual([
+      ["find-generic-password", "-a", "alice", "-s", "Claude Code-credentials-12345678", "-w"],
+    ])
+
+    const callsWithFallback: string[][] = []
+    const fallback = await readKeychainCredential("Claude Code-credentials-12345678", "alice", async (args) => {
+      callsWithFallback.push(args)
+      if (args.includes("-a")) {
+        return { exitCode: 44, stdout: "" } as ClaudeKeychainQueryResult
+      }
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ claudeAiOauth: { accessToken: "tok-fallback", expiresAt: 1_900_000_000_000 } }),
+      }
+    })
+    expect(fallback?.accessToken).toBe("tok-fallback")
+    expect(callsWithFallback).toEqual([
+      ["find-generic-password", "-a", "alice", "-s", "Claude Code-credentials-12345678", "-w"],
+      ["find-generic-password", "-s", "Claude Code-credentials-12345678", "-w"],
+    ])
+  })
+
+  test("normalizes expiresAt across Unix seconds, milliseconds, 0, negative, and NaN", () => {
+    expect(normalizeExpiresAtMs(1_700_000_000)).toBe(1_700_000_000_000)
+    expect(normalizeExpiresAtMs(1_700_000_000_000)).toBe(1_700_000_000_000)
+    expect(normalizeExpiresAtMs(0)).toBeUndefined()
+    expect(normalizeExpiresAtMs(-100)).toBeUndefined()
+    expect(normalizeExpiresAtMs(Number.NaN)).toBeUndefined()
+    expect(normalizeExpiresAtMs(Number.POSITIVE_INFINITY)).toBeUndefined()
+    expect(normalizeExpiresAtMs("1700000000")).toBeUndefined()
+  })
+
+  test("parses local claudeAiOauth credentials JSON safely including Unix-seconds expiresAt", () => {
+    const parsedMs = parseClaudeStoredCredential(
       JSON.stringify({
         claudeAiOauth: {
           accessToken: "secret-access-token",
@@ -99,13 +167,84 @@ describe("Claude Code /usage parser and collector", () => {
         },
       }),
     )
-    expect(parsed).toEqual({
+    expect(parsedMs).toEqual({
       accessToken: "secret-access-token",
       expiresAt: 1_900_000_000_000,
       subscriptionType: "pro",
     })
+
+    const parsedSec = parseClaudeStoredCredential(
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "sec-token",
+          expiresAt: 1_900_000_000,
+        },
+      }),
+    )
+    expect(parsedSec).toEqual({
+      accessToken: "sec-token",
+      expiresAt: 1_900_000_000_000,
+    })
+
+    const parsedZero = parseClaudeStoredCredential(
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "no-expiry-token",
+          expiresAt: 0,
+        },
+      }),
+    )
+    expect(parsedZero).toEqual({ accessToken: "no-expiry-token" })
+
     expect(parseClaudeStoredCredential("invalid")).toBeNull()
     expect(parseClaudeStoredCredential(JSON.stringify({ other: {} }))).toBeNull()
+  })
+
+  test("handles Unix-seconds expiresAt and 0/NaN expiresAt accurately during collection", async () => {
+    const nowMs = 1_700_000_000_000
+    const statusRunner = async (): Promise<ClaudeStatusCommandOutput> => ({
+      exitCode: 0,
+      stdout: LOGGED_IN_STATUS,
+      stderr: "",
+    })
+
+    // Expired in Unix seconds (< nowMs / 1000)
+    const expiredSec = await collectClaudeCodeUsage({
+      now: () => nowMs,
+      statusRunner,
+      credentialReader: async () => ({ accessToken: "tok", expiresAt: Math.floor(nowMs / 1000) - 10 }),
+    })
+    expect(expiredSec.available).toBe(false)
+    expect(expiredSec.errorCode).toBe("token_expired")
+
+    // Valid in Unix seconds (> nowMs / 1000)
+    const validSec = await collectClaudeCodeUsage({
+      now: () => nowMs,
+      forceRefresh: true,
+      statusRunner,
+      credentialReader: async () => ({ accessToken: "tok", expiresAt: Math.floor(nowMs / 1000) + 60 }),
+      usageFetcher: async () => ({ ok: true, status: 200, body: FULL_USAGE_PAYLOAD }),
+    })
+    expect(validSec.available).toBe(true)
+
+    // expiresAt = 0 or NaN is treated as unset (not expired)
+    const zeroExpiry = await collectClaudeCodeUsage({
+      now: () => nowMs,
+      forceRefresh: true,
+      statusRunner,
+      credentialReader: async () => ({ accessToken: "tok", expiresAt: 0 }),
+      usageFetcher: async () => ({ ok: true, status: 200, body: FULL_USAGE_PAYLOAD }),
+    })
+    expect(zeroExpiry.available).toBe(true)
+
+    const nanExpiry = await collectClaudeCodeUsage({
+      now: () => nowMs,
+      forceRefresh: true,
+      statusRunner,
+      credentialReader: async () => ({ accessToken: "tok", expiresAt: Number.NaN }),
+      usageFetcher: async () => ({ ok: true, status: 200, body: FULL_USAGE_PAYLOAD }),
+    })
+    expect(nanExpiry.available).toBe(true)
   })
 
   test("parses full Anthropic OAuth usage payload including scoped limits and extra_usage", () => {
@@ -369,6 +508,57 @@ describe("Claude Code /usage parser and collector", () => {
     })
     expect(statusCalls).toBe(3)
     expect(fetchCalls).toBe(3)
+  })
+
+  test("prevents stale inflight response from overwriting newer forceRefresh cache", async () => {
+    const nowMs = 100_000
+    let resolveSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      resolveSlow = resolve
+    })
+
+    const statusRunner = async (): Promise<ClaudeStatusCommandOutput> => ({
+      exitCode: 0,
+      stdout: LOGGED_IN_STATUS,
+      stderr: "",
+    })
+    const credentialReader = async () => ({ accessToken: "valid-token", expiresAt: nowMs + 3_600_000 })
+
+    // 1. Start slow initial request (returns 90% used -> 10% remaining)
+    const slowPromise = collectClaudeCodeUsage({
+      now: () => nowMs,
+      statusRunner,
+      credentialReader,
+      usageFetcher: async () => {
+        await slowGate
+        return { ok: true, status: 200, body: { five_hour: { utilization: 90 } } }
+      },
+    })
+
+    // 2. Start fast forceRefresh request (returns 20% used -> 80% remaining)
+    const fastResult = await collectClaudeCodeUsage({
+      now: () => nowMs + 100,
+      forceRefresh: true,
+      statusRunner,
+      credentialReader,
+      usageFetcher: async () => ({ ok: true, status: 200, body: { five_hour: { utilization: 20 } } }),
+    })
+    expect(fastResult.groups[0].buckets[0].remainingPercent).toBe(80)
+
+    // 3. Let the older slow request finish after forceRefresh
+    resolveSlow()
+    const slowResult = await slowPromise
+    expect(slowResult.groups[0].buckets[0].remainingPercent).toBe(10)
+
+    // 4. Subsequent cached read MUST still return the newer forceRefresh data (80%, not 10%)
+    const cachedAfter = await collectClaudeCodeUsage({
+      now: () => nowMs + 200,
+      ttlMs: 30_000,
+      statusRunner: async () => {
+        throw new Error("should hit cache")
+      },
+    })
+    expect(cachedAfter.groups[0].buckets[0].remainingPercent).toBe(80)
   })
 
   test("does not cache error results", async () => {

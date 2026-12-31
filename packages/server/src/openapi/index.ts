@@ -120,6 +120,8 @@ const allNamedSchemas: ZodType[] = [
   S.TranscribeResponse,
   S.UsageResponse,
   S.ClaudeCodeUsageResponse,
+  S.AntigravityUsageResponse,
+  S.CodexUsageResponse,
   S.AccountMutationResponse,
   S.AnalyticsSummary,
   S.AnalyticsGroup,
@@ -1534,7 +1536,7 @@ registry.registerPath({
       refresh: z.string().optional(),
     }),
   },
-  responses: { 200: jsonResp(S.UsageResponse, "Antigravity CLI usage") },
+  responses: { 200: jsonResp(S.AntigravityUsageResponse, "Antigravity CLI usage") },
 })
 
 registry.registerPath({
@@ -1547,7 +1549,7 @@ registry.registerPath({
       refresh: z.string().optional(),
     }),
   },
-  responses: { 200: jsonResp(S.UsageResponse, "Codex CLI usage") },
+  responses: { 200: jsonResp(S.CodexUsageResponse, "Codex CLI usage") },
 })
 
 registry.registerPath({
@@ -1734,8 +1736,10 @@ export function generateOpenApiSpec(): import("openapi3-ts/oas31").OpenAPIObject
       { name: "Prompt Fragments", description: "Reusable prompt snippets for custom agents" },
       { name: "Agent Memories", description: "Agent memory CRUD, extraction, and consolidation" },
       { name: "Agents MD", description: "Global and per-repo instruction files (AGENTS.md / CLAUDE.md)" },
-      { name: "Usage", description: "Claude account usage, switching, and OAuth onboarding" },
-      { name: "Cloud", description: "Cloud/worker mode status and configuration" },
+      {
+        name: "Usage",
+        description: "Local CLI quota usage (Claude Code, Antigravity, Codex) and OpenCode Go account management",
+      },
       { name: "Analytics", description: "Cost and token usage analytics with groupBy dimensions" },
       { name: "File System", description: "Local filesystem directory browsing" },
       { name: "Transcribe", description: "Speech-to-text via SenseVoice" },

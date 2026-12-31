@@ -643,6 +643,69 @@ export const ClaudeCodeUsageResponse = z
   })
   .meta({ id: "ClaudeCodeUsageResponse" })
 
+const AntigravityQuotaBucket = z.object({
+  id: z.string(),
+  name: z.string(),
+  window: z.string(),
+  remainingFraction: z.number(),
+  remainingPercent: z.number(),
+  usedPercent: z.number(),
+  resetTime: z.string().optional(),
+  description: z.string().optional(),
+})
+
+const AntigravityQuotaGroup = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  buckets: z.array(AntigravityQuotaBucket),
+})
+
+export const AntigravityUsageResponse = z
+  .object({
+    available: z.boolean(),
+    fetchedAt: z.number(),
+    description: z.string().optional(),
+    groups: z.array(AntigravityQuotaGroup),
+    error: z.string().optional(),
+    errorCode: z.enum(["not_installed", "not_authenticated", "timeout", "command_failed", "parse_failed"]).optional(),
+  })
+  .meta({ id: "AntigravityUsageResponse" })
+
+const CodexQuotaBucket = z.object({
+  id: z.string(),
+  name: z.string(),
+  window: z.string(),
+  remainingFraction: z.number(),
+  remainingPercent: z.number(),
+  usedPercent: z.number(),
+  resetTime: z.string().optional(),
+})
+
+const CodexQuotaGroup = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  planType: z.string().optional(),
+  buckets: z.array(CodexQuotaBucket),
+})
+
+export const CodexUsageResponse = z
+  .object({
+    available: z.boolean(),
+    fetchedAt: z.number(),
+    planType: z.string().optional(),
+    credits: z
+      .object({
+        hasCredits: z.boolean(),
+        unlimited: z.boolean(),
+        balance: z.string().optional(),
+      })
+      .optional(),
+    groups: z.array(CodexQuotaGroup),
+    error: z.string().optional(),
+    errorCode: z.enum(["not_installed", "not_authenticated", "timeout", "command_failed", "parse_failed"]).optional(),
+  })
+  .meta({ id: "CodexUsageResponse" })
+
 export const AccountMutationResponse = z
   .object({
     ok: z.boolean(),

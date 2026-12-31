@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import {
   ClaudeCodeUsageSection,
   clearClaudeCodeUsageCache,
+  formatClaudeExtraUsageAmount,
   formatClaudeExtraUsageSummary,
 } from "../../src/components/ClaudeCodeUsageSection"
 import type { ClaudeCodeUsageResult } from "../../src/lib/api-client"
@@ -48,7 +49,14 @@ describe("ClaudeCodeUsageSection", () => {
     clearClaudeCodeUsageCache()
   })
 
-  test("formats extra usage summary cleanly", () => {
+  test("formats extra usage amounts in minor currency units (USD cents vs zero-decimal JPY/KRW)", () => {
+    expect(formatClaudeExtraUsageAmount(1200, "USD")).toBe("$12.00")
+    expect(formatClaudeExtraUsageAmount(5000, "USD")).toBe("$50.00")
+    expect(formatClaudeExtraUsageAmount(2550, "EUR")).toBe("€25.50")
+    expect(formatClaudeExtraUsageAmount(1200, "JPY")).toBe("¥1200")
+    expect(formatClaudeExtraUsageAmount(10000, "KRW")).toBe("₩10000")
+    expect(formatClaudeExtraUsageAmount(1500, "CAD")).toBe("15.00 CAD")
+
     expect(formatClaudeExtraUsageSummary(undefined)).toBeNull()
     expect(formatClaudeExtraUsageSummary({ isEnabled: false })).toBeNull()
     expect(
@@ -59,7 +67,16 @@ describe("ClaudeCodeUsageSection", () => {
         utilization: 24,
         currency: "USD",
       }),
-    ).toBe("1200 / 5000 USD · 24%")
+    ).toBe("$12.00 / $50.00 · 24%")
+    expect(
+      formatClaudeExtraUsageSummary({
+        isEnabled: true,
+        usedCredits: 1200,
+        monthlyLimit: 5000,
+        utilization: 24,
+        currency: "JPY",
+      }),
+    ).toBe("¥1200 / ¥5000 · 24%")
   })
 
   test("renders quota groups, subscription badge, account email, extra usage, and supports force refresh", async () => {
@@ -138,7 +155,7 @@ describe("ClaudeCodeUsageSection", () => {
     expect(view.container.textContent).toContain("每周窗口")
     expect(view.container.textContent).toContain("剩余 35%")
     expect(view.container.textContent).toContain("Opus（7 天）")
-    expect(view.container.textContent).toContain("500 / 2000 USD · 25%")
+    expect(view.container.textContent).toContain("$5.00 / $20.00 · 25%")
 
     const refreshBtn = view.container.querySelector<HTMLButtonElement>('button[aria-label="刷新 Claude Code 额度"]')
     expect(refreshBtn).not.toBeNull()
@@ -148,6 +165,92 @@ describe("ClaudeCodeUsageSection", () => {
     await flushPromises()
 
     expect(requestedUrls).toEqual(["/api/usage/claude-code", "/api/usage/claude-code?refresh=1"])
+  })
+
+  test("clears cached success state when refresh reports unavailable and refetches after TTL expiry", async () => {
+    let fetchCount = 0
+    const availablePayload: ClaudeCodeUsageResult = {
+      available: true,
+      fetchedAt: Date.now(),
+      email: "old@example.com",
+      subscriptionType: "pro",
+      groups: [
+        {
+          name: "Claude 订阅额度",
+          buckets: [
+            {
+              id: "five_hour",
+              name: "5 小时窗口",
+              window: "5h",
+              remainingFraction: 0.9,
+              remainingPercent: 90,
+              usedPercent: 10,
+            },
+          ],
+        },
+      ],
+    }
+
+    globalThis.fetch = mock(async () => {
+      fetchCount += 1
+      if (fetchCount === 1) {
+        return Response.json(availablePayload)
+      }
+      return Response.json({
+        available: false,
+        fetchedAt: Date.now(),
+        groups: [],
+        errorCode: "not_authenticated",
+        error: "Claude Code CLI 尚未登录",
+      })
+    }) as unknown as typeof fetch
+
+    const view1 = render(<ClaudeCodeUsageSection />)
+    await flushPromises()
+    expect(view1.container.textContent).toContain("old@example.com")
+
+    // Trigger refresh which returns unavailable -> must clear stale module cache
+    const refreshBtn = view1.container.querySelector<HTMLButtonElement>('button[aria-label="刷新 Claude Code 额度"]')
+    act(() => {
+      refreshBtn?.click()
+    })
+    await flushPromises()
+    expect(view1.container.textContent).toContain("Claude Code CLI 尚未登录")
+
+    // Remounting after unavailable refresh must NOT display old@example.com and should fetch again
+    act(() => view1.root.unmount())
+    view1.container.remove()
+    mounted.pop()
+
+    const view2 = render(<ClaudeCodeUsageSection />)
+    await flushPromises()
+    expect(fetchCount).toBe(3)
+    expect(view2.container.textContent).not.toContain("old@example.com")
+    expect(view2.container.textContent).toContain("Claude Code CLI 尚未登录")
+
+    // Expired cache (> 60s old fetchedAt) triggers refetch on remount
+    clearClaudeCodeUsageCache()
+    fetchCount = 0
+    globalThis.fetch = mock(async () => {
+      fetchCount += 1
+      return Response.json({
+        ...availablePayload,
+        fetchedAt: fetchCount === 1 ? Date.now() - 120_000 : Date.now(),
+        email: fetchCount === 1 ? "stale@example.com" : "fresh@example.com",
+      })
+    }) as unknown as typeof fetch
+
+    const view3 = render(<ClaudeCodeUsageSection />)
+    await flushPromises()
+    expect(view3.container.textContent).toContain("stale@example.com")
+    act(() => view3.root.unmount())
+    view3.container.remove()
+    mounted.pop()
+
+    const view4 = render(<ClaudeCodeUsageSection />)
+    await flushPromises()
+    expect(fetchCount).toBe(2)
+    expect(view4.container.textContent).toContain("fresh@example.com")
   })
 
   test("renders calm or warning hints for not_installed, unsupported_auth, and token_expired", async () => {
