@@ -62,12 +62,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-latest
             os: darwin
             arch: arm64
             cli_artifact: fourth-spark-darwin-arm64
             eb_args: "--mac dmg --arm64"
-          - runner: macos-14
+          - runner: macos-latest
             os: darwin
             arch: x64
             cli_artifact: fourth-spark-darwin-x64

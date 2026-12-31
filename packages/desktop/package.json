@@ -3,7 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "description": "Fourth Spark desktop application (Electron shell for macOS, Linux & Windows WSL2)",
-  "author": "Fourth Spark Contributors",
+  "homepage": "https://github.com/kinminghao/fourth-spark",
+  "author": "Fourth Spark Contributors <maintainers@fourthspark.dev>",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "bun run scripts/bundle.ts",
