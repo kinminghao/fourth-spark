@@ -563,4 +563,47 @@ describe("useInboxStore", () => {
     expect(useInboxStore.getState().items.map((i) => i.sessionId)).toEqual(["s-fav"])
     expect(useInboxStore.getState().bookmarkedItems).toHaveLength(0)
   })
+
+  test("ignores non-bookmarked items leaked into bookmarked bucket response", async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString()
+      if (url.includes("bucket=bookmarked")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              makeItem({ sessionId: "s-fav", triageStatus: "bookmarked", bookmarkedAt: 5000 }),
+              makeItem({
+                itemKey: "peer~p2~pr:r1_pr_669",
+                itemType: "pr",
+                source: "pr",
+                sessionId: "",
+                triageStatus: "inbox",
+                bookmarkedAt: null,
+              }),
+              makeItem({
+                itemKey: "peer~p2~issue:r1_655",
+                itemType: "issue",
+                source: "issue",
+                sessionId: "",
+                triageStatus: "inbox",
+                bookmarkedAt: null,
+              }),
+            ],
+            counts: { inbox: 2, unread: 2, running: 0, bookmarked: 1, snoozed: 0, archived: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          items: [],
+          counts: { inbox: 0, unread: 0, running: 0, bookmarked: 1, snoozed: 0, archived: 0 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )
+    }) as typeof fetch
+
+    await useInboxStore.getState().loadInbox()
+    expect(useInboxStore.getState().bookmarkedItems.map((i) => i.itemKey)).toEqual(["session:s-fav"])
+  })
 })
