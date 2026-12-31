@@ -1,8 +1,18 @@
 import { execSync } from "node:child_process"
-import { chmodSync, existsSync, realpathSync, renameSync, unlinkSync } from "node:fs"
+import { createHash } from "node:crypto"
+import {
+  chmodSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs"
 import type { IncomingMessage } from "node:http"
 import { dirname, join } from "node:path"
-import { APP_VERSION } from "../lib/config"
+import { APP_VERSION } from "../lib/version"
 
 const REPO = "kinminghao/fourth-spark"
 
@@ -19,7 +29,76 @@ interface GithubRelease {
   assets: { name: string; browser_download_url: string }[]
 }
 
-type InstallMethod = "npm" | "manual"
+export type InstallMethod = "npm" | "manual"
+
+/**
+ * Parse a `SHA256SUMS.txt` file (standard `sha256sum` / `shasum -a 256` format)
+ * into a map of `filename -> lowercase sha256 hex`.
+ */
+export function parseSha256Sums(content: string): Map<string, string> {
+  const checksums = new Map<string, string>()
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith("#")) continue
+    const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line)
+    if (!match) continue
+    const hash = match[1].toLowerCase()
+    const rawName = match[2].trim().replace(/^\.\//, "")
+    checksums.set(rawName, hash)
+  }
+  return checksums
+}
+
+/**
+ * Stream-compute the SHA-256 hex digest of a local file.
+ */
+export async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    const hash = createHash("sha256")
+    const stream = createReadStream(filePath)
+    stream.on("data", (chunk) => hash.update(chunk))
+    stream.on("end", () => resolvePromise(hash.digest("hex")))
+    stream.on("error", reject)
+  })
+}
+
+export interface ChecksumVerifyResult {
+  verified: boolean
+  expected?: string
+  actual?: string
+}
+
+/**
+ * Verify a downloaded release archive against `SHA256SUMS.txt`.
+ * - If `checksumsText` is `null` (legacy release without `SHA256SUMS.txt`),
+ *   emits a warning and returns `{ verified: false }`.
+ * - If `checksumsText` is provided, the target `assetName` MUST be present and
+ *   its SHA-256 digest MUST match, otherwise throws an error.
+ */
+export async function verifyArchiveChecksum(
+  archivePath: string,
+  assetName: string,
+  checksumsText: string | null,
+  options: { onWarn?: (msg: string) => void } = {},
+): Promise<ChecksumVerifyResult> {
+  if (checksumsText === null) {
+    options.onWarn?.("Warning: SHA256SUMS.txt not found in release; skipping SHA-256 verification.")
+    return { verified: false }
+  }
+
+  const checksums = parseSha256Sums(checksumsText)
+  const expected = checksums.get(assetName)
+  if (!expected) {
+    throw new Error(`SHA-256 verification failed: "${assetName}" not found in SHA256SUMS.txt`)
+  }
+
+  const actual = (await computeFileSha256(archivePath)).toLowerCase()
+  if (actual !== expected) {
+    throw new Error(`SHA-256 checksum mismatch for ${assetName}: expected ${expected}, got ${actual}`)
+  }
+
+  return { verified: true, expected, actual }
+}
 
 export async function upgradeCommand(args: string[]): Promise<void> {
   const force = args.includes("--force")
@@ -84,36 +163,63 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 
   const binaryPath = realpathSync(process.execPath)
   const binaryDir = dirname(binaryPath)
-  const tmpFile = join(binaryDir, `_upgrade.${ext}`)
+  const tmpFile = join(binaryDir, `_upgrade-${process.pid}-${Date.now()}.${ext}`)
+  const extractDir = join(binaryDir, `_upgrade-extract-${process.pid}-${Date.now()}`)
   const backupPath = `${binaryPath}.bak`
 
-  console.log(`Downloading ${latest.tag_name} for ${key}...`)
-  await downloadFile(asset.browser_download_url, tmpFile)
-
-  console.log("Replacing binary...")
   try {
-    if (existsSync(backupPath)) unlinkSync(backupPath)
-    renameSync(binaryPath, backupPath)
+    console.log(`Downloading ${latest.tag_name} for ${key}...`)
+    await downloadFile(asset.browser_download_url, tmpFile)
 
+    const checksumAsset = latest.assets.find((a) => a.name === "SHA256SUMS.txt")
+    const checksumsText = checksumAsset ? await fetchText(checksumAsset.browser_download_url) : null
+    const verifyResult = await verifyArchiveChecksum(tmpFile, assetName, checksumsText, {
+      onWarn: (msg) => console.warn(msg),
+    })
+    if (verifyResult.verified) {
+      console.log(`SHA-256 verified (${verifyResult.actual?.slice(0, 12)}...)`)
+    }
+
+    console.log("Replacing binary...")
+    mkdirSync(extractDir, { recursive: true })
     if (isWindows) {
-      execSync(`powershell -Command "Expand-Archive -Path '${tmpFile}' -DestinationPath '${binaryDir}' -Force"`)
+      execSync(`powershell -Command "Expand-Archive -Path '${tmpFile}' -DestinationPath '${extractDir}' -Force"`)
     } else {
-      execSync(`tar xzf "${tmpFile}" -C "${binaryDir}"`, { stdio: "pipe" })
-      chmodSync(binaryPath, 0o755)
+      execSync(`tar xzf "${tmpFile}" -C "${extractDir}"`, { stdio: "pipe" })
     }
 
-    unlinkSync(backupPath)
-  } catch (err) {
-    console.error("Upgrade failed, rolling back...")
-    if (existsSync(backupPath)) {
-      try {
-        renameSync(backupPath, binaryPath)
-      } catch {}
+    const binName = isWindows ? "fourth-spark.exe" : "fourth-spark"
+    const extractedBin = join(extractDir, binName)
+    if (!existsSync(extractedBin)) {
+      throw new Error(`Extracted archive does not contain ${binName}`)
     }
-    throw err
+    if (!isWindows) {
+      chmodSync(extractedBin, 0o755)
+    }
+
+    try {
+      if (existsSync(backupPath)) unlinkSync(backupPath)
+      renameSync(binaryPath, backupPath)
+      renameSync(extractedBin, binaryPath)
+      if (!isWindows) {
+        chmodSync(binaryPath, 0o755)
+      }
+      unlinkSync(backupPath)
+    } catch (err) {
+      console.error("Upgrade failed, rolling back...")
+      if (existsSync(backupPath)) {
+        try {
+          renameSync(backupPath, binaryPath)
+        } catch {}
+      }
+      throw err
+    }
   } finally {
     try {
-      unlinkSync(tmpFile)
+      rmSync(tmpFile, { force: true })
+    } catch {}
+    try {
+      rmSync(extractDir, { recursive: true, force: true })
     } catch {}
   }
 
@@ -123,6 +229,18 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 
 export function formatUpgradeCompleteMessage(latestVersion: string): string {
   return `Upgraded to ${latestVersion}. Restart the server to apply database migrations.`
+}
+
+async function fetchText(url: string): Promise<string> {
+  const res = await fetch(url, {
+    headers: { "User-Agent": "fourth-spark-upgrade" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!res.ok) {
+    throw new Error(`Failed to download SHA256SUMS.txt (HTTP ${res.status})`)
+  }
+  return res.text()
 }
 
 async function fetchLatestRelease(): Promise<GithubRelease | null> {
@@ -152,7 +270,7 @@ async function fetchLatestPreRelease(): Promise<GithubRelease | null> {
   }
 }
 
-function isNewer(latest: string, current: string): boolean {
+export function isNewer(latest: string, current: string): boolean {
   if (current === "dev" || !current.includes(".")) return true
   const [aMaj = 0, aMin = 0, aPat = 0] = latest.split(".").map(Number)
   const [bMaj = 0, bMin = 0, bPat = 0] = current.split(".").map(Number)
@@ -161,10 +279,13 @@ function isNewer(latest: string, current: string): boolean {
   return aPat > bPat
 }
 
-function detectInstallMethod(): InstallMethod {
-  if (process.env.FOURTH_SPARK_ASSETS_DIR?.trim()) return "npm"
+export function detectInstallMethod(
+  env: Record<string, string | undefined> = process.env,
+  execPath: string = process.execPath,
+): InstallMethod {
+  if (env.FOURTH_SPARK_ASSETS_DIR?.trim()) return "npm"
   try {
-    const real = realpathSync(process.execPath)
+    const real = realpathSync(execPath)
     if (real.includes("node_modules")) return "npm"
   } catch {}
   return "manual"

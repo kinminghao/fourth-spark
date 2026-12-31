@@ -4,13 +4,22 @@ import { resolve } from "node:path"
 import { apiReference } from "@scalar/hono-api-reference"
 import { Hono } from "hono"
 import { getDataDir } from "./cli/log-path"
+import { clearRuntimeState, type RuntimeDbMode, resolveConnectHost, writeRuntimeState } from "./cli/runtime-state"
 import { initRegistry } from "./core/registry"
 import { type EmbeddedPgProgressEvent, type EmbeddedPostgresHandle, startEmbeddedPostgres } from "./db/embedded-pg"
 import { closeDb, initDb } from "./db/index"
 import { DatabaseDowngradeError, runMigrations } from "./db/migrate"
 import { ensureCommanderWorkspace } from "./lib/commander-service"
-import { getBindHost, getServerPort, setServerPort } from "./lib/config"
+import { APP_VERSION, getBindHost, getServerPort, setServerPort } from "./lib/config"
 import { startDelegationMonitor, stopDelegationMonitor } from "./lib/delegation-service"
+import {
+  attachDesktopStdinController,
+  classifyDesktopErrorCode,
+  type DesktopEventPayload,
+  type DesktopStdinController,
+  emitDesktopEvent,
+  mapEmbeddedPgProgressToDesktopEvent,
+} from "./lib/desktop-protocol"
 import { acquireInstanceLock, type InstanceLock } from "./lib/instance-lock"
 import { qualifyRemoteRepoPayload } from "./lib/peers/federation"
 import { isPeerForwardedRequest, peerManager } from "./lib/peers/peer-manager"
@@ -66,17 +75,32 @@ export interface StartServerOptions {
   dataDir?: string
   databaseUrl?: string
   managedByDesktop?: boolean
+  noUpdateCheck?: boolean
   skipSignalHandlers?: boolean
   onPgProgress?: (event: EmbeddedPgProgressEvent) => void
+  desktopStdin?: NodeJS.ReadableStream
+  desktopStdout?: (line: string) => void
 }
 
 export interface RunningServer {
   port: number
   host?: string
-  dbMode: "external" | "embedded"
+  dbMode: RuntimeDbMode
   pgPort?: number
+  pgPid?: number
   databaseUrl: string
   stop: (signal?: string) => Promise<void>
+}
+
+function parsePgUrlHostPort(urlStr: string): { host: string | null; port: number | null } {
+  try {
+    const parsed = new URL(urlStr)
+    const host = parsed.hostname || null
+    const port = parsed.port ? Number.parseInt(parsed.port, 10) : 5432
+    return { host, port: Number.isInteger(port) ? port : null }
+  } catch {
+    return { host: null, port: null }
+  }
 }
 
 export function createApp(): Hono {
@@ -231,19 +255,26 @@ export function createApp(): Hono {
  * 2. Resolve DB mode: external DATABASE_URL or managed embedded PG 16
  * 3. initDb(effectiveUrl) -> runMigrations(effectiveUrl) (blocks on DatabaseDowngradeError)
  * 4. seedSystemAgents(), ensureCommanderWorkspace(), initRegistry()
- * 5. Bun.serve -> setServerPort(actualPort) -> initRuntimeProviders(actualPort) -> update lock
- * 6. runtimeManager.startAll(), schedulers, peerManager.start()
+ * 5. Bun.serve -> setServerPort(actualPort) -> initRuntimeProviders(actualPort) -> write runtime.json & update lock
+ * 6. runtimeManager.startAll(), schedulers, peerManager.start() -> emit desktop ready frame
  *
- * Shutdown executes in exact reverse order, terminating embedded PG via SIGINT (Fast Shutdown).
+ * Shutdown executes in exact reverse order, terminating embedded PG via SIGINT (Fast Shutdown)
+ * and removing runtime.json.
  */
 export async function startServer(options: StartServerOptions = {}): Promise<RunningServer> {
+  const startedAt = Date.now()
+  const managedByDesktop = Boolean(options.managedByDesktop || process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1")
+
   if (options.dataDir) {
     process.env.FOURTH_SPARK_DATA_DIR = resolve(options.dataDir)
     reconfigureLogger()
   }
-  if (options.managedByDesktop) {
+  if (managedByDesktop) {
     process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = "1"
     reconfigureLogger()
+  }
+  if (options.noUpdateCheck || managedByDesktop) {
+    process.env.FOURTH_SPARK_NO_UPDATE_CHECK = "1"
   }
   if (options.databaseUrl) {
     process.env.DATABASE_URL = options.databaseUrl
@@ -252,6 +283,26 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
   const requestedPort = options.port ?? getServerPort()
   const bindHost = options.host ?? getBindHost()
   const dataDir = getDataDir()
+  const runtimeEnv: Record<string, string | undefined> = { ...process.env, FOURTH_SPARK_DATA_DIR: dataDir }
+
+  let errorEmitted = false
+  let stoppingEmitted = false
+
+  const emitDesktop = (event: DesktopEventPayload): void => {
+    if (!managedByDesktop) return
+    emitDesktopEvent(event, options.desktopStdout)
+  }
+
+  const emitFatalDesktopError = (err: unknown): void => {
+    if (!managedByDesktop || errorEmitted) return
+    errorEmitted = true
+    emitDesktop({
+      type: "error",
+      code: classifyDesktopErrorCode(err),
+      fatal: true,
+      message: err instanceof Error ? err.message : String(err),
+    })
+  }
 
   // Step 1: Acquire single-instance lock BEFORE starting embedded PostgreSQL.
   let instanceLock: InstanceLock
@@ -262,6 +313,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     })
   } catch (err) {
     logger.fatal({ err }, "startup blocked by instance lock")
+    emitFatalDesktopError(err)
     throw err
   }
 
@@ -270,11 +322,22 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
   let schedulersStarted = false
   let runtimesStarted = false
   let shutdownPromise: Promise<void> | null = null
+  let desktopStdinController: DesktopStdinController | null = null
 
   const stopAll = async (signal = "STOP", keepOpencode = false): Promise<void> => {
     if (shutdownPromise) return shutdownPromise
     shutdownPromise = (async () => {
       logger.info({ signal }, "shutting down fourth-spark server")
+
+      if (managedByDesktop && !stoppingEmitted && signal !== "STARTUP_FAILED") {
+        stoppingEmitted = true
+        emitDesktop({ type: "stopping", reason: signal })
+      }
+
+      if (desktopStdinController) {
+        desktopStdinController.detach()
+        desktopStdinController = null
+      }
 
       if (schedulersStarted) {
         stopSyncScheduler()
@@ -309,37 +372,80 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
         embeddedPg = null
       }
 
+      clearRuntimeState(process.pid, runtimeEnv)
       await instanceLock.release().catch(() => undefined)
     })()
     return shutdownPromise
   }
 
-  try {
-    logger.info({ requestedPort, dataDir }, "fourth-spark server starting")
+  if (managedByDesktop && (options.desktopStdin || !options.skipSignalHandlers)) {
+    desktopStdinController = attachDesktopStdinController({
+      stdin: options.desktopStdin,
+      onShutdown: (reason) => {
+        void stopAll(reason).finally(() => {
+          if (!options.skipSignalHandlers) {
+            process.exit(0)
+          }
+        })
+      },
+      onInvalidLine: (line) => {
+        logger.debug({ line }, "ignoring unrecognized desktop stdin message")
+      },
+    })
+  }
 
-    // Step 2: Resolve database mode (external vs managed embedded PG 16).
+  if (!options.skipSignalHandlers) {
+    const handleSignal = (signal: string) => {
+      void stopAll(signal).finally(() => process.exit(0))
+    }
+    process.once("SIGINT", () => handleSignal("SIGINT"))
+    process.once("SIGTERM", () => handleSignal("SIGTERM"))
+    process.once("SIGHUP", () => {
+      logger.info("SIGHUP received (bun --watch) — keeping opencode processes alive")
+      void stopAll("SIGHUP", true).finally(() => process.exit(0))
+    })
+  }
+
+  try {
+    logger.info({ requestedPort, dataDir, managedByDesktop }, "fourth-spark server starting")
+
+    // Step 2: Resolve database mode (external/docker DATABASE_URL vs managed embedded PG 16).
     const explicitUrl = options.databaseUrl?.trim() || process.env.DATABASE_URL?.trim()
-    let dbMode: "external" | "embedded"
+    let dbMode: RuntimeDbMode
     let effectiveUrl: string
     let pgPort: number | undefined
+    let dbHost: string | null = null
+    let dbVersion: string | null = null
 
     if (explicitUrl) {
-      dbMode = "external"
+      dbMode = process.env.FOURTH_SPARK_DB_MODE === "docker" ? "docker" : "external"
       effectiveUrl = explicitUrl
+      const parsedDb = parsePgUrlHostPort(explicitUrl)
+      dbHost = parsedDb.host
+      if (parsedDb.port !== null) pgPort = parsedDb.port
       logger.info({ dbMode }, "using external PostgreSQL from DATABASE_URL")
     } else {
       dbMode = "embedded"
       embeddedPg = await startEmbeddedPostgres({
         dataDir,
-        onProgress: options.onPgProgress,
+        onProgress: (ev) => {
+          options.onPgProgress?.(ev)
+          if (managedByDesktop) {
+            const desktopPhase = mapEmbeddedPgProgressToDesktopEvent(ev)
+            if (desktopPhase) emitDesktop(desktopPhase)
+          }
+        },
       })
       pgPort = embeddedPg.port
+      dbHost = embeddedPg.host
+      dbVersion = embeddedPg.version
       effectiveUrl = embeddedPg.connectionUrl
       process.env.DATABASE_URL = effectiveUrl
       logger.info({ dbMode, pgPort, pgPid: embeddedPg.pid }, "embedded PostgreSQL started")
     }
 
     // Step 3: Initialize DB pool & apply schema migrations.
+    emitDesktop({ type: "phase", phase: "migrate", message: "Applying database migrations..." })
     initDb(effectiveUrl)
 
     const drizzleConfigPath = resolve("./drizzle.config.ts")
@@ -387,7 +493,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       logger.warn({ err }, "failed to initialize commander workspace — will retry on demand")
     }
 
-    // Step 5: Bind HTTP server, obtain actual port, wire runtime providers & update lock.
+    // Step 5: Bind HTTP server, obtain actual port, wire runtime providers & persist runtime.json.
+    emitDesktop({ type: "phase", phase: "http_start", message: "Starting HTTP server..." })
     const app = createApp()
     httpServer = Bun.serve<WsClientData>({
       port: requestedPort,
@@ -417,29 +524,54 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       ...(bindHost ? { host: bindHost } : {}),
     })
 
+    const storedHost = bindHost ?? "0.0.0.0"
+    writeRuntimeState(
+      {
+        pid: process.pid,
+        port: actualPort,
+        host: storedHost,
+        version: APP_VERSION,
+        dbMode,
+        pgPort: pgPort ?? null,
+        pgPid: embeddedPg?.pid ?? null,
+        startedAt,
+      },
+      runtimeEnv,
+    )
+
     logger.info({ port: actualPort, dbMode, ...(pgPort ? { pgPort } : {}) }, "HTTP server ready")
 
     // Step 6: Start runtime processes, schedulers, and peer federation.
-    await runtimeManager.startAll()
-    runtimesStarted = true
-    logger.info("all repos initialized")
+    if (!shutdownPromise) {
+      await runtimeManager.startAll()
+      runtimesStarted = true
+      logger.info("all repos initialized")
+    }
 
-    startSyncScheduler()
-    startScheduledTaskEngine()
-    startDelegationMonitor()
-    initAssetSyncHooks()
-    await peerManager.start()
-    schedulersStarted = true
+    if (!shutdownPromise) {
+      startSyncScheduler()
+      startScheduledTaskEngine()
+      startDelegationMonitor()
+      initAssetSyncHooks()
+      await peerManager.start()
+      schedulersStarted = true
+    }
 
-    if (!options.skipSignalHandlers) {
-      const handleSignal = (signal: string) => {
-        void stopAll(signal).finally(() => process.exit(0))
-      }
-      process.once("SIGINT", () => handleSignal("SIGINT"))
-      process.once("SIGTERM", () => handleSignal("SIGTERM"))
-      process.once("SIGHUP", () => {
-        logger.info("SIGHUP received (bun --watch) — keeping opencode processes alive")
-        void stopAll("SIGHUP", true).finally(() => process.exit(0))
+    if (managedByDesktop && !shutdownPromise) {
+      const connectHost = resolveConnectHost(bindHost)
+      emitDesktop({
+        type: "ready",
+        version: APP_VERSION,
+        pid: process.pid,
+        host: connectHost,
+        port: actualPort,
+        url: `http://${connectHost}:${actualPort}`,
+        db: {
+          mode: dbMode,
+          host: dbHost,
+          port: pgPort ?? null,
+          version: dbVersion,
+        },
       })
     }
 
@@ -448,10 +580,12 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       ...(bindHost ? { host: bindHost } : {}),
       dbMode,
       ...(pgPort !== undefined ? { pgPort } : {}),
+      ...(embeddedPg ? { pgPid: embeddedPg.pid } : {}),
       databaseUrl: effectiveUrl,
       stop: (signal?: string) => stopAll(signal),
     }
   } catch (err) {
+    emitFatalDesktopError(err)
     await stopAll("STARTUP_FAILED").catch(() => undefined)
     throw err
   }

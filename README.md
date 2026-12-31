@@ -13,15 +13,22 @@ Fourth Spark 把所有仓库、会话、Issue、PR 与多台设备收拢到同�
 
 ## 快速开始
 
-```bash
-npm install -g fourth-spark    # 自动下载对应平台二进制
+**零 Node.js / npm、零 Docker** 一键安装（支持 macOS / Linux / Windows WSL）：
 
-fourth-spark start              # 拉起 PostgreSQL + 后台启动
+```bash
+curl -fsSL https://raw.githubusercontent.com/kinminghao/fourth-spark/main/scripts/install.sh | bash
+
+fourth-spark start
 ```
 
 访问 **http://localhost:3000**，注册你的第一个仓库即可开始（首次进入会启动交互式新手引导）。
 
-> 前置依赖：[Docker](https://docs.docker.com/get-docker/)（用于 PostgreSQL），以及至少一个已安装的 Agent CLI：[OpenCode](https://opencode.ai/)、[Claude Code](https://docs.anthropic.com/en/docs/claude-code)、Antigravity (`agy`) 或 [Codex](https://github.com/openai/codex) (`codex`)。
+- **全自包含单二进制**：前端页面与数据库迁移均已内嵌至单个 `fourth-spark` 二进制；首次启动自动下载校验并托管 **嵌入式 PostgreSQL 16**（数据目录 `~/.fourth-spark/pg/data/16`），无需安装 Docker。
+- **Linux / Windows WSL 命令行体验**：在 WSL 中执行 `fourth-spark start` 后，Windows 浏览器直接访问 `http://localhost:3000` 即可使用。
+- **老版本 Docker 数据迁移**：如果此前通过 Docker 运行过 Fourth Spark，执行 `fourth-spark db migrate-from-docker` 即可无损迁移旧数据到嵌入式 PostgreSQL 16。
+- **可选外置数据库 / npm 安装**：如需连接外部 PostgreSQL，设置 `DATABASE_URL` 即可自动切换外置模式；也可以通过 `npm install -g fourth-spark` 安装（详见 [部署运维](docs/deployment.md)）。
+
+> 唯一强依赖：`git`；以及按需安装至少一个 Agent CLI：[OpenCode](https://opencode.ai/)、[Claude Code](https://docs.anthropic.com/en/docs/claude-code)、Antigravity (`agy`) 或 [Codex](https://github.com/openai/codex) (`codex`)（未安装时服务仍可正常启动，可在「系统设置 → 执行引擎」中查看引导）。
 
 ## 核心能力
 
@@ -90,12 +97,17 @@ Server (Bun + Hono :3000)
 ## CLI
 
 ```
-fourth-spark                    前台启动（Ctrl-C 停止，自动检查更新）
-fourth-spark serve              同上（显式子命令）
-fourth-spark start [--port N]   后台启动（含 PostgreSQL，默认端口 3000）
-fourth-spark stop               停止所有服务
-fourth-spark status             查看运行状态
-fourth-spark upgrade [--canary] [--force]  检查并更新到最新版本
+fourth-spark [serve]            前台启动（含嵌入式 PG 16，Ctrl-C 优雅停机）
+  --port PORT                   指定监听端口（支持 0 自动分配空闲端口）
+  --host HOST                   指定绑定地址（如 127.0.0.1）
+  --data-dir DIR                指定数据目录（默认 ~/.fourth-spark）
+  --no-update-check             跳过更新检查
+  --managed-by-desktop          桌面壳受管模式（NDJSON 握手协议 + stdin 生命周期管理）
+fourth-spark start [options]    后台启动（托管嵌入式 PG 16，支持 --port/--host/--data-dir）
+fourth-spark stop               优雅停止后台服务与嵌入式 PG 16
+fourth-spark status             查看服务、API 真实端口、数据库与日志状态
+fourth-spark upgrade [--canary] [--force]  SHA-256 校验并升级到最新版本
+fourth-spark db migrate-from-docker        从旧 Docker 容器无损迁移数据到嵌入式 PG 16
 ```
 
 ## 技术栈

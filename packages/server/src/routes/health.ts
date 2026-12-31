@@ -4,32 +4,58 @@ import { runtimeManager } from "../lib/process-manager"
 
 const REPO = "kinminghao/fourth-spark"
 const CACHE_TTL = 3600_000
+const FAST_UPDATE_BUDGET_MS = 400
 
 let cachedLatest: { version: string; fetchedAt: number } | null = null
+let inflightRefresh: Promise<string | null> | null = null
 
-async function getLatestVersion(): Promise<string | null> {
+function shouldSkipUpdateCheck(): boolean {
+  return process.env.FOURTH_SPARK_NO_UPDATE_CHECK === "1" || process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1"
+}
+
+function refreshLatestVersion(): Promise<string | null> {
+  if (inflightRefresh) return inflightRefresh
+  inflightRefresh = (async () => {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+        headers: { "User-Agent": "fourth-spark" },
+        signal: AbortSignal.timeout(5_000),
+      })
+      if (!res.ok) return cachedLatest?.version ?? null
+      const data = (await res.json()) as { tag_name: string }
+      const version = data.tag_name.replace(/^v/, "")
+      cachedLatest = { version, fetchedAt: Date.now() }
+      return version
+    } catch {
+      return cachedLatest?.version ?? null
+    } finally {
+      inflightRefresh = null
+    }
+  })()
+  return inflightRefresh
+}
+
+async function getLatestVersion(fast = false): Promise<string | null> {
+  if (fast || shouldSkipUpdateCheck()) {
+    return cachedLatest?.version ?? null
+  }
   if (cachedLatest && Date.now() - cachedLatest.fetchedAt < CACHE_TTL) {
     return cachedLatest.version
   }
-  try {
-    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-      headers: { "User-Agent": "fourth-spark" },
-      signal: AbortSignal.timeout(5_000),
-    })
-    if (!res.ok) return cachedLatest?.version ?? null
-    const data = (await res.json()) as { tag_name: string }
-    const version = data.tag_name.replace(/^v/, "")
-    cachedLatest = { version, fetchedAt: Date.now() }
-    return version
-  } catch {
-    return cachedLatest?.version ?? null
-  }
+  const refreshPromise = refreshLatestVersion()
+  return Promise.race([
+    refreshPromise,
+    new Promise<string | null>((resolve) =>
+      setTimeout(() => resolve(cachedLatest?.version ?? null), FAST_UPDATE_BUDGET_MS),
+    ),
+  ])
 }
 
 export const health = new Hono()
 
 health.get("/", async (c) => {
-  const latestVersion = await getLatestVersion()
+  const fast = c.req.query("fast") === "1"
+  const latestVersion = await getLatestVersion(fast)
   return c.json({ status: "ok", version: APP_VERSION, latestVersion })
 })
 
