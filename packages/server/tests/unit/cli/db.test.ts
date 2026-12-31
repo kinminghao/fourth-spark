@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PassThrough } from "node:stream"
 import {
+  analyzePgRestoreStderr,
+  assertSafePgCliArg,
   assertValidDockerContainerName,
   buildDockerDumpArgs,
   buildPgRestoreArgs,
@@ -14,10 +17,13 @@ import {
   migrateFromDockerCommand,
   parseMigrateEventLine,
   parseMigrateFromDockerArgs,
+  STAGING_MIGRATE_DB,
+  SWAP_OLD_DB,
 } from "../../../src/cli/db"
 import type { EmbeddedPostgresHandle } from "../../../src/db/embedded-pg"
 import { DatabaseDowngradeError } from "../../../src/db/migrate"
 import { InstanceLockError } from "../../../src/lib/instance-lock"
+import { logger } from "../../../src/middleware/logger"
 
 const tempDirs: string[] = []
 
@@ -68,8 +74,8 @@ afterEach(() => {
   }
 })
 
-describe("cli/db argument parsing & NDJSON protocol helpers", () => {
-  test("parses flags including --json and --from-url and rejects option injection", () => {
+describe("cli/db argument parsing, allowlist & NDJSON protocol helpers", () => {
+  test("parses flags including --json and --from-url, blocks option injection on container/user/db, and redacts unknown args", () => {
     const parsed = parseMigrateFromDockerArgs([
       "--container=legacy-db",
       "--data-dir",
@@ -97,8 +103,22 @@ describe("cli/db argument parsing & NDJSON protocol helpers", () => {
 
     expect(() => assertValidDockerContainerName("--privileged")).toThrow(MigrateError)
     expect(() => parseMigrateFromDockerArgs(["--container", "-rm"])).toThrow(MigrateError)
+    expect(() => parseMigrateFromDockerArgs(["--user", "-evil"])).toThrow(MigrateError)
+    expect(() => parseMigrateFromDockerArgs(["--db", "--drop"])).toThrow(MigrateError)
+    expect(() => assertSafePgCliArg("--user", "bad user")).toThrow(MigrateError)
     expect(() => parseMigrateFromDockerArgs(["--unknown-flag"])).toThrow(MigrateError)
     expect(() => parseMigrateFromDockerArgs(["--container"])).toThrow(MigrateError)
+
+    // P2-2: Unknown arg containing URL credentials MUST be redacted even without --json
+    try {
+      parseMigrateFromDockerArgs(["--weird=postgresql://admin:LeakSecret88@db.host/app"])
+      expect.unreachable("should have thrown")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("INVALID_ARGS")
+      expect((err as Error).message).not.toContain("LeakSecret88")
+      expect((err as Error).message).toContain("***")
+    }
 
     // Invalid --from-url must redact credentials in error message
     try {
@@ -111,18 +131,52 @@ describe("cli/db argument parsing & NDJSON protocol helpers", () => {
     }
   })
 
-  test("formats and parses __FOURTH_SPARK_MIGRATE__ NDJSON frames", () => {
+  test("P0-2: analyzePgRestoreStderr enforces strict benign allowlist and flags COPY failed or DDL errors as fatal", () => {
+    const benignOnly = analyzePgRestoreStderr(`
+pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"
+Command was: SET transaction_timeout = 0;
+pg_restore: error: could not execute query: ERROR:  must be owner of extension plpgsql
+Command was: COMMENT ON EXTENSION plpgsql IS 'PL/pgSQL procedural language';
+pg_restore: warning: errors ignored on restore: 2
+`)
+    expect(benignOnly.fatalErrors).toEqual([])
+    expect(benignOnly.benignErrors).toHaveLength(2)
+    expect(benignOnly.summaryIgnoredCount).toBe(2)
+
+    const mixedWithCopyFailure = analyzePgRestoreStderr(`
+pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"
+Command was: SET transaction_timeout = 0;
+pg_restore: error: COPY failed for table "messages": ERROR:  invalid input syntax for type json
+CONTEXT:  COPY messages, line 42, column content: "{bad"
+pg_restore: warning: errors ignored on restore: 2
+`)
+    expect(mixedWithCopyFailure.benignErrors).toHaveLength(1)
+    expect(mixedWithCopyFailure.fatalErrors).toHaveLength(1)
+    expect(mixedWithCopyFailure.fatalErrors[0]).toContain('COPY failed for table "messages"')
+
+    const indexFailure = analyzePgRestoreStderr(`
+pg_restore: error: could not execute query: ERROR:  could not create unique index "users_email_idx"
+DETAIL:  Key (email)=(a@b.com) is duplicated.
+pg_restore: warning: errors ignored on restore: 1
+`)
+    expect(indexFailure.fatalErrors).toHaveLength(1)
+    expect(indexFailure.benignErrors).toEqual([])
+  })
+
+  test("formats and parses __FOURTH_SPARK_MIGRATE__ NDJSON frames including preMigrateBackupPath", () => {
     const line = formatMigrateEventLine({
-      type: "progress",
-      step: "docker_start",
-      message: "Starting stopped container",
+      type: "error",
+      errorCode: "RESTORE_FAILED",
+      message: "restore failed",
+      preMigrateBackupPath: "/tmp/pre-docker-migrate.dump",
     })
     expect(line.startsWith(MIGRATE_EVENT_PREFIX)).toBe(true)
     expect(parseMigrateEventLine(line)).toEqual({
       protocol: 1,
-      type: "progress",
-      step: "docker_start",
-      message: "Starting stopped container",
+      type: "error",
+      errorCode: "RESTORE_FAILED",
+      message: "restore failed",
+      preMigrateBackupPath: "/tmp/pre-docker-migrate.dump",
     })
 
     expect(parseMigrateEventLine("plain stdout line")).toBeNull()
@@ -144,28 +198,31 @@ describe("cli/db argument parsing & NDJSON protocol helpers", () => {
       "-Fc",
       "fourth_spark",
     ])
-    expect(buildPgRestoreArgs("postgresql://fourth_spark@127.0.0.1:55432/fourth_spark", "/tmp/snap.dump")).toEqual([
+    expect(
+      buildPgRestoreArgs("postgresql://fourth_spark@127.0.0.1:55432/fourth_spark_migrate_tmp", "/tmp/snap.dump"),
+    ).toEqual([
       "--no-owner",
       "--no-privileges",
       "-d",
-      "postgresql://fourth_spark@127.0.0.1:55432/fourth_spark",
+      "postgresql://fourth_spark@127.0.0.1:55432/fourth_spark_migrate_tmp",
       "/tmp/snap.dump",
     ])
   })
 })
 
 describe("cli/db migrateFromDockerCommand", () => {
-  test("auto-starts stopped Docker container, polls pg_isready, dumps, stops it in finally, backs up current DB, recreates DB, restores, and runs runMigrations in order", async () => {
+  test("auto-starts stopped Docker container, polls pg_isready, dumps, stops it in finally, backs up current DB, restores into staging DB, runs runMigrations, verifies, and atomically swaps", async () => {
     const dataDir = makeTempDir()
     const callOrder: string[] = []
     const stdoutLines: string[] = []
     const stderrLines: string[] = []
     let readyAttempts = 0
-    let targetListCalls = 0
     let currentTime = 1_700_000_000_000
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
 
     const deps: Partial<MigrateFromDockerDeps> = {
       env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
       stdoutWrite: (chunk) => stdoutLines.push(chunk),
       stderrWrite: (chunk) => stderrLines.push(chunk),
       nowFn: () => currentTime,
@@ -173,30 +230,37 @@ describe("cli/db migrateFromDockerCommand", () => {
         currentTime += ms
       },
       acquireLockFn: createFakeLock(callOrder),
-      execFileSyncFn: (file, args) => {
-        callOrder.push(`${file}:${args.slice(0, 3).join(" ")}`)
-        if (file === "docker" && args[0] === "inspect") {
-          return "false\n"
-        }
-        if (file === "docker" && args[0] === "start") {
-          return "fourth-spark-db\n"
-        }
-        if (file === "docker" && args[0] === "exec" && args[2] === "pg_isready") {
-          readyAttempts++
-          if (readyAttempts < 2) {
-            throw new Error("accepting connections: not yet")
+      execCommandFn: async (file, args) => {
+        if (file === "docker") {
+          callOrder.push(`${file}:${args.slice(0, 3).join(" ")}`)
+          if (args[0] === "inspect") return { status: 0, stdout: "false\n", stderr: "" }
+          if (args[0] === "start") return { status: 0, stdout: "fourth-spark-db\n", stderr: "" }
+          if (args[0] === "exec" && args[2] === "pg_isready") {
+            readyAttempts++
+            if (readyAttempts < 2) {
+              return { status: 1, stdout: "", stderr: "not ready yet" }
+            }
+            return { status: 0, stdout: "accepting connections\n", stderr: "" }
           }
-          return "accepting connections\n"
+          if (args[0] === "exec" && args[2] === "psql") {
+            return { status: 0, stdout: "projects\nsessions\nusers\n", stderr: "" }
+          }
+          if (args[0] === "stop") return { status: 0, stdout: "fourth-spark-db\n", stderr: "" }
         }
-        if (file === "docker" && args[0] === "exec" && args[2] === "psql") {
-          return "projects\nsessions\nusers\n"
+        if (file.endsWith("pg_restore")) {
+          callOrder.push("pg_restore")
+          expect(args).toContain(stagingUrl)
+          // P0-2: Benign PG17 transaction_timeout warning with exit 1 should be allowed
+          return {
+            status: 1,
+            stdout: "",
+            stderr:
+              'pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"\nCommand was: SET transaction_timeout = 0;\npg_restore: warning: errors ignored on restore: 1\n',
+          }
         }
-        if (file === "docker" && args[0] === "stop") {
-          return "fourth-spark-db\n"
-        }
-        throw new Error(`unexpected execFileSync: ${file} ${args.join(" ")}`)
+        throw new Error(`unexpected execCommandFn: ${file} ${args.join(" ")}`)
       },
-      spawnDumpToFileFn: (file, args, destPath) => {
+      spawnDumpToFileFn: async (file, args, destPath) => {
         if (file === "docker") {
           callOrder.push("docker:dump")
           writeFileSync(destPath, "FAKE_DOCKER_DUMP_DATA")
@@ -207,35 +271,31 @@ describe("cli/db migrateFromDockerCommand", () => {
         }
         return { status: 0, stdout: "", stderr: "" }
       },
-      startEmbeddedPgFn: async () => {
+      startEmbeddedPgFn: async (opts) => {
         callOrder.push("pg.start")
+        expect(opts?.signal).toBeDefined()
         return createFakeEmbeddedPg(dataDir, callOrder)
       },
-      listTablesByUrlFn: async () => {
-        targetListCalls++
-        if (targetListCalls === 1) {
-          // Existing tables in current embedded DB -> triggers pre-migrate backup
+      listTablesByUrlFn: async (url) => {
+        if (url === "postgresql://fourth_spark@127.0.0.1:55432/fourth_spark") {
           return ["existing_table"]
         }
-        if (targetListCalls === 2) {
-          // Restored tables before runMigrations
-          return ["projects", "sessions", "users"]
-        }
-        // Final verification after runMigrations adds a new v0.22 table
+        expect(url).toBe(stagingUrl)
         return ["new_feature_table", "projects", "sessions", "users"]
       },
-      recreateTargetDatabaseFn: async () => {
-        callOrder.push("db.recreate")
+      prepareStagingDatabaseFn: async (_pg, stagingDb) => {
+        callOrder.push(`db.prepare:${stagingDb}`)
+        return stagingUrl
       },
-      spawnSyncFn: (file, args) => {
-        callOrder.push("pg_restore")
-        expect(file).toEndWith("pg_restore")
-        expect(args.slice(0, 2)).toEqual(["--no-owner", "--no-privileges"])
-        return { status: 0, stdout: "", stderr: "" }
+      swapStagingDatabaseFn: async (_pg, stagingDb, swapOldDb) => {
+        callOrder.push(`db.swap:${stagingDb}->${swapOldDb}`)
+      },
+      cleanupStagingDatabaseFn: async () => {
+        callOrder.push("db.cleanup-staging")
       },
       runMigrationsFn: async (dbUrl, opts) => {
         callOrder.push("runMigrations")
-        expect(dbUrl).toBe("postgresql://fourth_spark@127.0.0.1:55432/fourth_spark")
+        expect(dbUrl).toBe(stagingUrl)
         expect(opts?.pgBinDir).toBe(join(dataDir, "pg-bin"))
         expect(opts?.dataDir).toBe(dataDir)
         return true
@@ -253,7 +313,6 @@ describe("cli/db migrateFromDockerCommand", () => {
     expect(report.preMigrateBackupPath ? existsSync(report.preMigrateBackupPath) : false).toBe(true)
     expect(existsSync(report.dumpPath)).toBe(true)
 
-    // Verify exact order: inspect -> start -> pg_isready x2 -> psql -> dump -> stop -> pg.start -> backup -> recreate -> pg_restore -> runMigrations -> pg.stop -> lock.release
     expect(callOrder).toEqual([
       "docker:inspect -f {{.State.Running}}",
       "docker:start fourth-spark-db",
@@ -264,9 +323,10 @@ describe("cli/db migrateFromDockerCommand", () => {
       "docker:stop fourth-spark-db",
       "pg.start",
       "embedded:pre-migrate-backup",
-      "db.recreate",
+      `db.prepare:${STAGING_MIGRATE_DB}`,
       "pg_restore",
       "runMigrations",
+      `db.swap:${STAGING_MIGRATE_DB}->${SWAP_OLD_DB}`,
       "pg.stop",
       "lock.release",
     ])
@@ -282,171 +342,432 @@ describe("cli/db migrateFromDockerCommand", () => {
     expect(frames.some((f) => f.type === "progress" && f.step === "docker_start")).toBe(true)
     expect(frames.at(-1)?.type).toBe("done")
     expect(frames.at(-1)?.report?.migrationsApplied).toBe(true)
-    expect(stderrLines).toEqual([])
+    // Benign pg_restore warning went to stderr (never polluted stdout)
+    expect(stderrLines.join("")).toContain("transaction_timeout")
   })
 
-  test("stops temporarily-started container in finally even when dump fails", async () => {
+  test("P0-2: pg_restore COPY failed MUST throw RESTORE_FAILED without swapping target DB", async () => {
     const dataDir = makeTempDir()
-    const dockerCmds: string[] = []
+    const events: string[] = []
     const stdoutLines: string[] = []
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
 
     const deps: Partial<MigrateFromDockerDeps> = {
       env: { FOURTH_SPARK_DATA_DIR: dataDir },
-      stdoutWrite: (chunk) => stdoutLines.push(chunk),
+      skipSignalHandlers: true,
+      stdoutWrite: (c) => stdoutLines.push(c),
       stderrWrite: () => {},
-      acquireLockFn: createFakeLock(),
-      execFileSyncFn: (_file, args) => {
-        dockerCmds.push(args[0])
-        if (args[0] === "inspect") return "false\n"
-        if (args[0] === "start") return "fourth-spark-db\n"
-        if (args[0] === "exec" && args[2] === "pg_isready") return "accepting\n"
-        if (args[0] === "exec" && args[2] === "psql") return "users\n"
-        if (args[0] === "stop") return "fourth-spark-db\n"
-        return ""
+      acquireLockFn: createFakeLock(events),
+      execCommandFn: async (file, args) => {
+        if (file === "docker" && args[0] === "inspect") return { status: 0, stdout: "true\n", stderr: "" }
+        if (file === "docker" && args[0] === "exec") return { status: 0, stdout: "messages\n", stderr: "" }
+        if (file.endsWith("pg_restore")) {
+          return {
+            status: 1,
+            stdout: "",
+            stderr:
+              'pg_restore: error: COPY failed for table "messages": ERROR:  invalid input syntax for type json\npg_restore: warning: errors ignored on restore: 1\n',
+          }
+        }
+        return { status: 0, stdout: "", stderr: "" }
       },
-      spawnDumpToFileFn: () => ({ status: 1, stdout: "", stderr: "pg_dump: connection refused" }),
-    }
-
-    await expect(migrateFromDockerCommand(["--data-dir", dataDir, "--json"], deps)).rejects.toThrow(MigrateError)
-    expect(dockerCmds).toContain("start")
-    expect(dockerCmds).toContain("stop")
-
-    const lastFrame = parseMigrateEventLine(stdoutLines.at(-1) ?? "")
-    expect(lastFrame?.type).toBe("error")
-    expect(lastFrame?.errorCode).toBe("DUMP_FAILED")
-  })
-
-  test("does NOT stop an already-running Docker container", async () => {
-    const dataDir = makeTempDir()
-    const dockerCmds: string[] = []
-
-    const deps: Partial<MigrateFromDockerDeps> = {
-      env: { FOURTH_SPARK_DATA_DIR: dataDir },
-      stdoutWrite: () => {},
-      stderrWrite: () => {},
-      acquireLockFn: createFakeLock(),
-      execFileSyncFn: (_file, args) => {
-        dockerCmds.push(args[0])
-        if (args[0] === "inspect") return "true\n"
-        if (args[0] === "exec" && args[2] === "psql") return "users\n"
-        throw new Error(`unexpected docker command: ${args.join(" ")}`)
-      },
-      spawnDumpToFileFn: (_file, _args, destPath) => {
+      spawnDumpToFileFn: async (_file, _args, destPath) => {
         writeFileSync(destPath, "DUMP_BYTES")
         return { status: 0, stdout: "", stderr: "" }
       },
-      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
-      listTablesByUrlFn: async () => ["users"],
-      recreateTargetDatabaseFn: async () => {},
-      spawnSyncFn: () => ({ status: 0, stdout: "", stderr: "" }),
-      runMigrationsFn: async () => false,
-    }
-
-    const report = await migrateFromDockerCommand(["--data-dir", dataDir], deps)
-    expect(report.autoStartedContainer).toBe(false)
-    expect(report.migrationsApplied).toBe(false)
-    expect(dockerCmds).not.toContain("start")
-    expect(dockerCmds).not.toContain("stop")
-  })
-
-  test("fails with VERIFICATION_FAILED when restored database is missing source tables", async () => {
-    const dataDir = makeTempDir()
-    const stdoutLines: string[] = []
-    let targetCalls = 0
-
-    const deps: Partial<MigrateFromDockerDeps> = {
-      env: { FOURTH_SPARK_DATA_DIR: dataDir },
-      stdoutWrite: (chunk) => stdoutLines.push(chunk),
-      stderrWrite: () => {},
-      acquireLockFn: createFakeLock(),
-      execFileSyncFn: (_file, args) => {
-        if (args[0] === "inspect") return "true\n"
-        if (args[0] === "exec" && args[2] === "psql") return "projects\nsessions\nusers\n"
-        return ""
+      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir, events),
+      listTablesByUrlFn: async () => ["existing_table"],
+      prepareStagingDatabaseFn: async () => stagingUrl,
+      swapStagingDatabaseFn: async () => {
+        events.push("db.swap")
       },
-      spawnDumpToFileFn: (_file, _args, destPath) => {
-        writeFileSync(destPath, "DUMP_BYTES")
-        return { status: 0, stdout: "", stderr: "" }
+      cleanupStagingDatabaseFn: async () => {
+        events.push("db.cleanup-staging")
       },
-      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
-      listTablesByUrlFn: async () => {
-        targetCalls++
-        if (targetCalls === 1) return []
-        return ["users"] // missing projects & sessions
+      runMigrationsFn: async () => {
+        events.push("runMigrations")
+        return true
       },
-      recreateTargetDatabaseFn: async () => {},
-      spawnSyncFn: () => ({ status: 0, stdout: "", stderr: "" }),
-      runMigrationsFn: async () => false,
     }
 
     try {
       await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], deps)
+      expect.unreachable("should throw RESTORE_FAILED")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("RESTORE_FAILED")
+      expect((err as Error).message).toContain("COPY failed")
+      expect((err as Error).message).toContain("pre-docker-migrate-")
+    }
+
+    // Target DB was NEVER swapped, staging DB cleaned up before PG stopped
+    expect(events).not.toContain("db.swap")
+    expect(events).not.toContain("runMigrations")
+    expect(events).toEqual(["db.cleanup-staging", "pg.stop", "lock.release"])
+
+    const lastFrame = parseMigrateEventLine(stdoutLines.at(-1) ?? "")
+    expect(lastFrame?.type).toBe("error")
+    expect(lastFrame?.errorCode).toBe("RESTORE_FAILED")
+    expect(lastFrame?.preMigrateBackupPath).toContain("pre-docker-migrate-")
+  })
+
+  test("P1-1: runMigrations failure leaves original fourth_spark untouched, cleans staging DB, and surfaces preMigrateBackupPath", async () => {
+    const dataDir = makeTempDir()
+    const events: string[] = []
+    const stdoutLines: string[] = []
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+
+    const deps: Partial<MigrateFromDockerDeps> = {
+      env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
+      stdoutWrite: (c) => stdoutLines.push(c),
+      stderrWrite: () => {},
+      acquireLockFn: createFakeLock(events),
+      execCommandFn: async (file, args) => {
+        if (file === "docker" && args[0] === "inspect") return { status: 0, stdout: "true\n", stderr: "" }
+        if (file === "docker" && args[0] === "exec") return { status: 0, stdout: "users\n", stderr: "" }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      spawnDumpToFileFn: async (_file, _args, destPath) => {
+        writeFileSync(destPath, "DUMP_BYTES")
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir, events),
+      listTablesByUrlFn: async () => ["existing_table"],
+      prepareStagingDatabaseFn: async () => stagingUrl,
+      swapStagingDatabaseFn: async () => {
+        events.push("db.swap")
+      },
+      cleanupStagingDatabaseFn: async () => {
+        events.push("db.cleanup-staging")
+      },
+      runMigrationsFn: async () => {
+        throw new DatabaseDowngradeError(["0099_future"], "0025_current")
+      },
+    }
+
+    await expect(migrateFromDockerCommand(["--data-dir", dataDir, "--json"], deps)).rejects.toThrow(
+      DatabaseDowngradeError,
+    )
+    expect(events).not.toContain("db.swap")
+    expect(events).toEqual(["db.cleanup-staging", "pg.stop", "lock.release"])
+
+    const lastFrame = parseMigrateEventLine(stdoutLines.at(-1) ?? "")
+    expect(lastFrame?.type).toBe("error")
+    expect(lastFrame?.errorCode).toBe("MIGRATION_FAILED")
+    expect(lastFrame?.preMigrateBackupPath).toContain("pre-docker-migrate-")
+    expect(lastFrame?.message).toContain("pre-docker-migrate-")
+  })
+
+  test("P0-1: mid-migration AbortSignal and stdin EOF watchdog cleanly run docker stop, staging DB cleanup, pg.stop, and lock.release", async () => {
+    const dataDir = makeTempDir()
+    const abortController = new AbortController()
+    const cleanupEvents: string[] = []
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+
+    // Case 1: External AbortSignal fires during pg_restore after stopped container was auto-started
+    const depsAbort: Partial<MigrateFromDockerDeps> = {
+      env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
+      signal: abortController.signal,
+      stdoutWrite: () => {},
+      stderrWrite: () => {},
+      acquireLockFn: createFakeLock(cleanupEvents),
+      execCommandFn: async (file, args, opts) => {
+        if (file === "docker" && args[0] === "inspect") return { status: 0, stdout: "false\n", stderr: "" }
+        if (file === "docker" && args[0] === "start") return { status: 0, stdout: "ok\n", stderr: "" }
+        if (file === "docker" && args[0] === "exec" && args[2] === "pg_isready") {
+          return { status: 0, stdout: "ok\n", stderr: "" }
+        }
+        if (file === "docker" && args[0] === "exec" && args[2] === "psql") {
+          return { status: 0, stdout: "users\n", stderr: "" }
+        }
+        if (file === "docker" && args[0] === "stop") {
+          cleanupEvents.push("docker.stop")
+          return { status: 0, stdout: "stopped\n", stderr: "" }
+        }
+        if (file.endsWith("pg_restore")) {
+          // Trigger abort mid-restore
+          abortController.abort()
+          expect(opts?.signal?.aborted).toBe(true)
+          return { status: null, stdout: "", stderr: "", aborted: true }
+        }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      spawnDumpToFileFn: async (_f, _a, destPath) => {
+        writeFileSync(destPath, "DUMP")
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir, cleanupEvents),
+      listTablesByUrlFn: async () => [],
+      prepareStagingDatabaseFn: async () => stagingUrl,
+      swapStagingDatabaseFn: async () => {
+        cleanupEvents.push("db.swap")
+      },
+      cleanupStagingDatabaseFn: async () => {
+        cleanupEvents.push("db.cleanup-staging")
+      },
+    }
+
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], depsAbort)
+      expect.unreachable("should have aborted")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("ABORTED")
+    }
+    expect(cleanupEvents).not.toContain("db.swap")
+    expect(cleanupEvents).toEqual(["docker.stop", "db.cleanup-staging", "pg.stop", "lock.release"])
+
+    // Case 2: Desktop stdin EOF watchdog aborts an in-flight pg_restore and cleans up completely
+    const eofCleanup: string[] = []
+    const fakeStdin = new PassThrough()
+    const depsEof: Partial<MigrateFromDockerDeps> = {
+      env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
+      stdin: fakeStdin,
+      stdoutWrite: () => {},
+      stderrWrite: () => {},
+      acquireLockFn: createFakeLock(eofCleanup),
+      execCommandFn: async (file, args, opts) => {
+        if (file === "docker" && args[0] === "inspect") return { status: 0, stdout: "true\n", stderr: "" }
+        if (file === "docker" && args[0] === "exec") return { status: 0, stdout: "users\n", stderr: "" }
+        if (file.endsWith("pg_restore")) {
+          return await new Promise((resolve) => {
+            opts?.signal?.addEventListener(
+              "abort",
+              () => {
+                resolve({ status: null, stdout: "", stderr: "", aborted: true })
+              },
+              { once: true },
+            )
+            // Simulate parent Electron/WSL closing stdin pipe
+            queueMicrotask(() => fakeStdin.end())
+          })
+        }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      spawnDumpToFileFn: async (_f, _a, destPath) => {
+        writeFileSync(destPath, "DUMP")
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir, eofCleanup),
+      listTablesByUrlFn: async () => [],
+      prepareStagingDatabaseFn: async () => stagingUrl,
+      swapStagingDatabaseFn: async () => {
+        eofCleanup.push("db.swap")
+      },
+      cleanupStagingDatabaseFn: async () => {
+        eofCleanup.push("db.cleanup-staging")
+      },
+    }
+
+    await expect(migrateFromDockerCommand(["--data-dir", dataDir, "--json"], depsEof)).rejects.toThrow(MigrateError)
+    expect(eofCleanup).not.toContain("db.swap")
+    expect(eofCleanup).toEqual(["db.cleanup-staging", "pg.stop", "lock.release"])
+  })
+
+  test("P2-1: standalone CLI with LOG_PRETTY=1 + --json sets desktop mode for logger and keeps stdout 100% protocol frames", async () => {
+    const dataDir = makeTempDir()
+    const stdoutLines: string[] = []
+    const prevPretty = process.env.LOG_PRETTY
+    const prevManaged = process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP
+    process.env.LOG_PRETTY = "1"
+    delete process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP
+
+    let managedDuringRun: string | undefined
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
+        env: { FOURTH_SPARK_DATA_DIR: dataDir, LOG_PRETTY: "1" },
+        skipSignalHandlers: true,
+        stdoutWrite: (c) => stdoutLines.push(c),
+        stderrWrite: () => {},
+        acquireLockFn: createFakeLock(),
+        execCommandFn: async (file, args) => {
+          if (file === "docker" && args[0] === "inspect") {
+            managedDuringRun = process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP
+            logger.info({ test: true }, "should never pollute stdout in --json mode")
+            return { status: 0, stdout: "true\n", stderr: "" }
+          }
+          if (file === "docker" && args[0] === "exec") return { status: 0, stdout: "users\n", stderr: "" }
+          return { status: 0, stdout: "", stderr: "" }
+        },
+        spawnDumpToFileFn: async (_f, _a, destPath) => {
+          writeFileSync(destPath, "DUMP")
+          return { status: 0, stdout: "", stderr: "" }
+        },
+        startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
+        listTablesByUrlFn: async (url) => (url === stagingUrl ? ["users"] : []),
+        prepareStagingDatabaseFn: async () => stagingUrl,
+        swapStagingDatabaseFn: async () => {},
+        cleanupStagingDatabaseFn: async () => {},
+        runMigrationsFn: async () => false,
+      })
+    } finally {
+      if (prevPretty === undefined) delete process.env.LOG_PRETTY
+      else process.env.LOG_PRETTY = prevPretty
+      if (prevManaged === undefined) delete process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP
+      else process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = prevManaged
+    }
+
+    expect(managedDuringRun).toBe("1")
+    expect(stdoutLines.length).toBeGreaterThan(0)
+    for (const line of stdoutLines) {
+      expect(parseMigrateEventLine(line)).not.toBeNull()
+    }
+  })
+
+  test("stops temporarily-started container in finally even when dump fails and does NOT stop already-running container", async () => {
+    const dataDir = makeTempDir()
+    const dockerCmds: string[] = []
+    const stdoutLines: string[] = []
+
+    const depsFail: Partial<MigrateFromDockerDeps> = {
+      env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
+      stdoutWrite: (chunk) => stdoutLines.push(chunk),
+      stderrWrite: () => {},
+      acquireLockFn: createFakeLock(),
+      execCommandFn: async (_file, args) => {
+        dockerCmds.push(args[0])
+        if (args[0] === "inspect") return { status: 0, stdout: "false\n", stderr: "" }
+        if (args[0] === "start") return { status: 0, stdout: "fourth-spark-db\n", stderr: "" }
+        if (args[0] === "exec" && args[2] === "pg_isready") return { status: 0, stdout: "ok\n", stderr: "" }
+        if (args[0] === "exec" && args[2] === "psql") return { status: 0, stdout: "users\n", stderr: "" }
+        if (args[0] === "stop") return { status: 0, stdout: "fourth-spark-db\n", stderr: "" }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      spawnDumpToFileFn: async () => ({ status: 1, stdout: "", stderr: "pg_dump: connection refused" }),
+    }
+
+    await expect(migrateFromDockerCommand(["--data-dir", dataDir, "--json"], depsFail)).rejects.toThrow(MigrateError)
+    expect(dockerCmds).toContain("start")
+    expect(dockerCmds).toContain("stop")
+    expect(parseMigrateEventLine(stdoutLines.at(-1) ?? "")?.errorCode).toBe("DUMP_FAILED")
+
+    // Already-running container must never be started or stopped
+    const runningCmds: string[] = []
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+    const report = await migrateFromDockerCommand(["--data-dir", dataDir], {
+      env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
+      stdoutWrite: () => {},
+      stderrWrite: () => {},
+      acquireLockFn: createFakeLock(),
+      execCommandFn: async (file, args) => {
+        if (file === "docker") {
+          runningCmds.push(args[0])
+          if (args[0] === "inspect") return { status: 0, stdout: "true\n", stderr: "" }
+          if (args[0] === "exec") return { status: 0, stdout: "users\n", stderr: "" }
+        }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      spawnDumpToFileFn: async (_f, _a, destPath) => {
+        writeFileSync(destPath, "DUMP")
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
+      listTablesByUrlFn: async (url) => (url === stagingUrl ? ["users"] : []),
+      prepareStagingDatabaseFn: async () => stagingUrl,
+      swapStagingDatabaseFn: async () => {},
+      cleanupStagingDatabaseFn: async () => {},
+      runMigrationsFn: async () => false,
+    })
+    expect(report.autoStartedContainer).toBe(false)
+    expect(runningCmds).not.toContain("start")
+    expect(runningCmds).not.toContain("stop")
+  })
+
+  test("fails with VERIFICATION_FAILED when staging DB is missing source tables, and --from-url skips Docker with credential redaction", async () => {
+    const dataDir = makeTempDir()
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+    let swapped = false
+
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
+        env: { FOURTH_SPARK_DATA_DIR: dataDir },
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        acquireLockFn: createFakeLock(),
+        execCommandFn: async (file, args) => {
+          if (file === "docker" && args[0] === "inspect") return { status: 0, stdout: "true\n", stderr: "" }
+          if (file === "docker" && args[0] === "exec")
+            return { status: 0, stdout: "projects\nsessions\nusers\n", stderr: "" }
+          return { status: 0, stdout: "", stderr: "" }
+        },
+        spawnDumpToFileFn: async (_f, _a, destPath) => {
+          writeFileSync(destPath, "DUMP")
+          return { status: 0, stdout: "", stderr: "" }
+        },
+        startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
+        listTablesByUrlFn: async (url) => (url === stagingUrl ? ["users"] : []),
+        prepareStagingDatabaseFn: async () => stagingUrl,
+        swapStagingDatabaseFn: async () => {
+          swapped = true
+        },
+        cleanupStagingDatabaseFn: async () => {},
+        runMigrationsFn: async () => false,
+      })
       expect.unreachable("should have failed verification")
     } catch (err) {
       expect(err).toBeInstanceOf(MigrateError)
       expect((err as MigrateError).code).toBe("VERIFICATION_FAILED")
       expect((err as Error).message).toContain("projects, sessions")
     }
+    expect(swapped).toBe(false)
 
-    const lastFrame = parseMigrateEventLine(stdoutLines.at(-1) ?? "")
-    expect(lastFrame?.type).toBe("error")
-    expect(lastFrame?.errorCode).toBe("VERIFICATION_FAILED")
-  })
-
-  test("--from-url skips Docker and redacts credentials in reports, errors, and --json frames", async () => {
-    const dataDir = makeTempDir()
+    // --from-url skips Docker and redacts credentials
     const secretUrl = "postgresql://admin:MySuperSecretPwd99@db.internal:5432/fourth_spark"
     const stdoutLines: string[] = []
     let dockerCalled = false
 
-    const deps: Partial<MigrateFromDockerDeps> = {
-      env: { FOURTH_SPARK_DATA_DIR: dataDir },
-      stdoutWrite: (chunk) => stdoutLines.push(chunk),
-      stderrWrite: () => {},
-      acquireLockFn: createFakeLock(),
-      execFileSyncFn: () => {
-        dockerCalled = true
-        throw new Error("docker must not be called in --from-url mode")
-      },
-      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
-      listTablesByUrlFn: async () => ["users"],
-      spawnDumpToFileFn: () => ({
-        status: 1,
-        stdout: "",
-        stderr: `pg_dump: error: connection to ${secretUrl} failed (password=MySuperSecretPwd99)`,
-      }),
-    }
-
     try {
-      await migrateFromDockerCommand(["--data-dir", dataDir, "--from-url", secretUrl, "--json"], deps)
-      expect.unreachable("should have thrown DUMP_FAILED")
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--from-url", secretUrl, "--json"], {
+        env: { FOURTH_SPARK_DATA_DIR: dataDir },
+        skipSignalHandlers: true,
+        stdoutWrite: (c) => stdoutLines.push(c),
+        stderrWrite: () => {},
+        acquireLockFn: createFakeLock(),
+        execCommandFn: async () => {
+          dockerCalled = true
+          throw new Error("docker must not be called")
+        },
+        startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
+        listTablesByUrlFn: async () => ["users"],
+        spawnDumpToFileFn: async () => ({
+          status: 1,
+          stdout: "",
+          stderr: `pg_dump: error: connection to ${secretUrl} failed (password=MySuperSecretPwd99)`,
+        }),
+      })
+      expect.unreachable("should throw DUMP_FAILED")
     } catch (err) {
-      expect(err).toBeInstanceOf(MigrateError)
       expect((err as MigrateError).code).toBe("DUMP_FAILED")
       expect((err as Error).message).not.toContain("MySuperSecretPwd99")
       expect((err as Error).message).toContain("***")
     }
-
     expect(dockerCalled).toBe(false)
-    const allStdout = stdoutLines.join("")
-    expect(allStdout).not.toContain("MySuperSecretPwd99")
-    const lastFrame = parseMigrateEventLine(stdoutLines.at(-1) ?? "")
-    expect(lastFrame?.type).toBe("error")
-    expect(lastFrame?.errorCode).toBe("DUMP_FAILED")
+    expect(stdoutLines.join("")).not.toContain("MySuperSecretPwd99")
   })
 
-  test("classifies DOCKER_UNAVAILABLE, CONTAINER_NOT_FOUND, INSTANCE_LOCKED, and DatabaseDowngradeError", async () => {
+  test("classifies DOCKER_UNAVAILABLE, CONTAINER_NOT_FOUND, and INSTANCE_LOCKED", async () => {
     const dataDir = makeTempDir()
 
     // 1. DOCKER_UNAVAILABLE (ENOENT)
-    const enoentErr = Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" })
     try {
       await migrateFromDockerCommand(["--data-dir", dataDir], {
+        skipSignalHandlers: true,
         stdoutWrite: () => {},
         stderrWrite: () => {},
-        execFileSyncFn: () => {
-          throw enoentErr
-        },
+        execCommandFn: async () => ({
+          status: null,
+          stdout: "",
+          stderr: "",
+          error: Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" }),
+        }),
       })
       expect.unreachable("should throw DOCKER_UNAVAILABLE")
     } catch (err) {
@@ -454,16 +775,16 @@ describe("cli/db migrateFromDockerCommand", () => {
     }
 
     // 2. CONTAINER_NOT_FOUND
-    const notFoundErr = Object.assign(new Error("Command failed"), {
-      stderr: "Error: No such object: fourth-spark-db",
-    })
     try {
       await migrateFromDockerCommand(["--data-dir", dataDir], {
+        skipSignalHandlers: true,
         stdoutWrite: () => {},
         stderrWrite: () => {},
-        execFileSyncFn: () => {
-          throw notFoundErr
-        },
+        execCommandFn: async () => ({
+          status: 1,
+          stdout: "",
+          stderr: "Error: No such object: fourth-spark-db",
+        }),
       })
       expect.unreachable("should throw CONTAINER_NOT_FOUND")
     } catch (err) {
@@ -473,9 +794,10 @@ describe("cli/db migrateFromDockerCommand", () => {
     // 3. INSTANCE_LOCKED
     try {
       await migrateFromDockerCommand(["--data-dir", dataDir], {
+        skipSignalHandlers: true,
         stdoutWrite: () => {},
         stderrWrite: () => {},
-        execFileSyncFn: () => "true\n",
+        execCommandFn: async () => ({ status: 0, stdout: "true\n", stderr: "" }),
         acquireLockFn: async () => {
           throw new InstanceLockError({
             pid: 999,
@@ -490,35 +812,5 @@ describe("cli/db migrateFromDockerCommand", () => {
     } catch (err) {
       expect((err as MigrateError).code).toBe("INSTANCE_LOCKED")
     }
-
-    // 4. DatabaseDowngradeError propagated and emitted as MIGRATION_FAILED in --json mode
-    const downgradeStdout: string[] = []
-    let listCalls = 0
-    try {
-      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
-        env: { FOURTH_SPARK_DATA_DIR: dataDir },
-        stdoutWrite: (c) => downgradeStdout.push(c),
-        stderrWrite: () => {},
-        acquireLockFn: createFakeLock(),
-        execFileSyncFn: (_f, args) => (args[0] === "inspect" ? "true\n" : "users\n"),
-        spawnDumpToFileFn: (_f, _a, destPath) => {
-          writeFileSync(destPath, "DUMP")
-          return { status: 0, stdout: "", stderr: "" }
-        },
-        startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
-        listTablesByUrlFn: async () => (++listCalls === 1 ? [] : ["users"]),
-        recreateTargetDatabaseFn: async () => {},
-        spawnSyncFn: () => ({ status: 0, stdout: "", stderr: "" }),
-        runMigrationsFn: async () => {
-          throw new DatabaseDowngradeError(["0099_future"], "0025_current")
-        },
-      })
-      expect.unreachable("should throw DatabaseDowngradeError")
-    } catch (err) {
-      expect(err).toBeInstanceOf(DatabaseDowngradeError)
-    }
-    const lastDowngradeFrame = parseMigrateEventLine(downgradeStdout.at(-1) ?? "")
-    expect(lastDowngradeFrame?.type).toBe("error")
-    expect(lastDowngradeFrame?.errorCode).toBe("MIGRATION_FAILED")
   })
 })

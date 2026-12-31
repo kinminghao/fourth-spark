@@ -367,4 +367,40 @@ describe("EngineManager", () => {
     expect(manager.getStatus().capabilities.canMigrateFromDocker).toBe(false)
     await expect(manager.migrateFromDocker()).rejects.toThrow(/不支持从旧版 Docker 迁移/)
   })
+
+  test("P2-2: does not duplicate error status broadcast when adapter already emitted error snapshot", async () => {
+    const dataDir = makeTempDir()
+    const env = { FOURTH_SPARK_DATA_DIR: dataDir }
+    const stub = new StubAdapter("local")
+    stub.migrateImpl = async () => {
+      // Simulate real LocalSidecarAdapter/WslBridgeAdapter emitting error snapshot before rejecting
+      const errInfo = { code: "CONTAINER_NOT_FOUND", message: "未找到旧版容器", fatal: true }
+      ;(stub as unknown as { setStatus: (p: Record<string, unknown>) => void }).setStatus({
+        mode: "local",
+        state: "error",
+        phase: "db_migrating",
+        error: errInfo,
+      })
+      const err = new Error(errInfo.message)
+      ;(err as Error & { code?: string; engineError?: typeof errInfo }).code = errInfo.code
+      ;(err as Error & { code?: string; engineError?: typeof errInfo }).engineError = errInfo
+      throw err
+    }
+
+    const manager = new EngineManager({
+      env,
+      createAdapter: () => stub,
+    })
+
+    const errorBroadcasts: EngineStatusSnapshot[] = []
+    manager.onStatus((snap) => {
+      if (snap.state === "error") {
+        errorBroadcasts.push(snap)
+      }
+    })
+
+    await expect(manager.migrateFromDocker()).rejects.toThrow(/未找到旧版容器/)
+    expect(errorBroadcasts).toHaveLength(1)
+    expect(errorBroadcasts[0].error?.code).toBe("CONTAINER_NOT_FOUND")
+  })
 })

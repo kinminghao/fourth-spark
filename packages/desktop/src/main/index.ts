@@ -71,6 +71,9 @@ function bootstrapDesktopApp(): void {
   let cachedWslDistros: WslDistroInfo[] = []
   let cachedActiveWslDistro: string | null = engineManager.getConfig().wslDistro
   let cachedCanMigrateFromDocker = engineManager.getStatus().capabilities.canMigrateFromDocker
+  let migrationInteractiveInFlight = false
+  let cachedMigrateFromDockerEnabled =
+    engineManager.getStatus().state !== "stopping" && engineManager.getStatus().phase !== "db_migrating"
 
   const windowManager = new WindowManager({
     engineManager,
@@ -333,42 +336,60 @@ function bootstrapDesktopApp(): void {
     }
   }
 
+  const computeMigrateFromDockerEnabled = (snapshot = engineManager.getStatus()): boolean =>
+    !migrationInteractiveInFlight && snapshot.state !== "stopping" && snapshot.phase !== "db_migrating"
+
   const runDockerMigrationInteractive = async (): Promise<void> => {
+    if (migrationInteractiveInFlight) return
     const status = engineManager.getStatus()
     if (!status.capabilities.canMigrateFromDocker) return
+    if (status.state === "stopping" || status.phase === "db_migrating") return
 
-    if (status.ready?.attachedExisting) {
-      await dialog.showMessageBox({
-        type: "warning",
-        title: "无法在附着模式下迁移",
-        message: "当前连接着外部运行中的 CLI 实例",
-        detail: "请先在终端停止该 CLI（fourth-spark stop），切回桌面内置托管引擎后再点击迁移。",
-        buttons: ["知道了"],
+    migrationInteractiveInFlight = true
+    cachedMigrateFromDockerEnabled = false
+    rebuildAppMenu()
+
+    try {
+      if (status.ready?.attachedExisting) {
+        await dialog.showMessageBox({
+          type: "warning",
+          title: "无法在附着模式下迁移",
+          message: "当前连接着外部运行中的 CLI 实例",
+          detail: "请先在终端停止该 CLI（fourth-spark stop），切回桌面内置托管引擎后再点击迁移。",
+          buttons: ["知道了"],
+          defaultId: 0,
+        })
+        return
+      }
+
+      const { response } = await dialog.showMessageBox({
+        type: "question",
+        title: "从旧版 Docker 迁移数据",
+        message: "确定要从旧版 Docker 容器（fourth-spark-db）自动导入数据吗？",
+        detail: [
+          "1. 将从旧版 Docker 容器 fourth-spark-db 自动导出数据（若容器已停止会自动临时启动，导出结束后自动停回原状）。",
+          "2. 当前内置数据库会先自动留底备份，原有的 Docker 容器与数据卷不会被修改或删除。",
+          "3. 迁移期间本地服务会短暂停止并自动升级表结构，完成后将自动重启回到应用。",
+        ].join("\n\n"),
+        buttons: ["开始迁移", "取消"],
         defaultId: 0,
+        cancelId: 1,
       })
-      return
+
+      if (response !== 0) return
+
+      windowManager.setSuppressAutoNavigate(false)
+      windowManager.showAndFocus()
+      await windowManager.loadBootScreen()
+      await executeDockerMigration().catch(() => undefined)
+    } finally {
+      migrationInteractiveInFlight = false
+      const nextEnabled = computeMigrateFromDockerEnabled()
+      if (nextEnabled !== cachedMigrateFromDockerEnabled) {
+        cachedMigrateFromDockerEnabled = nextEnabled
+        rebuildAppMenu()
+      }
     }
-
-    const { response } = await dialog.showMessageBox({
-      type: "question",
-      title: "从旧版 Docker 迁移数据",
-      message: "确定要从旧版 Docker 容器（fourth-spark-db）自动导入数据吗？",
-      detail: [
-        "1. 将从旧版 Docker 容器 fourth-spark-db 自动导出数据（若容器已停止会自动临时启动，导出结束后自动停回原状）。",
-        "2. 当前内置数据库会先自动留底备份，原有的 Docker 容器与数据卷不会被修改或删除。",
-        "3. 迁移期间本地服务会短暂停止并自动升级表结构，完成后将自动重启回到应用。",
-      ].join("\n\n"),
-      buttons: ["开始迁移", "取消"],
-      defaultId: 0,
-      cancelId: 1,
-    })
-
-    if (response !== 0) return
-
-    windowManager.setSuppressAutoNavigate(false)
-    windowManager.showAndFocus()
-    await windowManager.loadBootScreen()
-    await executeDockerMigration().catch(() => undefined)
   }
 
   const rebuildAppMenu = () => {
@@ -392,6 +413,7 @@ function bootstrapDesktopApp(): void {
       },
       installCli: () => void runCliInstall({ interactive: true }),
       canMigrateFromDocker: cachedCanMigrateFromDocker,
+      migrateFromDockerEnabled: cachedMigrateFromDockerEnabled,
       migrateFromDocker: () => void runDockerMigrationInteractive(),
       quitApp: quitAppAction,
     })
@@ -465,6 +487,11 @@ function bootstrapDesktopApp(): void {
       }
       if (snapshot.capabilities.canMigrateFromDocker !== cachedCanMigrateFromDocker) {
         cachedCanMigrateFromDocker = snapshot.capabilities.canMigrateFromDocker
+        needMenuRebuild = true
+      }
+      const nextMigrateEnabled = computeMigrateFromDockerEnabled(snapshot)
+      if (nextMigrateEnabled !== cachedMigrateFromDockerEnabled) {
+        cachedMigrateFromDockerEnabled = nextMigrateEnabled
         needMenuRebuild = true
       }
       if (needMenuRebuild) {

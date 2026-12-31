@@ -232,4 +232,133 @@ describe("WslBridgeAdapter.migrateFromDocker", () => {
     expect(adapter.getStatus().state).toBe("error")
     expect(adapter.getStatus().error?.code).toBe("CONTAINER_NOT_FOUND")
   })
+
+  test("P0-1: stop() during in-flight WSL migration closes stdin first to trigger Linux EOF watchdog and awaits exit", async () => {
+    const dir = makeTempDir()
+    const fakeLinuxBin = join(dir, "fourth-spark-linux-x64")
+    writeFileSync(fakeLinuxBin, "fake-linux-elf")
+    const fakeSha = "c".repeat(64)
+
+    let stdinEnded = false
+    let killCalled = false
+    let spawnedStdio: unknown
+
+    const adapter = new WslBridgeAdapter({
+      platform: "win32",
+      binaryPath: fakeLinuxBin,
+      env: { SYSTEMROOT: "C:\\Windows" },
+      migrationShutdownTimeoutMs: 2_000,
+      computeSha256Fn: async () => ({ sha256: fakeSha, size: 14 }),
+      execWslFn: async () => ({
+        exitCode: 0,
+        stdout: `__FS_WSL_PROBE__\tx86_64\t1000\t${fakeSha}\n`,
+        stderr: "",
+        timedOut: false,
+      }),
+      spawnFn: ((_cmd: string, _args: string[], opts?: { stdio?: unknown }) => {
+        spawnedStdio = opts?.stdio
+        const child = new EventEmitter() as EventEmitter & {
+          stdout: PassThrough
+          stderr: PassThrough
+          stdin: PassThrough
+          kill: () => boolean
+        }
+        child.stdout = new PassThrough()
+        child.stderr = new PassThrough()
+        child.stdin = new PassThrough()
+        child.kill = () => {
+          killCalled = true
+          return true
+        }
+        child.stdin.on("finish", () => {
+          stdinEnded = true
+          // Simulate WSL Linux-side EOF Watchdog performing cleanup and exiting after 80ms
+          setTimeout(() => {
+            child.stdout.end()
+            child.stderr.end()
+            child.emit("close", 0, null)
+          }, 80)
+        })
+        queueMicrotask(() => {
+          child.stdout.write(
+            `${MIGRATE_EVENT_PREFIX}${JSON.stringify({ protocol: 1, type: "progress", step: "pg_restore", message: "Restoring..." })}\n`,
+          )
+        })
+        return child
+      }) as unknown as typeof import("node:child_process").spawn,
+    })
+
+    let started!: () => void
+    const startedGate = new Promise<void>((r) => {
+      started = r
+    })
+
+    const migOutcome = adapter
+      .migrateFromDocker(
+        () => {
+          started()
+        },
+        { wslDistro: "Ubuntu-24.04" },
+      )
+      .then(
+        () => null,
+        (err: unknown) => (err instanceof Error ? err : new Error(String(err))),
+      )
+    await startedGate
+
+    expect(spawnedStdio).toEqual(["pipe", "pipe", "pipe"])
+    const t0 = Date.now()
+    await adapter.stop("DESKTOP_SHUTDOWN")
+    const elapsed = Date.now() - t0
+
+    expect(stdinEnded).toBe(true)
+    expect(killCalled).toBe(false)
+    expect(elapsed).toBeGreaterThanOrEqual(60)
+    const migErr = await migOutcome
+    expect(migErr?.message).toMatch(/取消/)
+    expect(adapter.getStatus().state).toBe("stopped")
+  })
+
+  test("P2-2: bounds WSL migration stderrTail to 80 lines via ring buffer", async () => {
+    const dir = makeTempDir()
+    const fakeLinuxBin = join(dir, "fourth-spark-linux-x64")
+    writeFileSync(fakeLinuxBin, "fake-linux-elf")
+    const fakeSha = "d".repeat(64)
+
+    const manyStderrLines = `${Array.from({ length: 120 }, (_, i) => `wsl-stderr-${i + 1}`).join("\n")}\n`
+
+    const adapter = new WslBridgeAdapter({
+      platform: "win32",
+      binaryPath: fakeLinuxBin,
+      env: { SYSTEMROOT: "C:\\Windows" },
+      computeSha256Fn: async () => ({ sha256: fakeSha, size: 14 }),
+      execWslFn: async () => ({
+        exitCode: 0,
+        stdout: `__FS_WSL_PROBE__\tx86_64\t1000\t${fakeSha}\n`,
+        stderr: "",
+        timedOut: false,
+      }),
+      spawnFn: (() =>
+        createFakeSpawnChild(
+          [
+            `${MIGRATE_EVENT_PREFIX}${JSON.stringify({
+              protocol: 1,
+              type: "error",
+              errorCode: "RESTORE_FAILED",
+              message: "pg_restore failed",
+            })}\n`,
+          ],
+          1,
+          manyStderrLines,
+        )) as unknown as typeof import("node:child_process").spawn,
+    })
+
+    await expect(adapter.migrateFromDocker(undefined, { wslDistro: "Ubuntu-24.04" })).rejects.toThrow(
+      /pg_restore failed/,
+    )
+    const tail = adapter.getStatus().error?.stderrTail ?? []
+    expect(tail).toHaveLength(80)
+    expect(tail[0]).toBe("wsl-stderr-41")
+    expect(tail[79]).toBe("wsl-stderr-120")
+  })
 })

@@ -1,13 +1,17 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { type ChildProcess, spawn } from "node:child_process"
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import postgres from "postgres"
 import { type EmbeddedPostgresHandle, PG_DEFAULT_DB, PG_DEFAULT_USER, startEmbeddedPostgres } from "../db/embedded-pg"
 import { DatabaseDowngradeError, redactDatabaseUrlCredentials, runMigrations } from "../db/migrate"
+import { attachDesktopStdinController, type DesktopStdinController } from "../lib/desktop-protocol"
 import { acquireInstanceLock, getDefaultLockPath, InstanceLockError } from "../lib/instance-lock"
+import { reconfigureLogger } from "../middleware/logger"
 import { getDataDir } from "./log-path"
 
 export const DEFAULT_DOCKER_CONTAINER = "fourth-spark-db"
+export const STAGING_MIGRATE_DB = "fourth_spark_migrate_tmp"
+export const SWAP_OLD_DB = "fourth_spark_old_swap"
 export const MIGRATE_EVENT_PREFIX = "__FOURTH_SPARK_MIGRATE__ "
 export const MIGRATE_PROTOCOL_VERSION = 1
 
@@ -15,8 +19,22 @@ const VALID_DOCKER_CONTAINER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
 const VALID_PG_IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 const DOCKER_READY_TIMEOUT_MS = 30_000
 const DOCKER_READY_POLL_MS = 500
-const FATAL_PG_RESTORE_RE =
-  /does not appear to be a valid archive|could not open input file|input file is too short|connection to server .* failed|FATAL:/i
+const CHILD_KILL_ESCALATION_MS = 2_000
+
+/**
+ * Strict allowlist of known benign cross-version pg_restore errors.
+ * Any error block NOT matching this allowlist (including COPY failed, DDL failures,
+ * invalid archive, I/O or connection errors) is treated as fatal RESTORE_FAILED.
+ */
+const BENIGN_PG_RESTORE_ALLOWLIST: RegExp[] = [
+  /unrecognized configuration parameter\s+"transaction_timeout"/i,
+  /COMMENT\s+ON\s+EXTENSION\b/i,
+  /must be owner of extension\b/i,
+  /permission denied for (?:extension|language)\b/i,
+]
+
+const NEVER_BENIGN_PG_RESTORE_RE =
+  /COPY failed|does not appear to be a valid archive|could not open input file|input file is too short|connection to server .* failed|FATAL:/i
 
 export type MigrateErrorCode =
   | "DOCKER_UNAVAILABLE"
@@ -28,6 +46,7 @@ export type MigrateErrorCode =
   | "MIGRATION_FAILED"
   | "VERIFICATION_FAILED"
   | "INVALID_ARGS"
+  | "ABORTED"
 
 export class MigrateError extends Error {
   readonly code: MigrateErrorCode
@@ -66,6 +85,7 @@ export interface MigrateEventFrame {
   message: string
   report?: MigrationVerificationReport
   errorCode?: MigrateErrorCode
+  preMigrateBackupPath?: string | null
 }
 
 export interface CommandExecResult {
@@ -73,22 +93,50 @@ export interface CommandExecResult {
   stdout: string
   stderr: string
   error?: Error
+  aborted?: boolean
+}
+
+export interface AsyncExecOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
+export interface PgRestoreStderrAnalysis {
+  fatalErrors: string[]
+  benignErrors: string[]
+  summaryIgnoredCount: number | null
 }
 
 export interface MigrateFromDockerDeps {
   env: Record<string, string | undefined>
   stdoutWrite: (chunk: string) => void
   stderrWrite: (chunk: string) => void
-  execFileSyncFn: (file: string, args: string[], options?: { timeout?: number }) => string
-  spawnDumpToFileFn: (file: string, args: string[], destPath: string, timeoutMs: number) => CommandExecResult
-  spawnSyncFn: (file: string, args: string[], timeoutMs: number) => CommandExecResult
+  execCommandFn: (file: string, args: string[], options?: AsyncExecOptions) => Promise<CommandExecResult>
+  spawnDumpToFileFn: (
+    file: string,
+    args: string[],
+    destPath: string,
+    options?: AsyncExecOptions,
+  ) => Promise<CommandExecResult>
   acquireLockFn: typeof acquireInstanceLock
   startEmbeddedPgFn: typeof startEmbeddedPostgres
   runMigrationsFn: typeof runMigrations
   listTablesByUrlFn: (connectionUrl: string) => Promise<string[]>
-  recreateTargetDatabaseFn: (embeddedPg: EmbeddedPostgresHandle) => Promise<void>
-  sleepFn: (ms: number) => Promise<void>
+  prepareStagingDatabaseFn: (embeddedPg: EmbeddedPostgresHandle, stagingDb: string) => Promise<string>
+  swapStagingDatabaseFn: (embeddedPg: EmbeddedPostgresHandle, stagingDb: string, swapOldDb: string) => Promise<void>
+  cleanupStagingDatabaseFn: (embeddedPg: EmbeddedPostgresHandle, stagingDb: string) => Promise<void>
+  sleepFn: (ms: number, signal?: AbortSignal) => Promise<void>
   nowFn: () => number
+  /** Optional external AbortSignal (used by tests or programmatic callers). */
+  signal?: AbortSignal
+  /** Optional custom stdin stream for desktop EOF watchdog testing. */
+  stdin?: NodeJS.ReadableStream
+  /** Skip registering global process SIGTERM/SIGINT and default process.stdin listeners (useful in unit tests). */
+  skipSignalHandlers?: boolean
+}
+
+export function redactAnyUrlCredentials(input: string): string {
+  return redactDatabaseUrlCredentials(input).replace(/([a-z][a-z0-9+.-]*:\/\/[^:/@\s]+:)([^@\s]+)(@)/gi, "$1***$3")
 }
 
 export function formatMigrateEventLine(frame: Omit<MigrateEventFrame, "protocol">): string {
@@ -117,6 +165,9 @@ export function parseMigrateEventLine(line: string): MigrateEventFrame | null {
         ? { report: parsed.report as MigrationVerificationReport }
         : {}),
       ...(typeof parsed.errorCode === "string" ? { errorCode: parsed.errorCode as MigrateErrorCode } : {}),
+      ...(typeof parsed.preMigrateBackupPath === "string" || parsed.preMigrateBackupPath === null
+        ? { preMigrateBackupPath: parsed.preMigrateBackupPath }
+        : {}),
     }
   } catch {
     return null
@@ -137,8 +188,27 @@ export function assertValidDockerContainerName(container: string): string {
   return trimmed
 }
 
-function redactAnyUrlCredentials(input: string): string {
-  return redactDatabaseUrlCredentials(input).replace(/([a-z][a-z0-9+.-]*:\/\/[^:/@\s]+:)([^@\s]+)(@)/gi, "$1***$3")
+function hasWhitespaceOrControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x20 || code === 0x7f) return true
+  }
+  return /\s/.test(value)
+}
+
+/**
+ * Validate `--user` / `--db` arguments to prevent CLI option injection via leading `-`
+ * or control characters.
+ */
+export function assertSafePgCliArg(flag: string, value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.startsWith("-") || hasWhitespaceOrControlChar(trimmed)) {
+    throw new MigrateError(
+      "INVALID_ARGS",
+      `Invalid ${flag} value "${redactAnyUrlCredentials(value)}": must be non-empty, must not start with "-", and must not contain whitespace or control characters.`,
+    )
+  }
+  return trimmed
 }
 
 function assertValidDatabaseUrl(rawUrl: string): string {
@@ -219,7 +289,7 @@ export function parseMigrateFromDockerArgs(
         arg.startsWith("--user=") ? arg.slice("--user=".length) : undefined,
         i,
       )
-      dockerUser = value
+      dockerUser = assertSafePgCliArg("--user", value)
       i = nextIdx
     } else if (arg === "--db" || arg.startsWith("--db=")) {
       const { value, nextIdx } = readFlagValue(
@@ -227,7 +297,7 @@ export function parseMigrateFromDockerArgs(
         arg.startsWith("--db=") ? arg.slice("--db=".length) : undefined,
         i,
       )
-      dockerDb = value
+      dockerDb = assertSafePgCliArg("--db", value)
       i = nextIdx
     } else if (arg === "--from-url" || arg.startsWith("--from-url=")) {
       const { value, nextIdx } = readFlagValue(
@@ -238,7 +308,7 @@ export function parseMigrateFromDockerArgs(
       fromUrl = assertValidDatabaseUrl(value)
       i = nextIdx
     } else {
-      throw new MigrateError("INVALID_ARGS", `Unknown option for migrate-from-docker: ${arg}`)
+      throw new MigrateError("INVALID_ARGS", `Unknown option for migrate-from-docker: ${redactAnyUrlCredentials(arg)}`)
     }
   }
 
@@ -256,11 +326,91 @@ export function parseMigrateFromDockerArgs(
 
 export function buildDockerDumpArgs(container: string, user: string, db: string): string[] {
   const safeContainer = assertValidDockerContainerName(container)
-  return ["exec", safeContainer, "pg_dump", "-U", user, "-Fc", db]
+  const safeUser = assertSafePgCliArg("--user", user)
+  const safeDb = assertSafePgCliArg("--db", db)
+  return ["exec", safeContainer, "pg_dump", "-U", safeUser, "-Fc", safeDb]
 }
 
 export function buildPgRestoreArgs(connectionUrl: string, dumpPath: string): string[] {
   return ["--no-owner", "--no-privileges", "-d", connectionUrl, dumpPath]
+}
+
+/**
+ * Analyze `pg_restore` stderr output with a strict benign allowlist.
+ * Every `pg_restore: error:` / `ERROR:` block must explicitly match a known benign
+ * cross-version hint (e.g. `transaction_timeout` or `COMMENT ON EXTENSION`), otherwise
+ * it is flagged in `fatalErrors`.
+ */
+export function analyzePgRestoreStderr(stderr: string): PgRestoreStderrAnalysis {
+  const lines = stderr.replace(/\r\n?/g, "\n").split("\n")
+  const errorBlocks: string[] = []
+  let currentBlock: string[] | null = null
+  let summaryIgnoredCount: number | null = null
+
+  const flushBlock = () => {
+    if (currentBlock && currentBlock.length > 0) {
+      errorBlocks.push(currentBlock.join("\n"))
+    }
+    currentBlock = null
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (!trimmed) {
+      flushBlock()
+      continue
+    }
+
+    const summaryMatch = /^pg_restore:\s*warning:\s*errors ignored on restore:\s*(\d+)/i.exec(trimmed)
+    if (summaryMatch) {
+      flushBlock()
+      summaryIgnoredCount = Number.parseInt(summaryMatch[1], 10)
+      continue
+    }
+
+    if (/^pg_restore:\s*error:/i.test(trimmed)) {
+      flushBlock()
+      currentBlock = [trimmed]
+      continue
+    }
+
+    if (/^(?:ERROR|FATAL):/i.test(trimmed)) {
+      flushBlock()
+      currentBlock = [trimmed]
+      continue
+    }
+
+    if (currentBlock && /^(?:Command was:|CONTEXT:|DETAIL:|HINT:|LINE\s+\d+:|\s*\^)/i.test(trimmed)) {
+      currentBlock.push(trimmed)
+      continue
+    }
+
+    if (/^pg_restore:\s*warning:/i.test(trimmed)) {
+      flushBlock()
+      continue
+    }
+
+    // Continuation line belonging to an active error block
+    if (currentBlock) {
+      currentBlock.push(trimmed)
+    }
+  }
+  flushBlock()
+
+  const fatalErrors: string[] = []
+  const benignErrors: string[] = []
+
+  for (const block of errorBlocks) {
+    const isNeverBenign = NEVER_BENIGN_PG_RESTORE_RE.test(block)
+    const isAllowlisted = !isNeverBenign && BENIGN_PG_RESTORE_ALLOWLIST.some((pattern) => pattern.test(block))
+    if (isAllowlisted) {
+      benignErrors.push(block)
+    } else {
+      fatalErrors.push(block)
+    }
+  }
+
+  return { fatalErrors, benignErrors, summaryIgnoredCount }
 }
 
 export function formatMigrationVerificationReport(report: MigrationVerificationReport): string {
@@ -288,18 +438,268 @@ export function formatMigrationVerificationReport(report: MigrationVerificationR
   return lines.join("\n")
 }
 
-function extractCommandErrorDetail(err: unknown): { code?: string; message: string; stderr: string } {
-  if (!err || typeof err !== "object") {
-    return { message: String(err), stderr: "" }
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new MigrateError("ABORTED", "数据迁移已中止")
   }
-  const errObj = err as { code?: unknown; message?: unknown; stderr?: unknown }
-  const stderr =
-    Buffer.isBuffer(errObj.stderr) || typeof errObj.stderr === "string" ? errObj.stderr.toString("utf-8").trim() : ""
-  return {
-    code: typeof errObj.code === "string" ? errObj.code : undefined,
-    message: typeof errObj.message === "string" ? errObj.message : String(err),
-    stderr,
+}
+
+function terminateChildGracefully(child: ChildProcess): () => void {
+  try {
+    child.kill("SIGTERM")
+  } catch {
+    // process may have exited already
   }
+  const killTimer = setTimeout(() => {
+    try {
+      child.kill("SIGKILL")
+    } catch {
+      // ignore
+    }
+  }, CHILD_KILL_ESCALATION_MS)
+  killTimer.unref?.()
+  return () => clearTimeout(killTimer)
+}
+
+export function defaultExecCommandAsync(
+  file: string,
+  args: string[],
+  options: AsyncExecOptions = {},
+): Promise<CommandExecResult> {
+  const { timeoutMs = 15_000, signal } = options
+  if (signal?.aborted) {
+    return Promise.resolve({
+      status: null,
+      stdout: "",
+      stderr: "",
+      aborted: true,
+      error: new MigrateError("ABORTED", "数据迁移已中止"),
+    })
+  }
+
+  return new Promise<CommandExecResult>((resolvePromise) => {
+    let settled = false
+    let aborted = false
+    let timedOut = false
+    let stdout = ""
+    let stderr = ""
+    let cancelKillTimer: (() => void) | null = null
+
+    let child: ChildProcess
+    try {
+      child = spawn(file, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      })
+    } catch (err) {
+      resolvePromise({
+        status: null,
+        stdout: "",
+        stderr: "",
+        error: err instanceof Error ? err : new Error(String(err)),
+      })
+      return
+    }
+
+    const cleanup = () => {
+      clearTimeout(timeoutTimer)
+      cancelKillTimer?.()
+      signal?.removeEventListener("abort", onAbort)
+    }
+
+    const finish = (result: CommandExecResult) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolvePromise(result)
+    }
+
+    const onAbort = () => {
+      aborted = true
+      cancelKillTimer = terminateChildGracefully(child)
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true
+      cancelKillTimer = terminateChildGracefully(child)
+    }, timeoutMs)
+    timeoutTimer.unref?.()
+
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdout += typeof chunk === "string" ? chunk : chunk.toString("utf-8")
+    })
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf-8")
+    })
+
+    child.on("error", (err) => {
+      finish({ status: null, stdout, stderr, error: err, aborted })
+    })
+
+    child.on("close", (code) => {
+      if (aborted) {
+        finish({
+          status: code,
+          stdout,
+          stderr,
+          aborted: true,
+          error: new MigrateError("ABORTED", "数据迁移已中止"),
+        })
+        return
+      }
+      if (timedOut) {
+        finish({
+          status: code,
+          stdout,
+          stderr,
+          error: new Error(`${file} timed out after ${timeoutMs}ms`),
+        })
+        return
+      }
+      finish({ status: code, stdout, stderr })
+    })
+  })
+}
+
+export function defaultSpawnDumpToFileAsync(
+  file: string,
+  args: string[],
+  destPath: string,
+  options: AsyncExecOptions = {},
+): Promise<CommandExecResult> {
+  const { timeoutMs = 300_000, signal } = options
+  if (signal?.aborted) {
+    return Promise.resolve({
+      status: null,
+      stdout: "",
+      stderr: "",
+      aborted: true,
+      error: new MigrateError("ABORTED", "数据迁移已中止"),
+    })
+  }
+
+  let dumpFd: number
+  try {
+    dumpFd = openSync(destPath, "w", 0o600)
+  } catch (err) {
+    return Promise.resolve({
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: err instanceof Error ? err : new Error(String(err)),
+    })
+  }
+
+  let fdClosed = false
+  const closeDumpFd = () => {
+    if (fdClosed) return
+    fdClosed = true
+    try {
+      closeSync(dumpFd)
+    } catch {
+      // ignore
+    }
+  }
+
+  return new Promise<CommandExecResult>((resolvePromise) => {
+    let settled = false
+    let aborted = false
+    let timedOut = false
+    let stderr = ""
+    let cancelKillTimer: (() => void) | null = null
+
+    let child: ChildProcess
+    try {
+      child = spawn(file, args, {
+        stdio: ["ignore", dumpFd, "pipe"],
+        windowsHide: true,
+      })
+    } catch (err) {
+      closeDumpFd()
+      resolvePromise({
+        status: null,
+        stdout: "",
+        stderr: "",
+        error: err instanceof Error ? err : new Error(String(err)),
+      })
+      return
+    }
+
+    const cleanup = () => {
+      clearTimeout(timeoutTimer)
+      cancelKillTimer?.()
+      signal?.removeEventListener("abort", onAbort)
+      closeDumpFd()
+    }
+
+    const finish = (result: CommandExecResult) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolvePromise(result)
+    }
+
+    const onAbort = () => {
+      aborted = true
+      cancelKillTimer = terminateChildGracefully(child)
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true
+      cancelKillTimer = terminateChildGracefully(child)
+    }, timeoutMs)
+    timeoutTimer.unref?.()
+
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf-8")
+    })
+
+    child.on("error", (err) => {
+      finish({ status: null, stdout: "", stderr, error: err, aborted })
+    })
+
+    child.on("close", (code) => {
+      if (aborted) {
+        finish({
+          status: code,
+          stdout: "",
+          stderr,
+          aborted: true,
+          error: new MigrateError("ABORTED", "数据迁移已中止"),
+        })
+        return
+      }
+      if (timedOut) {
+        finish({
+          status: code,
+          stdout: "",
+          stderr,
+          error: new Error(`${file} timed out after ${timeoutMs}ms`),
+        })
+        return
+      }
+      finish({ status: code, stdout: "", stderr })
+    })
+  })
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new MigrateError("ABORTED", "数据迁移已中止"))
+  }
+  return new Promise<void>((resolvePromise, rejectPromise) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      rejectPromise(new MigrateError("ABORTED", "数据迁移已中止"))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolvePromise()
+    }, ms)
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
 }
 
 function isDockerDaemonError(detail: { code?: string; message: string; stderr: string }): boolean {
@@ -315,54 +715,73 @@ function isContainerNotFoundError(detail: { message: string; stderr: string }): 
   return /no such (object|container)/i.test(combined)
 }
 
-function inspectDockerContainerState(container: string, deps: MigrateFromDockerDeps): boolean {
+function extractResultDetail(res: CommandExecResult): { code?: string; message: string; stderr: string } {
+  const errObj = res.error as (Error & { code?: string }) | undefined
+  return {
+    code: typeof errObj?.code === "string" ? errObj.code : undefined,
+    message: errObj?.message ?? `exited with code ${res.status ?? "unknown"}`,
+    stderr: res.stderr.trim(),
+  }
+}
+
+async function inspectDockerContainerState(
+  container: string,
+  deps: MigrateFromDockerDeps,
+  signal: AbortSignal,
+): Promise<boolean> {
   const safeContainer = assertValidDockerContainerName(container)
-  try {
-    const out = deps
-      .execFileSyncFn("docker", ["inspect", "-f", "{{.State.Running}}", safeContainer], { timeout: 10_000 })
-      .trim()
+  const res = await deps.execCommandFn("docker", ["inspect", "-f", "{{.State.Running}}", safeContainer], {
+    timeoutMs: 10_000,
+    signal,
+  })
+  if (res.aborted || signal.aborted) {
+    throw new MigrateError("ABORTED", "数据迁移已中止")
+  }
+  if (!res.error && res.status === 0) {
+    const out = res.stdout.trim()
     if (out === "true") return true
     if (out === "false") return false
     throw new MigrateError(
       "CONTAINER_START_FAILED",
       `Docker container "${safeContainer}" returned unexpected running state "${out || "unknown"}".`,
     )
-  } catch (err) {
-    if (err instanceof MigrateError) throw err
-    const detail = extractCommandErrorDetail(err)
-    if (isDockerDaemonError(detail)) {
-      throw new MigrateError(
-        "DOCKER_UNAVAILABLE",
-        `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${detail.stderr || detail.message})`,
-        { cause: err },
-      )
-    }
-    if (isContainerNotFoundError(detail)) {
-      throw new MigrateError(
-        "CONTAINER_NOT_FOUND",
-        `未找到旧版 Docker 容器 "${safeContainer}"。请确认容器名称是否正确，或使用 --from-url 手动指定数据库地址。`,
-        { cause: err },
-      )
-    }
+  }
 
-    // Disambiguate unknown docker inspect errors by probing docker daemon health.
-    try {
-      deps.execFileSyncFn("docker", ["info"], { timeout: 5_000 })
-    } catch (infoErr) {
-      const infoDetail = extractCommandErrorDetail(infoErr)
-      throw new MigrateError(
-        "DOCKER_UNAVAILABLE",
-        `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${infoDetail.stderr || infoDetail.message})`,
-        { cause: infoErr },
-      )
-    }
-
+  const detail = extractResultDetail(res)
+  if (isDockerDaemonError(detail)) {
     throw new MigrateError(
-      "CONTAINER_NOT_FOUND",
-      `未找到旧版 Docker 容器 "${safeContainer}"：${detail.stderr || detail.message}`,
-      { cause: err },
+      "DOCKER_UNAVAILABLE",
+      `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${detail.stderr || detail.message})`,
+      { cause: res.error },
     )
   }
+  if (isContainerNotFoundError(detail)) {
+    throw new MigrateError(
+      "CONTAINER_NOT_FOUND",
+      `未找到旧版 Docker 容器 "${safeContainer}"。请确认容器名称是否正确，或使用 --from-url 手动指定数据库地址。`,
+      { cause: res.error },
+    )
+  }
+
+  // Disambiguate unknown docker inspect errors by probing docker daemon health.
+  const infoRes = await deps.execCommandFn("docker", ["info"], { timeoutMs: 5_000, signal })
+  if (infoRes.aborted || signal.aborted) {
+    throw new MigrateError("ABORTED", "数据迁移已中止")
+  }
+  if (infoRes.error || infoRes.status !== 0) {
+    const infoDetail = extractResultDetail(infoRes)
+    throw new MigrateError(
+      "DOCKER_UNAVAILABLE",
+      `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${infoDetail.stderr || infoDetail.message})`,
+      { cause: infoRes.error },
+    )
+  }
+
+  throw new MigrateError(
+    "CONTAINER_NOT_FOUND",
+    `未找到旧版 Docker 容器 "${safeContainer}"：${detail.stderr || detail.message}`,
+    { cause: res.error },
+  )
 }
 
 async function startStoppedDockerContainer(
@@ -370,34 +789,46 @@ async function startStoppedDockerContainer(
   user: string,
   db: string,
   deps: MigrateFromDockerDeps,
+  signal: AbortSignal,
   onStarted: () => void,
 ): Promise<void> {
   const safeContainer = assertValidDockerContainerName(container)
-  try {
-    deps.execFileSyncFn("docker", ["start", safeContainer], { timeout: 30_000 })
-  } catch (err) {
-    const detail = extractCommandErrorDetail(err)
+  const safeUser = assertSafePgCliArg("--user", user)
+  const safeDb = assertSafePgCliArg("--db", db)
+
+  const startRes = await deps.execCommandFn("docker", ["start", safeContainer], { timeoutMs: 30_000, signal })
+  if (startRes.aborted || signal.aborted) {
+    throw new MigrateError("ABORTED", "数据迁移已中止")
+  }
+  if (startRes.error || startRes.status !== 0) {
+    const detail = extractResultDetail(startRes)
     throw new MigrateError(
       "CONTAINER_START_FAILED",
       `无法临时启动旧版 Docker 容器 "${safeContainer}"：${detail.stderr || detail.message}`,
-      { cause: err },
+      { cause: startRes.error },
     )
   }
 
+  // Record immediately after docker start succeeded so finally ALWAYS restores container to stopped.
   onStarted()
 
   const deadline = deps.nowFn() + DOCKER_READY_TIMEOUT_MS
   let lastDetail = ""
   while (true) {
-    try {
-      deps.execFileSyncFn("docker", ["exec", safeContainer, "pg_isready", "-U", user, "-d", db], {
-        timeout: 5_000,
-      })
-      return
-    } catch (err) {
-      const detail = extractCommandErrorDetail(err)
-      lastDetail = detail.stderr || detail.message
+    throwIfAborted(signal)
+    const readyRes = await deps.execCommandFn(
+      "docker",
+      ["exec", safeContainer, "pg_isready", "-U", safeUser, "-d", safeDb],
+      { timeoutMs: 5_000, signal },
+    )
+    if (readyRes.aborted || signal.aborted) {
+      throw new MigrateError("ABORTED", "数据迁移已中止")
     }
+    if (!readyRes.error && readyRes.status === 0) {
+      return
+    }
+    const detail = extractResultDetail(readyRes)
+    lastDetail = detail.stderr || detail.message
 
     if (deps.nowFn() >= deadline) {
       throw new MigrateError(
@@ -405,39 +836,49 @@ async function startStoppedDockerContainer(
         `已临时启动 Docker 容器 "${safeContainer}"，但 PostgreSQL 在 30 秒内未就绪：${lastDetail || "pg_isready timeout"}`,
       )
     }
-    await deps.sleepFn(DOCKER_READY_POLL_MS)
+    await deps.sleepFn(DOCKER_READY_POLL_MS, signal)
   }
 }
 
-function listDockerPublicTables(container: string, user: string, db: string, deps: MigrateFromDockerDeps): string[] {
+async function listDockerPublicTables(
+  container: string,
+  user: string,
+  db: string,
+  deps: MigrateFromDockerDeps,
+  signal: AbortSignal,
+): Promise<string[]> {
   const safeContainer = assertValidDockerContainerName(container)
-  try {
-    const out = deps
-      .execFileSyncFn(
-        "docker",
-        [
-          "exec",
-          safeContainer,
-          "psql",
-          "-U",
-          user,
-          "-d",
-          db,
-          "-tAc",
-          "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
-        ],
-        { timeout: 15_000 },
-      )
-      .trim()
-    return out ? out.split(/\r?\n/).filter(Boolean) : []
-  } catch (err) {
-    const detail = extractCommandErrorDetail(err)
+  const safeUser = assertSafePgCliArg("--user", user)
+  const safeDb = assertSafePgCliArg("--db", db)
+
+  const res = await deps.execCommandFn(
+    "docker",
+    [
+      "exec",
+      safeContainer,
+      "psql",
+      "-U",
+      safeUser,
+      "-d",
+      safeDb,
+      "-tAc",
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+    ],
+    { timeoutMs: 15_000, signal },
+  )
+  if (res.aborted || signal.aborted) {
+    throw new MigrateError("ABORTED", "数据迁移已中止")
+  }
+  if (res.error || res.status !== 0) {
+    const detail = extractResultDetail(res)
     throw new MigrateError(
       "DUMP_FAILED",
       `无法读取 Docker 容器 "${safeContainer}" 中的表列表：${detail.stderr || detail.message}`,
-      { cause: err },
+      { cause: res.error },
     )
   }
+  const out = res.stdout.trim()
+  return out ? out.split(/\r?\n/).filter(Boolean) : []
 }
 
 async function listTablesByUrl(connectionUrl: string): Promise<string[]> {
@@ -452,56 +893,94 @@ async function listTablesByUrl(connectionUrl: string): Promise<string[]> {
   }
 }
 
-async function recreateTargetDatabase(embeddedPg: EmbeddedPostgresHandle): Promise<void> {
-  const dbName = embeddedPg.database || PG_DEFAULT_DB
-  if (!VALID_PG_IDENTIFIER_RE.test(dbName)) {
-    throw new MigrateError("RESTORE_FAILED", `Invalid target PostgreSQL database identifier "${dbName}".`)
-  }
-  const maintUrl = new URL(embeddedPg.connectionUrl)
-  maintUrl.pathname = "/postgres"
+function buildDatabaseUrlForDb(baseConnectionUrl: string, dbName: string): string {
+  const url = new URL(baseConnectionUrl)
+  url.pathname = `/${dbName}`
+  return url.toString()
+}
 
-  const client = postgres(maintUrl.toString(), { max: 1, connect_timeout: 5 })
+function assertValidPgIdentifier(name: string, label: string): string {
+  if (!VALID_PG_IDENTIFIER_RE.test(name)) {
+    throw new MigrateError("RESTORE_FAILED", `Invalid ${label} PostgreSQL database identifier "${name}".`)
+  }
+  return name
+}
+
+async function prepareStagingDatabase(embeddedPg: EmbeddedPostgresHandle, stagingDb: string): Promise<string> {
+  const safeStaging = assertValidPgIdentifier(stagingDb, "staging")
+  const maintUrl = buildDatabaseUrlForDb(embeddedPg.connectionUrl, "postgres")
+  const client = postgres(maintUrl, { max: 1, connect_timeout: 5 })
   try {
     await client`
       SELECT pg_terminate_backend(pid)
       FROM pg_stat_activity
-      WHERE datname = ${dbName} AND pid <> pg_backend_pid()
+      WHERE datname = ${safeStaging} AND pid <> pg_backend_pid()
     `
-    await client.unsafe(`DROP DATABASE IF EXISTS "${dbName}"`)
-    await client.unsafe(`CREATE DATABASE "${dbName}"`)
+    await client.unsafe(`DROP DATABASE IF EXISTS "${safeStaging}"`)
+    await client.unsafe(`CREATE DATABASE "${safeStaging}"`)
+    return buildDatabaseUrlForDb(embeddedPg.connectionUrl, safeStaging)
   } finally {
     await client.end({ timeout: 2 }).catch(() => undefined)
   }
 }
 
-function defaultSpawnDumpToFile(file: string, args: string[], destPath: string, timeoutMs: number): CommandExecResult {
-  const dumpFd = openSync(destPath, "w", 0o600)
+async function cleanupStagingDatabase(embeddedPg: EmbeddedPostgresHandle, stagingDb: string): Promise<void> {
+  const safeStaging = assertValidPgIdentifier(stagingDb, "staging")
+  const maintUrl = buildDatabaseUrlForDb(embeddedPg.connectionUrl, "postgres")
+  const client = postgres(maintUrl, { max: 1, connect_timeout: 5 })
   try {
-    const res = spawnSync(file, args, {
-      stdio: ["ignore", dumpFd, "pipe"],
-      timeout: timeoutMs,
-    })
-    return {
-      status: res.status,
-      stdout: "",
-      stderr: res.stderr ? res.stderr.toString("utf-8") : "",
-      ...(res.error ? { error: res.error } : {}),
-    }
+    await client`
+      SELECT pg_terminate_backend(pid)
+      FROM pg_stat_activity
+      WHERE datname = ${safeStaging} AND pid <> pg_backend_pid()
+    `
+    await client.unsafe(`DROP DATABASE IF EXISTS "${safeStaging}"`)
   } finally {
-    closeSync(dumpFd)
+    await client.end({ timeout: 2 }).catch(() => undefined)
   }
 }
 
-function defaultSpawnSync(file: string, args: string[], timeoutMs: number): CommandExecResult {
-  const res = spawnSync(file, args, {
-    encoding: "utf-8",
-    timeout: timeoutMs,
-  })
-  return {
-    status: res.status,
-    stdout: res.stdout ?? "",
-    stderr: res.stderr ?? "",
-    ...(res.error ? { error: res.error } : {}),
+async function swapStagingDatabase(
+  embeddedPg: EmbeddedPostgresHandle,
+  stagingDb: string,
+  swapOldDb: string,
+): Promise<void> {
+  const targetDb = assertValidPgIdentifier(embeddedPg.database || PG_DEFAULT_DB, "target")
+  const safeStaging = assertValidPgIdentifier(stagingDb, "staging")
+  const safeSwapOld = assertValidPgIdentifier(swapOldDb, "swap")
+
+  const maintUrl = buildDatabaseUrlForDb(embeddedPg.connectionUrl, "postgres")
+  const client = postgres(maintUrl, { max: 1, connect_timeout: 5 })
+  try {
+    await client`
+      SELECT pg_terminate_backend(pid)
+      FROM pg_stat_activity
+      WHERE datname IN (${targetDb}, ${safeStaging}, ${safeSwapOld})
+        AND pid <> pg_backend_pid()
+    `
+    await client.unsafe(`DROP DATABASE IF EXISTS "${safeSwapOld}"`)
+
+    const existingTarget = await client<{ exists: number }[]>`
+      SELECT 1 AS exists FROM pg_database WHERE datname = ${targetDb}
+    `
+    const hadTarget = existingTarget.length > 0
+
+    if (hadTarget) {
+      await client.unsafe(`ALTER DATABASE "${targetDb}" RENAME TO "${safeSwapOld}"`)
+    }
+
+    try {
+      await client.unsafe(`ALTER DATABASE "${safeStaging}" RENAME TO "${targetDb}"`)
+    } catch (renameErr) {
+      if (hadTarget) {
+        await client.unsafe(`ALTER DATABASE "${safeSwapOld}" RENAME TO "${targetDb}"`).catch(() => undefined)
+      }
+      throw renameErr
+    }
+
+    await client.unsafe(`DROP DATABASE IF EXISTS "${safeSwapOld}"`).catch(() => undefined)
+  } finally {
+    await client.end({ timeout: 2 }).catch(() => undefined)
   }
 }
 
@@ -514,16 +993,16 @@ function createDefaultDeps(): MigrateFromDockerDeps {
     stderrWrite: (chunk: string) => {
       process.stderr.write(chunk)
     },
-    execFileSyncFn: (file, args, options) =>
-      execFileSync(file, args, { stdio: "pipe", timeout: options?.timeout ?? 15_000 }).toString("utf-8"),
-    spawnDumpToFileFn: defaultSpawnDumpToFile,
-    spawnSyncFn: defaultSpawnSync,
+    execCommandFn: defaultExecCommandAsync,
+    spawnDumpToFileFn: defaultSpawnDumpToFileAsync,
     acquireLockFn: acquireInstanceLock,
     startEmbeddedPgFn: startEmbeddedPostgres,
     runMigrationsFn: runMigrations,
     listTablesByUrlFn: listTablesByUrl,
-    recreateTargetDatabaseFn: recreateTargetDatabase,
-    sleepFn: (ms: number) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms)),
+    prepareStagingDatabaseFn: prepareStagingDatabase,
+    swapStagingDatabaseFn: swapStagingDatabase,
+    cleanupStagingDatabaseFn: cleanupStagingDatabase,
+    sleepFn: abortableSleep,
     nowFn: () => Date.now(),
   }
 }
@@ -536,29 +1015,37 @@ function classifyMigrateErrorCode(err: unknown): MigrateErrorCode {
   if (err instanceof DatabaseDowngradeError || (err instanceof Error && err.name === "DatabaseDowngradeError")) {
     return "MIGRATION_FAILED"
   }
+  if (err && typeof err === "object" && "code" in err && (err as { code?: unknown }).code === "START_ABORTED") {
+    return "ABORTED"
+  }
   return "MIGRATION_FAILED"
 }
 
-function runDumpToFileOrThrow(
+async function runDumpToFileOrThrow(
   file: string,
   args: string[],
   destPath: string,
   errorCode: MigrateErrorCode,
   label: string,
   deps: MigrateFromDockerDeps,
-): void {
-  const dumpResult = deps.spawnDumpToFileFn(file, args, destPath, 300_000)
+  signal: AbortSignal,
+): Promise<void> {
+  const dumpResult = await deps.spawnDumpToFileFn(file, args, destPath, { timeoutMs: 300_000, signal })
+  if (dumpResult.aborted || signal.aborted) {
+    rmSync(destPath, { force: true })
+    throw new MigrateError("ABORTED", "数据迁移已中止")
+  }
   if (dumpResult.error) {
     rmSync(destPath, { force: true })
     throw new MigrateError(
       errorCode,
-      `Failed to execute ${label}: ${redactDatabaseUrlCredentials(dumpResult.error.message)}`,
+      `Failed to execute ${label}: ${redactAnyUrlCredentials(dumpResult.error.message)}`,
       { cause: dumpResult.error },
     )
   }
   if (dumpResult.status !== 0) {
     rmSync(destPath, { force: true })
-    const stderr = redactDatabaseUrlCredentials(dumpResult.stderr.trim())
+    const stderr = redactAnyUrlCredentials(dumpResult.stderr.trim())
     throw new MigrateError(errorCode, `${label} exited with code ${dumpResult.status}: ${stderr}`)
   }
   chmodSync(destPath, 0o600)
@@ -578,6 +1065,49 @@ export async function migrateFromDockerCommand(
   }
   const requestedJson = args.includes("--json")
 
+  // P2-1: Prevent pino-pretty from ever writing to stdout when --json is enabled (even with LOG_PRETTY=1).
+  const prevManagedEnv = process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP
+  let reconfiguredLoggerForJson = false
+  if (requestedJson && process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP !== "1") {
+    process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = "1"
+    reconfigureLogger()
+    reconfiguredLoggerForJson = true
+  }
+
+  // P0-1: Unified AbortController triggered by external signal, SIGTERM/SIGINT, or desktop stdin EOF.
+  const abortController = new AbortController()
+  const onExternalAbort = () => {
+    abortController.abort(new MigrateError("ABORTED", "数据迁移已中止"))
+  }
+  if (deps.signal) {
+    if (deps.signal.aborted) {
+      onExternalAbort()
+    } else {
+      deps.signal.addEventListener("abort", onExternalAbort, { once: true })
+    }
+  }
+
+  let onSigTerm: (() => void) | null = null
+  let onSigInt: (() => void) | null = null
+  let stdinController: DesktopStdinController | null = null
+
+  if (!deps.skipSignalHandlers) {
+    onSigTerm = () => abortController.abort(new MigrateError("ABORTED", "收到 SIGTERM，正在中止数据迁移..."))
+    onSigInt = () => abortController.abort(new MigrateError("ABORTED", "收到 SIGINT，正在中止数据迁移..."))
+    process.on("SIGTERM", onSigTerm)
+    process.on("SIGINT", onSigInt)
+  }
+
+  const managedByDesktop = requestedJson || deps.env.FOURTH_SPARK_MANAGED_BY_DESKTOP === "1"
+  if (managedByDesktop && (deps.stdin || !deps.skipSignalHandlers)) {
+    stdinController = attachDesktopStdinController({
+      stdin: deps.stdin,
+      onShutdown: () => {
+        abortController.abort(new MigrateError("ABORTED", "宿主连接已断开，正在安全清理迁移现场..."))
+      },
+    })
+  }
+
   const emitProgress = (jsonMode: boolean, step: string, message: string) => {
     if (jsonMode) {
       deps.stdoutWrite(formatMigrateEventLine({ type: "progress", step, message }))
@@ -587,8 +1117,10 @@ export async function migrateFromDockerCommand(
   }
 
   let jsonMode = requestedJson
+  let preMigrateBackupPath: string | null = null
 
   try {
+    throwIfAborted(abortController.signal)
     const opts = parseMigrateFromDockerArgs(args, deps.env)
     jsonMode = opts.json
 
@@ -606,8 +1138,10 @@ export async function migrateFromDockerCommand(
     // Step 1 (Docker mode): Verify Docker availability & container existence before acquiring lock
     if (!opts.fromUrl) {
       emitProgress(jsonMode, "docker_check", `正在检查旧版 Docker 容器 "${opts.container}"...`)
-      containerWasRunning = inspectDockerContainerState(opts.container, deps)
+      containerWasRunning = await inspectDockerContainerState(opts.container, deps, abortController.signal)
     }
+
+    throwIfAborted(abortController.signal)
 
     // Acquire exclusive server.lock so we never race a live fourth-spark server
     emitProgress(jsonMode, "lock", "正在获取本地实例独占锁...")
@@ -626,6 +1160,8 @@ export async function migrateFromDockerCommand(
     }
 
     let embeddedPg: EmbeddedPostgresHandle | null = null
+    let stagingDbCreated = false
+    let swappedToTarget = false
     try {
       // Step 2 (Docker mode): Export from Docker (auto-starting & restoring stopped container in finally)
       if (!opts.fromUrl) {
@@ -636,12 +1172,25 @@ export async function migrateFromDockerCommand(
               "docker_start",
               `检测到旧版容器 "${opts.container}" 已停止，正在临时启动以导出数据...`,
             )
-            await startStoppedDockerContainer(opts.container, opts.dockerUser, opts.dockerDb, deps, () => {
-              startedContainerByUs = true
-            })
+            await startStoppedDockerContainer(
+              opts.container,
+              opts.dockerUser,
+              opts.dockerDb,
+              deps,
+              abortController.signal,
+              () => {
+                startedContainerByUs = true
+              },
+            )
           }
 
-          sourceTables = listDockerPublicTables(opts.container, opts.dockerUser, opts.dockerDb, deps)
+          sourceTables = await listDockerPublicTables(
+            opts.container,
+            opts.dockerUser,
+            opts.dockerDb,
+            deps,
+            abortController.signal,
+          )
           emitProgress(
             jsonMode,
             "docker_dump",
@@ -649,14 +1198,29 @@ export async function migrateFromDockerCommand(
           )
 
           const dumpArgs = buildDockerDumpArgs(opts.container, opts.dockerUser, opts.dockerDb)
-          runDumpToFileOrThrow("docker", dumpArgs, dumpPath, "DUMP_FAILED", "docker exec pg_dump", deps)
+          await runDumpToFileOrThrow(
+            "docker",
+            dumpArgs,
+            dumpPath,
+            "DUMP_FAILED",
+            "docker exec pg_dump",
+            deps,
+            abortController.signal,
+          )
         } finally {
           if (startedContainerByUs) {
             emitProgress(jsonMode, "docker_stop", `正在将临时启动的容器 "${opts.container}" 恢复为停止状态...`)
-            try {
-              deps.execFileSyncFn("docker", ["stop", opts.container], { timeout: 30_000 })
-            } catch (stopErr) {
-              const detail = extractCommandErrorDetail(stopErr)
+            // Run docker stop WITHOUT the aborted signal so cleanup always completes even on interruption!
+            const stopRes = await deps
+              .execCommandFn("docker", ["stop", opts.container], { timeoutMs: 30_000 })
+              .catch((stopErr) => ({
+                status: null,
+                stdout: "",
+                stderr: stopErr instanceof Error ? stopErr.message : String(stopErr),
+                error: stopErr instanceof Error ? stopErr : new Error(String(stopErr)),
+              }))
+            if (stopRes.error || stopRes.status !== 0) {
+              const detail = extractResultDetail(stopRes)
               deps.stderrWrite(
                 `Warning: failed to stop temporarily started Docker container "${opts.container}": ${detail.stderr || detail.message}\n`,
               )
@@ -665,11 +1229,14 @@ export async function migrateFromDockerCommand(
         }
       }
 
-      // Step 3: Start embedded PostgreSQL 16
+      throwIfAborted(abortController.signal)
+
+      // Step 3: Start embedded PostgreSQL 16 (propagating abort signal!)
       emitProgress(jsonMode, "pg_start", "正在启动内置嵌入式 PostgreSQL 16...")
       embeddedPg = await deps.startEmbeddedPgFn({
         dataDir: opts.dataDir,
         env: deps.env,
+        signal: abortController.signal,
         onProgress: (ev) => {
           if (ev.phase === "pg_download" && ev.progress !== undefined && ev.progress % 20 === 0) {
             emitProgress(jsonMode, "pg_download", `${ev.message} (${ev.progress}%)`)
@@ -679,24 +1246,35 @@ export async function migrateFromDockerCommand(
         },
       })
 
+      throwIfAborted(abortController.signal)
+
       // Step 2 (--from-url mode): Stream export from external URL using embedded pg_dump
       if (opts.fromUrl) {
-        const redactedSource = redactDatabaseUrlCredentials(opts.fromUrl)
+        const redactedSource = redactAnyUrlCredentials(opts.fromUrl)
         emitProgress(jsonMode, "url_inspect", `正在连接源数据库 (${redactedSource}) 并读取表清单...`)
         try {
           sourceTables = await deps.listTablesByUrlFn(opts.fromUrl)
         } catch (err) {
-          const msg = redactDatabaseUrlCredentials(err instanceof Error ? err.message : String(err))
+          const msg = redactAnyUrlCredentials(err instanceof Error ? err.message : String(err))
           throw new MigrateError("DUMP_FAILED", `无法连接源数据库 (${redactedSource})：${msg}`, { cause: err })
         }
 
         emitProgress(jsonMode, "url_dump", `已发现 ${sourceTables.length} 张源数据表，正在导出快照...`)
         const pgDumpBin = join(embeddedPg.binDir, "pg_dump")
-        runDumpToFileOrThrow(pgDumpBin, ["-Fc", opts.fromUrl], dumpPath, "DUMP_FAILED", "pg_dump", deps)
+        await runDumpToFileOrThrow(
+          pgDumpBin,
+          ["-Fc", opts.fromUrl],
+          dumpPath,
+          "DUMP_FAILED",
+          "pg_dump",
+          deps,
+          abortController.signal,
+        )
       }
 
-      // Step 4: Backup current embedded database before replacing it
-      let preMigrateBackupPath: string | null = null
+      throwIfAborted(abortController.signal)
+
+      // Step 4: Backup current embedded database before staging & swap
       const existingTargetTables = await deps.listTablesByUrlFn(embeddedPg.connectionUrl)
       if (existingTargetTables.length > 0) {
         emitProgress(
@@ -706,86 +1284,101 @@ export async function migrateFromDockerCommand(
         )
         const backupPath = join(backupsDir, `pre-docker-migrate-${timestamp}.dump`)
         const pgDumpBin = join(embeddedPg.binDir, "pg_dump")
-        runDumpToFileOrThrow(
+        await runDumpToFileOrThrow(
           pgDumpBin,
           ["-Fc", embeddedPg.connectionUrl],
           backupPath,
           "RESTORE_FAILED",
           "pre-migrate pg_dump",
           deps,
+          abortController.signal,
         )
         preMigrateBackupPath = backupPath
       }
 
-      // Step 5: Cleanly drop & recreate target database so old snapshot restores without table conflicts
-      emitProgress(jsonMode, "recreate_db", "正在重建干净的目标数据库...")
+      throwIfAborted(abortController.signal)
+
+      // Step 5 (P1-1): Prepare isolated staging database so existing fourth_spark is NEVER modified until verification passes!
+      emitProgress(jsonMode, "prepare_staging", `正在创建隔离暂存库 "${STAGING_MIGRATE_DB}" 以安全还原旧版数据...`)
+      let stagingUrl: string
       try {
-        await deps.recreateTargetDatabaseFn(embeddedPg)
+        stagingUrl = await deps.prepareStagingDatabaseFn(embeddedPg, STAGING_MIGRATE_DB)
+        stagingDbCreated = true
       } catch (err) {
-        const msg = redactDatabaseUrlCredentials(err instanceof Error ? err.message : String(err))
-        throw new MigrateError("RESTORE_FAILED", `重建目标数据库失败：${msg}`, { cause: err })
+        const msg = redactAnyUrlCredentials(err instanceof Error ? err.message : String(err))
+        throw new MigrateError("RESTORE_FAILED", `创建隔离暂存库失败：${msg}`, { cause: err })
       }
 
-      // Step 6: Restore dump into embedded PostgreSQL 16
-      emitProgress(jsonMode, "pg_restore", "正在将旧版数据快照导入嵌入式 PostgreSQL 16...")
+      throwIfAborted(abortController.signal)
+
+      // Step 6 (P0-2): Restore dump into staging database and enforce strict benign allowlist on pg_restore stderr
+      emitProgress(jsonMode, "pg_restore", "正在将旧版数据快照导入暂存数据库...")
       const pgRestoreBin = join(embeddedPg.binDir, "pg_restore")
-      const restoreArgs = buildPgRestoreArgs(embeddedPg.connectionUrl, dumpPath)
-      const restoreResult = deps.spawnSyncFn(pgRestoreBin, restoreArgs, 300_000)
+      const restoreArgs = buildPgRestoreArgs(stagingUrl, dumpPath)
+      const restoreResult = await deps.execCommandFn(pgRestoreBin, restoreArgs, {
+        timeoutMs: 300_000,
+        signal: abortController.signal,
+      })
+      if (restoreResult.aborted || abortController.signal.aborted) {
+        throw new MigrateError("ABORTED", "数据迁移已中止")
+      }
       if (restoreResult.error) {
         throw new MigrateError(
           "RESTORE_FAILED",
-          `Failed to execute pg_restore: ${redactDatabaseUrlCredentials(restoreResult.error.message)}`,
+          `Failed to execute pg_restore: ${redactAnyUrlCredentials(restoreResult.error.message)}`,
           { cause: restoreResult.error },
         )
       }
-      const restoreStderr = redactDatabaseUrlCredentials(restoreResult.stderr.trim())
-      if (restoreResult.status !== 0 && restoreStderr) {
-        deps.stderrWrite(`pg_restore warnings (exit ${restoreResult.status}):\n${restoreStderr}\n`)
-        if (FATAL_PG_RESTORE_RE.test(restoreStderr)) {
-          throw new MigrateError("RESTORE_FAILED", `pg_restore failed (exit ${restoreResult.status}): ${restoreStderr}`)
-        }
+
+      const restoreStderr = redactAnyUrlCredentials(restoreResult.stderr.trim())
+      const stderrAnalysis = analyzePgRestoreStderr(restoreStderr)
+      if (restoreStderr) {
+        deps.stderrWrite(`pg_restore output (exit ${restoreResult.status}):\n${restoreStderr}\n`)
       }
 
-      // Verify restore didn't produce an empty database when source had tables or failed with empty source
-      const restoredTablesBeforeMigrate = await deps.listTablesByUrlFn(embeddedPg.connectionUrl)
-      if (restoreResult.status !== 0 && sourceTables.length > 0 && restoredTablesBeforeMigrate.length === 0) {
+      if (stderrAnalysis.fatalErrors.length > 0) {
         throw new MigrateError(
           "RESTORE_FAILED",
-          `pg_restore exited with code ${restoreResult.status} and restored 0 tables${restoreStderr ? `: ${restoreStderr}` : ""}`,
+          `pg_restore failed with ${stderrAnalysis.fatalErrors.length} fatal error(s):\n${stderrAnalysis.fatalErrors.slice(0, 5).join("\n")}`,
         )
       }
-      if (restoreResult.status !== 0 && sourceTables.length === 0) {
+      if (restoreResult.status !== 0 && stderrAnalysis.benignErrors.length === 0) {
         throw new MigrateError(
           "RESTORE_FAILED",
           `pg_restore exited with code ${restoreResult.status}${restoreStderr ? `: ${restoreStderr}` : ""}`,
         )
       }
 
-      // Step 7: Automatically apply pending Drizzle schema migrations to upgrade old schema
-      emitProgress(jsonMode, "schema_migrate", "正在自动升级数据库表结构至当前最新版本...")
+      throwIfAborted(abortController.signal)
+
+      // Step 7: Automatically apply pending Drizzle schema migrations on the staging database
+      emitProgress(jsonMode, "schema_migrate", "正在暂存库中自动升级数据库表结构至当前最新版本...")
       let migrationsApplied: boolean
       try {
-        migrationsApplied = await deps.runMigrationsFn(embeddedPg.connectionUrl, {
+        migrationsApplied = await deps.runMigrationsFn(stagingUrl, {
           pgBinDir: embeddedPg.binDir,
           dataDir: opts.dataDir,
           env: deps.env,
+          skipBackup: true,
         })
       } catch (err) {
         if (err instanceof DatabaseDowngradeError) {
           throw err
         }
-        const msg = redactDatabaseUrlCredentials(err instanceof Error ? err.message : String(err))
+        const msg = redactAnyUrlCredentials(err instanceof Error ? err.message : String(err))
         throw new MigrateError("MIGRATION_FAILED", `自动升级数据库表结构失败：${msg}`, { cause: err })
       }
 
-      // Step 8: Per-table verification (every source table must be present; extra new tables from migrations are allowed)
-      emitProgress(jsonMode, "verify", "正在校验迁移后的数据表完整性...")
-      const targetTables = await deps.listTablesByUrlFn(embeddedPg.connectionUrl)
+      throwIfAborted(abortController.signal)
+
+      // Step 8: Per-table verification on staging DB BEFORE touching production fourth_spark DB
+      emitProgress(jsonMode, "verify", "正在校验暂存库的数据表完整性...")
+      const targetTables = await deps.listTablesByUrlFn(stagingUrl)
       const targetSet = new Set(targetTables)
       const missingTables = sourceTables.filter((t) => !targetSet.has(t))
 
       const report: MigrationVerificationReport = {
-        container: opts.fromUrl ? redactDatabaseUrlCredentials(opts.fromUrl) : opts.container,
+        container: opts.fromUrl ? redactAnyUrlCredentials(opts.fromUrl) : opts.container,
         dumpPath,
         sourceTables,
         targetTables,
@@ -795,15 +1388,30 @@ export async function migrateFromDockerCommand(
         migrationsApplied,
       }
 
-      if (!jsonMode) {
-        deps.stdoutWrite(`${formatMigrationVerificationReport(report)}\n`)
-      }
-
       if (missingTables.length > 0) {
+        if (!jsonMode) {
+          deps.stdoutWrite(`${formatMigrationVerificationReport(report)}\n`)
+        }
         throw new MigrateError(
           "VERIFICATION_FAILED",
-          `Migration verification failed: ${missingTables.length} table(s) missing in embedded PostgreSQL (${missingTables.join(", ")}). Check pg_restore warnings above.`,
+          `Migration verification failed: ${missingTables.length} table(s) missing in staging PostgreSQL (${missingTables.join(", ")}). Check pg_restore warnings above.`,
         )
+      }
+
+      throwIfAborted(abortController.signal)
+
+      // Step 9 (P1-1): Atomically swap verified staging DB into target fourth_spark DB
+      emitProgress(jsonMode, "swap_db", "校验全部通过，正在原子切换至新数据库...")
+      try {
+        await deps.swapStagingDatabaseFn(embeddedPg, STAGING_MIGRATE_DB, SWAP_OLD_DB)
+        swappedToTarget = true
+      } catch (err) {
+        const msg = redactAnyUrlCredentials(err instanceof Error ? err.message : String(err))
+        throw new MigrateError("RESTORE_FAILED", `原子切换目标数据库失败：${msg}`, { cause: err })
+      }
+
+      if (!jsonMode) {
+        deps.stdoutWrite(`${formatMigrationVerificationReport(report)}\n`)
       }
 
       if (jsonMode) {
@@ -820,23 +1428,59 @@ export async function migrateFromDockerCommand(
       return report
     } finally {
       if (embeddedPg) {
+        if (stagingDbCreated && !swappedToTarget) {
+          await deps.cleanupStagingDatabaseFn(embeddedPg, STAGING_MIGRATE_DB).catch((cleanErr) => {
+            const msg = cleanErr instanceof Error ? cleanErr.message : String(cleanErr)
+            deps.stderrWrite(`Warning: failed to cleanup staging database "${STAGING_MIGRATE_DB}": ${msg}\n`)
+          })
+        }
         await embeddedPg.stop().catch(() => undefined)
       }
       await lock.release().catch(() => undefined)
     }
   } catch (err) {
+    const errorCode = classifyMigrateErrorCode(err)
+    const rawMessage = err instanceof Error ? err.message : String(err)
+    const backupNote = preMigrateBackupPath ? `（当前内置库未被覆盖，迁移前留底备份位置：${preMigrateBackupPath}）` : ""
+    const enrichedMessage =
+      backupNote && !rawMessage.includes(preMigrateBackupPath ?? "")
+        ? `${redactAnyUrlCredentials(rawMessage)} ${backupNote}`
+        : redactAnyUrlCredentials(rawMessage)
+
     if (jsonMode) {
-      const errorCode = classifyMigrateErrorCode(err)
-      const rawMessage = err instanceof Error ? err.message : String(err)
       deps.stdoutWrite(
         formatMigrateEventLine({
           type: "error",
           errorCode,
-          message: redactDatabaseUrlCredentials(rawMessage),
+          message: enrichedMessage,
+          ...(preMigrateBackupPath ? { preMigrateBackupPath } : {}),
         }),
       )
     }
+
+    if (err instanceof DatabaseDowngradeError) {
+      throw err
+    }
+    if (err instanceof MigrateError) {
+      if (enrichedMessage !== err.message) {
+        throw new MigrateError(err.code, enrichedMessage, { cause: err })
+      }
+      throw err
+    }
     throw err
+  } finally {
+    stdinController?.detach()
+    if (onSigTerm) process.off("SIGTERM", onSigTerm)
+    if (onSigInt) process.off("SIGINT", onSigInt)
+    deps.signal?.removeEventListener("abort", onExternalAbort)
+    if (reconfiguredLoggerForJson) {
+      if (prevManagedEnv === undefined) {
+        delete process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP
+      } else {
+        process.env.FOURTH_SPARK_MANAGED_BY_DESKTOP = prevManagedEnv
+      }
+      reconfigureLogger()
+    }
   }
 }
 

@@ -362,4 +362,70 @@ process.exit(1)
     expect(errSnap.error?.code).toBe("DOCKER_UNAVAILABLE")
     expect(errSnap.error?.stderrTail).toContain("Cannot connect to Docker daemon")
   })
+
+  test("P0-1: stop() during in-flight migration sends SIGTERM and truly awaits child exit before resolving", async () => {
+    const root = makeTempDir()
+    const cleanupMarker = join(root, "migration-cleaned.txt")
+    const script = writeFakeSidecar(
+      root,
+      "slow-cleanup-migrate.ts",
+      `
+import { writeFileSync } from "node:fs"
+process.stdout.write("__FOURTH_SPARK_MIGRATE__ " + JSON.stringify({
+  protocol: 1,
+  type: "progress",
+  step: "pg_restore",
+  message: "Restoring...",
+}) + "\\n")
+let exiting = false
+const finish = () => {
+  if (exiting) return
+  exiting = true
+  setTimeout(() => {
+    writeFileSync(${JSON.stringify(cleanupMarker)}, "cleaned-before-exit")
+    process.exit(0)
+  }, 140)
+}
+process.on("SIGTERM", finish)
+process.stdin.on("end", finish)
+process.stdin.resume()
+setInterval(() => {}, 1000)
+`,
+    )
+
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: script,
+      resolvePathFn: async () => process.env.PATH ?? "",
+      migrationShutdownTimeoutMs: 5_000,
+    })
+
+    let progressSeen!: () => void
+    const progressGate = new Promise<void>((r) => {
+      progressSeen = r
+    })
+
+    const migrationOutcome = adapter
+      .migrateFromDocker(
+        () => {
+          progressSeen()
+        },
+        { dataDir: join(root, "data") },
+      )
+      .then(
+        () => null,
+        (err: unknown) => (err instanceof Error ? err : new Error(String(err))),
+      )
+
+    await progressGate
+    const t0 = Date.now()
+    await adapter.stop("DESKTOP_SHUTDOWN")
+    const elapsed = Date.now() - t0
+
+    // stop() MUST have awaited the 140ms cleanup window and child exit (not returned in 0ms!)
+    expect(elapsed).toBeGreaterThanOrEqual(110)
+    expect(await Bun.file(cleanupMarker).text()).toBe("cleaned-before-exit")
+    const migrationErr = await migrationOutcome
+    expect(migrationErr?.message).toMatch(/取消/)
+    expect(adapter.getStatus().state).toBe("stopped")
+  })
 })

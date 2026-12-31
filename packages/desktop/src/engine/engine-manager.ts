@@ -55,6 +55,7 @@ export class EngineManager {
   private opQueue: Promise<unknown> = Promise.resolve()
   private generation = 0
   private statusOverride: EngineStatusSnapshot | null = null
+  private adapterEmittedErrorDuringMigration = false
 
   constructor(options: EngineManagerOptions = {}) {
     this.env = options.env ?? process.env
@@ -201,6 +202,7 @@ export class EngineManager {
       }
 
       this.setMigrationStatusOverride("starting", "当前服务已停止，正在连接旧版 Docker 容器...")
+      this.adapterEmittedErrorDuringMigration = false
 
       let migration: DockerMigrationResult
       try {
@@ -222,7 +224,10 @@ export class EngineManager {
         const adapterSnap = activeAdapter.getStatus()
         if (adapterSnap.state === "error" && adapterSnap.error) {
           this.statusOverride = null
-          this.broadcastStatus(adapterSnap)
+          // P2-2: Avoid duplicate error broadcast if adapter already emitted this error snapshot via mountAdapter
+          if (!this.adapterEmittedErrorDuringMigration) {
+            this.broadcastStatus(adapterSnap)
+          }
         } else {
           const errObj = err as Error & { code?: string; engineError?: EngineErrorInfo }
           const errorInfo: EngineErrorInfo = errObj.engineError ?? {
@@ -474,6 +479,9 @@ export class EngineManager {
           (event.snapshot.state === "stopping" || event.snapshot.state === "stopped")
         ) {
           return
+        }
+        if (event.snapshot.state === "error") {
+          this.adapterEmittedErrorDuringMigration = true
         }
         if (this.statusOverride && event.snapshot.phase !== "db_migrating") {
           this.statusOverride = null

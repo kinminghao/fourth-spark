@@ -39,6 +39,7 @@ export const MAX_WSL_STDERR_TAIL_LINES = 80
 export const DEFAULT_WSL_SYNC_TIMEOUT_MS = 60_000
 export const DEFAULT_WSL_HEALTH_PROBE_TIMEOUT_MS = 3_000
 export const DEFAULT_WSL_SHUTDOWN_TIMEOUT_MS = 12_000
+export const DEFAULT_WSL_MIGRATION_SHUTDOWN_TIMEOUT_MS = 10_000
 export const DEFAULT_WSL_EOF_TIMEOUT_MS = 5_000
 export const DEFAULT_WSL_KILL_TIMEOUT_MS = 2_000
 
@@ -150,6 +151,7 @@ export interface WslBridgeAdapterOptions {
   syncTimeoutMs?: number
   healthProbeTimeoutMs?: number
   shutdownTimeoutMs?: number
+  migrationShutdownTimeoutMs?: number
   eofTimeoutMs?: number
   killTimeoutMs?: number
   /** Dependency injection hooks for headless cross-platform unit tests. */
@@ -306,6 +308,10 @@ export class WslBridgeAdapter implements EngineAdapter {
   private childExitPromise: Promise<void> | null = null
   private readonly childStopPromises = new WeakMap<ChildProcess, Promise<void>>()
   private stopInFlight: Promise<void> | null = null
+  private migrationChild: ChildProcess | null = null
+  private migrationExitPromise: Promise<void> | null = null
+  private migrationStopInFlight: Promise<void> | null = null
+  private migrationAborted = false
   private stoppingIntentionally = false
   private attachedExisting = false
   private startSeq = 0
@@ -815,6 +821,12 @@ export class WslBridgeAdapter implements EngineAdapter {
       }
     }
 
+    if (this.migrationStopInFlight) {
+      await this.migrationStopInFlight
+    } else if (this.migrationChild && this.migrationExitPromise) {
+      await this.stopMigrationChild(reason)
+    }
+
     if (this.stopInFlight) {
       return this.stopInFlight
     }
@@ -857,10 +869,69 @@ export class WslBridgeAdapter implements EngineAdapter {
     return this.stopInFlight
   }
 
+  private async stopMigrationChild(reason: string): Promise<void> {
+    if (this.migrationStopInFlight) {
+      return this.migrationStopInFlight
+    }
+    const child = this.migrationChild
+    const exitPromise = this.migrationExitPromise
+    if (!child || !exitPromise) {
+      return
+    }
+
+    this.migrationAborted = true
+    this.updateStatus({
+      mode: "wsl",
+      state: "stopping",
+      message: `正在中止 WSL2 数据迁移并等待清理完成 (${reason})...`,
+    })
+
+    const shutdownTimeoutMs = this.options.migrationShutdownTimeoutMs ?? DEFAULT_WSL_MIGRATION_SHUTDOWN_TIMEOUT_MS
+    const killTimeoutMs = this.options.killTimeoutMs ?? DEFAULT_WSL_KILL_TIMEOUT_MS
+
+    this.migrationStopInFlight = (async () => {
+      try {
+        // Stage 1: Close stdin so Linux-side EOF Watchdog inside WSL triggers clean embedded PG / lock / Docker teardown
+        try {
+          if (child.stdin && !child.stdin.destroyed) {
+            child.stdin.end()
+          }
+        } catch {
+          // ignore
+        }
+
+        if (await waitWithTimeout(exitPromise, shutdownTimeoutMs)) {
+          return
+        }
+
+        // Stage 2: Timeout fallback — terminate wsl.exe process
+        try {
+          child.kill()
+        } catch {
+          // ignore
+        }
+
+        await waitWithTimeout(exitPromise, killTimeoutMs)
+      } finally {
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        this.migrationStopInFlight = null
+      }
+    })()
+
+    return this.migrationStopInFlight
+  }
+
   async migrateFromDocker(
     onProgress?: (event: DockerMigrationProgress) => void,
     options?: { wslDistro?: string },
   ): Promise<DockerMigrationResult> {
+    if (this.migrationChild || this.migrationStopInFlight) {
+      await this.stopMigrationChild("RESTART")
+    }
+
     const seq = ++this.startSeq
     const assertNotAborted = () => {
       if (seq !== this.startSeq) {
@@ -870,6 +941,7 @@ export class WslBridgeAdapter implements EngineAdapter {
 
     this.stderrTail = []
     this.stderrBuffer = ""
+    this.migrationAborted = false
 
     this.updateStatus({
       mode: "wsl",
@@ -977,21 +1049,12 @@ export class WslBridgeAdapter implements EngineAdapter {
 
     return new Promise<DockerMigrationResult>((resolveMigrate, rejectMigrate) => {
       let settled = false
-      let aborted = false
       let doneResult: DockerMigrationResult | null = null
       let lastMigrateError: EngineErrorInfo | null = null
-      const stderrChunks: Buffer[] = []
-
-      const cleanupAbort = () => {
-        if (this.activeAbort === abortMigrate) {
-          this.activeAbort = null
-        }
-      }
 
       const fail = (error: EngineErrorInfo) => {
         if (settled) return
         settled = true
-        cleanupAbort()
         if (error.code !== "START_ABORTED") {
           this.updateStatus({ mode: "wsl", state: "error", phase: "db_migrating", error })
         }
@@ -1001,14 +1064,14 @@ export class WslBridgeAdapter implements EngineAdapter {
       const succeed = (result: DockerMigrationResult) => {
         if (settled) return
         settled = true
-        cleanupAbort()
         resolveMigrate(result)
       }
 
       let child: ChildProcess
       try {
+        // Keep stdin pipe open so stop() can close stdin to trigger WSL Linux-side EOF watchdog cleanly
         child = spawnFn(wslExe, args, {
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["pipe", "pipe", "pipe"],
           env: buildWslChildEnv(baseEnv),
           windowsHide: true,
           shell: false,
@@ -1022,20 +1085,15 @@ export class WslBridgeAdapter implements EngineAdapter {
         return
       }
 
-      const abortMigrate = () => {
-        aborted = true
-        try {
-          child.kill()
-        } catch {
-          // ignore
-        }
-        fail({
-          code: "START_ABORTED",
-          message: "WSL2 数据迁移已取消",
-          fatal: false,
-        })
-      }
-      this.activeAbort = abortMigrate
+      this.migrationChild = child
+      let resolveExit!: () => void
+      this.migrationExitPromise = new Promise<void>((r) => {
+        resolveExit = r
+      })
+
+      child.stdin?.on("error", () => {
+        // ignore EPIPE if WSL child exits before stdin closes
+      })
 
       const parser = new MigrateProtocolLineParser({
         onEvent: (event) => {
@@ -1070,15 +1128,30 @@ export class WslBridgeAdapter implements EngineAdapter {
       })
 
       child.stdout?.on("data", (chunk: Buffer | string) => {
-        parser.feed(typeof chunk === "string" ? chunk : chunk.toString("utf-8"))
+        const text = Buffer.isBuffer(chunk) ? decodeWslOutput(chunk) : chunk
+        parser.feed(text)
       })
 
+      // P2-2: Reuse bounded 80-line ring buffer (MAX_WSL_STDERR_TAIL_LINES) instead of unbounded Buffer[] accumulation
       child.stderr?.on("data", (chunk: Buffer | string) => {
-        stderrChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf-8"))
+        const text = Buffer.isBuffer(chunk) ? decodeWslOutput(chunk) : chunk
+        this.appendStderr(text)
       })
 
       child.on("error", (err) => {
-        if (aborted) return
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        resolveExit()
+        if (this.migrationAborted || seq !== this.startSeq) {
+          fail({
+            code: "START_ABORTED",
+            message: "WSL2 数据迁移已取消",
+            fatal: false,
+          })
+          return
+        }
         fail({
           code: "MIGRATION_FAILED",
           message: `WSL 数据迁移进程启动失败：${err.message}`,
@@ -1088,13 +1161,17 @@ export class WslBridgeAdapter implements EngineAdapter {
 
       child.on("close", (code, signal) => {
         parser.flush()
-        const stderrText = decodeWslOutput(Buffer.concat(stderrChunks)).trim()
-        const stderrLines = stderrText ? stderrText.split("\n").slice(-MAX_WSL_STDERR_TAIL_LINES) : []
-        for (const line of stderrLines) {
-          this.emit({ type: "log", stream: "stderr", line })
-        }
+        this.flushStderr()
 
-        if (aborted || seq !== this.startSeq) {
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        resolveExit()
+
+        const stderrLines = this.getStderrTail()
+
+        if (this.migrationAborted || seq !== this.startSeq) {
           fail({
             code: "START_ABORTED",
             message: "WSL2 数据迁移已取消",

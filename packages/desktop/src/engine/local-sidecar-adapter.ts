@@ -26,6 +26,7 @@ import { appendDockerBinaryPaths, resolveShellPath } from "./shell-path"
 
 export const MAX_STDERR_TAIL_LINES = 80
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 12_000
+export const DEFAULT_MIGRATION_SHUTDOWN_TIMEOUT_MS = 10_000
 export const DEFAULT_SIGTERM_TIMEOUT_MS = 5_000
 export const DEFAULT_SIGKILL_TIMEOUT_MS = 2_000
 
@@ -46,6 +47,7 @@ export interface LocalSidecarAdapterOptions {
   env?: Record<string, string | undefined>
   platform?: NodeJS.Platform
   shutdownTimeoutMs?: number
+  migrationShutdownTimeoutMs?: number
   sigtermTimeoutMs?: number
   sigkillTimeoutMs?: number
   /** Dependency injection hooks for headless unit tests. */
@@ -135,10 +137,13 @@ export class LocalSidecarAdapter implements EngineAdapter {
   private child: ChildProcess | null = null
   private childExitPromise: Promise<void> | null = null
   private stopInFlight: Promise<void> | null = null
+  private migrationChild: ChildProcess | null = null
+  private migrationExitPromise: Promise<void> | null = null
+  private migrationStopInFlight: Promise<void> | null = null
+  private migrationAborted = false
   private stoppingIntentionally = false
   private attachedExisting = false
   private startSeq = 0
-  private activeMigrationAbort: (() => void) | null = null
   private activeDataDir: string
   private stderrTail: string[] = []
   private stderrBuffer = ""
@@ -435,14 +440,11 @@ export class LocalSidecarAdapter implements EngineAdapter {
   async stop(reason = "DESKTOP_SHUTDOWN"): Promise<void> {
     // P1-2: Invalidate any in-flight pre-spawn start() or migration immediately
     this.startSeq++
-    if (this.activeMigrationAbort) {
-      const abort = this.activeMigrationAbort
-      this.activeMigrationAbort = null
-      try {
-        abort()
-      } catch {
-        // ignore
-      }
+
+    if (this.migrationStopInFlight) {
+      await this.migrationStopInFlight
+    } else if (this.migrationChild && this.migrationExitPromise) {
+      await this.stopMigrationChild(reason)
     }
 
     if (this.stopInFlight) {
@@ -532,10 +534,74 @@ export class LocalSidecarAdapter implements EngineAdapter {
     return this.stopInFlight
   }
 
+  private async stopMigrationChild(reason: string): Promise<void> {
+    if (this.migrationStopInFlight) {
+      return this.migrationStopInFlight
+    }
+    const child = this.migrationChild
+    const exitPromise = this.migrationExitPromise
+    if (!child || !exitPromise) {
+      return
+    }
+
+    this.migrationAborted = true
+    this.updateStatus({
+      mode: "local",
+      state: "stopping",
+      message: `正在中止数据迁移并等待清理完成 (${reason})...`,
+    })
+
+    const shutdownTimeoutMs = this.options.migrationShutdownTimeoutMs ?? DEFAULT_MIGRATION_SHUTDOWN_TIMEOUT_MS
+    const sigkillTimeoutMs = this.options.sigkillTimeoutMs ?? DEFAULT_SIGKILL_TIMEOUT_MS
+
+    this.migrationStopInFlight = (async () => {
+      try {
+        // Close stdin (triggers EOF watchdog) and send SIGTERM so child executes full cleanup in finally
+        try {
+          if (child.stdin && !child.stdin.destroyed) {
+            child.stdin.end()
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          child.kill("SIGTERM")
+        } catch {
+          // process may have exited already
+        }
+
+        if (await waitWithTimeout(exitPromise, shutdownTimeoutMs)) {
+          return
+        }
+
+        // Escalate to SIGKILL if migration child refuses to exit within timeout
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // ignore
+        }
+
+        await waitWithTimeout(exitPromise, sigkillTimeoutMs)
+      } finally {
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        this.migrationStopInFlight = null
+      }
+    })()
+
+    return this.migrationStopInFlight
+  }
+
   async migrateFromDocker(
     onProgress?: (event: DockerMigrationProgress) => void,
     options?: { dataDir?: string },
   ): Promise<DockerMigrationResult> {
+    if (this.migrationChild || this.migrationStopInFlight) {
+      await this.stopMigrationChild("RESTART")
+    }
+
     const seq = ++this.startSeq
     const assertNotAborted = () => {
       if (seq !== this.startSeq) {
@@ -550,6 +616,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
     this.activeDataDir = dataDir
     this.stderrTail = []
     this.stderrBuffer = ""
+    this.migrationAborted = false
 
     this.updateStatus({
       mode: "local",
@@ -599,20 +666,12 @@ export class LocalSidecarAdapter implements EngineAdapter {
 
     return new Promise<DockerMigrationResult>((resolveMigrate, rejectMigrate) => {
       let settled = false
-      let aborted = false
       let doneResult: DockerMigrationResult | null = null
       let lastMigrateError: EngineErrorInfo | null = null
-
-      const cleanupAbort = () => {
-        if (this.activeMigrationAbort === abortMigration) {
-          this.activeMigrationAbort = null
-        }
-      }
 
       const fail = (error: EngineErrorInfo) => {
         if (settled) return
         settled = true
-        cleanupAbort()
         if (error.code !== "START_ABORTED") {
           this.updateStatus({ mode: "local", state: "error", phase: "db_migrating", error })
         }
@@ -622,14 +681,14 @@ export class LocalSidecarAdapter implements EngineAdapter {
       const succeed = (result: DockerMigrationResult) => {
         if (settled) return
         settled = true
-        cleanupAbort()
         resolveMigrate(result)
       }
 
       let child: ChildProcess
       try {
+        // Keep stdin open ("pipe") so the sidecar's desktop EOF watchdog only fires on stop()/crash
         child = spawnFn(sidecar.command, args, {
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["pipe", "pipe", "pipe"],
           env: spawnEnv,
           windowsHide: true,
         })
@@ -642,20 +701,15 @@ export class LocalSidecarAdapter implements EngineAdapter {
         return
       }
 
-      const abortMigration = () => {
-        aborted = true
-        try {
-          child.kill("SIGTERM")
-        } catch {
-          // ignore
-        }
-        fail({
-          code: "START_ABORTED",
-          message: "数据迁移已取消",
-          fatal: false,
-        })
-      }
-      this.activeMigrationAbort = abortMigration
+      this.migrationChild = child
+      let resolveExit!: () => void
+      this.migrationExitPromise = new Promise<void>((r) => {
+        resolveExit = r
+      })
+
+      child.stdin?.on("error", () => {
+        // ignore EPIPE if child exits before stdin closes
+      })
 
       const parser = new MigrateProtocolLineParser({
         onEvent: (event) => {
@@ -698,7 +752,19 @@ export class LocalSidecarAdapter implements EngineAdapter {
       })
 
       child.on("error", (err) => {
-        if (aborted) return
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        resolveExit()
+        if (this.migrationAborted || seq !== this.startSeq) {
+          fail({
+            code: "START_ABORTED",
+            message: "数据迁移已取消",
+            fatal: false,
+          })
+          return
+        }
         fail({
           code: "MIGRATION_FAILED",
           message: err.message,
@@ -711,7 +777,13 @@ export class LocalSidecarAdapter implements EngineAdapter {
         parser.flush()
         this.flushStderr()
 
-        if (aborted || seq !== this.startSeq) {
+        if (this.migrationChild === child) {
+          this.migrationChild = null
+          this.migrationExitPromise = null
+        }
+        resolveExit()
+
+        if (this.migrationAborted || seq !== this.startSeq) {
           fail({
             code: "START_ABORTED",
             message: "数据迁移已取消",

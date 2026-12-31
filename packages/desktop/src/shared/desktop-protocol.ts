@@ -223,6 +223,7 @@ export interface MigrateEventEnvelope {
   message: string
   report?: MigrateReportPayload
   errorCode?: string
+  preMigrateBackupPath?: string | null
 }
 
 function parseStringArray(val: unknown): string[] | null {
@@ -286,6 +287,9 @@ export function parseMigrateEventLine(line: string): MigrateEventEnvelope | null
       message: parsed.message,
       ...(report ? { report } : {}),
       ...(typeof parsed.errorCode === "string" ? { errorCode: parsed.errorCode } : {}),
+      ...(typeof parsed.preMigrateBackupPath === "string" || parsed.preMigrateBackupPath === null
+        ? { preMigrateBackupPath: parsed.preMigrateBackupPath }
+        : {}),
     }
   } catch {
     return null

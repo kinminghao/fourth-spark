@@ -15,6 +15,7 @@ export interface AppMenuActions {
   copyDiagnostics: () => void
   installCli: () => void
   canMigrateFromDocker?: boolean
+  migrateFromDockerEnabled?: boolean
   migrateFromDocker?: () => void
   quitApp: () => void
 }
@@ -151,6 +152,7 @@ export function installApplicationMenu(actions: AppMenuActions): void {
           ? [
               {
                 label: "从旧版 Docker 迁移数据...",
+                enabled: actions.migrateFromDockerEnabled ?? true,
                 click: () => actions.migrateFromDocker?.(),
               },
             ]
