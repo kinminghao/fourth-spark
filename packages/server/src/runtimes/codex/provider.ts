@@ -5,12 +5,13 @@ import { db } from "../../db/index"
 import { getMessagesFromDB, getSessionFromDB, getTodosFromDB } from "../../db/query"
 import { messages as messagesTable, parts as partsTable } from "../../db/schema"
 import { syncSseEvent } from "../../db/sync"
-import { PORT } from "../../lib/config"
+import { getServerPort } from "../../lib/config"
 import { getGlobalCommandBlacklist } from "../antigravity/blacklist"
 import { CodexClient } from "./client"
 import { noopCredentialWriter } from "./credential"
 
-export function createCodexProvider(serverPort: number = PORT): RuntimeProvider {
+export function createCodexProvider(serverPort: number | (() => number) = getServerPort): RuntimeProvider {
+  const resolveServerPort = typeof serverPort === "function" ? serverPort : () => serverPort
   const clients = new Map<string, CodexClient>()
 
   return {
@@ -49,7 +50,7 @@ export function createCodexProvider(serverPort: number = PORT): RuntimeProvider 
           mcpServer: {
             name: "fourth-spark-git",
             urlForSession: (sessionId, opts) =>
-              `http://127.0.0.1:${serverPort}/api/repos/${repoId}/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
+              `http://127.0.0.1:${resolveServerPort()}/api/repos/${repoId}/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
           },
           loadSessionConfig: async (sessionId) => {
             const row = await getSessionFromDB(sessionId)
