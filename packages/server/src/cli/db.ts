@@ -10,14 +10,21 @@ import { reconfigureLogger } from "../middleware/logger"
 import { getDataDir } from "./log-path"
 
 export const DEFAULT_DOCKER_CONTAINER = "fourth-spark-db"
+export const DEFAULT_DOCKER_VOLUME = "fourth-spark_pgdata"
+export const DEFAULT_DOCKER_PG_IMAGE = "postgres:16-alpine"
 export const STAGING_MIGRATE_DB = "fourth_spark_migrate_tmp"
 export const SWAP_OLD_DB = "fourth_spark_old_swap"
 export const MIGRATE_EVENT_PREFIX = "__FOURTH_SPARK_MIGRATE__ "
 export const MIGRATE_PROTOCOL_VERSION = 1
 
 const VALID_DOCKER_CONTAINER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
+const VALID_DOCKER_VOLUME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
+const LEGACY_DOCKER_VOLUME_RE = /^fourth[-_]?spark.*_pgdata$/i
 const VALID_PG_IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 const DOCKER_READY_TIMEOUT_MS = 30_000
+const DOCKER_EPHEMERAL_READY_TIMEOUT_MS = 45_000
+const DOCKER_RUN_EPHEMERAL_TIMEOUT_MS = 180_000
+const DOCKER_EPHEMERAL_STOP_GRACE_SECONDS = "10"
 const DOCKER_READY_POLL_MS = 500
 const CHILD_KILL_ESCALATION_MS = 2_000
 
@@ -60,6 +67,8 @@ export class MigrateError extends Error {
 
 export interface MigrateFromDockerOptions {
   container: string
+  containerExplicit?: boolean
+  volume?: string
   dataDir: string
   dockerUser: string
   dockerDb: string
@@ -76,6 +85,8 @@ export interface MigrationVerificationReport {
   preMigrateBackupPath?: string | null
   autoStartedContainer?: boolean
   migrationsApplied?: boolean
+  sourceVolume?: string
+  usedEphemeralContainer?: boolean
 }
 
 export interface MigrateEventFrame {
@@ -197,6 +208,27 @@ function hasWhitespaceOrControlChar(value: string): boolean {
 }
 
 /**
+ * Validate a Docker named volume to prevent CLI option injection (leading `-`) and
+ * host bind-mount injection (path separators, `:`, whitespace, or control chars).
+ */
+export function assertValidDockerVolumeName(volume: string): string {
+  const trimmed = volume.trim()
+  if (
+    !trimmed ||
+    trimmed !== volume ||
+    trimmed.startsWith("-") ||
+    hasWhitespaceOrControlChar(volume) ||
+    !VALID_DOCKER_VOLUME_RE.test(trimmed)
+  ) {
+    throw new MigrateError(
+      "INVALID_ARGS",
+      `Invalid Docker volume name "${redactAnyUrlCredentials(volume)}". Volume names must start with an alphanumeric character and contain only [a-zA-Z0-9_.-].`,
+    )
+  }
+  return trimmed
+}
+
+/**
  * Validate `--user` / `--db` arguments to prevent CLI option injection via leading `-`
  * or control characters.
  */
@@ -239,6 +271,7 @@ export function parseMigrateFromDockerArgs(
 ): MigrateFromDockerOptions {
   let container = DEFAULT_DOCKER_CONTAINER
   let containerExplicit = false
+  let volume: string | undefined
   let dataDir = getDataDir(env)
   let dockerUser = PG_DEFAULT_USER
   let dockerDb = PG_DEFAULT_DB
@@ -274,6 +307,14 @@ export function parseMigrateFromDockerArgs(
       )
       container = value
       containerExplicit = true
+      i = nextIdx
+    } else if (arg === "--volume" || arg.startsWith("--volume=")) {
+      const { value, nextIdx } = readFlagValue(
+        "--volume",
+        arg.startsWith("--volume=") ? arg.slice("--volume=".length) : undefined,
+        i,
+      )
+      volume = assertValidDockerVolumeName(value)
       i = nextIdx
     } else if (arg === "--data-dir" || arg.startsWith("--data-dir=")) {
       const { value, nextIdx } = readFlagValue(
@@ -316,6 +357,8 @@ export function parseMigrateFromDockerArgs(
 
   return {
     container: validatedContainer,
+    ...(containerExplicit ? { containerExplicit: true } : {}),
+    ...(volume ? { volume } : {}),
     dataDir,
     dockerUser,
     dockerDb,
@@ -329,6 +372,37 @@ export function buildDockerDumpArgs(container: string, user: string, db: string)
   const safeUser = assertSafePgCliArg("--user", user)
   const safeDb = assertSafePgCliArg("--db", db)
   return ["exec", safeContainer, "pg_dump", "-U", safeUser, "-Fc", safeDb]
+}
+
+export function buildEphemeralVolumeRunArgs(params: {
+  containerName: string
+  volume: string
+  user: string
+  db: string
+  image?: string
+}): string[] {
+  const safeContainer = assertValidDockerContainerName(params.containerName)
+  const safeVolume = assertValidDockerVolumeName(params.volume)
+  const safeUser = assertSafePgCliArg("--user", params.user)
+  const safeDb = assertSafePgCliArg("--db", params.db)
+  const image = params.image ?? DEFAULT_DOCKER_PG_IMAGE
+  return [
+    "run",
+    "-d",
+    "--name",
+    safeContainer,
+    "--label",
+    "fourth-spark.ephemeral-migrate=1",
+    "-e",
+    `POSTGRES_USER=${safeUser}`,
+    "-e",
+    `POSTGRES_PASSWORD=${safeUser}`,
+    "-e",
+    `POSTGRES_DB=${safeDb}`,
+    "-v",
+    `${safeVolume}:/var/lib/postgresql/data`,
+    image,
+  ]
 }
 
 export function buildPgRestoreArgs(connectionUrl: string, dumpPath: string): string[] {
@@ -418,9 +492,14 @@ export function formatMigrationVerificationReport(report: MigrationVerificationR
     "",
     "=== Docker -> Embedded PostgreSQL Migration Report ===",
     `  Source container:  ${report.container}`,
+    ...(report.sourceVolume ? [`  Source volume:     ${report.sourceVolume}`] : []),
     `  Snapshot archive:  ${report.dumpPath}`,
     ...(report.preMigrateBackupPath ? [`  Pre-migrate backup: ${report.preMigrateBackupPath}`] : []),
-    ...(report.autoStartedContainer ? ["  Container state:   temporarily started for export and stopped again"] : []),
+    ...(report.usedEphemeralContainer
+      ? ["  Container state:   exported via temporary postgres:16-alpine container (gracefully stopped & removed)"]
+      : report.autoStartedContainer
+        ? ["  Container state:   temporarily started for export and stopped again"]
+        : []),
     `  Source tables:     ${report.sourceTables.length}`,
     `  Restored tables:   ${report.targetTables.length}`,
     ...(report.migrationsApplied !== undefined
@@ -784,6 +863,95 @@ async function inspectDockerContainerState(
   )
 }
 
+export function resolveLegacyDockerVolumeFromList(volumes: string[]): string {
+  const unique = Array.from(new Set(volumes.map((v) => v.trim()).filter(Boolean)))
+  if (unique.includes(DEFAULT_DOCKER_VOLUME)) {
+    return assertValidDockerVolumeName(DEFAULT_DOCKER_VOLUME)
+  }
+  const candidates = unique.filter((name) => LEGACY_DOCKER_VOLUME_RE.test(name)).sort()
+  if (candidates.length === 1) {
+    return assertValidDockerVolumeName(candidates[0])
+  }
+  if (candidates.length > 1) {
+    throw new MigrateError(
+      "CONTAINER_NOT_FOUND",
+      `未找到旧版 Docker 容器 "${DEFAULT_DOCKER_CONTAINER}"，但检测到多个候选旧版数据卷：${candidates.join(", ")}。为避免误迁，请使用 --volume <卷名> 显式指定目标数据卷。`,
+    )
+  }
+  throw new MigrateError(
+    "CONTAINER_NOT_FOUND",
+    `未找到旧版 Docker 容器 "${DEFAULT_DOCKER_CONTAINER}" 及数据卷 "${DEFAULT_DOCKER_VOLUME}"。请确认旧版容器或数据卷仍存在于本机 Docker 中，或使用 --volume <卷名> / --from-url 手动指定数据源。`,
+  )
+}
+
+async function listDockerVolumes(deps: MigrateFromDockerDeps, signal: AbortSignal): Promise<string[]> {
+  const res = await deps.execCommandFn("docker", ["volume", "ls", "--format", "{{.Name}}"], {
+    timeoutMs: 10_000,
+    signal,
+  })
+  if (res.aborted || signal.aborted) {
+    throw new MigrateError("ABORTED", "数据迁移已中止")
+  }
+  if (res.error || res.status !== 0) {
+    const detail = extractResultDetail(res)
+    if (isDockerDaemonError(detail)) {
+      throw new MigrateError(
+        "DOCKER_UNAVAILABLE",
+        `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${detail.stderr || detail.message})`,
+        { cause: res.error },
+      )
+    }
+    throw new MigrateError("CONTAINER_NOT_FOUND", `无法扫描本机 Docker 数据卷：${detail.stderr || detail.message}`, {
+      cause: res.error,
+    })
+  }
+  return res.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
+async function waitForDockerPostgresReady(
+  container: string,
+  user: string,
+  db: string,
+  deps: MigrateFromDockerDeps,
+  signal: AbortSignal,
+  timeoutMs = DOCKER_READY_TIMEOUT_MS,
+  contextLabel = `已临时启动 Docker 容器 "${container}"`,
+): Promise<void> {
+  const safeContainer = assertValidDockerContainerName(container)
+  const safeUser = assertSafePgCliArg("--user", user)
+  const safeDb = assertSafePgCliArg("--db", db)
+
+  const deadline = deps.nowFn() + timeoutMs
+  let lastDetail = ""
+  while (true) {
+    throwIfAborted(signal)
+    const readyRes = await deps.execCommandFn(
+      "docker",
+      ["exec", safeContainer, "pg_isready", "-U", safeUser, "-d", safeDb],
+      { timeoutMs: 5_000, signal },
+    )
+    if (readyRes.aborted || signal.aborted) {
+      throw new MigrateError("ABORTED", "数据迁移已中止")
+    }
+    if (!readyRes.error && readyRes.status === 0) {
+      return
+    }
+    const detail = extractResultDetail(readyRes)
+    lastDetail = detail.stderr || detail.message
+
+    if (deps.nowFn() >= deadline) {
+      throw new MigrateError(
+        "CONTAINER_START_FAILED",
+        `${contextLabel}，但 PostgreSQL 在 ${Math.round(timeoutMs / 1000)} 秒内未就绪：${lastDetail || "pg_isready timeout"}`,
+      )
+    }
+    await deps.sleepFn(DOCKER_READY_POLL_MS, signal)
+  }
+}
+
 async function startStoppedDockerContainer(
   container: string,
   user: string,
@@ -812,31 +980,124 @@ async function startStoppedDockerContainer(
   // Record immediately after docker start succeeded so finally ALWAYS restores container to stopped.
   onStarted()
 
-  const deadline = deps.nowFn() + DOCKER_READY_TIMEOUT_MS
-  let lastDetail = ""
-  while (true) {
-    throwIfAborted(signal)
-    const readyRes = await deps.execCommandFn(
-      "docker",
-      ["exec", safeContainer, "pg_isready", "-U", safeUser, "-d", safeDb],
-      { timeoutMs: 5_000, signal },
-    )
-    if (readyRes.aborted || signal.aborted) {
-      throw new MigrateError("ABORTED", "数据迁移已中止")
-    }
-    if (!readyRes.error && readyRes.status === 0) {
-      return
-    }
-    const detail = extractResultDetail(readyRes)
-    lastDetail = detail.stderr || detail.message
+  await waitForDockerPostgresReady(
+    safeContainer,
+    safeUser,
+    safeDb,
+    deps,
+    signal,
+    DOCKER_READY_TIMEOUT_MS,
+    `已临时启动 Docker 容器 "${safeContainer}"`,
+  )
+}
 
-    if (deps.nowFn() >= deadline) {
+async function startEphemeralVolumeContainer(
+  ephemeralContainerName: string,
+  volume: string,
+  user: string,
+  db: string,
+  deps: MigrateFromDockerDeps,
+  signal: AbortSignal,
+  onBeforeRun: () => void,
+): Promise<void> {
+  const safeContainer = assertValidDockerContainerName(ephemeralContainerName)
+  const safeVolume = assertValidDockerVolumeName(volume)
+  const runArgs = buildEphemeralVolumeRunArgs({
+    containerName: safeContainer,
+    volume: safeVolume,
+    user,
+    db,
+  })
+
+  throwIfAborted(signal)
+  // Record BEFORE spawning `docker run` so even an abort/timeout right after container creation
+  // triggers guaranteed cleanup in finally.
+  onBeforeRun()
+
+  const runRes = await deps.execCommandFn("docker", runArgs, {
+    timeoutMs: DOCKER_RUN_EPHEMERAL_TIMEOUT_MS,
+    signal,
+  })
+  if (runRes.aborted || signal.aborted) {
+    throw new MigrateError("ABORTED", "数据迁移已中止")
+  }
+  if (runRes.error || runRes.status !== 0) {
+    const detail = extractResultDetail(runRes)
+    if (isDockerDaemonError(detail)) {
       throw new MigrateError(
-        "CONTAINER_START_FAILED",
-        `已临时启动 Docker 容器 "${safeContainer}"，但 PostgreSQL 在 30 秒内未就绪：${lastDetail || "pg_isready timeout"}`,
+        "DOCKER_UNAVAILABLE",
+        `Docker 不可用或未运行，请先启动 Docker Desktop 后重试。(${detail.stderr || detail.message})`,
+        { cause: runRes.error },
       )
     }
-    await deps.sleepFn(DOCKER_READY_POLL_MS, signal)
+    throw new MigrateError(
+      "CONTAINER_START_FAILED",
+      `无法使用旧版数据卷 "${safeVolume}" 启动临时 PostgreSQL 16 容器：${detail.stderr || detail.message}`,
+      { cause: runRes.error },
+    )
+  }
+
+  await waitForDockerPostgresReady(
+    safeContainer,
+    user,
+    db,
+    deps,
+    signal,
+    DOCKER_EPHEMERAL_READY_TIMEOUT_MS,
+    `已使用数据卷 "${safeVolume}" 启动临时 PostgreSQL 16 容器 "${safeContainer}"`,
+  )
+}
+
+async function cleanupEphemeralDockerContainer(
+  containerName: string,
+  jsonMode: boolean,
+  deps: MigrateFromDockerDeps,
+  emitProgress: (jsonMode: boolean, step: string, message: string) => void,
+): Promise<void> {
+  const safeContainer = assertValidDockerContainerName(containerName)
+  emitProgress(
+    jsonMode,
+    "docker_ephemeral_cleanup",
+    `正在优雅停止并清理临时 PostgreSQL 容器 "${safeContainer}"（保留原数据卷）...`,
+  )
+
+  // Step 1: Graceful fast shutdown (10s) so PostgreSQL writes a clean checkpoint to the volume.
+  // Run WITHOUT the aborted signal so cleanup always completes even on interruption.
+  const stopRes = await deps
+    .execCommandFn("docker", ["stop", "-t", DOCKER_EPHEMERAL_STOP_GRACE_SECONDS, safeContainer], {
+      timeoutMs: 25_000,
+    })
+    .catch((stopErr) => ({
+      status: null,
+      stdout: "",
+      stderr: stopErr instanceof Error ? stopErr.message : String(stopErr),
+      error: stopErr instanceof Error ? stopErr : new Error(String(stopErr)),
+    }))
+  if (stopRes.error || stopRes.status !== 0) {
+    const detail = extractResultDetail(stopRes)
+    if (!isContainerNotFoundError(detail)) {
+      deps.stderrWrite(
+        `Warning: failed to stop temporary Docker container "${safeContainer}": ${detail.stderr || detail.message}\n`,
+      )
+    }
+  }
+
+  // Step 2: Remove ONLY the temporary container shell (NEVER pass -v so the named volume stays intact!).
+  const rmRes = await deps
+    .execCommandFn("docker", ["rm", "-f", safeContainer], { timeoutMs: 15_000 })
+    .catch((rmErr) => ({
+      status: null,
+      stdout: "",
+      stderr: rmErr instanceof Error ? rmErr.message : String(rmErr),
+      error: rmErr instanceof Error ? rmErr : new Error(String(rmErr)),
+    }))
+  if (rmRes.error || rmRes.status !== 0) {
+    const detail = extractResultDetail(rmRes)
+    if (!isContainerNotFoundError(detail)) {
+      deps.stderrWrite(
+        `Warning: failed to remove temporary Docker container "${safeContainer}": ${detail.stderr || detail.message}\n`,
+      )
+    }
   }
 }
 
@@ -1134,11 +1395,40 @@ export async function migrateFromDockerCommand(
     let sourceTables: string[] = []
     let startedContainerByUs = false
     let containerWasRunning = false
+    let sourceVolume: string | undefined
+    let activeDockerContainer = opts.container
 
-    // Step 1 (Docker mode): Verify Docker availability & container existence before acquiring lock
+    // Step 1 (Docker mode): Verify Docker availability & container/volume existence before acquiring lock
     if (!opts.fromUrl) {
-      emitProgress(jsonMode, "docker_check", `正在检查旧版 Docker 容器 "${opts.container}"...`)
-      containerWasRunning = await inspectDockerContainerState(opts.container, deps, abortController.signal)
+      if (opts.volume) {
+        const safeVolume = assertValidDockerVolumeName(opts.volume)
+        emitProgress(jsonMode, "docker_check", `正在检查指定的 Docker 数据卷 "${safeVolume}"...`)
+        const volumes = await listDockerVolumes(deps, abortController.signal)
+        if (!volumes.includes(safeVolume)) {
+          throw new MigrateError(
+            "CONTAINER_NOT_FOUND",
+            `未找到指定的 Docker 数据卷 "${safeVolume}"。请运行 "docker volume ls" 确认卷名后重试。`,
+          )
+        }
+        sourceVolume = safeVolume
+      } else {
+        emitProgress(jsonMode, "docker_check", `正在检查旧版 Docker 容器 "${opts.container}"...`)
+        try {
+          containerWasRunning = await inspectDockerContainerState(opts.container, deps, abortController.signal)
+        } catch (err) {
+          const canFallbackToVolume =
+            err instanceof MigrateError &&
+            err.code === "CONTAINER_NOT_FOUND" &&
+            !opts.containerExplicit &&
+            opts.container === DEFAULT_DOCKER_CONTAINER
+          if (!canFallbackToVolume) {
+            throw err
+          }
+          emitProgress(jsonMode, "docker_volume_scan", `未找到容器 "${opts.container}"，正在扫描旧版 Docker 数据卷...`)
+          const volumes = await listDockerVolumes(deps, abortController.signal)
+          sourceVolume = resolveLegacyDockerVolumeFromList(volumes)
+        }
+      }
     }
 
     throwIfAborted(abortController.signal)
@@ -1163,10 +1453,34 @@ export async function migrateFromDockerCommand(
     let stagingDbCreated = false
     let swappedToTarget = false
     try {
-      // Step 2 (Docker mode): Export from Docker (auto-starting & restoring stopped container in finally)
+      // Step 2 (Docker mode): Export from Docker (container or ephemeral volume fallback)
       if (!opts.fromUrl) {
+        let ephemeralContainerToCleanup: string | null = null
         try {
-          if (!containerWasRunning) {
+          if (sourceVolume) {
+            const ephemeralContainerName = assertValidDockerContainerName(
+              `fourth-spark-migrate-tmp-${process.pid}-${deps.nowFn()}`,
+            )
+            emitProgress(
+              jsonMode,
+              "docker_volume_fallback",
+              opts.volume
+                ? `正在使用指定 Docker 数据卷 "${sourceVolume}" 启动临时 PostgreSQL 16 容器导出数据...`
+                : `未找到容器 "${opts.container}"，检测到旧版 Docker 数据卷 "${sourceVolume}"，正在启动临时 PostgreSQL 16 容器导出数据...`,
+            )
+            await startEphemeralVolumeContainer(
+              ephemeralContainerName,
+              sourceVolume,
+              opts.dockerUser,
+              opts.dockerDb,
+              deps,
+              abortController.signal,
+              () => {
+                ephemeralContainerToCleanup = ephemeralContainerName
+              },
+            )
+            activeDockerContainer = ephemeralContainerName
+          } else if (!containerWasRunning) {
             emitProgress(
               jsonMode,
               "docker_start",
@@ -1185,7 +1499,7 @@ export async function migrateFromDockerCommand(
           }
 
           sourceTables = await listDockerPublicTables(
-            opts.container,
+            activeDockerContainer,
             opts.dockerUser,
             opts.dockerDb,
             deps,
@@ -1194,10 +1508,12 @@ export async function migrateFromDockerCommand(
           emitProgress(
             jsonMode,
             "docker_dump",
-            `已发现 ${sourceTables.length} 张旧版数据表，正在从容器 "${opts.container}" 导出快照...`,
+            sourceVolume
+              ? `已发现 ${sourceTables.length} 张旧版数据表，正在从数据卷 "${sourceVolume}" 导出快照...`
+              : `已发现 ${sourceTables.length} 张旧版数据表，正在从容器 "${activeDockerContainer}" 导出快照...`,
           )
 
-          const dumpArgs = buildDockerDumpArgs(opts.container, opts.dockerUser, opts.dockerDb)
+          const dumpArgs = buildDockerDumpArgs(activeDockerContainer, opts.dockerUser, opts.dockerDb)
           await runDumpToFileOrThrow(
             "docker",
             dumpArgs,
@@ -1208,7 +1524,9 @@ export async function migrateFromDockerCommand(
             abortController.signal,
           )
         } finally {
-          if (startedContainerByUs) {
+          if (ephemeralContainerToCleanup) {
+            await cleanupEphemeralDockerContainer(ephemeralContainerToCleanup, jsonMode, deps, emitProgress)
+          } else if (startedContainerByUs) {
             emitProgress(jsonMode, "docker_stop", `正在将临时启动的容器 "${opts.container}" 恢复为停止状态...`)
             // Run docker stop WITHOUT the aborted signal so cleanup always completes even on interruption!
             const stopRes = await deps
@@ -1378,7 +1696,7 @@ export async function migrateFromDockerCommand(
       const missingTables = sourceTables.filter((t) => !targetSet.has(t))
 
       const report: MigrationVerificationReport = {
-        container: opts.fromUrl ? redactAnyUrlCredentials(opts.fromUrl) : opts.container,
+        container: opts.fromUrl ? redactAnyUrlCredentials(opts.fromUrl) : activeDockerContainer,
         dumpPath,
         sourceTables,
         targetTables,
@@ -1386,6 +1704,7 @@ export async function migrateFromDockerCommand(
         preMigrateBackupPath,
         autoStartedContainer: startedContainerByUs,
         migrationsApplied,
+        ...(sourceVolume ? { sourceVolume, usedEphemeralContainer: true } : {}),
       }
 
       if (missingTables.length > 0) {
@@ -1497,11 +1816,13 @@ export async function dbCommand(args: string[]): Promise<void> {
 
 Subcommands:
   migrate-from-docker    Copy data from legacy Docker container (fourth-spark-db)
-                         into embedded PostgreSQL 16 without removing Docker volumes
-                         (auto-starts stopped containers temporarily and upgrades schema)
+                         or preserved volume (fourth-spark_pgdata) into embedded
+                         PostgreSQL 16 without removing Docker volumes
+                         (auto-starts stopped containers or ephemeral postgres:16-alpine)
 
 Options for migrate-from-docker:
   --container <name>     Docker container name (default: fourth-spark-db)
+  --volume <name>        Docker named volume to export via temporary postgres:16-alpine
   --data-dir <path>      Target Fourth Spark data directory
   --user <name>          PostgreSQL user in Docker container (default: fourth_spark)
   --db <name>            PostgreSQL database in Docker container (default: fourth_spark)

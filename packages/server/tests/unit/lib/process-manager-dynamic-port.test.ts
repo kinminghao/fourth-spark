@@ -288,6 +288,7 @@ describe("cli/db migrate-from-docker helpers", () => {
     const parsed = parseMigrateFromDockerArgs(["--container", "custom-pg", "--data-dir", "/tmp/my-data"])
     expect(parsed).toEqual({
       container: "custom-pg",
+      containerExplicit: true,
       dataDir: "/tmp/my-data",
       dockerUser: "fourth_spark",
       dockerDb: "fourth_spark",

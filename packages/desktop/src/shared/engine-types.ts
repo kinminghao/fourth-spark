@@ -130,6 +130,8 @@ export interface DockerMigrationReport {
   preMigrateBackupPath?: string | null
   autoStartedContainer?: boolean
   migrationsApplied?: boolean
+  sourceVolume?: string
+  usedEphemeralContainer?: boolean
 }
 
 export interface DockerMigrationProgress {

@@ -7,9 +7,14 @@ import {
   analyzePgRestoreStderr,
   assertSafePgCliArg,
   assertValidDockerContainerName,
+  assertValidDockerVolumeName,
   buildDockerDumpArgs,
+  buildEphemeralVolumeRunArgs,
   buildPgRestoreArgs,
+  DEFAULT_DOCKER_PG_IMAGE,
+  DEFAULT_DOCKER_VOLUME,
   formatMigrateEventLine,
+  formatMigrationVerificationReport,
   MIGRATE_EVENT_PREFIX,
   MigrateError,
   type MigrateEventFrame,
@@ -17,6 +22,7 @@ import {
   migrateFromDockerCommand,
   parseMigrateEventLine,
   parseMigrateFromDockerArgs,
+  resolveLegacyDockerVolumeFromList,
   STAGING_MIGRATE_DB,
   SWAP_OLD_DB,
 } from "../../../src/cli/db"
@@ -87,10 +93,21 @@ describe("cli/db argument parsing, allowlist & NDJSON protocol helpers", () => {
     ])
     expect(parsed).toEqual({
       container: "legacy-db",
+      containerExplicit: true,
       dataDir: "/tmp/custom-fs",
       dockerUser: "pgadmin",
       dockerDb: "appdb",
       json: true,
+    })
+
+    const withVolume = parseMigrateFromDockerArgs(["--volume", "fourth-spark_pgdata", "--data-dir", "/tmp/custom-fs"])
+    expect(withVolume).toEqual({
+      container: "fourth-spark-db",
+      volume: "fourth-spark_pgdata",
+      dataDir: "/tmp/custom-fs",
+      dockerUser: "fourth_spark",
+      dockerDb: "fourth_spark",
+      json: false,
     })
 
     const withUrl = parseMigrateFromDockerArgs([
@@ -103,6 +120,23 @@ describe("cli/db argument parsing, allowlist & NDJSON protocol helpers", () => {
 
     expect(() => assertValidDockerContainerName("--privileged")).toThrow(MigrateError)
     expect(() => parseMigrateFromDockerArgs(["--container", "-rm"])).toThrow(MigrateError)
+    expect(() => assertValidDockerVolumeName("")).toThrow(MigrateError)
+    expect(() => assertValidDockerVolumeName("-foo")).toThrow(MigrateError)
+    expect(() => assertValidDockerVolumeName("vol:ro")).toThrow(MigrateError)
+    expect(() => assertValidDockerVolumeName("../x")).toThrow(MigrateError)
+    expect(() => assertValidDockerVolumeName("/var/lib/pg")).toThrow(MigrateError)
+    expect(() => assertValidDockerVolumeName("bad vol")).toThrow(MigrateError)
+    expect(() => assertValidDockerVolumeName("vol\n")).toThrow(MigrateError)
+    for (const badVol of ["-foo", "vol:ro", "../x"]) {
+      try {
+        parseMigrateFromDockerArgs(["--volume", badVol])
+        expect.unreachable(`expected INVALID_ARGS for ${badVol}`)
+      } catch (err) {
+        expect(err).toBeInstanceOf(MigrateError)
+        expect((err as MigrateError).code).toBe("INVALID_ARGS")
+      }
+    }
+    expect(() => parseMigrateFromDockerArgs(["--volume"])).toThrow(MigrateError)
     expect(() => parseMigrateFromDockerArgs(["--user", "-evil"])).toThrow(MigrateError)
     expect(() => parseMigrateFromDockerArgs(["--db", "--drop"])).toThrow(MigrateError)
     expect(() => assertSafePgCliArg("--user", "bad user")).toThrow(MigrateError)
@@ -812,5 +846,472 @@ describe("cli/db migrateFromDockerCommand", () => {
     } catch (err) {
       expect((err as MigrateError).code).toBe("INSTANCE_LOCKED")
     }
+  })
+
+  test("falls back to fourth-spark_pgdata named volume when fourth-spark-db container is missing, uses ephemeral postgres:16-alpine without port mapping, and gracefully stops then removes container without -v", async () => {
+    const dataDir = makeTempDir()
+    const callOrder: string[] = []
+    const dockerInvocations: Array<{ args: string[]; hasSignal: boolean }> = []
+    const stdoutLines: string[] = []
+    const stderrLines: string[] = []
+    let currentTime = 1_700_000_000_000
+    let readyAttempts = 0
+    const expectedEphemeralName = `fourth-spark-migrate-tmp-${process.pid}-${currentTime}`
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+
+    const report = await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
+      env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
+      stdoutWrite: (c) => stdoutLines.push(c),
+      stderrWrite: (c) => stderrLines.push(c),
+      nowFn: () => currentTime,
+      sleepFn: async (ms) => {
+        currentTime += ms
+      },
+      acquireLockFn: createFakeLock(callOrder),
+      execCommandFn: async (file, args, opts) => {
+        if (file === "docker") {
+          dockerInvocations.push({ args: [...args], hasSignal: Boolean(opts?.signal) })
+          if (args[0] === "inspect") {
+            callOrder.push("docker:inspect")
+            return { status: 1, stdout: "", stderr: "Error: No such object: fourth-spark-db" }
+          }
+          if (args[0] === "volume" && args[1] === "ls") {
+            callOrder.push("docker:volume-ls")
+            return { status: 0, stdout: "other_vol\nfourth-spark_pgdata\n", stderr: "" }
+          }
+          if (args[0] === "run") {
+            callOrder.push("docker:run")
+            expect(args).toEqual(
+              buildEphemeralVolumeRunArgs({
+                containerName: expectedEphemeralName,
+                volume: DEFAULT_DOCKER_VOLUME,
+                user: "fourth_spark",
+                db: "fourth_spark",
+              }),
+            )
+            expect(args).not.toContain("-p")
+            expect(args).not.toContain("--publish")
+            expect(args).not.toContain("--rm")
+            expect(args).toContain(`${DEFAULT_DOCKER_VOLUME}:/var/lib/postgresql/data`)
+            expect(args.at(-1)).toBe(DEFAULT_DOCKER_PG_IMAGE)
+            return { status: 0, stdout: "fake-ephemeral-id\n", stderr: "" }
+          }
+          if (args[0] === "exec" && args[1] === expectedEphemeralName && args[2] === "pg_isready") {
+            callOrder.push("docker:pg_isready")
+            readyAttempts++
+            return readyAttempts < 2
+              ? { status: 1, stdout: "", stderr: "starting up" }
+              : { status: 0, stdout: "accepting connections\n", stderr: "" }
+          }
+          if (args[0] === "exec" && args[1] === expectedEphemeralName && args[2] === "psql") {
+            callOrder.push("docker:psql")
+            return { status: 0, stdout: "projects\nsessions\nusers\n", stderr: "" }
+          }
+          if (args[0] === "stop") {
+            callOrder.push("docker:stop-t10")
+            expect(args).toEqual(["stop", "-t", "10", expectedEphemeralName])
+            expect(opts?.signal).toBeUndefined()
+            return { status: 0, stdout: `${expectedEphemeralName}\n`, stderr: "" }
+          }
+          if (args[0] === "rm") {
+            callOrder.push("docker:rm")
+            expect(args).toEqual(["rm", "-f", expectedEphemeralName])
+            expect(args).not.toContain("-v")
+            expect(args).not.toContain("--volumes")
+            expect(opts?.signal).toBeUndefined()
+            return { status: 0, stdout: `${expectedEphemeralName}\n`, stderr: "" }
+          }
+        }
+        if (file.endsWith("pg_restore")) {
+          callOrder.push("pg_restore")
+          return { status: 0, stdout: "", stderr: "" }
+        }
+        throw new Error(`unexpected execCommandFn: ${file} ${args.join(" ")}`)
+      },
+      spawnDumpToFileFn: async (file, args, destPath) => {
+        if (file === "docker") {
+          callOrder.push("docker:dump")
+          expect(args).toEqual(["exec", expectedEphemeralName, "pg_dump", "-U", "fourth_spark", "-Fc", "fourth_spark"])
+          writeFileSync(destPath, "EPHEMERAL_VOLUME_DUMP_DATA")
+        } else {
+          callOrder.push("embedded:backup")
+          writeFileSync(destPath, "CURRENT_BACKUP")
+        }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      startEmbeddedPgFn: async () => {
+        callOrder.push("pg.start")
+        return createFakeEmbeddedPg(dataDir, callOrder)
+      },
+      listTablesByUrlFn: async (url) => (url === stagingUrl ? ["projects", "sessions", "users"] : []),
+      prepareStagingDatabaseFn: async () => {
+        callOrder.push("db.prepare")
+        return stagingUrl
+      },
+      swapStagingDatabaseFn: async () => {
+        callOrder.push("db.swap")
+      },
+      cleanupStagingDatabaseFn: async () => {
+        callOrder.push("db.cleanup-staging")
+      },
+      runMigrationsFn: async () => {
+        callOrder.push("runMigrations")
+        return true
+      },
+    })
+
+    expect(report.sourceVolume).toBe("fourth-spark_pgdata")
+    expect(report.usedEphemeralContainer).toBe(true)
+    expect(report.container).toBe(expectedEphemeralName)
+    expect(report.sourceTables).toEqual(["projects", "sessions", "users"])
+    expect(report.missingTables).toEqual([])
+    expect(stderrLines).toEqual([])
+
+    expect(callOrder).toEqual([
+      "docker:inspect",
+      "docker:volume-ls",
+      "docker:run",
+      "docker:pg_isready",
+      "docker:pg_isready",
+      "docker:psql",
+      "docker:dump",
+      "docker:stop-t10",
+      "docker:rm",
+      "pg.start",
+      "db.prepare",
+      "pg_restore",
+      "runMigrations",
+      "db.swap",
+      "pg.stop",
+      "lock.release",
+    ])
+
+    // Verify no docker rm ever passed -v
+    const rmCalls = dockerInvocations.filter((c) => c.args[0] === "rm")
+    expect(rmCalls).toHaveLength(1)
+    expect(rmCalls[0].args).not.toContain("-v")
+    expect(rmCalls[0].args).not.toContain("--volumes")
+
+    // Verify NDJSON frames include docker_volume_fallback and done with volume metadata
+    const frames = stdoutLines.map((l) => parseMigrateEventLine(l)).filter(Boolean) as MigrateEventFrame[]
+    expect(frames.some((f) => f.type === "progress" && f.step === "docker_volume_fallback")).toBe(true)
+    const doneFrame = frames.at(-1)
+    expect(doneFrame?.type).toBe("done")
+    expect(doneFrame?.report?.sourceVolume).toBe("fourth-spark_pgdata")
+    expect(doneFrame?.report?.usedEphemeralContainer).toBe(true)
+
+    const formatted = formatMigrationVerificationReport(report)
+    expect(formatted).toContain("Source volume:     fourth-spark_pgdata")
+    expect(formatted).toContain("temporary postgres:16-alpine container")
+  })
+
+  test("volume fallback rejects ambiguous multiple fourth-spark*_pgdata volumes, handles missing volumes, and supports unique variant & explicit --volume", async () => {
+    // Helper unit checks for deterministic matching
+    expect(resolveLegacyDockerVolumeFromList(["fourth-spark-dev_pgdata", "fourth-spark_pgdata"])).toBe(
+      "fourth-spark_pgdata",
+    )
+    expect(resolveLegacyDockerVolumeFromList(["other", "fourth-spark-darwin-arm64_pgdata"])).toBe(
+      "fourth-spark-darwin-arm64_pgdata",
+    )
+
+    const dataDir = makeTempDir()
+
+    // 1. Multiple non-exact candidate volumes -> refuse to guess and list candidates
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        execCommandFn: async (_file, args) => {
+          if (args[0] === "inspect") return { status: 1, stdout: "", stderr: "Error: No such object: fourth-spark-db" }
+          if (args[0] === "volume") {
+            return {
+              status: 0,
+              stdout: "fourth-spark-a_pgdata\nfourth-spark-b_pgdata\nunrelated_vol\n",
+              stderr: "",
+            }
+          }
+          throw new Error(`unexpected docker command: ${args.join(" ")}`)
+        },
+      })
+      expect.unreachable("should throw CONTAINER_NOT_FOUND on multiple candidate volumes")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("CONTAINER_NOT_FOUND")
+      expect((err as Error).message).toContain("fourth-spark-a_pgdata")
+      expect((err as Error).message).toContain("fourth-spark-b_pgdata")
+      expect((err as Error).message).toContain("--volume")
+    }
+
+    // 2. Neither container nor matching volume exists -> CONTAINER_NOT_FOUND
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir], {
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        execCommandFn: async (_file, args) => {
+          if (args[0] === "inspect") return { status: 1, stdout: "", stderr: "Error: No such object: fourth-spark-db" }
+          if (args[0] === "volume") return { status: 0, stdout: "postgres_other\nredis_data\n", stderr: "" }
+          throw new Error(`unexpected docker command: ${args.join(" ")}`)
+        },
+      })
+      expect.unreachable("should throw CONTAINER_NOT_FOUND when zero volumes match")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("CONTAINER_NOT_FOUND")
+      expect((err as Error).message).toContain("fourth-spark-db")
+      expect((err as Error).message).toContain("fourth-spark_pgdata")
+    }
+
+    // 3. Explicit --volume succeeds without calling docker inspect
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+    const explicitCmds: string[] = []
+    const report = await migrateFromDockerCommand(["--data-dir", dataDir, "--volume", "custom_pg_vol"], {
+      env: { FOURTH_SPARK_DATA_DIR: dataDir },
+      skipSignalHandlers: true,
+      stdoutWrite: () => {},
+      stderrWrite: () => {},
+      nowFn: () => 1_700_000_001_000,
+      acquireLockFn: createFakeLock(),
+      execCommandFn: async (file, args) => {
+        if (file === "docker") {
+          explicitCmds.push(args[0])
+          if (args[0] === "volume") return { status: 0, stdout: "custom_pg_vol\n", stderr: "" }
+          if (args[0] === "run") {
+            expect(args).toContain("custom_pg_vol:/var/lib/postgresql/data")
+            return { status: 0, stdout: "cid\n", stderr: "" }
+          }
+          if (args[0] === "exec" && args[2] === "pg_isready") return { status: 0, stdout: "ok\n", stderr: "" }
+          if (args[0] === "exec" && args[2] === "psql") return { status: 0, stdout: "users\n", stderr: "" }
+          if (args[0] === "stop" || args[0] === "rm") return { status: 0, stdout: "ok\n", stderr: "" }
+        }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      spawnDumpToFileFn: async (_f, _a, destPath) => {
+        writeFileSync(destPath, "EXPLICIT_VOL_DUMP")
+        return { status: 0, stdout: "", stderr: "" }
+      },
+      startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir),
+      listTablesByUrlFn: async (url) => (url === stagingUrl ? ["users"] : []),
+      prepareStagingDatabaseFn: async () => stagingUrl,
+      swapStagingDatabaseFn: async () => {},
+      cleanupStagingDatabaseFn: async () => {},
+      runMigrationsFn: async () => false,
+    })
+    expect(explicitCmds).not.toContain("inspect")
+    expect(report.sourceVolume).toBe("custom_pg_vol")
+    expect(report.usedEphemeralContainer).toBe(true)
+
+    // 4. Explicit --volume that does not exist -> CONTAINER_NOT_FOUND
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--volume", "missing_vol"], {
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        execCommandFn: async (_f, args) => {
+          if (args[0] === "volume") return { status: 0, stdout: "fourth-spark_pgdata\n", stderr: "" }
+          throw new Error(`unexpected: ${args.join(" ")}`)
+        },
+      })
+      expect.unreachable("should throw CONTAINER_NOT_FOUND for missing explicit volume")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("CONTAINER_NOT_FOUND")
+      expect((err as Error).message).toContain("missing_vol")
+    }
+  })
+
+  test("AbortSignal during ephemeral container pg_dump still runs docker stop -t 10 then docker rm -f without -v and releases lock, and docker run failure throws CONTAINER_START_FAILED", async () => {
+    const dataDir = makeTempDir()
+    const abortController = new AbortController()
+    const cleanupSequence: string[] = []
+    const nowTs = 1_700_000_002_000
+    const ephemeralName = `fourth-spark-migrate-tmp-${process.pid}-${nowTs}`
+
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
+        env: { FOURTH_SPARK_DATA_DIR: dataDir },
+        skipSignalHandlers: true,
+        signal: abortController.signal,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        nowFn: () => nowTs,
+        acquireLockFn: createFakeLock(cleanupSequence),
+        execCommandFn: async (file, args, opts) => {
+          if (file === "docker") {
+            if (args[0] === "inspect")
+              return { status: 1, stdout: "", stderr: "Error: No such object: fourth-spark-db" }
+            if (args[0] === "volume") return { status: 0, stdout: "fourth-spark_pgdata\n", stderr: "" }
+            if (args[0] === "run") return { status: 0, stdout: "cid\n", stderr: "" }
+            if (args[0] === "exec" && args[2] === "pg_isready") return { status: 0, stdout: "ok\n", stderr: "" }
+            if (args[0] === "exec" && args[2] === "psql") return { status: 0, stdout: "users\n", stderr: "" }
+            if (args[0] === "stop") {
+              expect(args).toEqual(["stop", "-t", "10", ephemeralName])
+              expect(opts?.signal).toBeUndefined()
+              cleanupSequence.push("docker.stop-t10")
+              return { status: 0, stdout: `${ephemeralName}\n`, stderr: "" }
+            }
+            if (args[0] === "rm") {
+              expect(args).toEqual(["rm", "-f", ephemeralName])
+              expect(args).not.toContain("-v")
+              expect(args).not.toContain("--volumes")
+              expect(opts?.signal).toBeUndefined()
+              cleanupSequence.push("docker.rm-f")
+              return { status: 0, stdout: `${ephemeralName}\n`, stderr: "" }
+            }
+          }
+          throw new Error(`unexpected exec: ${file} ${args.join(" ")}`)
+        },
+        spawnDumpToFileFn: async (_file, _args, _destPath, opts) => {
+          abortController.abort()
+          expect(opts?.signal?.aborted).toBe(true)
+          return { status: null, stdout: "", stderr: "", aborted: true }
+        },
+        startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir, cleanupSequence),
+      })
+      expect.unreachable("should have thrown ABORTED")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("ABORTED")
+    }
+
+    expect(cleanupSequence).toEqual(["docker.stop-t10", "docker.rm-f", "lock.release"])
+
+    // Also verify AbortSignal during pg_restore after volume fallback runs docker stop -t 10, docker rm -f, staging cleanup, pg.stop, and lock.release
+    const restoreAbortController = new AbortController()
+    const restoreAbortEvents: string[] = []
+    const stagingUrl = `postgresql://fourth_spark@127.0.0.1:55432/${STAGING_MIGRATE_DB}`
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
+        env: { FOURTH_SPARK_DATA_DIR: dataDir },
+        skipSignalHandlers: true,
+        signal: restoreAbortController.signal,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        nowFn: () => nowTs,
+        acquireLockFn: createFakeLock(restoreAbortEvents),
+        execCommandFn: async (file, args, opts) => {
+          if (file === "docker") {
+            if (args[0] === "inspect")
+              return { status: 1, stdout: "", stderr: "Error: No such object: fourth-spark-db" }
+            if (args[0] === "volume") return { status: 0, stdout: "fourth-spark_pgdata\n", stderr: "" }
+            if (args[0] === "run") return { status: 0, stdout: "cid\n", stderr: "" }
+            if (args[0] === "exec" && args[2] === "pg_isready") return { status: 0, stdout: "ok\n", stderr: "" }
+            if (args[0] === "exec" && args[2] === "psql") return { status: 0, stdout: "users\n", stderr: "" }
+            if (args[0] === "stop") {
+              expect(args).toEqual(["stop", "-t", "10", ephemeralName])
+              restoreAbortEvents.push("docker.stop-t10")
+              return { status: 0, stdout: "ok\n", stderr: "" }
+            }
+            if (args[0] === "rm") {
+              expect(args).toEqual(["rm", "-f", ephemeralName])
+              expect(args).not.toContain("-v")
+              restoreAbortEvents.push("docker.rm-f")
+              return { status: 0, stdout: "ok\n", stderr: "" }
+            }
+          }
+          if (file.endsWith("pg_restore")) {
+            restoreAbortController.abort()
+            expect(opts?.signal?.aborted).toBe(true)
+            return { status: null, stdout: "", stderr: "", aborted: true }
+          }
+          throw new Error(`unexpected exec: ${file} ${args.join(" ")}`)
+        },
+        spawnDumpToFileFn: async (_file, _args, destPath) => {
+          writeFileSync(destPath, "DUMP_BYTES")
+          return { status: 0, stdout: "", stderr: "" }
+        },
+        startEmbeddedPgFn: async () => createFakeEmbeddedPg(dataDir, restoreAbortEvents),
+        listTablesByUrlFn: async () => [],
+        prepareStagingDatabaseFn: async () => stagingUrl,
+        swapStagingDatabaseFn: async () => {
+          restoreAbortEvents.push("db.swap")
+        },
+        cleanupStagingDatabaseFn: async () => {
+          restoreAbortEvents.push("db.cleanup-staging")
+        },
+      })
+      expect.unreachable("should have thrown ABORTED during pg_restore")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("ABORTED")
+    }
+    expect(restoreAbortEvents).not.toContain("db.swap")
+    expect(restoreAbortEvents).toEqual([
+      "docker.stop-t10",
+      "docker.rm-f",
+      "db.cleanup-staging",
+      "pg.stop",
+      "lock.release",
+    ])
+
+    // Also verify docker run failure -> CONTAINER_START_FAILED + silent cleanup when container was never created
+    const failStderr: string[] = []
+    const failCleanup: string[] = []
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--json"], {
+        env: { FOURTH_SPARK_DATA_DIR: dataDir },
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: (c) => failStderr.push(c),
+        nowFn: () => nowTs,
+        acquireLockFn: createFakeLock(failCleanup),
+        execCommandFn: async (_file, args) => {
+          if (args[0] === "inspect") return { status: 1, stdout: "", stderr: "Error: No such object: fourth-spark-db" }
+          if (args[0] === "volume") return { status: 0, stdout: "fourth-spark_pgdata\n", stderr: "" }
+          if (args[0] === "run") {
+            return {
+              status: 125,
+              stdout: "",
+              stderr: "Unable to find image 'postgres:16-alpine' locally: network unreachable",
+            }
+          }
+          if (args[0] === "stop") {
+            failCleanup.push("docker.stop-t10")
+            return { status: 1, stdout: "", stderr: `Error response from daemon: No such container: ${ephemeralName}` }
+          }
+          if (args[0] === "rm") {
+            failCleanup.push("docker.rm-f")
+            return { status: 1, stdout: "", stderr: `Error response from daemon: No such container: ${ephemeralName}` }
+          }
+          throw new Error(`unexpected: ${args.join(" ")}`)
+        },
+      })
+      expect.unreachable("should throw CONTAINER_START_FAILED")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("CONTAINER_START_FAILED")
+      expect((err as Error).message).toContain("postgres:16-alpine")
+    }
+    expect(failCleanup).toEqual(["docker.stop-t10", "docker.rm-f", "lock.release"])
+    expect(failStderr).toEqual([])
+  })
+
+  test("explicit custom --container that does not exist does NOT fall back to fourth-spark_pgdata", async () => {
+    const dataDir = makeTempDir()
+    const dockerSubcommands: string[] = []
+
+    try {
+      await migrateFromDockerCommand(["--data-dir", dataDir, "--container", "my-custom-db"], {
+        skipSignalHandlers: true,
+        stdoutWrite: () => {},
+        stderrWrite: () => {},
+        execCommandFn: async (_file, args) => {
+          dockerSubcommands.push(args[0])
+          if (args[0] === "inspect") {
+            return { status: 1, stdout: "", stderr: "Error: No such object: my-custom-db" }
+          }
+          throw new Error(`volume fallback must not run for explicit --container: ${args.join(" ")}`)
+        },
+      })
+      expect.unreachable("should throw CONTAINER_NOT_FOUND")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrateError)
+      expect((err as MigrateError).code).toBe("CONTAINER_NOT_FOUND")
+      expect((err as Error).message).toContain("my-custom-db")
+    }
+
+    expect(dockerSubcommands).toEqual(["inspect"])
   })
 })
