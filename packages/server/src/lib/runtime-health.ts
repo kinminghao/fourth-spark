@@ -1,6 +1,7 @@
 import { RUNTIME_IDS } from "../core/runtime-capabilities"
 import type { RuntimeCatalogResponse } from "../core/runtime-discovery"
 import type { RuntimeHealthEntry, RuntimeHealthLevel } from "../db/schema"
+import { type RuntimeDeepProbeSnapshot, runtimeDeepProbe } from "./runtime-deep-probe"
 
 export const LOCAL_NODE_KEY = "local"
 export const DEFAULT_RUNTIME_COOLDOWN_MS = 15 * 60_000
@@ -37,7 +38,7 @@ interface PassiveRuntimeState {
 }
 
 interface FatalPatternRule {
-  category: "subscription" | "cli_missing" | "auth"
+  category: "subscription" | "cli_missing" | "auth" | "quota"
   label: string
   patterns: RegExp[]
 }
@@ -52,6 +53,18 @@ const FATAL_PATTERN_RULES: readonly FatalPatternRule[] = [
       /no\s+active\s+subscription/i,
       /payment\s+method/i,
       /billing[\s\S]*(?:inactive|disabled|expired|required)/i,
+    ],
+  },
+  {
+    category: "quota",
+    label: "额度已耗尽",
+    patterns: [
+      /usage\s+limit\s+(?:reached|exceeded)/i,
+      /quota\s+(?:exceeded|exhausted)/i,
+      /credit\s+balance\s+is\s+too\s+low/i,
+      /insufficient_quota/i,
+      /out\s+of\s+(?:quota|credits)/i,
+      /hit\s+your\s+(?:usage|rate)\s+limit/i,
     ],
   },
   {
@@ -131,11 +144,54 @@ function formatErrorSnippet(raw: string, maxLen = 220): string {
   return `${compact.slice(0, maxLen - 1)}…`
 }
 
+function pickDeepMetadata(entry: RuntimeHealthEntry): Partial<RuntimeHealthEntry> {
+  return {
+    ...(entry.authStatus ? { authStatus: entry.authStatus } : {}),
+    ...(entry.authMethod ? { authMethod: entry.authMethod } : {}),
+    ...(entry.quotaStatus ? { quotaStatus: entry.quotaStatus } : {}),
+    ...(entry.quotaMinRemainingPercent !== undefined
+      ? { quotaMinRemainingPercent: entry.quotaMinRemainingPercent }
+      : {}),
+    ...(entry.quotaResetAt !== undefined ? { quotaResetAt: entry.quotaResetAt } : {}),
+    ...(entry.quotaSummary ? { quotaSummary: entry.quotaSummary } : {}),
+  }
+}
+
 function normalizeRemoteHealthEntry(entry: RuntimeHealthEntry, now: number): RuntimeHealthEntry {
-  // Respect expired cooldown on statically installed & enabled runtimes
+  if (!entry.installed || !entry.enabled) {
+    return { ...entry }
+  }
+
+  // If a quota exhaustion window has already reset, allow recovery until next probe refreshes it
   if (
-    entry.installed &&
-    entry.enabled &&
+    entry.health === "unavailable" &&
+    entry.quotaStatus === "exhausted" &&
+    entry.quotaResetAt !== undefined &&
+    now >= entry.quotaResetAt &&
+    entry.authStatus !== "unauthenticated" &&
+    entry.authStatus !== "expired" &&
+    (entry.cooldownUntil === undefined || now >= entry.cooldownUntil)
+  ) {
+    return {
+      installed: entry.installed,
+      enabled: entry.enabled,
+      ...(entry.version ? { version: entry.version } : {}),
+      ...(entry.authStatus ? { authStatus: entry.authStatus } : {}),
+      ...(entry.authMethod ? { authMethod: entry.authMethod } : {}),
+      quotaStatus: "unknown",
+      health: "healthy",
+      checkedAt: entry.checkedAt,
+    }
+  }
+
+  // Respect expired passive cooldown on statically installed & enabled runtimes
+  // unless deep probe still reports unauthenticated/expired or unexpired quota exhaustion
+  const deepBlocked =
+    entry.authStatus === "unauthenticated" ||
+    entry.authStatus === "expired" ||
+    (entry.quotaStatus === "exhausted" && (entry.quotaResetAt === undefined || now < entry.quotaResetAt))
+  if (
+    !deepBlocked &&
     entry.health === "unavailable" &&
     entry.cooldownUntil !== undefined &&
     now >= entry.cooldownUntil
@@ -144,7 +200,8 @@ function normalizeRemoteHealthEntry(entry: RuntimeHealthEntry, now: number): Run
       installed: entry.installed,
       enabled: entry.enabled,
       ...(entry.version ? { version: entry.version } : {}),
-      health: "healthy",
+      ...pickDeepMetadata(entry),
+      health: entry.quotaStatus === "low" ? "degraded" : "healthy",
       checkedAt: entry.checkedAt,
     }
   }
@@ -198,18 +255,21 @@ export function resolveStaticNodeRuntimeHealth(
 export interface RuntimeHealthTrackerOptions {
   cooldownMs?: number
   now?: () => number
+  getDeepProbes?: () => Record<string, RuntimeDeepProbeSnapshot>
 }
 
 export class RuntimeHealthTracker {
   private static readonly MAX_RECORDED_DELEGATION_IDS = 2_048
   private readonly cooldownMs: number
   private readonly nowFn: () => number
+  private readonly getDeepProbesFn?: () => Record<string, RuntimeDeepProbeSnapshot>
   private readonly states = new Map<string, Map<string, PassiveRuntimeState>>()
   private readonly recordedFailureDelegations = new Set<string>()
 
   constructor(options: RuntimeHealthTrackerOptions = {}) {
     this.cooldownMs = options.cooldownMs ?? DEFAULT_RUNTIME_COOLDOWN_MS
     this.nowFn = options.now ?? (() => Date.now())
+    this.getDeepProbesFn = options.getDeepProbes
   }
 
   private rememberFailureDelegation(key: string): void {
@@ -430,8 +490,52 @@ export class RuntimeHealthTracker {
     if (nodeMap.size === 0) this.states.delete(normalizedNode)
   }
 
-  buildLocalRuntimeHealth(catalog: RuntimeCatalogResponse, localPeerId?: string): Record<string, RuntimeHealthEntry> {
+  private overlayDeepProbe(
+    base: RuntimeHealthEntry,
+    deep: RuntimeDeepProbeSnapshot | undefined,
+    now: number,
+  ): RuntimeHealthEntry {
+    if (!deep || !base.installed || !base.enabled) return base
+
+    // If a cached exhaustion snapshot has passed its reset window, do not keep blocking on stale exhaustion
+    const exhaustionExpired =
+      deep.quotaStatus === "exhausted" && deep.quotaResetAt !== undefined && now >= deep.quotaResetAt
+
+    const enriched: RuntimeHealthEntry = {
+      ...base,
+      authStatus: deep.authStatus,
+      ...(deep.authMethod ? { authMethod: deep.authMethod } : {}),
+      quotaStatus: exhaustionExpired ? "unknown" : deep.quotaStatus,
+      ...(!exhaustionExpired && deep.quotaMinRemainingPercent !== undefined
+        ? { quotaMinRemainingPercent: deep.quotaMinRemainingPercent }
+        : {}),
+      ...(!exhaustionExpired && deep.quotaResetAt !== undefined ? { quotaResetAt: deep.quotaResetAt } : {}),
+      ...(!exhaustionExpired && deep.quotaSummary ? { quotaSummary: deep.quotaSummary } : {}),
+      checkedAt: Math.max(base.checkedAt, deep.checkedAt),
+    }
+
+    if (exhaustionExpired) {
+      return enriched
+    }
+
+    if (deep.healthOverride && HEALTH_SEVERITY[deep.healthOverride] >= HEALTH_SEVERITY[enriched.health]) {
+      return {
+        ...enriched,
+        health: deep.healthOverride,
+        ...(deep.reason ? { reason: deep.reason } : {}),
+      }
+    }
+
+    return enriched
+  }
+
+  buildLocalRuntimeHealth(
+    catalog: RuntimeCatalogResponse,
+    localPeerId?: string,
+    deepProbesOverride?: Record<string, RuntimeDeepProbeSnapshot>,
+  ): Record<string, RuntimeHealthEntry> {
     const now = this.nowFn()
+    const deepProbes = deepProbesOverride ?? this.getDeepProbesFn?.() ?? {}
     const result: Record<string, RuntimeHealthEntry> = {}
 
     for (const rt of catalog.runtimes) {
@@ -473,9 +577,10 @@ export class RuntimeHealthTracker {
         }
       }
 
+      const withDeep = this.overlayDeepProbe(base, deepProbes[rt.id], now)
       const passiveLocal = this.getActivePassiveState(LOCAL_NODE_KEY, rt.id, now)
       const passiveByPeerId = localPeerId ? this.getActivePassiveState(normalizeNodeKey(localPeerId), rt.id, now) : null
-      let merged = this.overlayPassiveState(base, passiveLocal)
+      let merged = this.overlayPassiveState(withDeep, passiveLocal)
       merged = this.overlayPassiveState(merged, passiveByPeerId)
       result[rt.id] = merged
     }
@@ -501,4 +606,6 @@ export class RuntimeHealthTracker {
   }
 }
 
-export const runtimeHealthTracker = new RuntimeHealthTracker()
+export const runtimeHealthTracker = new RuntimeHealthTracker({
+  getDeepProbes: () => runtimeDeepProbe.getCachedSnapshots(),
+})

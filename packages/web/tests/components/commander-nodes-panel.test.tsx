@@ -60,13 +60,29 @@ function makeNodes(): CommanderNodeSummary[] {
       latencyMs: 0,
       runtimes: ["antigravity", "claude-code", "opencode"],
       runtimeHealth: {
-        antigravity: { installed: true, enabled: true, version: "1.9.0", health: "healthy", checkedAt: now },
+        antigravity: {
+          installed: true,
+          enabled: true,
+          version: "1.9.0",
+          health: "healthy",
+          authStatus: "authenticated",
+          quotaStatus: "ok",
+          quotaMinRemainingPercent: 85,
+          quotaSummary: "最低余量 85%（3 个分组）",
+          checkedAt: now,
+        },
         "claude-code": {
           installed: true,
           enabled: true,
           version: "2.1.0",
           health: "degraded",
-          reason: "最近 1 次任务静默空返，降级观察中",
+          authStatus: "authenticated",
+          authMethod: "claude.ai",
+          quotaStatus: "low",
+          quotaMinRemainingPercent: 8,
+          quotaResetAt: now + 95_000,
+          quotaSummary: "5h 剩余 8% · 7d 剩余 62%",
+          reason: "Claude Code 额度偏低（5h 剩余 8% · 7d 剩余 62%）",
           checkedAt: now,
         },
         codex: {
@@ -74,6 +90,8 @@ function makeNodes(): CommanderNodeSummary[] {
           enabled: true,
           version: "0.180.0",
           health: "unavailable",
+          authStatus: "unauthenticated",
+          quotaStatus: "unknown",
           reason: "订阅/账单异常: subscription expired",
           checkedAt: now,
           cooldownUntil: now + 185_000,
@@ -167,9 +185,13 @@ describe("CommanderNodesPanel", () => {
     expect(localCard).toBeTruthy()
     expect(peerCard).toBeTruthy()
 
-    // Local & peer markers + metrics + 4-runtime health details
+    // Local & peer markers + metrics + 4-runtime health details (including auth & quota)
     expect(localCard.textContent).toContain("[LOCAL]")
     expect(localCard.textContent).toContain("MacBook-Pro")
+    expect(localCard.textContent).toContain("已登录")
+    expect(localCard.textContent).toContain("未登录")
+    expect(localCard.textContent).toContain("剩余 8%")
+    expect(localCard.textContent).toContain("额度重置：")
     expect(localCard.textContent).toContain("订阅/账单异常: subscription expired")
     expect(localCard.textContent).toContain("熔断冷却倒计时")
     expect(localCard.textContent).toContain("OpenCode CLI 未安装")

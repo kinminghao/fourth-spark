@@ -1,4 +1,10 @@
-import type { CommanderProfileRefreshMode, CommanderRepoProfileStatus, RuntimeHealthLevel } from "../../lib/api-client"
+import type {
+  CommanderProfileRefreshMode,
+  CommanderRepoProfileStatus,
+  RuntimeAuthStatus,
+  RuntimeHealthLevel,
+  RuntimeQuotaStatus,
+} from "../../lib/api-client"
 import type { PillTone } from "../ui"
 
 export const DEFAULT_DOMAIN_GROUP = "uncategorized"
@@ -39,8 +45,12 @@ export function formatRelativeTime(ts: number | null | undefined, now = Date.now
 export function formatCooldownRemaining(cooldownUntil: number | undefined, now = Date.now()): string | null {
   if (!cooldownUntil || cooldownUntil <= now) return null
   const remainingSec = Math.ceil((cooldownUntil - now) / 1_000)
-  const mins = Math.floor(remainingSec / 60)
+  const hours = Math.floor(remainingSec / 3_600)
+  const mins = Math.floor((remainingSec % 3_600) / 60)
   const secs = remainingSec % 60
+  if (hours > 0) {
+    return `${hours}小时 ${mins.toString().padStart(2, "0")}分`
+  }
   if (mins > 0) {
     return `${mins}分 ${secs.toString().padStart(2, "0")}秒`
   }
@@ -78,3 +88,18 @@ export const HEALTH_LEVEL_META: Record<RuntimeHealthLevel, { label: string; tone
   degraded: { label: "降级", tone: "warn" },
   unavailable: { label: "不可用", tone: "danger" },
 }
+
+export const AUTH_STATUS_META: Record<RuntimeAuthStatus, { label: string; className: string }> = {
+  authenticated: { label: "已登录", className: "text-emerald-400" },
+  unauthenticated: { label: "未登录", className: "text-danger" },
+  expired: { label: "凭证过期", className: "text-danger" },
+  unknown: { label: "未检测", className: "text-fg-5" },
+}
+
+export const QUOTA_STATUS_META: Record<RuntimeQuotaStatus, { label: string; className: string; barClassName: string }> =
+  {
+    ok: { label: "充足", className: "text-emerald-400", barClassName: "bg-emerald-500" },
+    low: { label: "偏低", className: "text-amber-400", barClassName: "bg-amber-500" },
+    exhausted: { label: "已耗尽", className: "text-danger", barClassName: "bg-red-500" },
+    unknown: { label: "未检测", className: "text-fg-5", barClassName: "bg-fg-5" },
+  }

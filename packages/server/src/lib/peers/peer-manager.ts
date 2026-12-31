@@ -5,6 +5,8 @@ import { db } from "../../db/index"
 import { type PeerCapabilities, peers as peersTable, repos as reposTable } from "../../db/schema"
 import { logger } from "../../middleware/logger"
 import { runtimeManager } from "../process-manager"
+import { runtimeDeepProbe } from "../runtime-deep-probe"
+import { LOCAL_NODE_KEY, runtimeHealthTracker } from "../runtime-health"
 import { getLocalCapabilities, getLocalPeerIdentity } from "./identity"
 import {
   normalizePeerUrl,
@@ -80,6 +82,7 @@ interface PeerWsPool {
 
 const HEARTBEAT_INTERVAL_MS = 15_000
 const PING_TIMEOUT_MS = 5_000
+const DEEP_PING_TIMEOUT_MS = 25_000
 const PEER_OFFLINE_FAILURE_THRESHOLD = 2
 const FANOUT_TIMEOUT_MS = 3_500
 const WS_RECONNECT_BASE_MS = 2_000
@@ -339,12 +342,21 @@ class PeerManagerImpl {
     return { ok: true, peerId }
   }
 
-  async buildLocalHeartbeat(): Promise<PeerHeartbeatInfo> {
-    const [self, allRepos, catalog] = await Promise.all([
+  async buildLocalHeartbeat(options?: { refresh?: boolean; runtimeType?: string }): Promise<PeerHeartbeatInfo> {
+    const refresh = options?.refresh === true
+    const runtimeType = options?.runtimeType?.trim() || undefined
+    const [self, allRepos] = await Promise.all([
       getLocalPeerIdentity(),
       db.select({ id: reposTable.id }).from(reposTable).where(eq(reposTable.kind, "repo")),
-      runtimeDiscovery.getCatalog().catch(() => runtimeDiscovery.getCachedCatalog()),
     ])
+    if (refresh) {
+      runtimeHealthTracker.resetNodeHealth(LOCAL_NODE_KEY, runtimeType)
+      runtimeHealthTracker.resetNodeHealth(self.peerId, runtimeType)
+    }
+    const catalog = await runtimeDiscovery.getCatalog({ refresh }).catch(() => runtimeDiscovery.getCachedCatalog())
+    if (refresh) {
+      await runtimeDeepProbe.refresh({ catalog, runtimeType, forceRefresh: true }).catch(() => undefined)
+    }
     let runningCount = 0
     for (const r of allRepos) {
       if (runtimeManager.isRunning(r.id)) runningCount += 1
@@ -586,22 +598,27 @@ class PeerManagerImpl {
     return true
   }
 
-  async pingPeer(peer: PeerRow): Promise<boolean> {
+  async pingPeer(peer: PeerRow, options?: { refresh?: boolean; runtimeType?: string }): Promise<boolean> {
     if (peer.enabled !== 1) return false
     const live = this.ensureLiveState(peer.id)
     const prevStatus = live.status
     const startTs = Date.now()
+    const refresh = options?.refresh === true
 
     try {
       const self = await getLocalPeerIdentity()
-      const resp = await peerFetch(`${peer.url}/api/peers/internal/ping`, {
+      const query = new URLSearchParams()
+      if (refresh) query.set("refresh", "1")
+      if (options?.runtimeType?.trim()) query.set("runtimeType", options.runtimeType.trim())
+      const qs = query.toString()
+      const resp = await peerFetch(`${peer.url}/api/peers/internal/ping${qs ? `?${qs}` : ""}`, {
         method: "GET",
         headers: {
           [PEER_HEADER_ID]: self.peerId,
           [PEER_HEADER_TOKEN]: peer.authToken,
           [PEER_HEADER_FORWARDED]: "1",
         },
-        signal: AbortSignal.timeout(PING_TIMEOUT_MS),
+        signal: AbortSignal.timeout(refresh ? DEEP_PING_TIMEOUT_MS : PING_TIMEOUT_MS),
       })
 
       if (resp.status === 401 || resp.status === 403) {

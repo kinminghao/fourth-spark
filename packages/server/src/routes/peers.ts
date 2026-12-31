@@ -25,6 +25,8 @@ const SyncScopePatchSchema = z.object({
   agentsMd: z.boolean().optional(),
   settings: z.boolean().optional(),
   gitHosts: z.boolean().optional(),
+  commanderConfig: z.boolean().optional(),
+  commanderProfiles: z.boolean().optional(),
   commanderAssets: z.boolean().optional(),
 })
 
@@ -58,6 +60,12 @@ const RuntimeHealthEntrySchema = z.object({
   reason: z.string().optional(),
   checkedAt: z.number(),
   cooldownUntil: z.number().optional(),
+  authStatus: z.enum(["authenticated", "unauthenticated", "expired", "unknown"]).optional(),
+  authMethod: z.string().optional(),
+  quotaStatus: z.enum(["ok", "low", "exhausted", "unknown"]).optional(),
+  quotaMinRemainingPercent: z.number().min(0).max(100).optional(),
+  quotaResetAt: z.number().optional(),
+  quotaSummary: z.string().optional(),
 })
 
 const HandshakeBody = z.object({
@@ -122,7 +130,10 @@ peerRoutes.post("/handshake", async (c) => {
 peerRoutes.get("/internal/ping", async (c) => {
   const auth = await peerManager.verifyIncomingPeerAuth(c.req.raw)
   if (!auth.ok) return c.json({ error: "Unauthorized peer" }, 401)
-  const hb = await peerManager.buildLocalHeartbeat()
+  const refreshParam = c.req.query("refresh")
+  const refresh = refreshParam === "1" || refreshParam === "true"
+  const runtimeType = c.req.query("runtimeType")?.trim() || undefined
+  const hb = await peerManager.buildLocalHeartbeat({ refresh, runtimeType })
   return c.json(hb)
 })
 

@@ -284,23 +284,43 @@ function getRuntimeEntryRank(entry: RuntimeHealthEntry | undefined): number {
 function getNodeHealthRank(
   node: ClusterNodeInfo,
   preferredRuntimeType?: string,
-): { preferred: number; overall: number } {
+): { preferred: number; overall: number; preferredQuota: number; overallQuota: number } {
   const healthMap = resolveStaticNodeRuntimeHealth(node)
   let overall = 0
+  let overallQuota = -1
   for (const entry of Object.values(healthMap)) {
     const rank = getRuntimeEntryRank(entry)
-    if (rank > overall) overall = rank
-    if (overall === 2) break
+    const quota = typeof entry.quotaMinRemainingPercent === "number" ? entry.quotaMinRemainingPercent : -1
+    if (rank > overall) {
+      overall = rank
+      overallQuota = quota
+    } else if (rank === overall && quota > overallQuota) {
+      overallQuota = quota
+    }
   }
-  const preferred = preferredRuntimeType?.trim() ? getRuntimeEntryRank(healthMap[preferredRuntimeType.trim()]) : 0
-  return { preferred, overall }
+  const preferredEntry = preferredRuntimeType?.trim() ? healthMap[preferredRuntimeType.trim()] : undefined
+  const preferred = getRuntimeEntryRank(preferredEntry)
+  const preferredQuota =
+    typeof preferredEntry?.quotaMinRemainingPercent === "number" ? preferredEntry.quotaMinRemainingPercent : -1
+  return { preferred, overall, preferredQuota, overallQuota }
 }
 
 function describeUnavailableRuntime(entry: RuntimeHealthEntry | undefined): string {
   if (!entry) return "未安装（节点未上报该引擎）"
   if (!entry.installed) return entry.reason ?? "CLI 未安装"
   if (!entry.enabled) return entry.reason ?? "引擎已停用或版本不支持"
-  const base = entry.reason ?? "当前不可用"
+  const base =
+    entry.reason ??
+    (entry.authStatus === "unauthenticated"
+      ? "尚未登录"
+      : entry.authStatus === "expired"
+        ? "登录凭证已过期"
+        : entry.quotaStatus === "exhausted"
+          ? "额度已耗尽"
+          : "当前不可用")
+  if (entry.quotaStatus === "exhausted" && entry.quotaResetAt) {
+    return `${base}（预计重置于 ${new Date(entry.quotaResetAt).toISOString()}）`
+  }
   if (entry.cooldownUntil) {
     return `${base}（冷却至 ${new Date(entry.cooldownUntil).toISOString()}）`
   }
@@ -313,8 +333,23 @@ function formatNodeRuntimeDiagnostics(healthMap: Record<string, RuntimeHealthEnt
     .map((id) => {
       const entry = healthMap[id]
       if (!entry) return `- ${id}: unavailable（未检测到该引擎）`
-      const detail = entry.reason ?? (!entry.installed ? "CLI 未安装" : !entry.enabled ? "已停用" : entry.health)
-      return `- ${id}: ${entry.health}（${detail}）`
+      const parts: string[] = []
+      if (entry.reason) {
+        parts.push(entry.reason)
+      } else if (!entry.installed) {
+        parts.push("CLI 未安装")
+      } else if (!entry.enabled) {
+        parts.push("已停用")
+      } else {
+        parts.push(entry.health)
+      }
+      if (entry.authStatus && entry.authStatus !== "unknown" && !entry.reason) {
+        parts.push(`auth=${entry.authStatus}`)
+      }
+      if (entry.quotaSummary && !entry.reason?.includes(entry.quotaSummary)) {
+        parts.push(entry.quotaSummary)
+      }
+      return `- ${id}: ${entry.health}（${parts.join("；")}）`
     })
     .join("\n")
 }
@@ -634,7 +669,10 @@ export function resolveDelegationTarget(nodes: readonly ClusterNodeInfo[], input
         ? matches.filter((m) => m.tier <= 2)
         : matches.filter((m) => m.tier === bestTier)
 
-  const healthRankCache = new Map<string, { preferred: number; overall: number }>()
+  const healthRankCache = new Map<
+    string,
+    { preferred: number; overall: number; preferredQuota: number; overallQuota: number }
+  >()
   const getRank = (node: ClusterNodeInfo) => {
     let cached = healthRankCache.get(node.peerId)
     if (!cached) {
@@ -658,6 +696,12 @@ export function resolveDelegationTarget(nodes: readonly ClusterNodeInfo[], input
     }
     if (a.node.runningCount !== b.node.runningCount) {
       return a.node.runningCount - b.node.runningCount
+    }
+    if (input.runtimeType?.trim() && rankA.preferredQuota !== rankB.preferredQuota) {
+      return rankB.preferredQuota - rankA.preferredQuota
+    }
+    if (rankA.overallQuota !== rankB.overallQuota) {
+      return rankB.overallQuota - rankA.overallQuota
     }
     if (a.tier !== b.tier) {
       return a.tier - b.tier

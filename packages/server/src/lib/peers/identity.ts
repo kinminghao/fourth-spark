@@ -106,6 +106,11 @@ export function parseSyncScope(raw: string | undefined | null): PeerSyncScope {
   if (!raw) return { ...DEFAULT_SYNC_SCOPE }
   try {
     const parsed = JSON.parse(raw) as Partial<PeerSyncScope>
+    const legacyCommanderAssets =
+      typeof parsed.commanderAssets === "boolean" ? parsed.commanderAssets : DEFAULT_SYNC_SCOPE.commanderConfig
+    const commanderConfig = typeof parsed.commanderConfig === "boolean" ? parsed.commanderConfig : legacyCommanderAssets
+    const commanderProfiles =
+      typeof parsed.commanderProfiles === "boolean" ? parsed.commanderProfiles : legacyCommanderAssets
     return {
       customAgents: typeof parsed.customAgents === "boolean" ? parsed.customAgents : DEFAULT_SYNC_SCOPE.customAgents,
       promptFragments:
@@ -115,8 +120,9 @@ export function parseSyncScope(raw: string | undefined | null): PeerSyncScope {
       agentsMd: typeof parsed.agentsMd === "boolean" ? parsed.agentsMd : DEFAULT_SYNC_SCOPE.agentsMd,
       settings: typeof parsed.settings === "boolean" ? parsed.settings : DEFAULT_SYNC_SCOPE.settings,
       gitHosts: typeof parsed.gitHosts === "boolean" ? parsed.gitHosts : DEFAULT_SYNC_SCOPE.gitHosts,
-      commanderAssets:
-        typeof parsed.commanderAssets === "boolean" ? parsed.commanderAssets : DEFAULT_SYNC_SCOPE.commanderAssets,
+      commanderConfig,
+      commanderProfiles,
+      commanderAssets: commanderConfig && commanderProfiles,
     }
   } catch {
     return { ...DEFAULT_SYNC_SCOPE }
@@ -280,10 +286,20 @@ export async function updateLocalPeerIdentity(patch: {
   }
 
   if (patch.syncScope) {
+    const nextPatch: Partial<PeerSyncScope> = { ...patch.syncScope }
+    if (typeof patch.syncScope.commanderAssets === "boolean") {
+      if (patch.syncScope.commanderConfig === undefined) {
+        nextPatch.commanderConfig = patch.syncScope.commanderAssets
+      }
+      if (patch.syncScope.commanderProfiles === undefined) {
+        nextPatch.commanderProfiles = patch.syncScope.commanderAssets
+      }
+    }
     const merged: PeerSyncScope = {
       ...current.syncScope,
-      ...patch.syncScope,
+      ...nextPatch,
     }
+    merged.commanderAssets = merged.commanderConfig && merged.commanderProfiles
     await upsertSetting(SETTING_PEER_SYNC_SCOPE, JSON.stringify(merged))
     current.syncScope = merged
   }

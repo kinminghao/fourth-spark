@@ -92,7 +92,10 @@ export interface PeerSyncScope {
   agentsMd: boolean
   settings: boolean
   gitHosts: boolean
-  commanderAssets: boolean
+  commanderConfig: boolean
+  commanderProfiles: boolean
+  /** @deprecated Legacy combined flag retained for backward compatibility */
+  commanderAssets?: boolean
 }
 
 export interface PeerCapabilities {
@@ -2922,6 +2925,8 @@ export interface CommanderBootstrapResponse {
 }
 
 export type RuntimeHealthLevel = "healthy" | "degraded" | "unavailable"
+export type RuntimeAuthStatus = "authenticated" | "unauthenticated" | "expired" | "unknown"
+export type RuntimeQuotaStatus = "ok" | "low" | "exhausted" | "unknown"
 
 export interface RuntimeHealthEntry {
   installed: boolean
@@ -2931,6 +2936,12 @@ export interface RuntimeHealthEntry {
   reason?: string
   checkedAt: number
   cooldownUntil?: number
+  authStatus?: RuntimeAuthStatus
+  authMethod?: string
+  quotaStatus?: RuntimeQuotaStatus
+  quotaMinRemainingPercent?: number
+  quotaResetAt?: number
+  quotaSummary?: string
 }
 
 export interface CommanderNodeSummary {

@@ -403,8 +403,27 @@ export function isCommanderAssetEntityType(entityType: string): boolean {
   return entityType === "commander_repo_profile" || entityType === "commander_config"
 }
 
-export function isTombstoneAllowedByScope(entityType: string, scope: Pick<PeerSyncScope, "commanderAssets">): boolean {
-  if (isCommanderAssetEntityType(entityType) && !scope.commanderAssets) {
+export type CommanderSyncScopeView = Partial<
+  Pick<PeerSyncScope, "commanderConfig" | "commanderProfiles" | "commanderAssets">
+>
+
+export function resolveCommanderSyncFlags(scope: CommanderSyncScopeView): {
+  commanderConfig: boolean
+  commanderProfiles: boolean
+} {
+  const legacy = typeof scope.commanderAssets === "boolean" ? scope.commanderAssets : true
+  return {
+    commanderConfig: typeof scope.commanderConfig === "boolean" ? scope.commanderConfig : legacy,
+    commanderProfiles: typeof scope.commanderProfiles === "boolean" ? scope.commanderProfiles : legacy,
+  }
+}
+
+export function isTombstoneAllowedByScope(entityType: string, scope: CommanderSyncScopeView): boolean {
+  const flags = resolveCommanderSyncFlags(scope)
+  if (entityType === "commander_repo_profile" && !flags.commanderProfiles) {
+    return false
+  }
+  if (entityType === "commander_config" && !flags.commanderConfig) {
     return false
   }
   return true
@@ -412,7 +431,7 @@ export function isTombstoneAllowedByScope(entityType: string, scope: Pick<PeerSy
 
 export function filterSyncTombstonesByScope<T extends { entityType: string }>(
   tombstones: readonly T[],
-  scope: Pick<PeerSyncScope, "commanderAssets">,
+  scope: CommanderSyncScopeView,
 ): T[] {
   return tombstones.filter((t) => isTombstoneAllowedByScope(t.entityType, scope))
 }
@@ -430,6 +449,8 @@ export async function applyCommanderAssetsDelta(params: {
   sourcePeerId: string
   localPeerId: string
   enabled?: boolean
+  syncConfig?: boolean
+  syncProfiles?: boolean
 }): Promise<{
   profilesApplied: number
   configsApplied: number
@@ -437,7 +458,9 @@ export async function applyCommanderAssetsDelta(params: {
   conflictsResolved: number
   changedEntities: string[]
 }> {
-  const enabled = params.enabled ?? true
+  const baseEnabled = params.enabled ?? true
+  const syncProfiles = params.syncProfiles ?? baseEnabled
+  const syncConfig = params.syncConfig ?? baseEnabled
   const changedSet = new Set<string>()
   let profilesApplied = 0
   let configsApplied = 0
@@ -449,7 +472,7 @@ export async function applyCommanderAssetsDelta(params: {
     return deletedAt !== undefined && deletedAt >= updatedAt
   }
 
-  if (enabled) {
+  if (syncProfiles) {
     const profRes = await applyCommanderRepoProfilesToStore({
       store: params.store,
       profiles: params.incomingProfiles,
@@ -460,7 +483,9 @@ export async function applyCommanderAssetsDelta(params: {
     profilesApplied += profRes.applied
     conflictsResolved += profRes.conflictsResolved
     if (profRes.applied > 0) changedSet.add("commander_repo_profile")
+  }
 
+  if (syncConfig) {
     const cfgRes = await applyCommanderConfigsToStore({
       store: params.store,
       configs: params.incomingConfigs,
@@ -473,9 +498,11 @@ export async function applyCommanderAssetsDelta(params: {
     if (cfgRes.applied > 0) changedSet.add("commander_config")
   }
 
-  if (enabled && Array.isArray(params.incomingTombstones)) {
+  if (Array.isArray(params.incomingTombstones)) {
     for (const tomb of params.incomingTombstones) {
       if (!isCommanderAssetEntityType(tomb.entityType)) continue
+      if (!isTombstoneAllowedByScope(tomb.entityType, { commanderConfig: syncConfig, commanderProfiles: syncProfiles }))
+        continue
       const key = `${tomb.entityType}:${tomb.entityId}`
       const localDeletedAt = params.tombstones.get(key)
       if (localDeletedAt !== undefined && localDeletedAt >= tomb.deletedAt) continue
@@ -788,7 +815,9 @@ export async function exportSyncDelta(since = 0, scopeOverride?: PeerSyncScope):
     payload.agentsMd = mdEntries.filter((e): e is SyncAgentsMdPayload => e !== null && e.updatedAt > since)
   }
 
-  if (scope.commanderAssets) {
+  const commanderSyncFlags = resolveCommanderSyncFlags(scope)
+
+  if (commanderSyncFlags.commanderProfiles) {
     const profileRows = await db.select().from(commanderRepoProfiles)
     payload.commanderRepoProfiles = profileRows
       .filter((p) => p.updatedAt > since && p.status !== "refreshing")
@@ -813,7 +842,9 @@ export async function exportSyncDelta(since = 0, scopeOverride?: PeerSyncScope):
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
       }))
+  }
 
+  if (commanderSyncFlags.commanderConfig) {
     const configRows = await db.select().from(commanderConfig)
     payload.commanderConfigs = configRows
       .filter((c) => c.updatedAt > since)
@@ -1149,7 +1180,8 @@ export async function applySyncDelta(
 
   // 6b. Commander repo profiles & config (optional fields for backward compatibility with older peers)
   const commanderStore = createDbCommanderAssetsStore()
-  if (scope.commanderAssets) {
+  const commanderSyncFlags = resolveCommanderSyncFlags(scope)
+  if (commanderSyncFlags.commanderProfiles) {
     const profRes = await applyCommanderRepoProfilesToStore({
       store: commanderStore,
       profiles: payload.commanderRepoProfiles,
@@ -1160,7 +1192,8 @@ export async function applySyncDelta(
     details.commanderRepoProfiles += profRes.applied
     conflictsResolved += profRes.conflictsResolved
     if (profRes.applied > 0) changedSet.add("commander_repo_profile")
-
+  }
+  if (commanderSyncFlags.commanderConfig) {
     const cfgRes = await applyCommanderConfigsToStore({
       store: commanderStore,
       configs: payload.commanderConfigs,
@@ -1230,8 +1263,8 @@ export async function applySyncDelta(
           changedSet.add("setting")
         }
       } else if (
-        (tomb.entityType === "commander_repo_profile" || tomb.entityType === "commander_config") &&
-        scope.commanderAssets
+        (tomb.entityType === "commander_repo_profile" && commanderSyncFlags.commanderProfiles) ||
+        (tomb.entityType === "commander_config" && commanderSyncFlags.commanderConfig)
       ) {
         const deletedEntity = await applyCommanderAssetTombstoneToStore(commanderStore, tomb)
         if (deletedEntity) {

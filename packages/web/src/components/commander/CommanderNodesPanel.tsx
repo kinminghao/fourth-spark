@@ -7,6 +7,8 @@ import {
   Clock,
   Cpu,
   Edit3,
+  Gauge,
+  KeyRound,
   Laptop,
   Loader2,
   Monitor,
@@ -25,11 +27,13 @@ import * as api from "../../lib/api-client"
 import { useToastStore } from "../../stores/toast-store"
 import { Button, EmptyState, RuntimeBadge, StatusPill, TextInput } from "../ui"
 import {
+  AUTH_STATUS_META,
   CANONICAL_RUNTIMES,
   formatCooldownRemaining,
   formatPlatformLabel,
   getRuntimeDisplayName,
   HEALTH_LEVEL_META,
+  QUOTA_STATUS_META,
 } from "./commander-helpers"
 
 export interface CommanderNodesHealthSummary {
@@ -169,22 +173,24 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
     void loadNodes(false)
   }, [loadNodes])
 
-  // Tick countdown clock only when at least one runtime has an active cooldown
-  const hasActiveCooldown = useMemo(() => {
+  // Tick countdown clock only when at least one runtime has an active cooldown or quota reset timer
+  const hasActiveCountdown = useMemo(() => {
     return nodes.some((node) =>
       Object.values(node.runtimeHealth ?? {}).some(
-        (entry) => typeof entry.cooldownUntil === "number" && entry.cooldownUntil > nowMs,
+        (entry) =>
+          (typeof entry.cooldownUntil === "number" && entry.cooldownUntil > nowMs) ||
+          (typeof entry.quotaResetAt === "number" && entry.quotaResetAt > nowMs),
       ),
     )
   }, [nodes, nowMs])
 
   useEffect(() => {
-    if (!hasActiveCooldown) return
+    if (!hasActiveCountdown) return
     const timer = setInterval(() => {
       setNowMs(Date.now())
     }, 1_000)
     return () => clearInterval(timer)
-  }, [hasActiveCooldown])
+  }, [hasActiveCountdown])
 
   const summary = useMemo(() => computeNodesHealthSummary(nodes), [nodes])
 
@@ -269,9 +275,9 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                 <Server className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold text-fg">集群节点与运行时三维健康矩阵</h2>
+                <h2 className="text-sm font-semibold text-fg">集群节点与运行时健康矩阵</h2>
                 <p className="text-xs text-fg-4">
-                  实时观测各节点的安装态、启用态与运行健康态；故障引擎自动熔断，支持手动重探解除熔断
+                  实时观测各节点的安装态、启用态、登录态、额度余量与运行健康态；未登录、额度耗尽或故障引擎自动不可用，支持手动重探刷新
                 </p>
               </div>
             </div>
@@ -492,8 +498,16 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                         const entry = resolveRuntimeEntry(node, rtId)
                         const healthMeta = HEALTH_LEVEL_META[entry.health]
                         const cooldownText = formatCooldownRemaining(entry.cooldownUntil, nowMs)
+                        const quotaResetText = formatCooldownRemaining(entry.quotaResetAt, nowMs)
                         const isProbingRt = probingKey === `${node.peerId}:${rtId}`
                         const needsRecovery = entry.health !== "healthy" || Boolean(cooldownText)
+                        const authMeta = entry.authStatus ? AUTH_STATUS_META[entry.authStatus] : null
+                        const quotaMeta = entry.quotaStatus ? QUOTA_STATUS_META[entry.quotaStatus] : null
+                        const quotaPercent =
+                          typeof entry.quotaMinRemainingPercent === "number"
+                            ? Math.min(100, Math.max(0, Math.round(entry.quotaMinRemainingPercent)))
+                            : null
+                        const hasQuotaPercent = quotaPercent !== null
 
                         return (
                           <div
@@ -521,7 +535,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                               {entry.version ? `版本：${entry.version}` : "版本：未上报"}
                             </div>
 
-                            {/* 3D Matrix dimensions: Installed / Enabled / Health */}
+                            {/* Installed / Enabled / Health grid */}
                             <dl className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-lg border border-line/70 bg-base/80 p-2 text-center text-[10px]">
                               <div>
                                 <dt className="text-fg-5">安装</dt>
@@ -561,6 +575,71 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                 </dd>
                               </div>
                             </dl>
+
+                            {/* Deep probe dimensions: Auth & Quota (when installed & enabled and reported) */}
+                            {entry.installed && entry.enabled && (authMeta || quotaMeta || hasQuotaPercent) && (
+                              <div className="mt-2 space-y-1.5 rounded-lg border border-line/70 bg-base/70 px-2.5 py-2 text-[10px]">
+                                {authMeta && (
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="inline-flex items-center gap-1 text-fg-5">
+                                      <KeyRound className="h-3 w-3 shrink-0" />
+                                      登录态
+                                    </span>
+                                    <span className={clsx("truncate font-medium", authMeta.className)}>
+                                      {authMeta.label}
+                                      {entry.authMethod ? ` · ${entry.authMethod}` : ""}
+                                    </span>
+                                  </div>
+                                )}
+
+                                {(quotaMeta || hasQuotaPercent) && (
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <span className="inline-flex items-center gap-1 text-fg-5">
+                                        <Gauge className="h-3 w-3 shrink-0" />
+                                        额度余量
+                                      </span>
+                                      <span
+                                        className={clsx(
+                                          "font-mono font-medium tabular-nums",
+                                          quotaMeta?.className ?? "text-fg-3",
+                                        )}
+                                      >
+                                        {quotaPercent !== null
+                                          ? `剩余 ${quotaPercent}%`
+                                          : (quotaMeta?.label ?? "未检测")}
+                                      </span>
+                                    </div>
+                                    {quotaPercent !== null && (
+                                      <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
+                                        <div
+                                          className={clsx(
+                                            "h-full rounded-full transition-all",
+                                            quotaPercent <= 0
+                                              ? "bg-red-500"
+                                              : quotaPercent <= 10
+                                                ? "bg-amber-500"
+                                                : "bg-emerald-500",
+                                          )}
+                                          style={{ width: `${quotaPercent}%` }}
+                                        />
+                                      </div>
+                                    )}
+                                    {entry.quotaSummary && (
+                                      <div className="truncate text-[10px] text-fg-4" title={entry.quotaSummary}>
+                                        {entry.quotaSummary}
+                                      </div>
+                                    )}
+                                    {quotaResetText && (
+                                      <div className="inline-flex items-center gap-1 font-mono text-[10px] text-fg-4">
+                                        <Clock className="h-2.5 w-2.5 shrink-0" />
+                                        额度重置：{quotaResetText}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             {/* Reason */}
                             {entry.reason && (

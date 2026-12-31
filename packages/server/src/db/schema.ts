@@ -525,6 +525,8 @@ export const scheduledTaskRuns = pgTable(
 )
 
 export type RuntimeHealthLevel = "healthy" | "degraded" | "unavailable"
+export type RuntimeAuthStatus = "authenticated" | "unauthenticated" | "expired" | "unknown"
+export type RuntimeQuotaStatus = "ok" | "low" | "exhausted" | "unknown"
 
 export type RuntimeHealthEntry = {
   installed: boolean
@@ -534,6 +536,12 @@ export type RuntimeHealthEntry = {
   reason?: string
   checkedAt: number
   cooldownUntil?: number
+  authStatus?: RuntimeAuthStatus
+  authMethod?: string
+  quotaStatus?: RuntimeQuotaStatus
+  quotaMinRemainingPercent?: number
+  quotaResetAt?: number
+  quotaSummary?: string
 }
 
 export type PeerCapabilities = {
@@ -553,7 +561,10 @@ export type PeerSyncScope = {
   agentsMd: boolean
   settings: boolean
   gitHosts: boolean
-  commanderAssets: boolean
+  commanderConfig: boolean
+  commanderProfiles: boolean
+  /** @deprecated Legacy combined flag retained for backward-compatible parsing */
+  commanderAssets?: boolean
 }
 
 export const peers = pgTable(

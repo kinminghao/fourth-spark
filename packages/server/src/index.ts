@@ -26,6 +26,7 @@ import { isPeerForwardedRequest, peerManager } from "./lib/peers/peer-manager"
 import { flushPendingAssetPush, initAssetSyncHooks } from "./lib/peers/sync-engine"
 import { parseQualifiedId } from "./lib/peers/types"
 import { initRuntimeProviders, runtimeManager } from "./lib/process-manager"
+import { runtimeDeepProbe } from "./lib/runtime-deep-probe"
 import { startScheduledTaskEngine, stopScheduledTaskEngine } from "./lib/scheduled-task-service"
 import { resolveStaticAssetSource, serveStaticRequest } from "./lib/static-assets"
 import { startSyncScheduler, stopSyncScheduler } from "./lib/sync-scheduler"
@@ -368,6 +369,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       stopSyncScheduler()
       stopScheduledTaskEngine()
       stopDelegationMonitor()
+      runtimeDeepProbe.stop()
       peerManager.stop()
 
       eventWsHub.closeAll()
@@ -645,6 +647,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       startDelegationMonitor()
       initAssetSyncHooks()
       await peerManager.start()
+      runtimeDeepProbe.start()
     }
 
     if (shutdownPromise) return returnAbortedHandle(dbMode, effectiveUrl)

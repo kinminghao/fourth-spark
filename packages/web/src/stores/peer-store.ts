@@ -17,6 +17,8 @@ interface PeerState {
   loading: boolean
   syncing: boolean
   lastSyncedAt: number | null
+  commanderConfigSyncVersion: number
+  commanderProfilesSyncVersion: number
   error: string | null
 
   init: () => () => void
@@ -48,6 +50,8 @@ export const usePeerStore = create<PeerState>((set, get) => ({
   loading: false,
   syncing: false,
   lastSyncedAt: null,
+  commanderConfigSyncVersion: 0,
+  commanderProfilesSyncVersion: 0,
   error: null,
 
   init: () => {
@@ -81,7 +85,21 @@ export const usePeerStore = create<PeerState>((set, get) => ({
             const affectsRepos = reason !== "sync_result" && reason !== "self_updated"
             scheduleRefresh(affectsRepos, false)
           } else if (eventName === "sync.updated") {
-            set({ lastSyncedAt: Date.now() })
+            const entities =
+              data &&
+              typeof data === "object" &&
+              "entities" in data &&
+              Array.isArray((data as { entities?: unknown }).entities)
+                ? (data as { entities: unknown[] }).entities.filter((e): e is string => typeof e === "string")
+                : []
+            const bumpConfig =
+              entities.length === 0 || entities.includes("commander_config") || entities.includes("custom_agent")
+            const bumpProfiles = entities.length === 0 || entities.includes("commander_repo_profile")
+            set((state) => ({
+              lastSyncedAt: Date.now(),
+              ...(bumpConfig ? { commanderConfigSyncVersion: state.commanderConfigSyncVersion + 1 } : {}),
+              ...(bumpProfiles ? { commanderProfilesSyncVersion: state.commanderProfilesSyncVersion + 1 } : {}),
+            }))
             scheduleRefresh(false, true)
           }
         },
@@ -194,7 +212,11 @@ export const usePeerStore = create<PeerState>((set, get) => ({
     set({ syncing: true })
     try {
       await api.syncPeer(peerId, full)
-      set({ lastSyncedAt: Date.now() })
+      set((state) => ({
+        lastSyncedAt: Date.now(),
+        commanderConfigSyncVersion: state.commanderConfigSyncVersion + 1,
+        commanderProfilesSyncVersion: state.commanderProfilesSyncVersion + 1,
+      }))
       await get().loadPeers()
       void useCustomAgentStore.getState().loadAgents()
     } finally {
@@ -206,7 +228,11 @@ export const usePeerStore = create<PeerState>((set, get) => ({
     set({ syncing: true })
     try {
       const res = await api.syncAllPeers(full)
-      set({ lastSyncedAt: Date.now() })
+      set((state) => ({
+        lastSyncedAt: Date.now(),
+        commanderConfigSyncVersion: state.commanderConfigSyncVersion + 1,
+        commanderProfilesSyncVersion: state.commanderProfilesSyncVersion + 1,
+      }))
       await get().loadPeers()
       void useCustomAgentStore.getState().loadAgents()
       return res.results
