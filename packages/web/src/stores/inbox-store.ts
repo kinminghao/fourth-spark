@@ -280,7 +280,7 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
 
       let nextBookmarkedItems: InboxItem[] = []
       if (bucket === "bookmarked") {
-        nextBookmarkedItems = res.items
+        nextBookmarkedItems = res.items.filter((i) => i.triageStatus === "bookmarked")
       } else if ((res.counts.bookmarked ?? 0) > 0) {
         const bookmarkedRes = await api
           .listInbox({
@@ -290,7 +290,8 @@ export const useInboxStore = create<InboxStoreState>((set, get) => ({
           })
           .catch(() => null)
         if (version !== listRequestVersion) return
-        nextBookmarkedItems = bookmarkedRes?.items ?? get().bookmarkedItems
+        nextBookmarkedItems =
+          bookmarkedRes?.items.filter((i) => i.triageStatus === "bookmarked") ?? get().bookmarkedItems
       }
       const currentSelected = get().selectedSessionId
       const matchedSelected = currentSelected

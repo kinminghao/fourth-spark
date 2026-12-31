@@ -38,6 +38,21 @@ const BATCH_ACTION_ALIASES: Record<string, "mark_all_read" | "archive_read" | "a
 }
 const HEARTBEAT_MS = 30_000
 
+/**
+ * Defensive filter when merging inbox items returned by a remote peer.
+ * Older peers that don't recognize newer buckets (e.g. `bookmarked`) silently
+ * fall back to `bucket=inbox` and return unbookmarked inbox items (including PRs/Issues).
+ */
+export function filterRemoteInboxItemsForBucket(
+  items: Array<Record<string, unknown>>,
+  bucket: InboxBucket,
+): Array<Record<string, unknown>> {
+  if (bucket === "bookmarked") {
+    return items.filter((item) => item.triageStatus === "bookmarked")
+  }
+  return items
+}
+
 export const inboxRoutes = new Hono()
 
 inboxRoutes.get("/", async (c) => {
@@ -64,7 +79,7 @@ inboxRoutes.get("/", async (c) => {
     if (!res.ok) {
       return c.json({ items: [], counts: { inbox: 0, unread: 0, running: 0, bookmarked: 0, snoozed: 0, archived: 0 } })
     }
-    const items = (res.data.items ?? []).map((item) => ({
+    const items = filterRemoteInboxItemsForBucket(res.data.items ?? [], bucket).map((item) => ({
       ...item,
       itemKey: qualifyId(peer.id, String(item.itemKey ?? "")),
       repoId: qualifyId(peer.id, String(item.repoId ?? "")),
@@ -72,7 +87,11 @@ inboxRoutes.get("/", async (c) => {
       peerName: peer.name,
       isLocal: false,
     }))
-    return c.json({ items, counts: res.data.counts })
+    const counts = {
+      ...res.data.counts,
+      bookmarked: res.data.counts?.bookmarked ?? 0,
+    }
+    return c.json({ items, counts })
   }
 
   const self = await getLocalPeerIdentity()
@@ -112,7 +131,7 @@ inboxRoutes.get("/", async (c) => {
     })
 
     for (const { peer, result } of remoteBatches) {
-      for (const item of result.items ?? []) {
+      for (const item of filterRemoteInboxItemsForBucket(result.items ?? [], bucket)) {
         items.push({
           ...item,
           itemKey: qualifyId(peer.id, String(item.itemKey ?? "")),
