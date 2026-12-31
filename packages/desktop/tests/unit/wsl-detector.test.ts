@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import {
+  assertValidWslDistroName,
   buildWslInstallPowerShellArgs,
   buildWslUpgradePowerShellArgs,
   decodeWslOutput,
   detectWslEnvironment,
   type ExecWslFn,
   isSystemWslDistro,
+  isValidWslDistroName,
   PS_ELEVATED_INSTALL_SCRIPT,
   PS_ELEVATED_SET_VERSION_SCRIPT,
   parseWslListVerbose,
@@ -93,6 +95,8 @@ describe("parseWslListVerbose & isSystemWslDistro", () => {
       "  docker-desktop         正在运行       2",
       "  docker-desktop-data    已停止         2",
       "  VeryLongCustomDistroNameWithoutExtraSpaces Stopped 2",
+      "  --exec                 Running        2",
+      "  -u                     Stopped        2",
       "Windows Subsystem for Linux has no installed distributions.",
       "Please upgrade to WSL 2",
     ].join("\n")
@@ -285,5 +289,29 @@ describe("PowerShell zero-injection elevation builders", () => {
     expect(() => buildWslInstallPowerShellArgs("kali-linux")).toThrow()
     // Distro not in detected WSL1 list rejected for upgrade
     expect(() => buildWslUpgradePowerShellArgs("Debian", { allowedWsl1Distros: ["Ubuntu"] })).toThrow()
+  })
+
+  test("P1-1: assertValidWslDistroName rejects option injection, control chars, and empty strings", () => {
+    for (const valid of ["Ubuntu", "Ubuntu-24.04", "Debian_12", "Alpine3.20"]) {
+      expect(isValidWslDistroName(valid)).toBe(true)
+      expect(assertValidWslDistroName(valid)).toBe(valid)
+    }
+
+    for (const invalid of [
+      "",
+      "--exec",
+      "-u",
+      "-evil",
+      "Ubuntu\n",
+      "Ubuntu\r",
+      "Ubuntu\x00",
+      "Ubuntu\x1f",
+      "Ubuntu\x7f",
+      "Ubuntu; id",
+      "../foo",
+    ]) {
+      expect(isValidWslDistroName(invalid)).toBe(false)
+      expect(() => assertValidWslDistroName(invalid)).toThrow()
+    }
   })
 })

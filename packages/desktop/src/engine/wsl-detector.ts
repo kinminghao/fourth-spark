@@ -6,10 +6,45 @@ export const DEFAULT_WSL_DETECT_TIMEOUT_MS = 5_000
 
 /**
  * Strict allowlist pattern for WSL distro names passed to PowerShell / wsl.exe.
- * Requires leading alphanumeric char to block option injection (e.g. "-evil")
- * and path traversal / shell metacharacters.
+ * Requires leading alphanumeric char to block option injection (e.g. "-evil", "--exec")
+ * and path traversal / shell metacharacters / control characters.
  */
 export const SAFE_WSL_DISTRO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+function hasControlCharacter(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) {
+      return true
+    }
+  }
+  return false
+}
+
+export function isValidWslDistroName(distro: string): boolean {
+  if (typeof distro !== "string" || distro.length === 0 || distro.length > 128) {
+    return false
+  }
+  if (distro.startsWith("-") || hasControlCharacter(distro)) {
+    return false
+  }
+  return SAFE_WSL_DISTRO_NAME_RE.test(distro)
+}
+
+/**
+ * Validate a WSL distribution name before passing it to `wsl.exe -d <distro>`
+ * or PowerShell elevation scripts. Rejects empty strings, leading hyphens
+ * (option injection like `-u` / `--exec`), control characters, and unsafe chars.
+ */
+export function assertValidWslDistroName(distro: string): string {
+  if (!isValidWslDistroName(distro)) {
+    const sanitizedPreview = String(distro)
+      .slice(0, 64)
+      .replace(/[^\x20-\x7e]/g, "?")
+    throw new Error(`Invalid or unsafe WSL distribution name: "${sanitizedPreview}"`)
+  }
+  return distro
+}
 
 export const ALLOWED_INSTALL_DISTROS: ReadonlySet<string> = new Set([
   "Ubuntu",
@@ -192,6 +227,8 @@ export function parseWslListVerbose(rawText: string): WslDistroInfo[] {
     const version = Number(match[4]) as 1 | 2
 
     if (!name || !state || (version !== 1 && version !== 2)) continue
+    // Ignore malformed or option-like names (e.g. leading "-" or control chars)
+    if (!isValidWslDistroName(name)) continue
 
     distros.push({
       name,
@@ -507,7 +544,8 @@ export function buildWslInstallPowerShellArgs(
   distro: string,
   options?: { env?: Record<string, string | undefined>; platform?: NodeJS.Platform },
 ): PowerShellInvocation {
-  if (!SAFE_WSL_DISTRO_NAME_RE.test(distro) || !ALLOWED_INSTALL_DISTROS.has(distro)) {
+  assertValidWslDistroName(distro)
+  if (!ALLOWED_INSTALL_DISTROS.has(distro)) {
     throw new Error(`Unsupported or unsafe WSL distro for installation: ${distro}`)
   }
 
@@ -531,9 +569,7 @@ export function buildWslUpgradePowerShellArgs(
     platform?: NodeJS.Platform
   },
 ): PowerShellInvocation {
-  if (!SAFE_WSL_DISTRO_NAME_RE.test(distro)) {
-    throw new Error(`Unsafe WSL distro name for upgrade: ${distro}`)
-  }
+  assertValidWslDistroName(distro)
   if (options?.allowedWsl1Distros && !options.allowedWsl1Distros.includes(distro)) {
     throw new Error(`WSL distro "${distro}" is not in the detected WSL1 distribution list`)
   }

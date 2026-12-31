@@ -24,6 +24,7 @@ import type {
 import { DEFAULT_PREFERRED_PORT } from "./desktop-config"
 import { pickLocalPort } from "./port-picker"
 import {
+  assertValidWslDistroName,
   createDefaultExecWslFn,
   decodeWslOutput,
   detectWslEnvironment,
@@ -291,6 +292,7 @@ export class WslBridgeAdapter implements EngineAdapter {
 
   private child: ChildProcess | null = null
   private childExitPromise: Promise<void> | null = null
+  private readonly childStopPromises = new WeakMap<ChildProcess, Promise<void>>()
   private stopInFlight: Promise<void> | null = null
   private stoppingIntentionally = false
   private attachedExisting = false
@@ -370,6 +372,7 @@ export class WslBridgeAdapter implements EngineAdapter {
       distro = preflight.selectedDistro
     }
     if (!distro) return null
+    assertValidWslDistroName(distro)
 
     const execWsl = this.getExecWsl()
     const res = await execWsl(["-d", distro, "--", "sh", "-c", STATIC_WSL_LOG_PATH_SCRIPT], 5_000)
@@ -391,22 +394,31 @@ export class WslBridgeAdapter implements EngineAdapter {
   }
 
   async installCliToWslPath(distroOverride?: string | null): Promise<CliInstallResult> {
-    let distro = distroOverride?.trim() || this.activeDistro
-    if (!distro) {
-      const preflight = await this.detectEnvironment()
-      distro = preflight.selectedDistro
-    }
-    if (!distro) {
-      return {
-        ok: false,
-        binaryPath: "",
-        symlinks: [],
-        inPath: false,
-        error: "未检测到可用的 WSL2 发行版，请先完成 WSL2 环境配置。",
-      }
-    }
-
     try {
+      let requestedDistro: string | null = null
+      if (distroOverride !== undefined && distroOverride !== null) {
+        // Validate raw input before trimming so control chars (e.g. "\n") or leading "-" are rejected
+        requestedDistro = assertValidWslDistroName(distroOverride)
+      }
+
+      const preflight = await this.detectEnvironment(requestedDistro ?? this.activeDistro ?? null)
+      const targetDistro = requestedDistro
+        ? (preflight.wsl2Distros.find((d) => d.name === requestedDistro)?.name ?? null)
+        : preflight.selectedDistro
+
+      if (!targetDistro) {
+        return {
+          ok: false,
+          binaryPath: "",
+          symlinks: [],
+          inPath: false,
+          error: requestedDistro
+            ? `指定的 WSL2 发行版 (${requestedDistro}) 不存在或不是运行在 WSL 2 的用户发行版。`
+            : "未检测到可用的 WSL2 发行版，请先完成 WSL2 环境配置。",
+        }
+      }
+
+      const distro = assertValidWslDistroName(targetDistro)
       const probe = await this.probeWslRuntime(distro)
       const normalizedArch = normalizeWslArch(probe.arch)
       if (!normalizedArch) {
@@ -438,7 +450,10 @@ export class WslBridgeAdapter implements EngineAdapter {
 
       const { sha256, size } = await this.computeLocalSha256(sourceBin)
       if (probe.currentSha !== sha256) {
-        await this.syncBinaryToWsl(distro, sourceBin, sha256, size, this.startSeq, false)
+        await this.syncBinaryToWsl(distro, sourceBin, sha256, size, this.startSeq, {
+          emitStatusProgress: false,
+          bindActiveAbort: false,
+        })
       }
 
       const execWsl = this.getExecWsl()
@@ -550,7 +565,7 @@ export class WslBridgeAdapter implements EngineAdapter {
       throw createEngineError(error)
     }
 
-    const distro = preflight.selectedDistro
+    const distro = assertValidWslDistroName(preflight.selectedDistro)
     this.activeDistro = distro
 
     if (preflight.fallbackFromMissingDistro) {
@@ -660,7 +675,10 @@ export class WslBridgeAdapter implements EngineAdapter {
     assertNotAborted()
 
     if (probe.currentSha !== localSha256) {
-      await this.syncBinaryToWsl(distro, sourceBinary, localSha256, localSize, seq, true)
+      await this.syncBinaryToWsl(distro, sourceBinary, localSha256, localSize, seq, {
+        emitStatusProgress: true,
+        bindActiveAbort: true,
+      })
       assertNotAborted()
     } else {
       this.updateStatus({
@@ -838,56 +856,67 @@ export class WslBridgeAdapter implements EngineAdapter {
     const exitPromise = this.childExitPromise
     if (!child || !exitPromise) return
 
-    this.stoppingIntentionally = true
-    const shutdownTimeoutMs = this.options.shutdownTimeoutMs ?? DEFAULT_WSL_SHUTDOWN_TIMEOUT_MS
-    const eofTimeoutMs = this.options.eofTimeoutMs ?? DEFAULT_WSL_EOF_TIMEOUT_MS
-    const killTimeoutMs = this.options.killTimeoutMs ?? DEFAULT_WSL_KILL_TIMEOUT_MS
-
-    try {
-      // Stage 1: Protocol shutdown JSON over stdin (keep stdin open so HvSocket flushes cleanly)
-      try {
-        if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
-          child.stdin.write(formatDesktopShutdownCommand())
-        }
-      } catch {
-        // stdin might already be closed
-      }
-
-      if (await waitWithTimeout(exitPromise, shutdownTimeoutMs)) {
-        return
-      }
-
-      // Stage 2: Close stdin to trigger Linux PARENT_DISCONNECTED EOF Watchdog
-      try {
-        if (child.stdin && !child.stdin.destroyed) {
-          child.stdin.end()
-        }
-      } catch {
-        // ignore
-      }
-
-      if (await waitWithTimeout(exitPromise, eofTimeoutMs)) {
-        return
-      }
-
-      // Stage 3: Final Win32 TerminateProcess fallback
-      try {
-        child.kill()
-      } catch {
-        // ignore
-      }
-
-      await waitWithTimeout(exitPromise, killTimeoutMs)
-    } finally {
-      if (this.child === child) {
-        this.child = null
-        this.childExitPromise = null
-      }
-      this.stoppingIntentionally = false
+    const existingStop = this.childStopPromises.get(child)
+    if (existingStop) {
+      return existingStop
     }
+
+    const stopPromise = (async () => {
+      this.stoppingIntentionally = true
+      const shutdownTimeoutMs = this.options.shutdownTimeoutMs ?? DEFAULT_WSL_SHUTDOWN_TIMEOUT_MS
+      const eofTimeoutMs = this.options.eofTimeoutMs ?? DEFAULT_WSL_EOF_TIMEOUT_MS
+      const killTimeoutMs = this.options.killTimeoutMs ?? DEFAULT_WSL_KILL_TIMEOUT_MS
+
+      try {
+        // Stage 1: Protocol shutdown JSON over stdin (keep stdin open so HvSocket flushes cleanly)
+        try {
+          if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
+            child.stdin.write(formatDesktopShutdownCommand())
+          }
+        } catch {
+          // stdin might already be closed
+        }
+
+        if (await waitWithTimeout(exitPromise, shutdownTimeoutMs)) {
+          return
+        }
+
+        // Stage 2: Close stdin to trigger Linux PARENT_DISCONNECTED EOF Watchdog
+        try {
+          if (child.stdin && !child.stdin.destroyed) {
+            child.stdin.end()
+          }
+        } catch {
+          // ignore
+        }
+
+        if (await waitWithTimeout(exitPromise, eofTimeoutMs)) {
+          return
+        }
+
+        // Stage 3: Final Win32 TerminateProcess fallback
+        try {
+          child.kill()
+        } catch {
+          // ignore
+        }
+
+        await waitWithTimeout(exitPromise, killTimeoutMs)
+      } finally {
+        if (this.child === child) {
+          this.child = null
+          this.childExitPromise = null
+        }
+        this.stoppingIntentionally = false
+      }
+    })()
+
+    this.childStopPromises.set(child, stopPromise)
+    return stopPromise
   }
 
   private async probeWslRuntime(distro: string): Promise<WslProbeInfo> {
+    assertValidWslDistroName(distro)
     const execWsl = this.getExecWsl()
     const res = await execWsl(["-d", distro, "--", "sh", "-c", STATIC_WSL_PROBE_SCRIPT], 10_000)
     const stdoutText = Buffer.isBuffer(res.stdout) ? decodeWslOutput(res.stdout) : res.stdout
@@ -908,6 +937,7 @@ export class WslBridgeAdapter implements EngineAdapter {
   }
 
   private async probeWslIpv4(distro: string): Promise<string | null> {
+    assertValidWslDistroName(distro)
     const execWsl = this.getExecWsl()
     const res = await execWsl(["-d", distro, "--", "sh", "-c", STATIC_WSL_IP_SCRIPT], 5_000)
     if (res.exitCode !== 0) return null
@@ -952,8 +982,10 @@ export class WslBridgeAdapter implements EngineAdapter {
     expectedSha256: string,
     totalBytes: number,
     seq: number,
-    emitStatusProgress: boolean,
+    syncOptions: { emitStatusProgress: boolean; bindActiveAbort: boolean },
   ): Promise<void> {
+    assertValidWslDistroName(distro)
+    const { emitStatusProgress, bindActiveAbort } = syncOptions
     if (!SHA256_HEX_RE.test(expectedSha256)) {
       throw createCodeError("WSL_SYNC_FAILED", `非法的 SHA-256 摘要格式: ${expectedSha256}`)
     }
@@ -984,7 +1016,7 @@ export class WslBridgeAdapter implements EngineAdapter {
       let stderrChunks: Buffer[] = []
 
       const cleanupAbort = () => {
-        if (this.activeAbort === abortSync) {
+        if (bindActiveAbort && this.activeAbort === abortSync) {
           this.activeAbort = null
         }
       }
@@ -1057,7 +1089,9 @@ export class WslBridgeAdapter implements EngineAdapter {
         })
       }
 
-      this.activeAbort = abortSync
+      if (bindActiveAbort) {
+        this.activeAbort = abortSync
+      }
 
       const timer = setTimeout(() => {
         timedOut = true
@@ -1105,7 +1139,7 @@ export class WslBridgeAdapter implements EngineAdapter {
       })
 
       child.on("close", (code, signal) => {
-        if (aborted || seq !== this.startSeq) {
+        if (aborted || (bindActiveAbort && seq !== this.startSeq)) {
           fail({
             code: "START_ABORTED",
             message: "WSL2 引擎同步已取消",
@@ -1264,6 +1298,7 @@ export class WslBridgeAdapter implements EngineAdapter {
     chosenPort: number,
     seq: number,
   ): Promise<EngineReadyInfo> {
+    assertValidWslDistroName(distro)
     const baseEnv = this.options.env ?? process.env
     const wslExe = resolveWslExecutablePath(baseEnv, this.options.platform)
     const spawnFn = this.options.spawnFn ?? spawn
@@ -1335,9 +1370,50 @@ export class WslBridgeAdapter implements EngineAdapter {
         resolveExit = r
       })
 
+      // P1-2: Deduplicate async error finalization across protocol frame & close event
+      let errorFinalizationPromise: Promise<EngineErrorInfo> | null = null
+      let errorStatusDispatched = false
+
+      const finalizeErrorOnce = (baseError: EngineErrorInfo): Promise<EngineErrorInfo> => {
+        if (!errorFinalizationPromise) {
+          errorFinalizationPromise = this.finalizeProtocolError(baseError, distro).then((enriched) => {
+            if (seq === this.startSeq) {
+              this.lastProtocolError = enriched
+            }
+            return enriched
+          })
+        }
+        return errorFinalizationPromise
+      }
+
+      const dispatchFinalizedError = (enriched: EngineErrorInfo, fatal: boolean): void => {
+        if (seq !== this.startSeq || this.stoppingIntentionally) {
+          return
+        }
+        if (!errorStatusDispatched) {
+          errorStatusDispatched = true
+          this.updateStatus({
+            mode: "wsl",
+            state: "error",
+            error: enriched,
+          })
+        }
+        if (fatal) {
+          settleError(enriched)
+        }
+      }
+
       const parser = new DesktopProtocolLineParser({
         onEvent: (event) => {
-          void this.handleProtocolEvent(event, distro, settleReady, settleError)
+          void this.handleProtocolEvent(
+            event,
+            distro,
+            seq,
+            settleReady,
+            settleError,
+            finalizeErrorOnce,
+            dispatchFinalizedError,
+          )
         },
         onNoiseLine: (line) => {
           this.emit({ type: "log", stream: "stdout", line })
@@ -1388,12 +1464,19 @@ export class WslBridgeAdapter implements EngineAdapter {
           return
         }
 
-        if (this.lastProtocolError) {
-          void this.finalizeProtocolError(this.lastProtocolError, distro).then((enriched) => {
-            this.updateStatus({ mode: "wsl", state: "error", error: enriched })
-            settleError(enriched)
-          })
-          return
+        if (this.lastProtocolError || errorFinalizationPromise) {
+          const promise =
+            errorFinalizationPromise ?? (this.lastProtocolError ? finalizeErrorOnce(this.lastProtocolError) : null)
+          if (promise) {
+            void promise.then((enriched) => {
+              if (seq !== this.startSeq || this.stoppingIntentionally) {
+                settleError({ code: "START_ABORTED", message: "WSL2 引擎启动已取消", fatal: false })
+                return
+              }
+              dispatchFinalizedError(enriched, true)
+            })
+            return
+          }
         }
 
         const detail = signal ? `信号 ${signal}` : `退出码 ${code ?? "unknown"}`
@@ -1412,9 +1495,15 @@ export class WslBridgeAdapter implements EngineAdapter {
   private async handleProtocolEvent(
     event: DesktopEventEnvelope,
     distro: string,
+    seq: number,
     settleReady: (ready: EngineReadyInfo) => void,
     settleError: (error: EngineErrorInfo) => void,
+    finalizeErrorOnce: (baseError: EngineErrorInfo) => Promise<EngineErrorInfo>,
+    dispatchFinalizedError: (enriched: EngineErrorInfo, fatal: boolean) => void,
   ): Promise<void> {
+    if (seq !== this.startSeq || this.stoppingIntentionally) {
+      return
+    }
     switch (event.type) {
       case "phase": {
         this.updateStatus({
@@ -1450,16 +1539,13 @@ export class WslBridgeAdapter implements EngineAdapter {
           stderrTail: this.getStderrTail(),
         }
         this.lastProtocolError = baseError
-        const enriched = await this.finalizeProtocolError(baseError, distro)
-        this.lastProtocolError = enriched
-        this.updateStatus({
-          mode: "wsl",
-          state: "error",
-          error: enriched,
-        })
-        if (event.fatal) {
-          settleError(enriched)
+        const enriched = await finalizeErrorOnce(baseError)
+        // P1-2: Guard against stale async callbacks after preemption/stop
+        if (seq !== this.startSeq || this.stoppingIntentionally) {
+          settleError({ code: "START_ABORTED", message: "WSL2 引擎启动已取消", fatal: false })
+          return
         }
+        dispatchFinalizedError(enriched, event.fatal)
         return
       }
       case "stopping": {
@@ -1519,6 +1605,7 @@ export class WslBridgeAdapter implements EngineAdapter {
   }
 
   private async probeExistingWslInstance(distro: string): Promise<ProbedWslInstance | null> {
+    assertValidWslDistroName(distro)
     if (this.options.probeExistingFn) {
       return this.options.probeExistingFn(distro)
     }

@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test"
 import type { ChildProcess, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { PassThrough } from "node:stream"
+import { fileURLToPath } from "node:url"
 import {
   STATIC_WSL_CLI_INSTALL_SCRIPT,
   STATIC_WSL_IP_SCRIPT,
@@ -668,5 +669,296 @@ describe("WslBridgeAdapter", () => {
     expect(skippedResult.symlinks).toEqual([])
     expect(skippedResult.skippedTargets).toHaveLength(1)
     expect(skippedResult.skippedTargets?.[0].path).toBe("/home/alice/.local/bin/fourth-spark")
+  })
+
+  test("P1-1: blocks option injection (--exec, -u), control chars, and non-detected distros before invoking wsl.exe", async () => {
+    const dir = makeTempDir()
+    const bin = makeFakeBinary(dir)
+    let wslExecCalls = 0
+    let spawnCalls = 0
+
+    const adapter = new WslBridgeAdapter({
+      binaryPath: bin.path,
+      detectWslFn: async () => makeReadyPreflight("Ubuntu-24.04"),
+      execWslFn: async () => {
+        wslExecCalls++
+        return { stdout: "", stderr: "", exitCode: 0 }
+      },
+      spawnFn: (() => {
+        spawnCalls++
+        return createFakeChild() as unknown as ChildProcess
+      }) as typeof spawn,
+    })
+
+    for (const bad of ["--exec", "-u", "Ubuntu\n", "Ubuntu\x00", ""]) {
+      const res = await adapter.installCliToWslPath(bad)
+      expect(res.ok).toBe(false)
+    }
+
+    // Valid name that does not exist in detected wsl2Distros must also be rejected
+    const missingRes = await adapter.installCliToWslPath("NotInstalledDistro")
+    expect(missingRes.ok).toBe(false)
+    expect(wslExecCalls).toBe(0)
+    expect(spawnCalls).toBe(0)
+
+    // Compromised detectWslFn returning an option-like name is rejected before any wsl.exe call
+    const hostileAdapter = new WslBridgeAdapter({
+      binaryPath: bin.path,
+      detectWslFn: async () => makeReadyPreflight("--exec"),
+      execWslFn: async () => {
+        wslExecCalls++
+        return { stdout: "", stderr: "", exitCode: 0 }
+      },
+      spawnFn: (() => {
+        spawnCalls++
+        return createFakeChild() as unknown as ChildProcess
+      }) as typeof spawn,
+    })
+
+    await expect(hostileAdapter.start()).rejects.toThrow(/Invalid or unsafe WSL distribution name/)
+    await expect(hostileAdapter.getLogLocation()).rejects.toThrow(/Invalid or unsafe WSL distribution name/)
+    expect(wslExecCalls).toBe(0)
+    expect(spawnCalls).toBe(0)
+  })
+
+  test("P1-2: deduplicates finalizeProtocolError across protocol error + close and guards stale async callbacks after preemption", async () => {
+    const dir = makeTempDir()
+    const bin = makeFakeBinary(dir)
+
+    // Part A: INSTANCE_LOCKED + immediate close invokes probeExistingFn once and emits one error snapshot
+    let probeCalls = 0
+    const errorSnapshots: EngineStatusSnapshot[] = []
+    const dedupeAdapter = new WslBridgeAdapter({
+      binaryPath: bin.path,
+      detectWslFn: async () => makeReadyPreflight("Ubuntu"),
+      pickPortFn: async () => 3400,
+      execWslFn: async () => ({ stdout: `__FS_WSL_PROBE__\tx86_64\t1000\t${bin.sha256}\n`, stderr: "", exitCode: 0 }),
+      probeExistingFn: async () => {
+        probeCalls++
+        await new Promise((r) => setTimeout(r, 25))
+        return {
+          url: "http://127.0.0.1:3400",
+          host: "127.0.0.1",
+          port: 3400,
+          pid: 9999,
+          version: "0.21.0",
+          dbMode: "embedded",
+          pgPort: 54322,
+          networkMode: "localhost",
+        }
+      },
+      spawnFn: (() => {
+        const child = createFakeChild()
+        queueMicrotask(() => {
+          emitProtocolFrame(child, {
+            type: "error",
+            code: "INSTANCE_LOCKED",
+            fatal: true,
+            message: "Instance locked",
+          })
+          // Close immediately while async finalizeProtocolError is still in flight
+          child.emitClose(1)
+        })
+        return child as unknown as ChildProcess
+      }) as typeof spawn,
+    })
+
+    dedupeAdapter.onEvent((ev) => {
+      if (ev.type === "status" && ev.snapshot.state === "error") {
+        errorSnapshots.push(ev.snapshot)
+      }
+    })
+
+    await expect(dedupeAdapter.start()).rejects.toThrow(/Instance locked/)
+    expect(probeCalls).toBe(1)
+    expect(errorSnapshots).toHaveLength(1)
+    expect(errorSnapshots[0].error?.existingInstanceUrl).toBe("http://127.0.0.1:3400")
+
+    // Part B: Preempt via stop() while probeExistingFn is pending -> stale callback must NOT overwrite stopped state
+    let resolveDeferredProbe!: (val: null) => void
+    let probeEntered!: () => void
+    const probeGate = new Promise<void>((r) => {
+      probeEntered = r
+    })
+
+    const preemptAdapter = new WslBridgeAdapter({
+      binaryPath: bin.path,
+      detectWslFn: async () => makeReadyPreflight("Ubuntu"),
+      pickPortFn: async () => 3401,
+      execWslFn: async () => ({ stdout: `__FS_WSL_PROBE__\tx86_64\t1000\t${bin.sha256}\n`, stderr: "", exitCode: 0 }),
+      probeExistingFn: async () => {
+        probeEntered()
+        return new Promise<null>((r) => {
+          resolveDeferredProbe = r
+        })
+      },
+      spawnFn: (() => {
+        const child = createFakeChild()
+        queueMicrotask(() => {
+          emitProtocolFrame(child, {
+            type: "error",
+            code: "INSTANCE_LOCKED",
+            fatal: true,
+            message: "Stale lock error",
+          })
+          child.emitClose(1)
+        })
+        return child as unknown as ChildProcess
+      }) as typeof spawn,
+    })
+
+    const pendingStart = preemptAdapter.start()
+    await probeGate
+    await preemptAdapter.stop("USER_SWITCH_MODE")
+    expect(preemptAdapter.getStatus().state).toBe("stopped")
+
+    // Now let the stale async finalization resolve
+    resolveDeferredProbe(null)
+    await expect(pendingStart).rejects.toThrow(/取消/)
+    await new Promise((r) => setTimeout(r, 15))
+    expect(preemptAdapter.getStatus().state).toBe("stopped")
+  })
+
+  test("P2-1: installCliToWslPath sync does not overwrite start()'s activeAbort handle", async () => {
+    const dir = makeTempDir()
+    const bin = makeFakeBinary(dir)
+    let startSyncChild!: FakeChild
+    let startSyncStarted!: () => void
+    const startSyncGate = new Promise<void>((r) => {
+      startSyncStarted = r
+    })
+    let syncSpawnCount = 0
+
+    const adapter = new WslBridgeAdapter({
+      binaryPath: bin.path,
+      detectWslFn: async () => makeReadyPreflight("Ubuntu-24.04"),
+      execWslFn: async (args) => {
+        if (args.includes(STATIC_WSL_PROBE_SCRIPT)) {
+          return { stdout: "__FS_WSL_PROBE__\tx86_64\t1000\toutdated\n", stderr: "", exitCode: 0 }
+        }
+        if (args.includes(STATIC_WSL_CLI_INSTALL_SCRIPT)) {
+          return {
+            stdout:
+              "__FS_WSL_CLI__\tOK\t/home/alice/.fourth-spark/bin/fourth-spark\t/home/alice/.local/bin/fourth-spark\t1\n",
+            stderr: "",
+            exitCode: 0,
+          }
+        }
+        return { stdout: "", stderr: "", exitCode: 0 }
+      },
+      spawnFn: ((_cmd: string, args: string[]) => {
+        if (args.includes(STATIC_WSL_SYNC_SCRIPT)) {
+          syncSpawnCount++
+          const child = createFakeChild({ autoExitOnKill: true })
+          child.stdin.resume()
+          if (syncSpawnCount === 1) {
+            // start()'s sync stays open until preempted by stop()
+            startSyncChild = child
+            startSyncStarted()
+          } else {
+            // installCliToWslPath()'s sync finishes immediately on stdin end
+            child.stdin.on("end", () => child.emitClose(0))
+          }
+          return child as unknown as ChildProcess
+        }
+        return createFakeChild() as unknown as ChildProcess
+      }) as typeof spawn,
+    })
+
+    const pendingStart = adapter.start()
+    await startSyncGate
+
+    // Concurrently run installCliToWslPath() while start()'s sync is in flight
+    const cliRes = await adapter.installCliToWslPath("Ubuntu-24.04")
+    expect(cliRes.ok).toBe(true)
+
+    // Calling stop() must still cancel start()'s sync child via the preserved activeAbort
+    await adapter.stop("USER_CANCEL")
+    await expect(pendingStart).rejects.toThrow(/取消/)
+    expect(startSyncChild.killed).toBe(true)
+  })
+
+  test("P2-2: concurrent stop() during eth0 fallback deduplicates stopChildProcess per child", async () => {
+    const dir = makeTempDir()
+    const bin = makeFakeBinary(dir)
+    let firstChild!: FakeChild
+    let shutdownWritesOnFirst = 0
+    let spawnCount = 0
+    let firstShutdownReceived!: () => void
+    const firstShutdownGate = new Promise<void>((r) => {
+      firstShutdownReceived = r
+    })
+
+    const adapter = new WslBridgeAdapter({
+      binaryPath: bin.path,
+      shutdownTimeoutMs: 500,
+      eofTimeoutMs: 200,
+      killTimeoutMs: 100,
+      detectWslFn: async () => makeReadyPreflight(),
+      pickPortFn: async () => 3500,
+      execWslFn: async (args) => {
+        if (args.includes(STATIC_WSL_PROBE_SCRIPT)) {
+          return { stdout: `__FS_WSL_PROBE__\tx86_64\t1000\t${bin.sha256}\n`, stderr: "", exitCode: 0 }
+        }
+        if (args.includes(STATIC_WSL_IP_SCRIPT)) {
+          return { stdout: "__FS_WSL_IP__\t172.24.160.15\n", stderr: "", exitCode: 0 }
+        }
+        return { stdout: "", stderr: "", exitCode: 0 }
+      },
+      spawnFn: (() => {
+        spawnCount++
+        const child = createFakeChild()
+        firstChild = child
+        child.stdin.on("data", (buf) => {
+          if (buf.toString("utf-8").includes('"shutdown"')) {
+            shutdownWritesOnFirst++
+            firstShutdownReceived()
+          }
+        })
+        queueMicrotask(() => {
+          emitProtocolFrame(child, {
+            type: "ready",
+            version: "0.21.0",
+            pid: 9100,
+            host: "127.0.0.1",
+            port: 3500,
+            url: "http://127.0.0.1:3500",
+          })
+        })
+        return child as unknown as ChildProcess
+      }) as typeof spawn,
+      fetchFn: (async () => {
+        throw new Error("ECONNREFUSED")
+      }) as unknown as typeof fetch,
+    })
+
+    const pendingStart = adapter.start()
+    // Wait until Stage 5 eth0 fallback begins stopping the first 127.0.0.1 child
+    await firstShutdownGate
+
+    // Trigger concurrent external stop() while Stage 5 stopChildProcess is still awaiting child exit
+    const pendingStop = adapter.stop("APP_QUIT")
+    await new Promise((r) => setTimeout(r, 15))
+    firstChild.emitClose(0)
+
+    await pendingStop
+    await expect(pendingStart).rejects.toThrow(/取消/)
+    expect(shutdownWritesOnFirst).toBe(1)
+    expect(spawnCount).toBe(1)
+    expect(adapter.getStatus().state).toBe("stopped")
+  })
+
+  test("P1-3: boot.html contains no duplicate DOM id attributes and renders #wsl-wizard-box once", () => {
+    const testDir = dirname(fileURLToPath(import.meta.url))
+    const bootHtmlPath = resolve(testDir, "../../src/boot/boot.html")
+    const html = readFileSync(bootHtmlPath, "utf-8")
+    const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])
+    const counts = new Map<string, number>()
+    for (const id of ids) {
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    const duplicates = [...counts.entries()].filter(([, count]) => count > 1)
+    expect(duplicates).toEqual([])
+    expect(counts.get("wsl-wizard-box")).toBe(1)
   })
 })

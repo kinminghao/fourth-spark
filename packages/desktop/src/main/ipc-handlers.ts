@@ -3,6 +3,7 @@ import { clipboard, type IpcMainInvokeEvent, ipcMain, shell } from "electron"
 import type { EngineManager } from "../engine/engine-manager"
 import { assertTrustedBootOrigin, isSafeExternalUrl } from "../engine/url-guard"
 import {
+  assertValidWslDistroName,
   buildWslInstallPowerShellArgs,
   buildWslUpgradePowerShellArgs,
   launchElevatedWslCommand,
@@ -59,12 +60,16 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     IPC_CHANNELS.SWITCH_TO_WSL,
     async (event, options?: { distro?: unknown; attachIfRunning?: boolean }) => {
       assertTrustedSender(event)
-      if (options?.distro !== undefined && typeof options.distro !== "string") {
-        throw new Error("WSL distro must be a string")
+      let validatedDistro: string | undefined
+      if (options?.distro !== undefined) {
+        if (typeof options.distro !== "string") {
+          throw new Error("WSL distro must be a string")
+        }
+        validatedDistro = assertValidWslDistroName(options.distro)
       }
       windowManager.setSuppressAutoNavigate(false)
       await engineManager.switchToWsl({
-        ...(typeof options?.distro === "string" ? { distro: options.distro } : {}),
+        ...(validatedDistro !== undefined ? { distro: validatedDistro } : {}),
         attachIfRunning: Boolean(options?.attachIfRunning),
       })
     },
