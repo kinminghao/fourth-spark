@@ -2,16 +2,49 @@ import type { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod"
 import {
   cancelDelegatedTask,
+  type DelegationApiItem,
   dispatchDelegatedTask,
   followupDelegatedTask,
   getDelegation,
   listClusterNodes,
   listDelegations,
   MAX_DELEGATION_DEPTH,
+  MCP_WAIT_DEFAULT_TIMEOUT_SECONDS,
+  MCP_WAIT_MAX_TIMEOUT_SECONDS,
   waitForDelegations,
 } from "../../lib/delegation-service"
 import { logger } from "../../middleware/logger"
 import { errorResult, resolveSessionId, textResult } from "./helpers"
+
+const MCP_PROMPT_PREVIEW_LEN = 200
+
+export type McpDelegationItem = Omit<DelegationApiItem, "prompt"> & {
+  promptChars: number
+  promptPreview: string
+}
+
+/**
+ * Compact MCP representation of a delegation record.
+ * Strips the full multi-KB `prompt` echo so MCP tool responses stay well under
+ * runtime inline limits (avoiding spill-to-disk `output.txt` + extra read turns)
+ * while retaining every operational, contract, artifact, and summary field.
+ */
+export function formatDelegationForMcp(item: DelegationApiItem): McpDelegationItem {
+  const { prompt, ...rest } = item
+  const compact = prompt.replace(/\s+/g, " ").trim()
+  const promptPreview =
+    compact.length > MCP_PROMPT_PREVIEW_LEN ? `${compact.slice(0, MCP_PROMPT_PREVIEW_LEN - 1)}…` : compact
+  return {
+    ...rest,
+    promptChars: prompt.length,
+    promptPreview,
+  }
+}
+
+export function clampMcpWaitTimeoutSeconds(raw?: number): number {
+  const requested = typeof raw === "number" && Number.isFinite(raw) ? raw : MCP_WAIT_DEFAULT_TIMEOUT_SECONDS
+  return Math.min(Math.max(Math.trunc(requested), 5), MCP_WAIT_MAX_TIMEOUT_SECONDS)
+}
 
 export function registerDelegationTools(server: McpServer, repoId: string, sessionId?: string): void {
   // ── list_cluster_nodes ───────────────────────────────────────────────────
@@ -164,7 +197,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
           },
           "MCP: dispatched delegated task",
         )
-        return textResult(created)
+        return textResult(formatDelegationForMcp(created))
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }
@@ -199,7 +232,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
           status: args.status,
           refresh: true,
         })
-        return textResult({ count: items.length, tasks: items })
+        return textResult({ count: items.length, tasks: items.map(formatDelegationForMcp) })
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }
@@ -220,7 +253,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
       try {
         const item = await getDelegation(args.id, { refresh: true })
         if (!item) return errorResult(`Delegated task not found: ${args.id}`)
-        return textResult(item)
+        return textResult(formatDelegationForMcp(item))
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }
@@ -232,7 +265,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
     "wait_for_tasks",
     {
       description:
-        "Wait for one or more delegated sub-tasks to finish (completed/failed/cancelled) and return all their summaries together. Returns early if any task enters 'needs_input' so you can inform the user or follow up.",
+        "Wait briefly for one or more delegated sub-tasks to finish (completed/failed/cancelled) and return their summaries. Returns early if any task enters 'needs_input'. Capped at 120s per call (default 90s) to stay safely under MCP transport timeouts (~180s). For long-running tasks with auto_wake_parent=true (default), do NOT loop wait_for_tasks — briefly update the user and end your turn to wait for automatic wake-up.",
       inputSchema: z.object({
         ids: z
           .array(z.string().min(1))
@@ -245,15 +278,29 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
           .min(5)
           .max(1800)
           .optional()
-          .describe("Maximum wait time in seconds (default 600, max 1800)"),
+          .describe(
+            `Maximum wait time in seconds for this MCP call (default ${MCP_WAIT_DEFAULT_TIMEOUT_SECONDS}, capped at ${MCP_WAIT_MAX_TIMEOUT_SECONDS} to avoid MCP client timeouts)`,
+          ),
       }),
     },
     async (args) => {
       try {
+        const effectiveSeconds = clampMcpWaitTimeoutSeconds(args.timeout_seconds)
         const result = await waitForDelegations(args.ids, {
-          timeoutMs: (args.timeout_seconds ?? 600) * 1000,
+          timeoutMs: effectiveSeconds * 1000,
         })
-        return textResult(result)
+        const runningWithAutoWake = result.tasks.some((t) => t.status === "running" && t.autoWakeParent)
+        const hint = result.timedOut
+          ? runningWithAutoWake
+            ? "Tasks are still running and have auto_wake_parent=true. Do NOT poll wait_for_tasks in a loop — briefly report current status to the user and end your turn; Fourth Spark will automatically wake you when they finish."
+            : "Tasks are still running after the MCP wait window. Check later with get_delegated_task or list_delegated_tasks."
+          : undefined
+        return textResult({
+          ...result,
+          tasks: result.tasks.map(formatDelegationForMcp),
+          effectiveTimeoutSeconds: effectiveSeconds,
+          ...(hint ? { hint } : {}),
+        })
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }
@@ -274,7 +321,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
     async (args) => {
       try {
         const updated = await followupDelegatedTask(args.id, args.message)
-        return textResult(updated)
+        return textResult(formatDelegationForMcp(updated))
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }
@@ -293,7 +340,7 @@ export function registerDelegationTools(server: McpServer, repoId: string, sessi
     async (args) => {
       try {
         const cancelled = await cancelDelegatedTask(args.id)
-        return textResult(cancelled)
+        return textResult(formatDelegationForMcp(cancelled))
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err))
       }

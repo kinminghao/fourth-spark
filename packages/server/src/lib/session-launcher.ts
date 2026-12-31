@@ -204,10 +204,11 @@ export async function launchSession(params: LaunchSessionParams): Promise<Launch
   }
 
   const prompt = parts.join("\n\n---\n\n")
+  const isCommander = customAgentRow?.role === "commander" || isCommanderWorkspaceId(repoId)
 
   let session: Session
   try {
-    session = await client.createSession({ agent, title: initialTitle, cwd })
+    session = await client.createSession({ agent, title: initialTitle, cwd, isCommander })
   } catch (e) {
     if (workspaceId) await workspaceManager.remove(workspaceId).catch(() => {})
     throw e

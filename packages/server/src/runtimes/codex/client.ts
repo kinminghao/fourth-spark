@@ -114,7 +114,7 @@ export type CodexClientOptions = {
   /** Optional HTTP MCP server descriptor injected via `-c mcp_servers.<name>.url=...`. */
   mcpServer?: {
     name: string
-    urlForSession: (sessionId: string) => string
+    urlForSession: (sessionId: string, opts?: { isCommander?: boolean }) => string
   }
   /** Override binary/args (primarily for tests). */
   binary?: string
@@ -165,6 +165,7 @@ type SessionState = {
   cwd: string
   process?: CodexAppServerProcess
   generation: number
+  isCommander?: boolean
   status: "idle" | "busy" | "error"
   lastOutcome?: TurnOutcome
   lastError?: string
@@ -318,6 +319,7 @@ export class CodexClient implements RuntimeClient {
       lastActivityAt: now,
       cwd,
       generation: 1,
+      isCommander: opts.isCommander,
       status: "idle",
       turnActive: false,
       turnErrorEmitted: false,
@@ -330,7 +332,7 @@ export class CodexClient implements RuntimeClient {
       pendingPersistCount: 0,
     }
 
-    const proc = this.spawnProcess(id, cwd, state.generation)
+    const proc = this.spawnProcess(id, cwd, state.generation, state.isCommander)
     state.process = proc
     this.sessions.set(id, state)
 
@@ -1060,10 +1062,15 @@ export class CodexClient implements RuntimeClient {
   // Internal: process spawning, initialization, restore, turn dispatch
   // -------------------------------------------------------------------------
 
-  private spawnProcess(sessionId: string, cwd: string, generation: number): CodexAppServerProcess {
+  private spawnProcess(
+    sessionId: string,
+    cwd: string,
+    generation: number,
+    isCommander?: boolean,
+  ): CodexAppServerProcess {
     const args = this.options.args ? [...this.options.args] : ["app-server", "--stdio"]
     if (!this.options.args && this.options.mcpServer) {
-      const url = this.options.mcpServer.urlForSession(sessionId)
+      const url = this.options.mcpServer.urlForSession(sessionId, { isCommander })
       args.push("-c", `mcp_servers.${this.options.mcpServer.name}.url=${JSON.stringify(url)}`)
     }
     const proc = new CodexAppServerProcess({
@@ -1195,7 +1202,7 @@ export class CodexClient implements RuntimeClient {
       hydrateMessages(state.adapter, baselineMessages)
     }
 
-    const proc = this.spawnProcess(state.id, targetCwd, generation)
+    const proc = this.spawnProcess(state.id, targetCwd, generation, state.isCommander)
     state.process = proc
 
     try {

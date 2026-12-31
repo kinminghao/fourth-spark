@@ -20,6 +20,10 @@ export type CreateSessionOpts = {
   title?: string
   /** Working directory for runtimes that bind cwd at session creation. */
   cwd?: string
+  /** True when the session belongs to a Commander agent or Commander Control Room,
+   *  so MCP handshakes during session creation know to expose Commander tools
+   *  even before the session row is persisted to the database. */
+  isCommander?: boolean
 }
 
 export type SessionConfigTarget = {

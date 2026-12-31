@@ -10,11 +10,12 @@ import { buildGitMcpServer } from "../mcp/git-tools"
 
 const handlers = new Map<string, ReturnType<typeof createMcpHandler>>()
 
-function getHandler(repoId: string, sessionId?: string) {
-  const key = sessionId ? `${repoId}:${sessionId}` : repoId
+function getHandler(repoId: string, sessionId?: string, forceCommander = false) {
+  const baseKey = sessionId ? `${repoId}:${sessionId}` : repoId
+  const key = forceCommander ? `${baseKey}:commander` : baseKey
   let h = handlers.get(key)
   if (!h) {
-    h = createMcpHandler(() => buildGitMcpServer(repoId, sessionId))
+    h = createMcpHandler(() => buildGitMcpServer(repoId, sessionId, forceCommander ? { isCommander: true } : undefined))
     handlers.set(key, h)
   }
   return h
@@ -27,13 +28,14 @@ function getHandler(repoId: string, sessionId?: string) {
 export const mcpRoute = new Hono()
 
 // Session-specific endpoint — deterministic session identity from URL.
-// URL: /api/repos/:repoId/mcp/s/:sessionId
+// URL: /api/repos/:repoId/mcp/s/:sessionId[?commander=1]
 mcpRoute.all("/s/:sessionId", async (c) => {
   const repoId = c.req.param("repoId")
   const sessionId = c.req.param("sessionId")
   if (!repoId) return c.json({ error: "Missing repoId" }, 400)
   if (!sessionId) return c.json({ error: "Missing sessionId" }, 400)
-  const handler = getHandler(repoId, sessionId)
+  const forceCommander = c.req.query("commander") === "1"
+  const handler = getHandler(repoId, sessionId, forceCommander)
   return handler.fetch(c.req.raw)
 })
 

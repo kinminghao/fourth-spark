@@ -10,6 +10,7 @@ import {
   normalizeRiskLevel,
 } from "../../../src/lib/commander-service"
 import { buildMcpInstructions } from "../../../src/lib/repo-discovery"
+import { COMMANDER_SYSTEM_PROMPT } from "../../../src/lib/system-agents"
 
 describe("commander-service pure helpers", () => {
   test("recognizes commander workspace ID and builds isolated directory path", () => {
@@ -119,5 +120,12 @@ describe("commander-service pure helpers", () => {
     expect(text).toContain("request_human_approval")
     expect(text).toContain("list_pending_approvals")
     expect(text).toContain("acceptance_criteria")
+    expect(text).toContain("auto_wake_parent=true")
+  })
+
+  test("COMMANDER_SYSTEM_PROMPT enforces light reconnaissance and async wake-up discipline", () => {
+    expect(COMMANDER_SYSTEM_PROMPT).toContain("轻勘探")
+    expect(COMMANDER_SYSTEM_PROMPT).toContain("auto_wake_parent=true")
+    expect(COMMANDER_SYSTEM_PROMPT).toContain("不要循环调用 `wait_for_tasks`")
   })
 })
