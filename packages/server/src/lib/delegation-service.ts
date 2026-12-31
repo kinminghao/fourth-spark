@@ -769,7 +769,13 @@ export function deriveDelegationState(params: {
     return { status: "running", resultSummary: params.assistantSummary, error: null }
   }
   if (liveType === "error") {
-    const errMsg = params.liveStatus?.message || params.liveStatus?.error || params.assistantError || "子任务执行失败"
+    const summarySnippet = params.assistantSummary?.trim() ? truncatePreview(params.assistantSummary.trim(), 300) : null
+    const errMsg =
+      params.liveStatus?.message ||
+      params.liveStatus?.error ||
+      params.assistantError ||
+      summarySnippet ||
+      "子任务执行失败"
     return { status: "failed", resultSummary: params.assistantSummary, error: errMsg }
   }
   if (params.assistantError) {
@@ -1766,23 +1772,131 @@ export async function cancelDelegatedTask(id: string): Promise<DelegationApiItem
 let monitorTimer: ReturnType<typeof setInterval> | null = null
 let monitorTicking = false
 
-async function wakeParentSession(parentRepoId: string, parentSessionId: string, batch: DelegationRow[]): Promise<void> {
+export type DelegationWakePlan<T extends { status: string }> =
+  | { mode: "wait"; ready: []; stillRunning: T[] }
+  | { mode: "batch_complete"; ready: T[]; stillRunning: [] }
+  | { mode: "urgent_interrupt"; ready: T[]; stillRunning: T[] }
+
+/**
+ * Decides whether pending `auto_wake_parent` delegations for a parent session
+ * should trigger an immediate wake-up:
+ * - If ALL pending delegations are terminal, wake once with the full batch.
+ * - Otherwise (some are still running), fail-fast on any `failed` or `needs_input`
+ *   delegations so the coordinator can immediately retry, switch runtime, or cancel
+ *   without waiting for slower sibling tasks to finish.
+ */
+export function selectDelegationsReadyToWake<T extends { status: string }>(rows: readonly T[]): DelegationWakePlan<T> {
+  if (rows.length === 0) {
+    return { mode: "wait", ready: [], stillRunning: [] }
+  }
+  if (rows.every((r) => isTerminalDelegationStatus(r.status))) {
+    return { mode: "batch_complete", ready: [...rows], stillRunning: [] }
+  }
+  const urgent = rows.filter((r) => r.status === "failed" || r.status === "needs_input")
+  const stillRunning = rows.filter((r) => r.status === "running")
+  if (urgent.length > 0) {
+    return { mode: "urgent_interrupt", ready: urgent, stillRunning }
+  }
+  return { mode: "wait", ready: [], stillRunning }
+}
+
+function formatDelegationWakeDetail(d: Pick<DelegationRow, "status" | "error" | "resultSummary">): string {
+  if (d.status === "failed") {
+    const err = d.error?.trim() || "unknown"
+    const summary = d.resultSummary?.trim()
+    if (summary && summary !== err && !err.includes(summary)) {
+      return `Error: ${err}\nOutput:\n${summary}`
+    }
+    return `Error: ${err}`
+  }
+  return d.resultSummary?.trim() || "(no text summary)"
+}
+
+export function buildParentWakePrompt(params: {
+  mode: "batch_complete" | "urgent_interrupt"
+  batch: ReadonlyArray<
+    Pick<
+      DelegationRow,
+      | "id"
+      | "title"
+      | "status"
+      | "targetRepoName"
+      | "targetPeerName"
+      | "runtimeType"
+      | "riskLevel"
+      | "followupCount"
+      | "maxRounds"
+      | "acceptanceCriteria"
+      | "error"
+      | "resultSummary"
+    >
+  >
+  stillRunning?: ReadonlyArray<Pick<DelegationRow, "id" | "title" | "runtimeType" | "targetRepoName">>
+}): string {
+  const { mode, batch } = params
+  const stillRunning = params.stillRunning ?? []
   const summaryLines = batch.map((d) => {
     const location = `${d.targetRepoName} @ ${d.targetPeerName}`
-    const meta = `risk=${d.riskLevel ?? "L1"}, rounds=${d.followupCount ?? 0}/${d.maxRounds ?? 3}`
+    const runtime = d.runtimeType ? `, runtime=${d.runtimeType}` : ""
+    const meta = `risk=${d.riskLevel ?? "L1"}, rounds=${d.followupCount ?? 0}/${d.maxRounds ?? 3}${runtime}`
     const criteria =
       Array.isArray(d.acceptanceCriteria) && d.acceptanceCriteria.length > 0
         ? `\nAcceptance Criteria:\n${d.acceptanceCriteria.map((c) => `- ${c}`).join("\n")}\n`
         : ""
-    const detail = d.status === "failed" ? `Error: ${d.error ?? "unknown"}` : (d.resultSummary ?? "(no text summary)")
+    const detail = formatDelegationWakeDetail(d)
     return `### [${d.status.toUpperCase()}] ${d.title} (${location}, ${meta}, id=${d.id})${criteria}\n${detail}`
   })
 
   const completedCount = batch.filter((d) => d.status === "completed").length
   const failedCount = batch.filter((d) => d.status === "failed").length
+  const needsInputCount = batch.filter((d) => d.status === "needs_input").length
 
-  const client = await getSessionClient(parentRepoId, parentSessionId, { load: false })
-  const probeClients = await collectSessionProbeClients(parentRepoId, parentSessionId, client)
+  if (mode === "urgent_interrupt") {
+    const runningLines =
+      stillRunning.length > 0
+        ? [
+            "",
+            `Still running in parallel (${stillRunning.length}) — they will also wake you once finished:`,
+            ...stillRunning.map(
+              (r) =>
+                `- ${r.title} (id=${r.id}, repo=${r.targetRepoName}${r.runtimeType ? `, runtime=${r.runtimeType}` : ""})`,
+            ),
+          ]
+        : []
+    return [
+      "[DELEGATED TASK ALERT — IMMEDIATE ATTENTION]",
+      `${batch.length} delegated sub-task(s) require immediate attention (${failedCount} failed, ${needsInputCount} needs_input) while ${stillRunning.length} sibling task(s) are still running.`,
+      "Inspect the failure/input request below and decide whether to retry (preferring default/healthy runtimes), follow up, cancel dependent tasks, or escalate to the user.",
+      "",
+      ...summaryLines,
+      ...runningLines,
+      "[/DELEGATED TASK ALERT — IMMEDIATE ATTENTION]",
+    ].join("\n")
+  }
+
+  return [
+    "[DELEGATED TASKS COMPLETED]",
+    `All ${batch.length} delegated sub-task(s) have finished (${completedCount} completed, ${failedCount} failed).`,
+    "Review the results below, perform any needed follow-up or integration, and report back to the user.",
+    "",
+    ...summaryLines,
+    "[/DELEGATED TASKS COMPLETED]",
+  ].join("\n")
+}
+
+async function wakeParentSession(
+  parentRepoId: string,
+  parentSessionId: string,
+  batch: DelegationRow[],
+  mode: "batch_complete" | "urgent_interrupt" = "batch_complete",
+  stillRunning: DelegationRow[] = [],
+): Promise<void> {
+  const completedCount = batch.filter((d) => d.status === "completed").length
+  const failedCount = batch.filter((d) => d.status === "failed").length
+  const needsInputCount = batch.filter((d) => d.status === "needs_input").length
+
+  const liveClient = await getSessionClient(parentRepoId, parentSessionId, { load: false })
+  const probeClients = await collectSessionProbeClients(parentRepoId, parentSessionId, liveClient)
 
   // If parent is currently busy (e.g. still executing or inside wait_for_tasks), defer wake-up to next tick.
   for (const probeClient of probeClients) {
@@ -1804,16 +1918,11 @@ async function wakeParentSession(parentRepoId: string, parentSessionId: string, 
   // Another caller (e.g. waitForDelegations) already claimed this batch while we checked status.
   if (claimed.length === 0) return
 
-  // Respect automationAllowed === false (Antigravity / Codex) — never auto-prompt human-driven runtimes!
-  if (client && client.automationAllowed !== false) {
-    const wakePrompt = [
-      "[DELEGATED TASKS COMPLETED]",
-      `All ${batch.length} delegated sub-task(s) have finished (${completedCount} completed, ${failedCount} failed).`,
-      "Review the results below, perform any needed follow-up or integration, and report back to the user.",
-      "",
-      ...summaryLines,
-      "[/DELEGATED TASKS COMPLETED]",
-    ].join("\n")
+  // Explicit auto_wake_parent delegation callbacks must wake the parent session across
+  // ALL runtimes (including Antigravity / Codex / Claude Code), matching commander approval wake-ups.
+  const client = liveClient ?? (await getSessionClient(parentRepoId, parentSessionId, { load: true }))
+  if (client) {
+    const wakePrompt = buildParentWakePrompt({ mode, batch, stillRunning })
 
     try {
       const runtimeType = await getSessionRuntimeType(parentSessionId)
@@ -1822,20 +1931,32 @@ async function wakeParentSession(parentRepoId: string, parentSessionId: string, 
         wakePrompt,
         isSessionConfigRuntime(runtimeType) ? {} : { variant: DEFAULT_VARIANT },
       )
-      logger.info({ parentSessionId, count: batch.length }, "Auto-woke parent session with delegated task results")
+      await db
+        .update(sessionsTable)
+        .set({ completedAt: null, timeUpdated: now })
+        .where(eq(sessionsTable.id, parentSessionId))
+      logger.info(
+        { parentSessionId, mode, count: batch.length },
+        "Auto-woke parent session with delegated task results",
+      )
       return
     } catch (err) {
-      logger.warn({ err, parentSessionId }, "Failed to auto-wake parent session, falling back to inbox notification")
+      logger.warn(
+        { err, parentSessionId, mode },
+        "Failed to auto-wake parent session, falling back to inbox notification",
+      )
     }
   }
 
-  // Fallback for human-driven runtimes or unloaded parent sessions: notify Inbox
+  // Fallback when the parent session cannot be loaded/prompted: notify Inbox
   void recordInboxEvent({
     sessionId: parentSessionId,
     repoId: parentRepoId,
-    eventType: failedCount > 0 ? "error" : "completed",
+    eventType: failedCount > 0 ? "error" : needsInputCount > 0 ? "needs_input" : "completed",
     previewText: truncatePreview(
-      `委派子任务已结束（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）：${batch.map((b) => b.title).join("、")}`,
+      mode === "urgent_interrupt"
+        ? `委派子任务异常需处理（${failedCount} 失败${needsInputCount > 0 ? `，${needsInputCount} 待输入` : ""}）：${batch.map((b) => b.title).join("、")}`
+        : `委派子任务已结束（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）：${batch.map((b) => b.title).join("、")}`,
     ),
   })
 }
@@ -1872,10 +1993,16 @@ async function runDelegationMonitorTick(): Promise<void> {
     }
 
     for (const [parentSessionId, rows] of byParent) {
-      // Only wake when ALL pending auto-wake sub-tasks for this parent are finished
-      if (rows.every((r) => isTerminalDelegationStatus(r.status))) {
-        await wakeParentSession(rows[0].parentRepoId, parentSessionId, rows).catch((err) => {
-          logger.warn({ err, parentSessionId }, "Failed during delegation parent wake-up")
+      const plan = selectDelegationsReadyToWake(rows)
+      if (plan.mode === "batch_complete" || plan.mode === "urgent_interrupt") {
+        await wakeParentSession(
+          plan.ready[0].parentRepoId,
+          parentSessionId,
+          plan.ready,
+          plan.mode,
+          plan.stillRunning,
+        ).catch((err) => {
+          logger.warn({ err, parentSessionId, mode: plan.mode }, "Failed during delegation parent wake-up")
         })
       }
     }

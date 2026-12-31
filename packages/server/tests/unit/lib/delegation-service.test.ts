@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createMcpHandler } from "@modelcontextprotocol/server"
 import {
+  buildParentWakePrompt,
   type ClusterNodeInfo,
   type DelegationApiItem,
   deriveDelegationState,
@@ -13,6 +14,7 @@ import {
   normalizeGitUrlForMatch,
   parseDelegatedDepthFromPrompt,
   resolveDelegationTarget,
+  selectDelegationsReadyToWake,
   truncateSummaryPreservingTail,
 } from "../../../src/lib/delegation-service"
 import { normalizePeerTags } from "../../../src/lib/peers/identity"
@@ -596,5 +598,76 @@ describe("MCP instructions & delegation tool registration", () => {
     const toolNames = ((payload.result?.tools ?? []) as Array<{ name: string }>).map((t) => t.name)
     expect(toolNames).toContain("request_human_approval")
     expect(toolNames).toContain("list_pending_approvals")
+  })
+
+  test("deriveDelegationState preserves assistantSummary as error when liveStatus is error without message", () => {
+    const state = deriveDelegationState({
+      currentStatus: "running",
+      liveStatus: { type: "error" },
+      pendingQuestionsCount: 0,
+      assistantSummary: "Not logged in · Please run /login",
+      hasAssistantReply: true,
+      assistantError: null,
+      createdAt: 1_000_000,
+      now: 1_001_000,
+    })
+    expect(state.status).toBe("failed")
+    expect(state.error).toBe("Not logged in · Please run /login")
+  })
+
+  test("selectDelegationsReadyToWake fails fast on failed/needs_input while sibling tasks are running", () => {
+    const failedPhase0 = { id: "del_p0", status: "failed" }
+    const runningPhase1 = { id: "del_p1", status: "running" }
+    const completedTask = { id: "del_ok", status: "completed" }
+
+    // Fail-fast when one fails while another is still running
+    const urgentPlan = selectDelegationsReadyToWake([failedPhase0, runningPhase1])
+    expect(urgentPlan.mode).toBe("urgent_interrupt")
+    expect(urgentPlan.ready.map((r) => r.id)).toEqual(["del_p0"])
+    expect(urgentPlan.stillRunning.map((r) => r.id)).toEqual(["del_p1"])
+
+    // Normal wait when one completed and sibling still running
+    const waitPlan = selectDelegationsReadyToWake([completedTask, runningPhase1])
+    expect(waitPlan.mode).toBe("wait")
+    expect(waitPlan.ready).toEqual([])
+
+    // Full batch wake when all are terminal
+    const batchPlan = selectDelegationsReadyToWake([completedTask, failedPhase0])
+    expect(batchPlan.mode).toBe("batch_complete")
+    expect(batchPlan.ready.map((r) => r.id)).toEqual(["del_ok", "del_p0"])
+  })
+
+  test("buildParentWakePrompt renders urgent alert with error details and still-running siblings", () => {
+    const prompt = buildParentWakePrompt({
+      mode: "urgent_interrupt",
+      batch: [
+        {
+          id: "del_p0",
+          title: "Phase 0",
+          status: "failed",
+          targetRepoName: "fourth-spark",
+          targetPeerName: "MacBook-Pro",
+          runtimeType: "claude-code",
+          riskLevel: "L2",
+          followupCount: 0,
+          maxRounds: 3,
+          acceptanceCriteria: ["bun run typecheck"],
+          error: "Not logged in · Please run /login",
+          resultSummary: "Not logged in · Please run /login",
+        },
+      ],
+      stillRunning: [
+        {
+          id: "del_p1",
+          title: "Phase 1 预研",
+          runtimeType: "antigravity",
+          targetRepoName: "fourth-spark",
+        },
+      ],
+    })
+    expect(prompt).toContain("[DELEGATED TASK ALERT — IMMEDIATE ATTENTION]")
+    expect(prompt).toContain("Not logged in · Please run /login")
+    expect(prompt).toContain("Still running in parallel (1)")
+    expect(prompt).toContain("del_p1")
   })
 })
