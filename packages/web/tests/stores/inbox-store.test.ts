@@ -606,4 +606,80 @@ describe("useInboxStore", () => {
     await useInboxStore.getState().loadInbox()
     expect(useInboxStore.getState().bookmarkedItems.map((i) => i.itemKey)).toEqual(["session:s-fav"])
   })
+
+  test("refreshSelectedDetail triggers loadInbox when a running session transitions to idle", async () => {
+    let inboxFetchCount = 0
+    const completedItem = makeItem({
+      sessionId: "s-poll-done",
+      liveStatus: "idle",
+      eventType: "completed",
+      readAt: null,
+      lastEventAt: 2_000_000_000,
+    })
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString()
+      if (url.startsWith("/api/inbox")) {
+        inboxFetchCount += 1
+        return new Response(
+          JSON.stringify({
+            items: [completedItem],
+            counts: { inbox: 1, unread: 1, running: 0, bookmarked: 0, snoozed: 0, archived: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      if (url.includes("/sessions/snapshot/")) {
+        return new Response(
+          JSON.stringify({
+            session: null,
+            todos: [],
+            status: { type: "idle" },
+            links: { issues: [], pullRequests: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      }
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify({ messages: [], total: 0, hasMore: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response("{}", { status: 200 })
+    }) as typeof fetch
+
+    const runningItem = makeItem({ sessionId: "s-poll-done", liveStatus: "busy", eventType: "running" })
+    useInboxStore.setState({
+      items: [],
+      counts: { inbox: 0, unread: 0, running: 1, bookmarked: 0, snoozed: 0, archived: 0 },
+      selectedSessionId: "s-poll-done",
+      detail: {
+        repoId: "repo-1",
+        sessionId: "s-poll-done",
+        item: runningItem,
+        external: true,
+        session: null,
+        messages: [],
+        hasMore: false,
+        loadingMore: false,
+        todos: [],
+        links: undefined,
+        status: { type: "busy" },
+        loading: false,
+        stopping: false,
+        sendError: null,
+        streamingConnected: false,
+      },
+    })
+
+    await useInboxStore.getState().refreshSelectedDetail()
+    // Allow triggered loadInbox microtask/fetch to settle
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(inboxFetchCount).toBe(1)
+    expect(useInboxStore.getState().items.map((i) => i.sessionId)).toEqual(["s-poll-done"])
+    expect(useInboxStore.getState().counts.inbox).toBe(1)
+    expect(useInboxStore.getState().counts.running).toBe(0)
+  })
 })

@@ -415,7 +415,7 @@ export function syncSseEvent(sessionId: string, eventName: string, raw: string):
           break
         }
       }
-      handleSseInboxSignal(sessionId, type, props)
+      await handleSseInboxSignal(sessionId, type, props)
     },
     { op: "syncSseEvent", type, sessionId },
   )
