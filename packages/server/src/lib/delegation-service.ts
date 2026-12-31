@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm"
 import { isSessionConfigRuntime, RUNTIME_IDS } from "../core/runtime-capabilities"
 import type { RuntimeClient } from "../core/runtime-client"
 import { runtimeDiscovery } from "../core/runtime-discovery"
@@ -39,6 +39,7 @@ import {
 import { launchSession } from "./session-launcher"
 import { sessionMonitor } from "./session-monitor"
 import { getSessionClient, getSessionRuntimeType, requireSessionClient } from "./session-runtime"
+import { DEFAULT_AGENT_ID } from "./system-agents"
 
 export const MAX_DELEGATION_DEPTH = 2
 const STARTUP_GRACE_MS = 15_000
@@ -951,20 +952,113 @@ function toApiItem(row: DelegationRow): DelegationApiItem {
   }
 }
 
+export interface DefaultWorkerAgentCandidate {
+  id: string
+  name: string
+  role?: string | null
+  isSystem?: number | null
+  runtimeType?: string | null
+  repoId?: string | null
+  sortOrder?: number | null
+  createdAt?: number | null
+}
+
+/**
+ * Select the default collaborator Worker Agent when a delegation does not specify `agent`.
+ *
+ * Rules:
+ * 1. Only eligible worker collaborators (`role !== "commander"` and `isSystem < 2`, global or matching `targetRepoId`).
+ * 2. Prefer `system-default` ("默认助手") so generic delegations run through a clean, universal worker
+ *    without accidentally applying a niche specialist's system prompt, while honoring the resolved `runtimeType`.
+ * 3. If `system-default` is absent, prefer a worker matching `resolvedRuntimeType` (or unbound `runtimeType == null`),
+ *    then fall back to the first eligible worker by `(sortOrder, createdAt, name)`.
+ */
+export function selectDefaultWorkerAgent<T extends DefaultWorkerAgentCandidate>(
+  agents: readonly T[],
+  opts?: { targetRepoId?: string | null; resolvedRuntimeType?: string | null },
+): T | null {
+  const targetRepoId = opts?.targetRepoId ?? null
+  const resolvedRuntimeType = opts?.resolvedRuntimeType ?? null
+
+  const eligible = agents
+    .filter((a) => {
+      if ((a.role ?? "worker") === "commander") return false
+      if ((a.isSystem ?? 0) >= 2) return false
+      if (a.repoId && (!targetRepoId || a.repoId !== targetRepoId)) return false
+      return true
+    })
+    .sort((a, b) => {
+      const sortDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+      if (sortDiff !== 0) return sortDiff
+      const createdDiff = (a.createdAt ?? 0) - (b.createdAt ?? 0)
+      if (createdDiff !== 0) return createdDiff
+      return a.name.localeCompare(b.name)
+    })
+
+  if (eligible.length === 0) return null
+
+  const systemDefault = eligible.find((a) => a.id === DEFAULT_AGENT_ID)
+  if (systemDefault) return systemDefault
+
+  if (resolvedRuntimeType) {
+    const runtimeMatch = eligible.find((a) => a.runtimeType === resolvedRuntimeType)
+    if (runtimeMatch) return runtimeMatch
+  }
+
+  const unboundWorker = eligible.find((a) => !a.runtimeType)
+  if (unboundWorker) return unboundWorker
+
+  return eligible[0] ?? null
+}
+
 async function resolveCustomAgent(
   agentIdOrName?: string | null,
 ): Promise<{ id: string; name: string; runtimeType: string | null } | null> {
   const input = agentIdOrName?.trim()
   if (!input) return null
   const all = await db
-    .select({ id: customAgents.id, name: customAgents.name, runtimeType: customAgents.runtimeType })
+    .select({
+      id: customAgents.id,
+      name: customAgents.name,
+      runtimeType: customAgents.runtimeType,
+      role: customAgents.role,
+      isSystem: customAgents.isSystem,
+    })
     .from(customAgents)
-  const byId = all.find((a) => a.id === input)
-  if (byId) return byId
   const lower = input.toLowerCase()
-  const byName = all.find((a) => a.name.toLowerCase() === lower)
-  if (byName) return byName
-  throw new DelegationError(`未找到名为 "${input}" 的协作 Agent，请先调用 list_agents 查看可用列表。`, 404)
+  const matched = all.find((a) => a.id === input) ?? all.find((a) => a.name.toLowerCase() === lower)
+  if (!matched) {
+    throw new DelegationError(`未找到名为 "${input}" 的协作 Agent，请先调用 list_agents 查看可用列表。`, 404)
+  }
+  if (matched.role === "commander" || (matched.isSystem ?? 0) >= 2) {
+    throw new DelegationError(
+      `不能将指挥官或系统内部工具 Agent（"${matched.name}"）作为委派执行者，请调用 list_agents 选择协作 Worker Agent。`,
+      400,
+    )
+  }
+  return { id: matched.id, name: matched.name, runtimeType: matched.runtimeType }
+}
+
+async function resolveDefaultWorkerAgent(opts: {
+  targetRepoId?: string | null
+  resolvedRuntimeType?: string | null
+}): Promise<{ id: string; name: string; runtimeType: string | null } | null> {
+  const rows = await db
+    .select({
+      id: customAgents.id,
+      name: customAgents.name,
+      role: customAgents.role,
+      isSystem: customAgents.isSystem,
+      runtimeType: customAgents.runtimeType,
+      repoId: customAgents.repoId,
+      sortOrder: customAgents.sortOrder,
+      createdAt: customAgents.createdAt,
+    })
+    .from(customAgents)
+    .where(lt(customAgents.isSystem, 2))
+  const selected = selectDefaultWorkerAgent(rows, opts)
+  if (!selected) return null
+  return { id: selected.id, name: selected.name, runtimeType: selected.runtimeType ?? null }
 }
 
 function buildDelegatedChildPrompt(params: {
@@ -1087,7 +1181,7 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     )
   }
 
-  const [nodes, customAgent, parentRepoRow, parentIsCommander, commanderCfg] = await Promise.all([
+  const [nodes, explicitCustomAgent, parentRepoRow, parentIsCommander, commanderCfg] = await Promise.all([
     listClusterNodes(),
     resolveCustomAgent(params.agent),
     params.parentRepoId && !parentIsCommanderWorkspace
@@ -1117,11 +1211,20 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
     node: target.node,
     repoRuntimeType: target.repo.runtimeType,
     explicitRuntimeType: params.runtimeType,
-    customAgent,
+    customAgent: explicitCustomAgent,
     riskLevel,
     routingPolicy: commanderCfg?.routingPolicy ?? null,
     tracker: runtimeHealthTracker,
   })
+  // When no explicit `agent` was requested, attach the default collaborator worker
+  // (system-default / 默认助手) after runtime routing so delegated tasks never run as
+  // bare unassigned sessions while still honoring the resolved runtime.
+  const customAgent =
+    explicitCustomAgent ??
+    (await resolveDefaultWorkerAgent({
+      targetRepoId: target.repo.remoteRepoId,
+      resolvedRuntimeType: runtimeDecision.runtimeType,
+    }).catch(() => null))
   const acceptanceCriteria = (params.acceptanceCriteria ?? [])
     .map((s) => s.trim())
     .filter(Boolean)
@@ -1251,6 +1354,9 @@ export async function dispatchDelegatedTask(params: DispatchDelegationParams): P
       targetRepo: target.repo.name,
       childSessionId,
       matchReason: target.matchReason,
+      customAgentId: customAgent?.id ?? null,
+      customAgentName: customAgent?.name ?? null,
+      agentSource: explicitCustomAgent ? "explicit" : customAgent ? "default_fallback" : "none",
       runtimeType: resolvedRuntimeType,
       runtimeTier: runtimeDecision.tier,
       ...(runtimeDecision.fallbackFrom ? { fallbackFrom: runtimeDecision.fallbackFrom } : {}),

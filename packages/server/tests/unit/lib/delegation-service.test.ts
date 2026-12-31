@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createMcpHandler } from "@modelcontextprotocol/server"
+import { type CollaboratorAgentDetail, summarizeAgentSystemPrompt } from "../../../src/lib/agent-roster"
+import { COMMANDER_WORKSPACE_ID } from "../../../src/lib/commander-service"
 import {
   buildParentWakePrompt,
   type ClusterNodeInfo,
@@ -14,6 +16,7 @@ import {
   normalizeGitUrlForMatch,
   parseDelegatedDepthFromPrompt,
   resolveDelegationTarget,
+  selectDefaultWorkerAgent,
   selectDelegationsReadyToWake,
   truncateSummaryPreservingTail,
 } from "../../../src/lib/delegation-service"
@@ -669,5 +672,185 @@ describe("MCP instructions & delegation tool registration", () => {
     expect(prompt).toContain("Not logged in · Please run /login")
     expect(prompt).toContain("Still running in parallel (1)")
     expect(prompt).toContain("del_p1")
+  })
+
+  test("selectDefaultWorkerAgent picks system-default, excludes commander/internal/other-repo agents, and falls back gracefully", () => {
+    const agents = [
+      {
+        id: "system-commander",
+        name: "总指挥官",
+        role: "commander",
+        isSystem: 1,
+        runtimeType: "antigravity",
+        sortOrder: -110,
+      },
+      { id: "system-default", name: "默认助手", role: "worker", isSystem: 1, runtimeType: null, sortOrder: -100 },
+      { id: "agent-gemini", name: "Gemini助手", role: "worker", isSystem: 0, runtimeType: "antigravity", sortOrder: 0 },
+      { id: "agent-codex", name: "Codex", role: "worker", isSystem: 0, runtimeType: "codex", sortOrder: 1 },
+      {
+        id: "agent-other-repo",
+        name: "私有助手",
+        role: "worker",
+        isSystem: 0,
+        runtimeType: "codex",
+        repoId: "repo-other",
+        sortOrder: -200,
+      },
+      {
+        id: "system-memory-extractor",
+        name: "记忆提炼助手",
+        role: "worker",
+        isSystem: 3,
+        runtimeType: null,
+        sortOrder: -1,
+      },
+    ]
+
+    // Prefer system-default so generic delegations never accidentally inherit a specialist's prompt
+    expect(selectDefaultWorkerAgent(agents, { resolvedRuntimeType: "antigravity", targetRepoId: "repo-web" })?.id).toBe(
+      "system-default",
+    )
+
+    // Without system-default, prefer a worker matching resolvedRuntimeType (and ignore other-repo/commander/internal)
+    const withoutDefault = agents.filter((a) => a.id !== "system-default")
+    expect(
+      selectDefaultWorkerAgent(withoutDefault, { resolvedRuntimeType: "codex", targetRepoId: "repo-web" })?.id,
+    ).toBe("agent-codex")
+
+    // When only commander and internal system utility agents exist, returns null
+    const ineligibleOnly = agents.filter((a) => a.role === "commander" || a.isSystem >= 2)
+    expect(selectDefaultWorkerAgent(ineligibleOnly, { resolvedRuntimeType: "antigravity" })).toBeNull()
+  })
+
+  test("Commander MCP instructions include collaborator worker roster and enriched list_agents supports role filtering", async () => {
+    const sampleAgents: CollaboratorAgentDetail[] = [
+      {
+        id: "system-commander",
+        name: "总指挥官",
+        description: "跨仓库与跨设备全局指挥官",
+        role: "commander",
+        isSystem: 1,
+        isDefault: false,
+        canDispatchAsWorker: false,
+        runtimeType: "antigravity",
+        baseAgent: "Sisyphus - ultraworker",
+        model: null,
+        variant: null,
+        mode: "bypass",
+        runtimeConfigs: { antigravity: { mode: "bypass" } },
+        repoId: null,
+        memoryEnabled: true,
+        activeMemoryCount: 4,
+        fragmentNames: [],
+        hasSystemPrompt: true,
+        systemPromptPreview: "你是全局总指挥官",
+      },
+      {
+        id: "system-default",
+        name: "默认助手",
+        description: "通用开发助手，适合日常编码、调试和问答",
+        role: "worker",
+        isSystem: 1,
+        isDefault: true,
+        canDispatchAsWorker: true,
+        runtimeType: null,
+        baseAgent: "Sisyphus - ultraworker",
+        model: null,
+        variant: null,
+        mode: null,
+        runtimeConfigs: {},
+        repoId: null,
+        memoryEnabled: true,
+        activeMemoryCount: 2,
+        fragmentNames: ["通用工程纪律"],
+        hasSystemPrompt: false,
+        systemPromptPreview: null,
+      },
+      {
+        id: "agent-codex",
+        name: "Codex",
+        description: "",
+        role: "worker",
+        isSystem: 0,
+        isDefault: false,
+        canDispatchAsWorker: true,
+        runtimeType: "codex",
+        baseAgent: "default",
+        model: "gpt-5.4",
+        variant: null,
+        mode: "bypass",
+        runtimeConfigs: { codex: { model: "gpt-5.4", mode: "bypass" } },
+        repoId: null,
+        memoryEnabled: true,
+        activeMemoryCount: 0,
+        fragmentNames: ["严格测试规范"],
+        hasSystemPrompt: true,
+        systemPromptPreview: summarizeAgentSystemPrompt("专注后端 TypeScript 与数据库修复，必须附带单测证据。"),
+      },
+    ]
+
+    const handler = createMcpHandler(() =>
+      buildGitMcpServer(COMMANDER_WORKSPACE_ID, "sess-cmd-agents", {
+        isCommander: true,
+        repoDeps: {
+          listRepos: async () => [],
+          listPeerRepos: async () => [],
+        },
+        clusterNodes: SAMPLE_NODES,
+        scheduleDeps: {
+          listAgents: async () => sampleAgents,
+        },
+      }),
+    )
+
+    const callRpc = async (method: string, params: Record<string, unknown>, id: number) => {
+      const res = await handler.fetch(
+        new Request("http://127.0.0.1:3000/api/repos/__commander__/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        }),
+      )
+      const ct = res.headers.get("content-type") ?? ""
+      const raw = await res.text()
+      return ct.includes("text/event-stream")
+        ? JSON.parse(
+            raw
+              .split("\n")
+              .find((l) => l.startsWith("data:"))
+              ?.slice(5)
+              .trim() ?? "{}",
+          )
+        : JSON.parse(raw)
+    }
+
+    const init = await callRpc(
+      "initialize",
+      {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test-client", version: "1.0.0" },
+      },
+      1,
+    )
+    const instructions = String(init.result?.instructions ?? "")
+    expect(instructions).toContain("Collaborator Worker Agents (2 available")
+    expect(instructions).toContain("**默认助手** (`system-default`)")
+    expect(instructions).toContain("default | runtime: auto")
+    expect(instructions).toContain("**Codex** (`agent-codex`)")
+    expect(instructions).toContain("runtime: codex | model: gpt-5.4")
+    expect(instructions).toContain("fragments: 严格测试规范")
+    expect(instructions).toContain("专注后端 TypeScript 与数据库修复")
+    // Commander itself must NOT be listed as a dispatchable worker in the worker roster
+    expect(instructions).not.toContain("**总指挥官** (`system-commander`)")
+
+    const listResp = await callRpc("tools/call", { name: "list_agents", arguments: { role: "worker" } }, 2)
+    const listPayload = JSON.parse(listResp.result.content[0].text)
+    expect(listPayload.defaultWorkerAgentId).toBe("system-default")
+    expect(listPayload.count).toBe(2)
+    expect(listPayload.agents.map((a: { id: string }) => a.id)).toEqual(["system-default", "agent-codex"])
+    expect(listPayload.agents[1].model).toBe("gpt-5.4")
+    expect(listPayload.agents[1].fragmentNames).toEqual(["严格测试规范"])
+    expect(listPayload.agents[1].canDispatchAsWorker).toBe(true)
   })
 })
