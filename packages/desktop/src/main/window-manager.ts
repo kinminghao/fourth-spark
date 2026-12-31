@@ -187,7 +187,12 @@ export class WindowManager {
     // If loading the active web app fails, recover to built-in boot/diagnostics screen
     win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return // -3 = ERR_ABORTED
-      if (isTrustedBootOrigin(validatedURL, this.getBootFileUrl())) return
+      if (isTrustedBootOrigin(validatedURL, this.getBootFileUrl())) {
+        console.error(
+          `[window-manager] Failed to load built-in boot screen (${validatedURL}): ${errorDescription} (${errorCode})`,
+        )
+        return
+      }
       void this.loadBootScreen({ loadError: `${errorDescription} (${errorCode})` })
     })
 

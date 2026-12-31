@@ -14,6 +14,12 @@ export interface LocalRuntimeState {
   startedAt: number
 }
 
+export interface LegacyServerLockState {
+  pid: number
+  port: number
+  host?: string
+}
+
 export interface ProbedLocalInstance {
   url: string
   host: string
@@ -94,43 +100,106 @@ export function readLocalRuntimeState(
   }
 }
 
-/**
- * Probe whether an existing Fourth Spark CLI instance recorded in
- * `<dataDir>/runtime.json` is alive and serving `/api/health?fast=1`.
- * Used to gracefully handle `INSTANCE_LOCKED` and offer one-click attach.
- */
-export async function probeExistingLocalInstance(
-  options: ProbeLocalInstanceOptions = {},
-): Promise<ProbedLocalInstance | null> {
-  const state = readLocalRuntimeState(options.dataDir, options.env)
-  if (!state) return null
-
-  const checkAlive = options.checkPidAlive ?? isProcessAlive
-  if (!checkAlive(state.pid)) return null
-
-  const host = resolveRuntimeConnectHost(state.host)
-  const url = `http://${host}:${state.port}`
-  const fetchFn = options.fetchFn ?? fetch
-  const timeoutMs = options.timeoutMs ?? 2_500
+export function readLegacyServerLock(
+  dataDir?: string,
+  env?: Record<string, string | undefined>,
+): LegacyServerLockState | null {
+  const resolvedDir = dataDir ?? getDesktopDataDir(env)
+  const lockPath = join(resolvedDir, "server.lock")
+  if (!existsSync(lockPath)) return null
 
   try {
-    const res = await fetchFn(`${url}/api/health?fast=1`, {
+    const parsed = JSON.parse(readFileSync(lockPath, "utf-8")) as Partial<LegacyServerLockState>
+    if (typeof parsed !== "object" || parsed === null) return null
+    if (typeof parsed.pid !== "number" || !Number.isInteger(parsed.pid) || parsed.pid <= 0) return null
+    if (typeof parsed.port !== "number" || !Number.isInteger(parsed.port) || parsed.port <= 0 || parsed.port > 65535) {
+      return null
+    }
+    const host = typeof parsed.host === "string" && parsed.host.trim() ? parsed.host.trim() : undefined
+    return {
+      pid: parsed.pid,
+      port: parsed.port,
+      ...(host ? { host } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+async function probeHealthEndpoint(
+  url: string,
+  healthPath: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<{ version?: string } | null> {
+  try {
+    const res = await fetchFn(`${url}${healthPath}`, {
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) return null
     const body = (await res.json()) as { status?: unknown; version?: unknown }
     if (body?.status !== "ok") return null
-
     return {
-      url,
-      host,
-      port: state.port,
-      pid: state.pid,
-      version: typeof body.version === "string" ? body.version : state.version,
-      dbMode: state.dbMode,
-      pgPort: state.pgPort,
+      ...(typeof body.version === "string" && body.version ? { version: body.version } : {}),
     }
   } catch {
     return null
+  }
+}
+
+/**
+ * Probe whether an existing Fourth Spark CLI instance recorded in
+ * `<dataDir>/runtime.json` (or legacy `<dataDir>/server.lock` for CLI < v0.21)
+ * is alive and serving `/api/health`.
+ * Used to gracefully handle `INSTANCE_LOCKED` and offer one-click attach.
+ */
+export async function probeExistingLocalInstance(
+  options: ProbeLocalInstanceOptions = {},
+): Promise<ProbedLocalInstance | null> {
+  const checkAlive = options.checkPidAlive ?? isProcessAlive
+  const fetchFn = options.fetchFn ?? fetch
+
+  // 1. Primary: Phase 1C+ runtime.json
+  const state = readLocalRuntimeState(options.dataDir, options.env)
+  if (state && checkAlive(state.pid)) {
+    const host = resolveRuntimeConnectHost(state.host)
+    const url = `http://${host}:${state.port}`
+    const health = await probeHealthEndpoint(url, "/api/health?fast=1", fetchFn, options.timeoutMs ?? 2_500)
+    if (health) {
+      return {
+        url,
+        host,
+        port: state.port,
+        pid: state.pid,
+        version: health.version ?? state.version,
+        dbMode: state.dbMode,
+        pgPort: state.pgPort,
+      }
+    }
+  }
+
+  // 2. Fallback: legacy CLI (< v0.21) that only writes server.lock without runtime.json
+  const legacyLock = readLegacyServerLock(options.dataDir, options.env)
+  if (!legacyLock || !checkAlive(legacyLock.pid)) {
+    return null
+  }
+
+  const host = resolveRuntimeConnectHost(legacyLock.host)
+  const url = `http://${host}:${legacyLock.port}`
+  // Legacy < v0.21 /api/health lacks ?fast=1 and may await a 5s GitHub check when cold
+  const legacyTimeoutMs = options.timeoutMs ?? 6_000
+  const health = await probeHealthEndpoint(url, "/api/health", fetchFn, legacyTimeoutMs)
+  if (!health) {
+    return null
+  }
+
+  return {
+    url,
+    host,
+    port: legacyLock.port,
+    pid: legacyLock.pid,
+    version: health.version ?? "legacy",
+    dbMode: "external",
+    pgPort: null,
   }
 }
