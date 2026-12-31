@@ -2,199 +2,136 @@
 
 ## 依赖总览
 
-Fourth Spark 通过 `npm install -g` 分发，运行时依赖 PostgreSQL（容器）和 Agent CLI。
+Fourth Spark 提供**零 Node.js / npm、零 Docker** 的独立单二进制分发（前端资源与 SQL 迁移已全部内嵌），并内置托管 **嵌入式 PostgreSQL 16**。
 
 | 依赖 | 用途 | 必须？ |
 |------|------|--------|
-| Node.js + npm | 安装和运行 fourth-spark | 是 |
-| Docker 或 OrbStack | 运行 PostgreSQL 容器 | 是（二选一） |
-| OpenCode CLI | 默认 Agent 运行时 | 是（至少装一个运行时） |
-| Claude Code CLI | 可选 Agent 运行时 | 否 |
+| `git` | 仓库与 Worktree 管理 | 是 |
+| Agent CLI（OpenCode / Claude Code / Antigravity / Codex） | 驱动代码会话 | 按需（至少安装一个即可运行任务；未安装时服务仍可启动） |
+| 外部 PostgreSQL (`DATABASE_URL`) | 替代内置嵌入式 PostgreSQL 16 | 否 |
+| Node.js + npm | 备选安装渠道（`npm install -g`） | 否 |
+| Docker | 仅老用户数据迁移或遗留 `FOURTH_SPARK_DB_MODE=docker` | 否 |
 
 ---
 
-## 环境准备
+## 快速安装（推荐：零 Node/npm、零 Docker）
 
-### 1. Node.js & npm
-
-Fourth Spark 通过 `npm install -g` 安装，因此需要一个**全局 bin 目录在 PATH 中**的 Node.js 环境。
-
-#### macOS
-
-以下任一方式均可，它们都会自动处理 PATH：
-
-| 方式 | 命令 | 全局 bin 位置 |
-|------|------|--------------|
-| **Homebrew**（推荐） | `brew install node` | `/opt/homebrew/bin/` |
-| **官网 .pkg 安装器** | [下载安装](https://nodejs.org/) | `/usr/local/bin/` |
-| **nvm** | `nvm install --lts` | `~/.nvm/versions/node/vX.Y.Z/bin/` |
-| **fnm** | `fnm install --lts` | 由 fnm 管理 |
-
-#### Linux
-
-| 方式 | 命令 |
-|------|------|
-| **nvm**（推荐） | `curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh \| bash && nvm install --lts` |
-| **fnm** | `curl -fsSL https://fnm.vercel.app/install \| bash && fnm install --lts` |
-| **apt（Ubuntu/Debian）** | `sudo apt update && sudo apt install -y nodejs npm` |
-| **dnf（Fedora/RHEL）** | `sudo dnf install -y nodejs npm` |
-
-> **注意**：部分 Linux 发行版的系统包管理器提供的 Node.js 版本较旧。推荐使用 nvm 或 fnm 获取最新 LTS 版本。
-
-#### 手动安装（解压 tarball）
-
-如果从 [nodejs.org](https://nodejs.org/en/download/) 下载 tarball 手动解压，**必须把解压目录的 `bin/` 加入 PATH**：
+支持 **macOS（Apple Silicon / Intel）**、**Linux（x64 / arm64）** 与 **Windows WSL**：
 
 ```bash
-# 示例：解压到 ~/.local/node/
-tar -xf node-vX.Y.Z-linux-x64.tar.xz -C ~/.local/node --strip-components=1
-
-# ~/.zshrc 或 ~/.bashrc 中添加
-export PATH="$HOME/.local/node/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/kinminghao/fourth-spark/main/scripts/install.sh | bash
 ```
 
-**常见错误**：只软链 `node`/`npm`/`npx` 到 PATH 中的目录，而不把 npm 全局 bin 目录整体加入 PATH：
+安装脚本会自动完成：
+1. 检测当前 OS 与 CPU 架构（`darwin-arm64` / `darwin-x64` / `linux-x64` / `linux-arm64`）
+2. 从 GitHub Releases 下载对应平台压缩包与 `SHA256SUMS.txt` 并执行强制 SHA-256 校验
+3. 解压单文件 `fourth-spark` 至 `~/.fourth-spark/bin/fourth-spark`（若 `~/.local/bin` 存在且可写则自动创建软链）
+4. 执行 `fourth-spark --version` 验证可用性
+
+常用安装选项：
 
 ```bash
-# 错误做法 — 之后 npm install -g 装的包都不可达
-ln -s ~/.local/node/bin/node ~/.local/bin/node
-ln -s ~/.local/node/bin/npm  ~/.local/bin/npm
+# 安装指定版本
+curl -fsSL https://raw.githubusercontent.com/kinminghao/fourth-spark/main/scripts/install.sh | bash -s -- --version 0.5.0
+
+# 安装最新 canary 预发布版本
+curl -fsSL https://raw.githubusercontent.com/kinminghao/fourth-spark/main/scripts/install.sh | bash -s -- --canary
+
+# 自定义安装目录或仅预检（不写入磁盘）
+sh scripts/install.sh --dir ~/.local/bin
+sh scripts/install.sh --dry-run
 ```
 
-npm 的全局 prefix 决定了 `npm install -g` 的安装目标目录。可以用以下命令确认：
+支持的环境变量：`FOURTH_SPARK_REPO`（自定义 Release 仓库）、`FOURTH_SPARK_INSTALL_DIR`（默认 `~/.fourth-spark/bin`）。
+
+### 启动服务
 
 ```bash
-npm prefix -g
-# 输出即为全局 prefix，其下的 bin/ 目录必须在 PATH 中
+fourth-spark start
 ```
 
-#### 验证 Node.js 安装
+首次启动会自动下载校验并初始化嵌入式 PostgreSQL 16（视网络约 1–3 分钟），随后执行数据库迁移并在后台启动服务。就绪后访问 **http://localhost:3000**。
 
-```bash
-node --version
-npm --version
+### Linux / Windows WSL 命令行用法
 
-# 验证全局安装链路（关键！）
-npm install -g cowsay
-exec $SHELL
-command -v cowsay   # 应输出路径
-npm uninstall -g cowsay
-```
-
-> 关键点：验证包管理器不是验证「它自己能不能跑」，而是验证「**它装出来的东西能不能被 shell 找到**」。`npx` 不走全局 bin 目录，不能用来验证 PATH 是否正确。
-
-### 2. 容器运行时
-
-Fourth Spark 使用容器运行 PostgreSQL 数据库。
-
-#### macOS
-
-| 方式 | 安装 | 说明 |
-|------|------|------|
-| **OrbStack**（推荐） | `brew install orbstack` 或 [下载](https://orbstack.dev/) | 轻量快速，兼容 Docker CLI |
-| **Docker Desktop** | `brew install --cask docker` 或 [下载](https://docs.docker.com/desktop/install/mac-install/) | 官方工具，较重 |
-
-> OrbStack 和 Docker Desktop 都提供 `docker` 和 `docker-compose` 命令，二选一即可。
-
-#### Linux
-
-安装 Docker Engine（**不需要** Docker Desktop）：
-
-**Ubuntu/Debian：**
-
-```bash
-# 添加 Docker 官方源
-curl -fsSL https://get.docker.com | sh
-
-# 免 sudo 运行（需重新登录生效）
-sudo usermod -aG docker $USER
-```
-
-**Fedora/RHEL：**
-
-```bash
-sudo dnf install -y dnf-plugins-core
-sudo dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo
-sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
-sudo systemctl enable --now docker
-sudo usermod -aG docker $USER
-```
-
-#### 验证容器运行时
-
-```bash
-docker run --rm hello-world
-```
-
-### 3. Agent 运行时
-
-Fourth Spark 支持多种 Agent 运行时，按仓库配置。至少需要安装一个。
-
-#### OpenCode CLI（默认，推荐）
-
-```bash
-# macOS
-brew install opencode-ai/tap/opencode
-
-# Linux
-curl -fsSL https://opencode.ai/install | bash
-```
-
-验证：
-
-```bash
-opencode version
-```
-
-#### Claude Code CLI（可选）
-
-```bash
-npm install -g @anthropic-ai/claude-code
-```
-
-验证：
-
-```bash
-claude --version
-```
-
-> Claude Code 是按仓库可选配置的运行时。不安装不影响使用 OpenCode 运行时的仓库。
+- 在 Linux 服务器或 Windows WSL2 中，直接运行 `fourth-spark start`、`fourth-spark status`、`fourth-spark stop` 即可获得完整的一等公民命令行体验。
+- **Windows WSL2**：WSL2 会自动将 `localhost` 端口转发到 Windows 宿主，在 WSL 中运行 `fourth-spark start` 后，直接在 Windows 浏览器打开 `http://localhost:3000` 即可。
+- **非 root 限制**：PostgreSQL 禁止以 `uid 0`（root）运行，请以普通用户执行；若必须在 root 容器中运行，请通过 `DATABASE_URL` 连接外部 PostgreSQL。
 
 ---
 
-## 安装 Fourth Spark
+## 数据库模式
+
+### 1. 默认：托管嵌入式 PostgreSQL 16
+
+未设置 `DATABASE_URL` 时，Fourth Spark 自动托管本地嵌入式 PostgreSQL 16（仅监听 `127.0.0.1` 动态空闲端口）：
+
+- **数据目录**：`~/.fourth-spark/pg/data/16`（权限 `0700`）
+- **运行时缓存**：`~/.fourth-spark/pg/runtime/16.16.0/`（下载后校验官方 SHA-256）
+- **自动迁移前备份**：每次执行新迁移前自动备份快照至 `~/.fourth-spark/backups/`
+- **运行时状态文件**：`~/.fourth-spark/runtime.json`（记录 `pid`、真实监听 `port`、`host`、`dbMode`、`pgPort`、`pgPid`）
+- **优雅停机**：退出时按反向顺序关闭 HTTP 与连接池，并向 `postgres` 发送 `SIGINT`（Fast Shutdown）安全落盘
+
+内网或特殊环境覆盖项：
+- `FOURTH_SPARK_PG_MIRROR`：指定自定义 PostgreSQL 二进制镜像前缀
+- `FOURTH_SPARK_PG_BIN_DIR`：指向本机已安装的 PostgreSQL 16 `bin` 目录（跳过下载，适用于老旧 glibc/macOS 系统）
+
+### 2. 从旧 Docker 容器无损迁移数据
+
+如果你之前使用 Docker 运行 Fourth Spark（默认容器名 `fourth-spark-db`），升级到嵌入式 PostgreSQL 16 后可执行：
+
+```bash
+# 先确保 fourth-spark 已停止，且旧 Docker 容器处于运行状态
+fourth-spark stop
+fourth-spark db migrate-from-docker
+
+# 支持自定义容器名或数据目录
+fourth-spark db migrate-from-docker --container fourth-spark-db --data-dir ~/.fourth-spark
+```
+
+该命令会使用 `pg_dump -Fc` 导出快照到 `~/.fourth-spark/backups/`，再恢复至嵌入式 PostgreSQL 16 并校验表数量；**不会修改或删除原有 Docker 容器与卷**。
+
+### 3. 外置 PostgreSQL（可选）
+
+设置 `DATABASE_URL` 后，Fourth Spark 自动切换为外置数据库模式，不再下载或启动嵌入式 PostgreSQL：
+
+```bash
+export DATABASE_URL="postgresql://fourth_spark:password@127.0.0.1:5432/fourth_spark"
+fourth-spark start
+```
+
+> 遗留兼容：如需临时沿用旧的 Docker Compose 模式，可显式设置 `FOURTH_SPARK_DB_MODE=docker`（需本机安装 Docker 与 Docker Compose）。
+
+---
+
+## 备选安装方式：npm
+
+如果环境中已有 Node.js / npm，仍可通过 npm 安装：
 
 ```bash
 npm install -g fourth-spark
 fourth-spark start
 ```
 
-npm 会通过平台专属 `optionalDependencies` 子包自动安装当前平台对应的预编译二进制（零 `postinstall` 脚本，兼容 Node 26 / npm / pnpm / bun 默认禁止安装脚本策略）：
+npm 会通过平台专属 `optionalDependencies` 子包自动安装预编译单二进制（零 `postinstall` 脚本）：
 
 | 平台 | npm 平台子包 | GitHub Release 产物 |
 |------|--------------|---------------------|
-| macOS x64 | `fourth-spark-darwin-x64` | `fourth-spark-darwin-x64.tar.gz` |
 | macOS arm64 | `fourth-spark-darwin-arm64` | `fourth-spark-darwin-arm64.tar.gz` |
+| macOS x64 | `fourth-spark-darwin-x64` | `fourth-spark-darwin-x64.tar.gz` |
 | Linux x64 | `fourth-spark-linux-x64` | `fourth-spark-linux-x64.tar.gz` |
 | Linux arm64 | `fourth-spark-linux-arm64` | `fourth-spark-linux-arm64.tar.gz` |
 | Windows x64 | `fourth-spark-windows-x64` | `fourth-spark-windows-x64.zip` |
 
-npm 包内容：
+---
 
-```
-fourth-spark/
-├── bin/cli.js          # Node wrapper → 查找平台 optionalDependency 二进制并注入 FOURTH_SPARK_ASSETS_DIR
-├── public/             # 前端静态资源
-├── drizzle/            # SQL migration 文件
-├── docker-compose.yml  # PostgreSQL 容器配置
-├── scripts/            # Docker bind mount 辅助脚本
-└── README.md
-```
+## 安装 Agent 运行时（按需）
 
-首次启动会自动完成以下操作：
-1. 拉起 PostgreSQL 容器
-2. 执行数据库 migration
-3. 下载 SenseVoice 语音识别模型（约 240 MB，存放在 `~/.fourth-spark/models/sensevoice/`）
+Fourth Spark 支持多款 Agent CLI，至少安装一个即可开展对话任务：
+
+- **OpenCode CLI**：`brew install opencode-ai/tap/opencode`（macOS）或 `curl -fsSL https://opencode.ai/install | bash`（Linux）
+- **Claude Code CLI**：`npm install -g @anthropic-ai/claude-code`
+- **Antigravity (`agy`)** / **Codex (`codex`)**：按各自官方文档安装即可
 
 ---
 
@@ -202,51 +139,59 @@ fourth-spark/
 
 ### `fourth-spark` / `fourth-spark serve`
 
-前台启动 Server（`Ctrl-C` 停止）。
+前台启动服务（`Ctrl-C` 优雅停机），默认托管嵌入式 PostgreSQL 16：
 
-启动序列：
-1. 连接 PostgreSQL
-2. 自动执行 DB migration（生产模式）或 schema push（开发模式）
-3. 初始化系统内置 Agent
-4. 为所有注册的仓库启动 OpenCode 子进程
-5. 启动 Session Monitor
+```bash
+fourth-spark serve [--port PORT] [--host HOST] [--data-dir DIR] [--no-update-check] [--managed-by-desktop]
+```
 
-启动后检查是否有新版本可用。
+- `--port PORT` — 监听端口（支持 `0` 由系统分配空闲端口，默认 `3000`）
+- `--host HOST` — 绑定地址（如 `127.0.0.1`，默认所有网卡）
+- `--data-dir DIR` — 自定义数据目录（默认 `~/.fourth-spark`）
+- `--no-update-check` — 跳过启动更新检查
+- `--managed-by-desktop` — 桌面壳受管模式：
+  - 禁用 stdout 普通日志（全部写入日志文件/stderr），仅通过 stdout 输出带 `__FOURTH_SPARK_EVENT__ ` 前缀的 NDJSON 握手帧（`phase` / `ready` / `error` / `stopping`，`protocol: 1`）
+  - 监听 `stdin` 的 `{"type":"shutdown"}` 指令触发优雅停机，并启用 `stdin` EOF Watchdog 防止父进程异常退出产生孤儿进程或残留 PG
 
-### `fourth-spark start [--port PORT]`
+### `fourth-spark start`
 
-后台启动：
+后台守护启动（支持 `--port`、`--host`、`--data-dir`、`--no-update-check`）：
 
-1. 启动 PostgreSQL Docker 容器（使用包内的 `docker-compose.yml`）
-2. 等待 PostgreSQL 就绪
-3. Fork server 进程到后台
-
-可选参数：
-- `--port PORT` — 指定 Server 监听端口（默认 3000）
+1. 检查 `~/.fourth-spark/runtime.json` 避免重复启动
+2. 以 detached 模式拉起 `fourth-spark serve`
+3. 轮询 `runtime.json` 与 `/api/health` 直到就绪（首次下载 PG 给足 180s 等待窗口）
+4. 输出真实 `PID`、`URL`、数据库状态与日志路径
 
 ### `fourth-spark stop`
 
-停止所有服务：
+优雅停止后台服务（支持 `--data-dir`）：
 
-1. 通过 PID 文件找到后台 server 进程并杀死
-2. 停止 PostgreSQL 容器
+1. 读取 `~/.fourth-spark/runtime.json` 获取主进程 `pid` 与嵌入式 PG `pgPid`
+2. 向主进程发送 `SIGTERM` 并等待最多 20 秒完成优雅关停（超时降级 `SIGKILL`）
+3. 若主进程退出后 `pgPid` 仍存活，补发 `SIGINT`（PostgreSQL Fast Shutdown，等待最多 10 秒）防止孤儿 PG 占锁数据目录
+4. 仅当 `dbMode === "docker"` 时执行 `docker compose down`
 
 ### `fourth-spark status`
 
-显示运行状态：
-- Server 进程是否存活
-- PostgreSQL 容器状态
-- Server HTTP 可达性
+查看服务状态（支持 `--data-dir`）：
+
+- 读取 `~/.fourth-spark/runtime.json` 中的真实监听端口与 PID（不再写死探测 3000 端口）
+- 检测 HTTP `/api/health` 可达性与版本
+- 按 `dbMode` 检测数据库状态（embedded 模式检查 `pgPid` 与 `pg_isready`/TCP 连通性；external 显示外置状态）
+- 显示日志文件路径
 
 ### `fourth-spark upgrade`
 
-检查并更新到最新版本：
+```bash
+fourth-spark upgrade [--canary] [--force]
+```
 
-1. 查询 GitHub Release 获取最新版本号
-2. 与当前版本比较
-3. 下载新版本二进制（tar.gz/zip）
-4. 原子替换当前二进制（先写临时文件，再 rename）
-5. 显示更新结果
+- 独立安装模式：从 GitHub Release 下载目标平台压缩包与 `SHA256SUMS.txt`，强制校验 SHA-256（失败即中止并清理临时文件，绝不覆盖现有二进制），校验通过后原子替换单二进制；重启服务后由新二进制自动完成迁移。
+- npm 安装模式：自动调用 `npm update -g fourth-spark`。
+
+### `fourth-spark db migrate-from-docker`
+
+从旧版 Docker PostgreSQL 容器无损迁移数据到嵌入式 PostgreSQL 16。
 
 ---
 
@@ -254,143 +199,26 @@ fourth-spark/
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `PORT` | `3000` | Server 监听端口 |
+| `PORT` | `3000` | Server 监听端口（可被 `--port` 覆盖） |
 | `FOURTH_SPARK_HOST` | (空) | 主 server 绑定地址；空表示所有网卡 |
+| `FOURTH_SPARK_DATA_DIR` | `~/.fourth-spark` | 数据、日志、嵌入式 PG 与 `runtime.json` 根目录 |
+| `DATABASE_URL` | (空) | 外置 PostgreSQL 连接串；留空则自动启用嵌入式 PG 16 |
+| `FOURTH_SPARK_PG_MIRROR` | GitHub Releases | 自定义嵌入式 PG 16 下载镜像地址 |
+| `FOURTH_SPARK_PG_BIN_DIR` | (空) | 手动指定本机 PostgreSQL 16 `bin` 目录 |
+| `FOURTH_SPARK_DB_MODE` | (空) | 设为 `docker` 可临时启用遗留 Docker Compose 模式 |
+| `FOURTH_SPARK_NO_UPDATE_CHECK` | (空) | 设为 `1` 跳过版本更新检查 |
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | CORS 允许的前端来源 |
 | `EXTRA_ORIGINS` | (空) | 额外 CORS 来源，逗号分隔 |
 | `DEFAULT_VARIANT` | `max` | 默认模型变体 |
-| `STATIC_DIR` | `{二进制目录}/public` | 前端静态文件目录 |
+| `STATIC_DIR` | 内嵌资产 | 指定外部前端静态目录（开发调试覆盖用） |
 | `APP_VERSION` | git commit hash | 版本号（构建时注入） |
 
-### 数据库
-
-PostgreSQL 连接参数通过 Docker Compose 配置：
-
-```yaml
-POSTGRES_USER: fourth_spark
-POSTGRES_PASSWORD: fourth_spark
-POSTGRES_DB: fourth_spark
-```
-
-端口映射 `5432:5432`。Drizzle 连接字符串在 `packages/server/drizzle.config.ts` 中配置。
-
 ---
 
-## 生产部署检查清单
+## CI/CD 与构建流程
 
-- [ ] Node.js + npm 已安装，全局 bin 在 PATH 中
-- [ ] Docker 或 OrbStack 已安装且可运行
-- [ ] OpenCode CLI 已安装（`opencode version`）
-- [ ] 端口 3000 可用（或通过 `--port` 指定其他端口）
-- [ ] 端口 5432 可用（PostgreSQL）
-- [ ] 端口 8081–8199 范围可用（OpenCode 子进程）
-- [ ] （可选）Claude Code CLI 已安装
-- [ ] （可选）配置 `EXTRA_ORIGINS` 以允许额外的前端来源
+GitHub Actions 工作流（`.github/workflows/release.yml`）由 `v*` tag 触发：
 
-```bash
-# 快速验证所有依赖
-node --version           # >= 18
-npm --version
-docker --version
-docker compose version
-opencode version         # OpenCode
-claude --version         # Claude Code（可选）
-fourth-spark status
-```
-
----
-
-## 更新
-
-```bash
-# 方式一：自我更新
-fourth-spark upgrade
-
-# 方式二：通过 npm
-npm update -g fourth-spark
-```
-
-启动时如有新版本，终端会提示。Web UI 中也会显示版本更新通知。
-
----
-
-## CI/CD
-
-GitHub Actions 工作流（`.github/workflows/release.yml`），由 git tag `v*` 触发：
-
-### 构建阶段
-
-5 个平台并行构建：
-
-```
-bun-linux-x64    → fourth-spark-linux-x64.tar.gz
-bun-linux-arm64  → fourth-spark-linux-arm64.tar.gz
-bun-darwin-x64   → fourth-spark-darwin-x64.tar.gz
-bun-darwin-arm64 → fourth-spark-darwin-arm64.tar.gz
-bun-windows-x64  → fourth-spark-windows-x64.zip
-```
-
-每个构建执行：
-1. `bun install --frozen-lockfile`
-2. `bash scripts/build.sh $TARGET`
-3. 打包为 tar.gz（或 Windows 的 zip）
-4. 上传为 GitHub Actions artifact
-
-### 发布阶段
-
-1. 下载所有平台的构建产物
-2. 创建 GitHub Release（自动生成 release notes）
-3. 上传 5 个平台的压缩包
-
-### npm 发布阶段
-
-1. 本地构建（不指定 target，产出 npm 包）
-2. `npm publish dist/npm/ --access public`
-
-> 需要在 GitHub Secrets 中配置 `NPM_TOKEN`。
-
-## 跨平台构建流程
-
-`scripts/build.sh` 执行以下步骤：
-
-```bash
-# 1. 构建前端
-cd packages/web && APP_VERSION="$VERSION" bunx vite build
-
-# 2. 复制静态资源
-cp -r packages/web/dist → dist/public
-
-# 3. 编译 Server 为原生二进制
-bun build packages/server/src/cli.ts --compile --outfile dist/fourth-spark \
-  --define "process.env.APP_VERSION=\"$VERSION\""
-  [--target bun-linux-x64]  # 可选，指定目标平台
-
-# 4. 生成 DB migration
-cd packages/server && bunx drizzle-kit generate
-
-# 5. 复制运行时资源
-cp docker-compose.yml → dist/
-cp -r packages/server/drizzle → dist/drizzle
-cp scripts/init-test-db.sh → dist/scripts/   # docker-compose 的 bind mount 源，缺失时 Docker 会创建 root 属主目录
-
-# 6. 组装 npm 主包（无 postinstall 脚本）+ 5 个平台二进制子包
-mkdir dist/npm && 复制 cli.js, public/, drizzle/, docker-compose.yml, scripts/init-test-db.sh
-sed 替换 package.json 与 optionalDependencies 中的版本号
-bash scripts/assemble-npm-platforms.sh artifacts dist/npm-platforms
-```
-
-版本号从 git tag 提取（如 `v0.4.0` → `0.4.0`），无 tag 时 fallback 到 commit hash。
-
-## 发布新版本
-
-```bash
-# 1. 确保代码已合并到 main
-git checkout main && git pull
-
-# 2. 打 tag
-git tag v0.5.0
-git push origin v0.5.0
-
-# 3. GitHub Actions 自动执行
-#    → 5 平台构建 → GitHub Release → npm publish
-```
+1. **build**：5 平台并行运行 `bash scripts/build.sh $TARGET`（构建前端 → 生成内嵌资产清单 → `bun build --compile` 输出全自包含单二进制），打包为 `.tar.gz` / `.zip`
+2. **release**：汇总全部平台压缩包，生成 `SHA256SUMS.txt` 并与所有归档一并发布到 GitHub Release
+3. **publish-npm**：运行 `scripts/assemble-npm-platforms.sh` 组装并发布 npm 平台子包与主包

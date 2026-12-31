@@ -123,10 +123,11 @@ describe("commander-service pure helpers", () => {
     expect(text).toContain("auto_wake_parent=true")
   })
 
-  test("COMMANDER_SYSTEM_PROMPT enforces light reconnaissance and async wake-up discipline", () => {
+  test("COMMANDER_SYSTEM_PROMPT enforces light reconnaissance and async wake-up without sleep/polling", () => {
     expect(COMMANDER_SYSTEM_PROMPT).toContain("轻勘探")
     expect(COMMANDER_SYSTEM_PROMPT).toContain("auto_wake_parent=true")
-    expect(COMMANDER_SYSTEM_PROMPT).toContain("不要循环调用 `wait_for_tasks`")
+    expect(COMMANDER_SYSTEM_PROMPT).toContain("禁止执行 `sleep`")
+    expect(COMMANDER_SYSTEM_PROMPT).not.toContain("wait_for_tasks")
     expect(COMMANDER_SYSTEM_PROMPT).toContain("默认不要手动填写 `runtime_type`")
     expect(COMMANDER_SYSTEM_PROMPT).toContain("list_agents")
     expect(COMMANDER_SYSTEM_PROMPT).toContain("system-default")

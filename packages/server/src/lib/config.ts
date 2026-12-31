@@ -1,43 +1,78 @@
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-export const APP_VERSION =
-  process.env.APP_VERSION ??
-  (() => {
-    try {
-      return require("node:child_process").execSync("git rev-parse --short HEAD", { stdio: "pipe" }).toString().trim()
-    } catch {
-      return "dev"
-    }
-  })()
+export { APP_VERSION } from "./version"
 
 const DEFAULT_FRONTEND_ORIGIN = "http://localhost:5173"
 const DEFAULT_PORT = 3000
 
-// Port this backend listens on.
-export const PORT = Number(process.env.PORT ?? DEFAULT_PORT)
+let runtimeServerPort: number | undefined
 
-// HTTPS port for LAN access (self-signed cert).
-export const HTTPS_PORT = Number(process.env.HTTPS_PORT ?? 3443)
+function parseEnvPort(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_PORT
+  const parsed = Number(raw)
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) return DEFAULT_PORT
+  return parsed
+}
 
-// Allowed browser origin for CORS (the Vite dev server).
-export const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN ?? DEFAULT_FRONTEND_ORIGIN
+/**
+ * Current server HTTP listening port.
+ * Returns the runtime-bound port set via `setServerPort()` once Bun.serve
+ * starts, or falls back dynamically to `process.env.PORT` / 3000.
+ */
+export function getServerPort(): number {
+  if (runtimeServerPort !== undefined) return runtimeServerPort
+  return parseEnvPort(process.env.PORT)
+}
 
-// Extra origins allowed by CORS (comma-separated).
-// Capacitor iOS uses "capacitor://localhost" — added automatically.
-// Use this for additional origins such as a staging frontend.
-export const EXTRA_ORIGINS: string[] = (process.env.EXTRA_ORIGINS ?? "")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean)
+/**
+ * Update the active server port once the HTTP server has bound (critical for
+ * `--port 0` dynamic port allocation and port conflict fallback).
+ */
+export function setServerPort(port: number): void {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new RangeError(`Invalid server port: ${port}`)
+  }
+  runtimeServerPort = port
+}
+
+/** Clear runtime port override (primarily for tests). */
+export function resetServerPort(): void {
+  runtimeServerPort = undefined
+}
+
+/**
+ * Dynamic bind host for the HTTP listener. Unset keeps Bun's default
+ * (all interfaces) so existing LAN access is unchanged.
+ */
+export function getBindHost(): string | undefined {
+  return process.env.FOURTH_SPARK_HOST?.trim() || undefined
+}
+
+/** Dynamic primary frontend origin allowed by CORS. */
+export function getFrontendOrigin(): string {
+  return process.env.FRONTEND_ORIGIN ?? DEFAULT_FRONTEND_ORIGIN
+}
+
+/** Dynamic comma-separated extra origins allowed by CORS. */
+export function getExtraOrigins(): string[] {
+  return (process.env.EXTRA_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+// Backward-compatible static snapshots (prefer dynamic getters above for new code).
+export const PORT = getServerPort()
+export const FRONTEND_ORIGIN = getFrontendOrigin()
+export const EXTRA_ORIGINS: string[] = getExtraOrigins()
 
 // Default model variant passed to prompt_async when the frontend doesn't specify one.
 // The built-in web UI sends "max"; omitting it may cause a different default.
 export const DEFAULT_VARIANT = process.env.DEFAULT_VARIANT ?? "max"
 
-// Bind address for the HTTP/HTTPS listeners. Unset keeps Bun's default
-// (all interfaces) so existing LAN access is unchanged.
-export const BIND_HOST = process.env.FOURTH_SPARK_HOST?.trim() || undefined
+// Bind address snapshot (prefer getBindHost() for dynamic resolution).
+export const BIND_HOST = getBindHost()
 
 // ---------------------------------------------------------------------------
 // Temp / PID directory base — defaults to <os.tmpdir()>/fourth-spark

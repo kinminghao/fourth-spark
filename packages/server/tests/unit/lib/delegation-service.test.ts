@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { createMcpHandler } from "@modelcontextprotocol/server"
+import type { RuntimeClient } from "../../../src/core/runtime-client"
+import { RuntimeError } from "../../../src/core/runtime-types"
+import type { taskDelegations } from "../../../src/db/schema"
 import { type CollaboratorAgentDetail, summarizeAgentSystemPrompt } from "../../../src/lib/agent-roster"
 import { COMMANDER_WORKSPACE_ID } from "../../../src/lib/commander-service"
 import {
@@ -22,6 +25,8 @@ import {
   shouldResetParentWokenAt,
   summarizePendingQuestions,
   truncateSummaryPreservingTail,
+  type WakeParentSessionDeps,
+  wakeParentSessionWithDeps,
 } from "../../../src/lib/delegation-service"
 import { normalizePeerTags } from "../../../src/lib/peers/identity"
 import { PEER_HEADER_FORWARDED } from "../../../src/lib/peers/types"
@@ -856,9 +861,18 @@ describe("MCP instructions & delegation tool registration", () => {
     expect(listPayload.agents[1].fragmentNames).toEqual(["严格测试规范"])
     expect(listPayload.agents[1].canDispatchAsWorker).toBe(true)
 
+    // Commander must NOT have blocking wait_for_tasks and must instruct ending the turn without sleep/polling
+    expect(instructions).toContain("NEVER run `sleep`")
+    expect(instructions).not.toContain("wait_for_tasks")
     const toolsResp = await callRpc("tools/list", {}, 3)
-    const toolNames = ((toolsResp.result?.tools ?? []) as Array<{ name: string }>).map((t) => t.name)
+    const tools = (toolsResp.result?.tools ?? []) as Array<{ name: string; description?: string }>
+    const toolNames = tools.map((t) => t.name)
+    expect(toolNames).not.toContain("wait_for_tasks")
+    expect(toolNames).toContain("dispatch_task")
+    expect(toolNames).toContain("followup_delegated_task")
     expect(toolNames).toContain("respond_delegated_input")
+    expect(tools.find((t) => t.name === "dispatch_task")?.description).toContain("END YOUR TURN")
+    expect(tools.find((t) => t.name === "dispatch_task")?.description).toContain("NEVER run shell sleep")
   })
 
   test("summarizePendingQuestions, evaluateDelegatedInputPolicy, shouldResetParentWokenAt, and wake prompt enforce permission arbitration", () => {
@@ -1010,5 +1024,214 @@ describe("MCP instructions & delegation tool registration", () => {
         currentPendingKey: "sess-1:1",
       }),
     ).toBe(false)
+  })
+})
+
+type DelegationRow = typeof taskDelegations.$inferSelect
+
+function makeWakeDelegationRow(overrides: Partial<DelegationRow> = {}): DelegationRow {
+  const now = 1_700_000_000_000
+  return {
+    id: "del_wake_001",
+    parentSessionId: "sess-cmd-1",
+    parentRepoId: COMMANDER_WORKSPACE_ID,
+    targetPeerId: null,
+    targetPeerName: "MacBook-Pro",
+    targetRepoId: "repo-web",
+    targetRepoName: "acme/web-frontend",
+    childSessionId: "sess-child-1",
+    customAgentId: null,
+    customAgentName: null,
+    runtimeType: "codex",
+    title: "Implement login validation",
+    prompt: "Add email validation",
+    depth: 1,
+    status: "completed",
+    riskLevel: "L1",
+    acceptanceCriteria: ["bun test passes"],
+    maxRounds: 3,
+    followupCount: 0,
+    artifacts: null,
+    resultSummary: "Implemented validation and all 14 tests passed.",
+    error: null,
+    todoDone: 2,
+    todoTotal: 2,
+    autoWakeParent: 1,
+    parentWokenAt: null,
+    createdAt: now - 30_000,
+    updatedAt: now,
+    finishedAt: now,
+    ...overrides,
+  }
+}
+
+function makeFakeWakeClient(opts?: {
+  automationAllowed?: boolean
+  status?: { type: string }
+  questions?: Array<{ sessionID: string; id: string }>
+  onPrompt?: (sessionId: string, content: string, promptOpts?: Record<string, unknown>) => Promise<void>
+}): RuntimeClient {
+  return {
+    directory: "/tmp/commander",
+    automationAllowed: opts?.automationAllowed ?? false,
+    withDirectory() {
+      return this
+    },
+    async listSessions() {
+      return []
+    },
+    async createSession() {
+      throw new Error("not implemented")
+    },
+    async getSession() {
+      throw new Error("not implemented")
+    },
+    async deleteSession() {},
+    async getMessages() {
+      return []
+    },
+    async prompt(sessionId, content, promptOpts) {
+      if (opts?.onPrompt) {
+        await opts.onPrompt(sessionId, content, promptOpts as Record<string, unknown> | undefined)
+      }
+    },
+    async abort() {},
+    async getTodos() {
+      return []
+    },
+    async getSessionStatus() {
+      return opts?.status ? { "sess-cmd-1": opts.status as never } : {}
+    },
+    async eventStream() {
+      return new Response()
+    },
+    async listQuestions() {
+      return (opts?.questions ?? []) as never
+    },
+    async replyQuestion() {},
+    async rejectQuestion() {},
+    async listAgents() {
+      return []
+    },
+    async getProviders() {
+      return { all: [], default: {}, connected: [] }
+    },
+    async revert() {
+      throw new Error("not implemented")
+    },
+  }
+}
+
+describe("wakeParentSessionWithDeps reliability", () => {
+  test("wakes unloaded Commander session with load=true, marks active, emits running inbox event, and reminds no sleep", async () => {
+    const loadCalls: Array<boolean | undefined> = []
+    const prompts: string[] = []
+    const inboxEvents: Array<{ eventType: string; previewText: string }> = []
+    let activeAt: number | null = null
+    const client = makeFakeWakeClient({
+      automationAllowed: false,
+      onPrompt: async (_sid, content) => {
+        prompts.push(content)
+      },
+    })
+
+    const deps: WakeParentSessionDeps = {
+      getSessionClient: async (_repoId, _sid, opts) => {
+        loadCalls.push(opts?.load)
+        return opts?.load ? client : null
+      },
+      collectProbeClients: async (_repoId, _sid, c) => (c ? [c] : []),
+      getSessionRuntimeType: async () => "codex",
+      claimBatch: async (ids) => ids,
+      releaseClaim: async () => {},
+      markSessionActive: async (_sid, ts) => {
+        activeAt = ts
+      },
+      recordInbox: (evt) => {
+        inboxEvents.push({ eventType: evt.eventType, previewText: evt.previewText })
+      },
+      now: () => 1_700_000_010_000,
+    }
+
+    const outcome = await wakeParentSessionWithDeps(
+      COMMANDER_WORKSPACE_ID,
+      "sess-cmd-1",
+      [makeWakeDelegationRow()],
+      "batch_complete",
+      [],
+      deps,
+    )
+
+    expect(outcome).toBe("woken")
+    expect(loadCalls).toEqual([false, true])
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain("[DELEGATED TASKS COMPLETED]")
+    expect(prompts[0]).toContain("NEVER run sleep, timers, or polling loops")
+    expect(activeAt).toBe(1_700_000_010_000)
+    expect(inboxEvents).toHaveLength(1)
+    expect(inboxEvents[0].eventType).toBe("running")
+  })
+
+  test("defers wake-up without claiming when parent is busy or has a pending question/permission", async () => {
+    let claimCalls = 0
+    for (const client of [
+      makeFakeWakeClient({ status: { type: "busy" } }),
+      makeFakeWakeClient({ status: { type: "idle" }, questions: [{ id: "q1", sessionID: "sess-cmd-1" }] }),
+    ]) {
+      const outcome = await wakeParentSessionWithDeps(
+        COMMANDER_WORKSPACE_ID,
+        "sess-cmd-1",
+        [makeWakeDelegationRow()],
+        "batch_complete",
+        [],
+        {
+          getSessionClient: async () => client,
+          collectProbeClients: async (_repoId, _sid, c) => (c ? [c] : []),
+          getSessionRuntimeType: async () => "claude-code",
+          claimBatch: async (ids) => {
+            claimCalls += 1
+            return ids
+          },
+          releaseClaim: async () => {},
+          markSessionActive: async () => {},
+          recordInbox: () => {},
+        },
+      )
+      expect(outcome).toBe("deferred")
+    }
+    expect(claimCalls).toBe(0)
+  })
+
+  test("releases parentWokenAt claim and returns deferred when client.prompt throws 409 conflict", async () => {
+    const released: Array<{ ids: string[]; now: number }> = []
+    const client = makeFakeWakeClient({
+      automationAllowed: false,
+      onPrompt: async () => {
+        throw new RuntimeError("codex", "Pending interaction", 409, "")
+      },
+    })
+
+    const outcome = await wakeParentSessionWithDeps(
+      COMMANDER_WORKSPACE_ID,
+      "sess-cmd-1",
+      [makeWakeDelegationRow()],
+      "batch_complete",
+      [],
+      {
+        getSessionClient: async () => client,
+        collectProbeClients: async (_repoId, _sid, c) => (c ? [c] : []),
+        getSessionRuntimeType: async () => "codex",
+        claimBatch: async (ids) => ids,
+        releaseClaim: async (ids, now) => {
+          released.push({ ids, now })
+        },
+        markSessionActive: async () => {},
+        recordInbox: () => {},
+        now: () => 55_000,
+      },
+    )
+
+    expect(outcome).toBe("deferred")
+    expect(released).toEqual([{ ids: ["del_wake_001"], now: 55_000 }])
   })
 })

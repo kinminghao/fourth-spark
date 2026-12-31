@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm"
 import { isSessionConfigRuntime, RUNTIME_IDS } from "../core/runtime-capabilities"
 import type { RuntimeClient } from "../core/runtime-client"
 import { runtimeDiscovery } from "../core/runtime-discovery"
-import type { PendingQuestion, SessionStatus } from "../core/runtime-types"
+import { type PendingQuestion, RuntimeError, type SessionStatus } from "../core/runtime-types"
 import { db } from "../db/index"
 import { getMessagesPaginated, getTodosFromDB } from "../db/query"
 import {
@@ -2450,6 +2450,7 @@ export function buildParentWakePrompt(params: {
       "[DELEGATED TASK ALERT — IMMEDIATE ATTENTION]",
       `${batch.length} delegated sub-task(s) require immediate attention (${failedCount} failed, ${needsInputCount} needs_input) while ${stillRunning.length} sibling task(s) are still running.`,
       "Inspect the failure/input request below and decide whether to retry (preferring default/healthy runtimes), follow up, cancel dependent tasks, or escalate to the user.",
+      "After handling this (or dispatching follow-ups/retries), end your turn immediately — NEVER run sleep, timers, or polling loops.",
       "",
       ...summaryLines,
       ...runningLines,
@@ -2460,50 +2461,108 @@ export function buildParentWakePrompt(params: {
   return [
     "[DELEGATED TASKS COMPLETED]",
     `All ${batch.length} delegated sub-task(s) have finished (${completedCount} completed, ${failedCount} failed).`,
-    "Review the results below, perform any needed follow-up or integration, and report back to the user.",
+    "Review the results below, perform any needed follow-up or integration, and report back concisely to the user.",
+    "If you dispatch follow-up or new sub-tasks, end your turn right after dispatching — NEVER run sleep, timers, or polling loops.",
     "",
     ...summaryLines,
     "[/DELEGATED TASKS COMPLETED]",
   ].join("\n")
 }
 
-async function wakeParentSession(
+export type WakeParentOutcome = "woken" | "deferred" | "inbox_fallback" | "already_claimed"
+
+export interface WakeParentSessionDeps {
+  getSessionClient: (
+    repoId: string | undefined,
+    sessionId: string,
+    opts?: { load?: boolean },
+  ) => Promise<RuntimeClient | null>
+  collectProbeClients: (
+    repoId: string,
+    sessionId: string,
+    primaryClient: RuntimeClient | null,
+  ) => Promise<RuntimeClient[]>
+  getSessionRuntimeType: (sessionId: string) => Promise<string | undefined>
+  claimBatch: (batchIds: string[], now: number) => Promise<string[]>
+  releaseClaim: (claimedIds: string[], now: number) => Promise<void>
+  markSessionActive: (sessionId: string, now: number) => Promise<void>
+  recordInbox: (params: {
+    sessionId: string
+    repoId: string
+    eventType: "running" | "completed" | "error" | "needs_input"
+    previewText: string
+    eventAt: number
+  }) => Promise<void> | void
+  now?: () => number
+}
+
+const DEFAULT_WAKE_PARENT_DEPS: WakeParentSessionDeps = {
+  getSessionClient,
+  collectProbeClients: collectSessionProbeClients,
+  getSessionRuntimeType,
+  async claimBatch(batchIds, now) {
+    const claimed = await db
+      .update(taskDelegations)
+      .set({ parentWokenAt: now })
+      .where(and(inArray(taskDelegations.id, batchIds), isNull(taskDelegations.parentWokenAt)))
+      .returning({ id: taskDelegations.id })
+    return claimed.map((c) => c.id)
+  },
+  async releaseClaim(claimedIds, now) {
+    if (claimedIds.length === 0) return
+    await db
+      .update(taskDelegations)
+      .set({ parentWokenAt: null })
+      .where(and(inArray(taskDelegations.id, claimedIds), eq(taskDelegations.parentWokenAt, now)))
+  },
+  async markSessionActive(sessionId, now) {
+    await db.update(sessionsTable).set({ completedAt: null, timeUpdated: now }).where(eq(sessionsTable.id, sessionId))
+  },
+  recordInbox(params) {
+    return recordInboxEvent(params)
+  },
+}
+
+export async function wakeParentSessionWithDeps(
   parentRepoId: string,
   parentSessionId: string,
   batch: DelegationRow[],
   mode: "batch_complete" | "urgent_interrupt" = "batch_complete",
   stillRunning: DelegationRow[] = [],
-): Promise<void> {
+  deps: WakeParentSessionDeps = DEFAULT_WAKE_PARENT_DEPS,
+): Promise<WakeParentOutcome> {
   const completedCount = batch.filter((d) => d.status === "completed").length
   const failedCount = batch.filter((d) => d.status === "failed").length
   const needsInputCount = batch.filter((d) => d.status === "needs_input").length
 
-  const liveClient = await getSessionClient(parentRepoId, parentSessionId, { load: false })
-  const probeClients = await collectSessionProbeClients(parentRepoId, parentSessionId, liveClient)
+  const liveClient = await deps.getSessionClient(parentRepoId, parentSessionId, { load: false })
+  const probeClients = await deps.collectProbeClients(parentRepoId, parentSessionId, liveClient)
 
-  // If parent is currently busy (e.g. still executing or inside wait_for_tasks), defer wake-up to next tick.
+  // If parent is currently busy or has pending questions/permissions, defer wake-up to next tick.
   for (const probeClient of probeClients) {
-    const statuses = await probeClient.getSessionStatus().catch(() => ({}) as Record<string, SessionStatus>)
+    const [statuses, questions] = await Promise.all([
+      probeClient.getSessionStatus().catch(() => ({}) as Record<string, SessionStatus>),
+      probeClient.listQuestions().catch(() => []),
+    ])
     const parentStatus = statuses[parentSessionId]
     if (parentStatus && (parentStatus.type === "busy" || parentStatus.type === "retry")) {
-      return
+      return "deferred"
+    }
+    if (questions.some((q) => q.sessionID === parentSessionId)) {
+      return "deferred"
     }
   }
 
-  const now = Date.now()
+  const now = deps.now ? deps.now() : Date.now()
   const batchIds = batch.map((b) => b.id)
-  const claimed = await db
-    .update(taskDelegations)
-    .set({ parentWokenAt: now })
-    .where(and(inArray(taskDelegations.id, batchIds), isNull(taskDelegations.parentWokenAt)))
-    .returning({ id: taskDelegations.id })
+  const claimedIds = await deps.claimBatch(batchIds, now)
 
   // Another caller (e.g. waitForDelegations) already claimed this batch while we checked status.
-  if (claimed.length === 0) return
+  if (claimedIds.length === 0) return "already_claimed"
 
   // Explicit auto_wake_parent delegation callbacks must wake the parent session across
   // ALL runtimes (including Antigravity / Codex / Claude Code), matching commander approval wake-ups.
-  const client = liveClient ?? (await getSessionClient(parentRepoId, parentSessionId, { load: true }))
+  const client = liveClient ?? (await deps.getSessionClient(parentRepoId, parentSessionId, { load: true }))
   if (client) {
     const enrichedBatch = batch.map((item) => {
       const pending = pendingRequestsCache.get(item.id)
@@ -2515,22 +2574,40 @@ async function wakeParentSession(
     const wakePrompt = buildParentWakePrompt({ mode, batch: enrichedBatch, stillRunning })
 
     try {
-      const runtimeType = await getSessionRuntimeType(parentSessionId)
+      const runtimeType = await deps.getSessionRuntimeType(parentSessionId)
       await client.prompt(
         parentSessionId,
         wakePrompt,
         isSessionConfigRuntime(runtimeType) ? {} : { variant: DEFAULT_VARIANT },
       )
-      await db
-        .update(sessionsTable)
-        .set({ completedAt: null, timeUpdated: now })
-        .where(eq(sessionsTable.id, parentSessionId))
+      await deps.markSessionActive(parentSessionId, now).catch(() => {})
+      void Promise.resolve(
+        deps.recordInbox({
+          sessionId: parentSessionId,
+          repoId: parentRepoId,
+          eventType: "running",
+          previewText: truncatePreview(
+            mode === "urgent_interrupt"
+              ? `子任务异常，正在介入处理（${failedCount} 失败${needsInputCount > 0 ? `，${needsInputCount} 待输入` : ""}）`
+              : `子任务已结束，正在验收汇报（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）`,
+          ),
+          eventAt: now,
+        }),
+      ).catch(() => {})
       logger.info(
         { parentSessionId, mode, count: batch.length },
         "Auto-woke parent session with delegated task results",
       )
-      return
+      return "woken"
     } catch (err) {
+      if (err instanceof RuntimeError && err.status === 409) {
+        await deps.releaseClaim(claimedIds, now).catch(() => {})
+        logger.debug(
+          { err, parentSessionId, mode },
+          "Parent session busy/blocked (409) during wake-up; released claim for next tick",
+        )
+        return "deferred"
+      }
       logger.warn(
         { err, parentSessionId, mode },
         "Failed to auto-wake parent session, falling back to inbox notification",
@@ -2539,16 +2616,30 @@ async function wakeParentSession(
   }
 
   // Fallback when the parent session cannot be loaded/prompted: notify Inbox
-  void recordInboxEvent({
-    sessionId: parentSessionId,
-    repoId: parentRepoId,
-    eventType: failedCount > 0 ? "error" : needsInputCount > 0 ? "needs_input" : "completed",
-    previewText: truncatePreview(
-      mode === "urgent_interrupt"
-        ? `委派子任务异常需处理（${failedCount} 失败${needsInputCount > 0 ? `，${needsInputCount} 待输入` : ""}）：${batch.map((b) => b.title).join("、")}`
-        : `委派子任务已结束（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）：${batch.map((b) => b.title).join("、")}`,
-    ),
-  })
+  void Promise.resolve(
+    deps.recordInbox({
+      sessionId: parentSessionId,
+      repoId: parentRepoId,
+      eventType: failedCount > 0 ? "error" : needsInputCount > 0 ? "needs_input" : "completed",
+      previewText: truncatePreview(
+        mode === "urgent_interrupt"
+          ? `委派子任务异常需处理（${failedCount} 失败${needsInputCount > 0 ? `，${needsInputCount} 待输入` : ""}）：${batch.map((b) => b.title).join("、")}`
+          : `委派子任务已结束（${completedCount} 完成${failedCount > 0 ? `，${failedCount} 失败` : ""}）：${batch.map((b) => b.title).join("、")}`,
+      ),
+      eventAt: now,
+    }),
+  ).catch(() => {})
+  return "inbox_fallback"
+}
+
+async function wakeParentSession(
+  parentRepoId: string,
+  parentSessionId: string,
+  batch: DelegationRow[],
+  mode: "batch_complete" | "urgent_interrupt" = "batch_complete",
+  stillRunning: DelegationRow[] = [],
+): Promise<void> {
+  await wakeParentSessionWithDeps(parentRepoId, parentSessionId, batch, mode, stillRunning)
 }
 
 async function runDelegationMonitorTick(): Promise<void> {

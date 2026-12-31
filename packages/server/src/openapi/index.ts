@@ -116,8 +116,6 @@ const allNamedSchemas: ZodType[] = [
   S.WorkspaceInfo,
   S.WorkspaceCleanupResponse,
   S.BrowseResponse,
-  S.TranscribeStatusResponse,
-  S.TranscribeResponse,
   S.UsageResponse,
   S.ClaudeCodeUsageResponse,
   S.AntigravityUsageResponse,
@@ -1648,44 +1646,6 @@ registry.registerPath({
 })
 
 // ---------------------------------------------------------------------------
-// Transcribe
-// ---------------------------------------------------------------------------
-
-registry.registerPath({
-  method: "get",
-  path: "/api/transcribe/status",
-  tags: ["Transcribe"],
-  summary: "Check SenseVoice availability",
-  responses: { 200: jsonResp(S.TranscribeStatusResponse, "Status") },
-})
-
-registry.registerPath({
-  method: "post",
-  path: "/api/transcribe",
-  tags: ["Transcribe"],
-  summary: "Transcribe an uploaded audio file",
-  request: {
-    body: {
-      description: "Multipart form containing an 'audio' file field",
-      required: true,
-      content: {
-        "multipart/form-data": {
-          schema: z.object({
-            audio: z.string(),
-          }),
-        },
-      },
-    },
-  },
-  responses: {
-    200: jsonResp(S.TranscribeResponse, "Transcription text"),
-    400: errorResp("Missing audio"),
-    413: errorResp("File too large"),
-    503: errorResp("SenseVoice unavailable"),
-  },
-})
-
-// ---------------------------------------------------------------------------
 // MCP — special handler, documented only
 // ---------------------------------------------------------------------------
 
@@ -1742,7 +1702,6 @@ export function generateOpenApiSpec(): import("openapi3-ts/oas31").OpenAPIObject
       },
       { name: "Analytics", description: "Cost and token usage analytics with groupBy dimensions" },
       { name: "File System", description: "Local filesystem directory browsing" },
-      { name: "Transcribe", description: "Speech-to-text via SenseVoice" },
       { name: "MCP", description: "Model Context Protocol handler (git tools)" },
     ],
   })

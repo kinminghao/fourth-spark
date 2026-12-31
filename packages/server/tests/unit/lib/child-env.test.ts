@@ -6,11 +6,10 @@ describe("childEnv", () => {
 
   beforeEach(() => {
     // Save and set test env vars
-    for (const key of ["DATABASE_URL", "HTTPS_PORT", "FRONTEND_ORIGIN", "HOME", "PATH"]) {
+    for (const key of ["DATABASE_URL", "FRONTEND_ORIGIN", "HOME", "PATH"]) {
       savedEnv[key] = process.env[key]
     }
     process.env.DATABASE_URL = "postgresql://test:test@localhost/test"
-    process.env.HTTPS_PORT = "3443"
     process.env.FRONTEND_ORIGIN = "http://localhost:5173"
     // HOME and PATH should already exist
   })
@@ -26,11 +25,6 @@ describe("childEnv", () => {
   test("strips DATABASE_URL from child env", () => {
     const env = childEnv()
     expect(env.DATABASE_URL).toBeUndefined()
-  })
-
-  test("strips HTTPS_PORT from child env", () => {
-    const env = childEnv()
-    expect(env.HTTPS_PORT).toBeUndefined()
   })
 
   test("strips FRONTEND_ORIGIN from child env", () => {
@@ -64,11 +58,8 @@ describe("childEnv", () => {
   test("all blocklisted vars are stripped", () => {
     const blocklist = [
       "DATABASE_URL",
-      "HTTPS_PORT",
       "FRONTEND_ORIGIN",
       "EXTRA_ORIGINS",
-      "TLS_CERT",
-      "TLS_KEY",
       "GITEA_TOKEN",
       "APP_VERSION",
       "STATIC_DIR",
@@ -79,12 +70,16 @@ describe("childEnv", () => {
       "LOG_PRETTY",
       "CONSOLIDATION_DRY_RUN",
       "MEMORY_DEBUG",
-      "SENSEVOICE_DIR",
-      "HF_MIRROR",
       "MIGRATIONS_DIR",
+      "FOURTH_SPARK_PG_BIN_DIR",
+      "FOURTH_SPARK_PG_MIRROR",
+      "FOURTH_SPARK_DATA_DIR",
+      "FOURTH_SPARK_MANAGED_BY_DESKTOP",
     ]
-    // Set all blocklisted vars
+    // Save pre-existing values, then set all blocklisted vars
+    const savedBlocklist: Record<string, string | undefined> = {}
     for (const key of blocklist) {
+      savedBlocklist[key] = process.env[key]
       process.env[key] = "test-value"
     }
 
@@ -94,9 +89,10 @@ describe("childEnv", () => {
       expect(env[key]).toBeUndefined()
     }
 
-    // Cleanup
+    // Restore pre-existing values
     for (const key of blocklist) {
-      delete process.env[key]
+      if (savedBlocklist[key] === undefined) delete process.env[key]
+      else process.env[key] = savedBlocklist[key]
     }
   })
 })

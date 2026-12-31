@@ -2,27 +2,34 @@ import { execFileSync, execSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { DATA_DIR, LOG_DIR } from "./log-path"
+import { DATA_DIR, getDataDir, getLogDir, getLogFile, LOG_DIR } from "./log-path"
 
-export { DATA_DIR }
+export { DATA_DIR, getDataDir, getLogDir, getLogFile, LOG_DIR }
 
 const MIN_OPENCODE_VERSION = "1.4.0"
 
-export const PID_FILE = join(DATA_DIR, "fourth-spark.pid")
-export const LOG_FILE = process.env.FOURTH_SPARK_LOG_FILE ?? join(LOG_DIR, "server.log")
+export function getPidFile(env: Record<string, string | undefined> = process.env): string {
+  return join(getDataDir(env), "fourth-spark.pid")
+}
+
+export const PID_FILE = getPidFile()
+export const LOG_FILE = getLogFile()
 
 /** Single log file size cap in bytes (5 MB). */
 export const MAX_LOG_BYTES = 5 * 1024 * 1024
 
-export function ensureDataDir(): void {
-  mkdirSync(LOG_DIR, { recursive: true })
+export function ensureDataDir(env: Record<string, string | undefined> = process.env): void {
+  mkdirSync(getLogDir(env), { recursive: true })
 }
 
 export function isProcessRunning(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
     return true
-  } catch {
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === "EPERM") return true
     return false
   }
 }
@@ -76,11 +83,14 @@ export function getDockerComposeCmd(): string[] | null {
 
 // ---------------------------------------------------------------------------
 // Pre-flight dependency check — call before starting the server.
-// Exits with a clear error listing if any critical dependency is missing.
+// Only `git` is required by default; Docker is only checked when
+// `requireDocker: true` (legacy FOURTH_SPARK_DB_MODE=docker).
 // ---------------------------------------------------------------------------
 
-type DependencyCheckOptions = {
+export type DependencyCheckOptions = {
   checkRuntimes?: boolean
+  requireDocker?: boolean
+  throwOnError?: boolean
 }
 
 function isVersionTooOld(raw: string, minimum: string): boolean {
@@ -128,17 +138,6 @@ function detectInstalledRuntimes(): { installed: string[]; warnings: string[] } 
   return { installed, warnings }
 }
 
-function checkClaudeCode(errors: string[]): void {
-  try {
-    execFileSync(process.env.FOURTH_SPARK_CLAUDE_BIN ?? "claude", ["--version"], { stdio: "pipe" })
-  } catch {
-    errors.push(
-      "Claude Code CLI (claude) is not installed (required by a Claude Code repo)\n" +
-        "  Install: https://docs.anthropic.com/en/docs/claude-code/overview",
-    )
-  }
-}
-
 export async function ensureDependencies(options: DependencyCheckOptions = {}): Promise<void> {
   const errors: string[] = []
 
@@ -148,16 +147,16 @@ export async function ensureDependencies(options: DependencyCheckOptions = {}): 
     errors.push("git is not installed\n" + "  Install: https://git-scm.com/downloads")
   }
 
-  if (!process.env.DATABASE_URL) {
+  if (options.requireDocker && !process.env.DATABASE_URL) {
     let dockerOk = false
     try {
       execSync("docker --version", { stdio: "pipe" })
       dockerOk = true
     } catch {
       errors.push(
-        "Docker is not installed (required for PostgreSQL)\n" +
+        "Docker is not installed (required when FOURTH_SPARK_DB_MODE=docker)\n" +
           "  Install: https://docs.docker.com/get-docker/\n" +
-          "  Or set DATABASE_URL to use an external PostgreSQL",
+          "  Or unset FOURTH_SPARK_DB_MODE to use managed embedded PostgreSQL 16",
       )
     }
 
@@ -165,12 +164,18 @@ export async function ensureDependencies(options: DependencyCheckOptions = {}): 
       errors.push(
         "Docker Compose is not available\n" +
           "  Usually included with Docker Desktop\n" +
-          "  Or set DATABASE_URL to use an external PostgreSQL",
+          "  Or unset FOURTH_SPARK_DB_MODE to use managed embedded PostgreSQL 16",
       )
     }
   }
 
   if (errors.length > 0) {
+    const summary = `Cannot start: missing required dependencies\n\n${errors.map((m) => `  ✗ ${m}`).join("\n")}`
+    if (options.throwOnError) {
+      const err = new Error(summary) as Error & { code: string }
+      err.code = "MISSING_DEPENDENCY"
+      throw err
+    }
     console.error("Cannot start: missing required dependencies\n")
     for (const msg of errors) {
       console.error(`  ✗ ${msg}`)

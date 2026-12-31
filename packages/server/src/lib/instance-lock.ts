@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { getDataDir } from "../cli/log-path"
 import { logger } from "../middleware/logger"
 
-const DEFAULT_LOCK_PATH = join(homedir(), ".fourth-spark", "server.lock")
 const HEARTBEAT_MS = 10_000
 const STALE_MS = 45_000
+
+export function getDefaultLockPath(env: Record<string, string | undefined> = process.env): string {
+  return join(getDataDir(env), "server.lock")
+}
 
 export type InstanceLockInfo = {
   pid: number
@@ -32,6 +35,7 @@ export class InstanceLockError extends Error {
 
 export type InstanceLock = {
   info: InstanceLockInfo
+  updateInfo: (patch: Partial<Pick<InstanceLockInfo, "port" | "host">>) => Promise<void>
   release: () => Promise<void>
 }
 
@@ -62,7 +66,7 @@ async function isFresh(path: string): Promise<boolean> {
 }
 
 export async function readInstanceLock(
-  path = DEFAULT_LOCK_PATH,
+  path = getDefaultLockPath(),
 ): Promise<{ info: InstanceLockInfo | undefined; fresh: boolean }> {
   const raw = await readFile(path, "utf8").catch(() => undefined)
   const info = raw ? parseLock(raw) : undefined
@@ -73,7 +77,7 @@ export async function acquireInstanceLock(
   role: InstanceLockInfo["role"],
   opts: { port?: number; host?: string; path?: string; label?: string } = {},
 ): Promise<InstanceLock> {
-  const path = opts.path ?? DEFAULT_LOCK_PATH
+  const path = opts.path ?? getDefaultLockPath()
   const token = randomUUID()
   const info: InstanceLockInfo = {
     pid: process.pid,
@@ -125,6 +129,16 @@ export async function acquireInstanceLock(
 
   return {
     info,
+    async updateInfo(patch: Partial<Pick<InstanceLockInfo, "port" | "host">>): Promise<void> {
+      const raw = await readFile(path, "utf8").catch(() => undefined)
+      if (!raw || parseLock(raw)?.token !== token) return
+      if (patch.port !== undefined) info.port = patch.port
+      if (patch.host !== undefined) info.host = patch.host
+      info.at = Date.now()
+      const tmpPath = `${path}.tmp-${process.pid}-${Date.now()}`
+      await writeFile(tmpPath, JSON.stringify(info), { mode: 0o600 })
+      await rename(tmpPath, path)
+    },
     async release(): Promise<void> {
       clearInterval(heartbeat)
       const raw = await readFile(path, "utf8").catch(() => undefined)
@@ -134,7 +148,7 @@ export async function acquireInstanceLock(
   }
 }
 
-export async function clearInstanceLock(path = DEFAULT_LOCK_PATH, pid?: number): Promise<boolean> {
+export async function clearInstanceLock(path = getDefaultLockPath(), pid?: number): Promise<boolean> {
   const raw = await readFile(path, "utf8").catch(() => undefined)
   if (!raw) return false
   const info = parseLock(raw)

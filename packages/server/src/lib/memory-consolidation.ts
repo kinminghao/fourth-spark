@@ -1,7 +1,7 @@
 import { readdir, readFile, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { and, desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm"
-import { DATA_DIR } from "../cli/paths"
+import { getDataDir } from "../cli/paths"
 import type { RuntimeClient } from "../core/runtime-client"
 import { db } from "../db/index"
 import type { MemoryVersion } from "../db/schema"
@@ -16,7 +16,7 @@ import {
   MAX_CONSOLIDATION_CONTENT_LENGTH,
   parseExtractionResult,
 } from "./memory-extractor"
-import { MEMORY_LOG_ROOT, writeMemoryLog } from "./memory-logs"
+import { getMemoryLogRoot, writeMemoryLog } from "./memory-logs"
 import { MEMORY_CONSOLIDATOR_PROMPT } from "./system-agents"
 
 // ---------------------------------------------------------------------------
@@ -58,7 +58,6 @@ const DRY_RUN = process.env.CONSOLIDATION_DRY_RUN === "true"
 const DEBUG_KEEP_SESSIONS = process.env.MEMORY_DEBUG === "true"
 
 const POLL_INTERVAL_MS = 2_000
-const PROMPT_OVERRIDE_DIR = join(DATA_DIR, "prompts")
 const CONSOLIDATION_SESSION_TITLE = "[internal] memory consolidation"
 const FORBIDDEN_CATEGORY_NAMES = new Set(["decision", "lesson", "preference", "pattern", "general"])
 
@@ -84,7 +83,7 @@ function resolveClientForAgent(
 
 async function resolvePrompt(filename: string, fallback: string): Promise<string> {
   try {
-    const content = await readFile(join(PROMPT_OVERRIDE_DIR, filename), "utf-8")
+    const content = await readFile(join(getDataDir(), "prompts", filename), "utf-8")
     if (content.trim()) {
       logger.info({ filename }, "using prompt override from file")
       return content.trim()
@@ -685,7 +684,7 @@ async function readLastRunFromLog(agentId: string): Promise<{
 }> {
   const empty = { lastConsolidatedAt: null, lastActions: null, recentChanges: {} as Record<string, MemoryChange> }
   try {
-    const dir = join(MEMORY_LOG_ROOT, agentId)
+    const dir = join(getMemoryLogRoot(), agentId)
     const files = await readdir(dir).catch(() => [] as string[])
     const logFiles = files
       .filter((f) => f.startsWith("consolidation-") && f.endsWith(".jsonl"))

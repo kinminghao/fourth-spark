@@ -2,12 +2,13 @@ import { execFileSync } from "node:child_process"
 import type { RuntimeProvider } from "../../core/runtime-provider"
 import { getMessagesFromDB, getSessionFromDB, getTodosFromDB } from "../../db/query"
 import { syncSseEvent } from "../../db/sync"
-import { PORT } from "../../lib/config"
+import { getServerPort } from "../../lib/config"
 import { getGlobalCommandBlacklist } from "../antigravity/blacklist"
 import { ClaudeCodeClient } from "./client"
 import { noopCredentialWriter } from "./credential"
 
-export function createClaudeCodeProvider(serverPort: number = PORT): RuntimeProvider {
+export function createClaudeCodeProvider(serverPort: number | (() => number) = getServerPort): RuntimeProvider {
+  const resolveServerPort = typeof serverPort === "function" ? serverPort : () => serverPort
   const clients = new Map<string, ClaudeCodeClient>()
 
   return {
@@ -31,7 +32,7 @@ export function createClaudeCodeProvider(serverPort: number = PORT): RuntimeProv
           mcpServer: {
             name: "fourth-spark-git",
             urlForSession: (sessionId, opts) =>
-              `http://127.0.0.1:${serverPort}/api/repos/${repoId}/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
+              `http://127.0.0.1:${resolveServerPort()}/api/repos/${repoId}/mcp/s/${sessionId}${opts?.isCommander ? "?commander=1" : ""}`,
           },
           loadSessionConfig: async (sessionId) => {
             const row = await getSessionFromDB(sessionId)

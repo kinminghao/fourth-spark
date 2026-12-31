@@ -169,7 +169,7 @@ This directory is the isolated control-room workspace for Fourth Spark's global 
 
 - **No business repository source code lives here.**
 - Inspect business repositories via read-only MCP tools (\`list_repos\`, \`get_repo_overview\`, \`search_repo_code\`, \`read_repo_file\`).
-- Delegate code changes and execution to business repositories via \`dispatch_task\`.
+- Delegate code changes and execution to business repositories via \`dispatch_task\`, then end your turn and wait for automatic wake-up once delegated tasks complete (**never run \`sleep\` or polling loops**).
 - Surface plan sign-offs, escalations, merges, and external side-effects to the human via \`request_human_approval\`.
 `
 

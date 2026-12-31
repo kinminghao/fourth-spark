@@ -8,11 +8,9 @@
 //                                        serve` process, port allocation,
 //                                        MCP injection, orphan adoption)
 //
-// This file wires the OpenCode provider into the DefaultRuntimeManager and
-// exports it under two names:
-//   * `runtimeManager`  — canonical name for new code
-//   * `processManager`  — backward-compat alias so pre-existing routes and
-//                         MCP tools keep compiling
+// Providers resolve the server port dynamically via `getServerPort()` (or an
+// explicit port/getter passed to `initRuntimeProviders(actualPort)` after
+// `Bun.serve` binds), preventing top-level PORT closure capture bugs.
 // ---------------------------------------------------------------------------
 
 import { runtimeDiscovery } from "../core/runtime-discovery"
@@ -21,7 +19,7 @@ import { createAntigravityProvider } from "../runtimes/antigravity/provider"
 import { createClaudeCodeProvider } from "../runtimes/claude-code/provider"
 import { createCodexProvider } from "../runtimes/codex/provider"
 import { createOpenCodeProvider } from "../runtimes/opencode/provider"
-import { PORT } from "./config"
+import { getServerPort, setServerPort } from "./config"
 
 const manager = createDefaultRuntimeManager({
   onStartup: async () => {
@@ -32,10 +30,28 @@ const manager = createDefaultRuntimeManager({
     return available.includes(runtimeId)
   },
 })
-manager.registerProvider(createOpenCodeProvider(PORT))
-manager.registerProvider(createClaudeCodeProvider(PORT))
-manager.registerProvider(createAntigravityProvider(PORT))
-manager.registerProvider(createCodexProvider(PORT))
+
+/**
+ * Register (or re-register) all built-in runtime providers using a dynamic
+ * port getter or an explicit bound server port.
+ */
+export function initRuntimeProviders(portOrGetter: number | (() => number) = getServerPort): void {
+  const portSource: () => number =
+    typeof portOrGetter === "number"
+      ? (() => {
+          setServerPort(portOrGetter)
+          return () => getServerPort()
+        })()
+      : portOrGetter
+
+  manager.registerProvider(createOpenCodeProvider(portSource))
+  manager.registerProvider(createClaudeCodeProvider(portSource))
+  manager.registerProvider(createAntigravityProvider(portSource))
+  manager.registerProvider(createCodexProvider(portSource))
+}
+
+// Default lazy registration reading getServerPort() dynamically at call time.
+initRuntimeProviders(getServerPort)
 
 export const runtimeManager = manager
 export const processManager = manager
