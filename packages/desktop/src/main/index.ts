@@ -30,11 +30,17 @@ app.setName("Vianes")
 // ".../Fourth Spark" on first launch after upgrading to Vianes.app. Must run before
 // requestSingleInstanceLock() creates SingletonLock in target userData.
 try {
-  migrateLegacyUserDataIfNeeded({
+  const migration = migrateLegacyUserDataIfNeeded({
     appDataDir: app.getPath("appData"),
     currentUserDataDir: app.getPath("userData"),
     argv: process.argv,
   })
+  if (migration.status === "partial_failure") {
+    console.warn(
+      "[desktop] Legacy userData migration incomplete; will retry on next launch. Failed entries:",
+      migration.failedEntries,
+    )
+  }
 } catch (err) {
   console.warn("[desktop] Legacy userData migration skipped:", err)
 }

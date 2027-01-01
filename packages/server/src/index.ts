@@ -179,7 +179,7 @@ export function createApp(): Hono {
   --scalar-color-1: #101115;
   --scalar-color-2: #393e49;
   --scalar-color-3: #565b68;
-  --scalar-color-accent: #c34718;
+  --scalar-color-accent: #9f3817;
   --scalar-background-1: #ffffff;
   --scalar-background-2: #f7f7f9;
   --scalar-background-3: #edeef1;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -10,6 +10,7 @@ import {
   loadDesktopConfig,
   migrateLegacyUserDataIfNeeded,
   saveDesktopConfig,
+  USER_DATA_MIGRATION_IN_PROGRESS_MARKER,
   USER_DATA_MIGRATION_MARKER,
   VIANES_USER_DATA_DIR_NAME,
 } from "../../src/engine/desktop-config"
@@ -174,5 +175,80 @@ describe("migrateLegacyUserDataIfNeeded", () => {
     })
     expect(viaCustomPath.status).toBe("skipped_custom_dir")
     expect(existsSync(targetDir)).toBe(false)
+  })
+
+  test("filters nested Chromium LOCK files, Singleton* locks, and nested symlinks during recursive copy", () => {
+    const appDataDir = makeTempDir()
+    const legacyDir = join(appDataDir, LEGACY_USER_DATA_DIR_NAME)
+    const targetDir = join(appDataDir, VIANES_USER_DATA_DIR_NAME)
+
+    mkdirSync(join(legacyDir, "Local Storage", "leveldb"), { recursive: true })
+    mkdirSync(join(legacyDir, "Session Storage"), { recursive: true })
+    writeFileSync(join(legacyDir, "Local Storage", "leveldb", "000005.ldb"), "theme=light")
+    writeFileSync(join(legacyDir, "Local Storage", "leveldb", "LOCK"), "chromium-lock")
+    writeFileSync(join(legacyDir, "Session Storage", "LOCK"), "session-lock")
+    writeFileSync(join(legacyDir, "Session Storage", "SingletonCustom"), "singleton-extra")
+    symlinkSync("/etc/hosts", join(legacyDir, "Local Storage", "nested-link"))
+
+    const res = migrateLegacyUserDataIfNeeded({
+      appDataDir,
+      currentUserDataDir: targetDir,
+      argv: ["Vianes"],
+    })
+
+    expect(res.status).toBe("migrated")
+    expect(res.failedEntries).toEqual([])
+    expect(readFileSync(join(targetDir, "Local Storage", "leveldb", "000005.ldb"), "utf-8")).toBe("theme=light")
+    expect(existsSync(join(targetDir, "Local Storage", "leveldb", "LOCK"))).toBe(false)
+    expect(existsSync(join(targetDir, "Session Storage", "LOCK"))).toBe(false)
+    expect(existsSync(join(targetDir, "Session Storage", "SingletonCustom"))).toBe(false)
+    expect(existsSync(join(targetDir, "Local Storage", "nested-link"))).toBe(false)
+    expect(existsSync(join(targetDir, USER_DATA_MIGRATION_MARKER))).toBe(true)
+    expect(existsSync(join(targetDir, USER_DATA_MIGRATION_IN_PROGRESS_MARKER))).toBe(false)
+  })
+
+  test("does not write completion marker on copy failure and retries cleanly on next launch", () => {
+    const appDataDir = makeTempDir()
+    const legacyDir = join(appDataDir, LEGACY_USER_DATA_DIR_NAME)
+    const targetDir = join(appDataDir, VIANES_USER_DATA_DIR_NAME)
+
+    mkdirSync(join(legacyDir, "Local Storage", "leveldb"), { recursive: true })
+    writeFileSync(join(legacyDir, "Preferences"), '{"theme":"dark"}')
+    writeFileSync(join(legacyDir, "Local Storage", "leveldb", "000009.ldb"), "state=ok")
+
+    // Simulate EBUSY failure on Local Storage (e.g. legacy app still holding open lock)
+    const first = migrateLegacyUserDataIfNeeded({
+      appDataDir,
+      currentUserDataDir: targetDir,
+      argv: ["Vianes"],
+      copyEntry: (src, dst, opts) => {
+        if (String(src).endsWith("Local Storage")) {
+          const err = new Error("EBUSY: resource busy or locked") as NodeJS.ErrnoException
+          err.code = "EBUSY"
+          throw err
+        }
+        cpSync(src, dst, opts)
+      },
+    })
+
+    expect(first.status).toBe("partial_failure")
+    expect(first.copiedEntries).toContain("Preferences")
+    expect(first.failedEntries).toEqual(["Local Storage"])
+    expect(existsSync(join(targetDir, USER_DATA_MIGRATION_MARKER))).toBe(false)
+    expect(existsSync(join(targetDir, USER_DATA_MIGRATION_IN_PROGRESS_MARKER))).toBe(true)
+
+    // Next launch after legacy app exits retries and completes migration cleanly
+    const retry = migrateLegacyUserDataIfNeeded({
+      appDataDir,
+      currentUserDataDir: targetDir,
+      argv: ["Vianes"],
+    })
+
+    expect(retry.status).toBe("migrated")
+    expect(retry.failedEntries).toEqual([])
+    expect(readFileSync(join(targetDir, "Preferences"), "utf-8")).toBe('{"theme":"dark"}')
+    expect(readFileSync(join(targetDir, "Local Storage", "leveldb", "000009.ldb"), "utf-8")).toBe("state=ok")
+    expect(existsSync(join(targetDir, USER_DATA_MIGRATION_MARKER))).toBe(true)
+    expect(existsSync(join(targetDir, USER_DATA_MIGRATION_IN_PROGRESS_MARKER))).toBe(false)
   })
 })

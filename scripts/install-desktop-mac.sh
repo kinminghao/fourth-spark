@@ -266,13 +266,22 @@ if [ -n "$OUTPUT_DIR" ]; then
   fi
 fi
 
-if [ "$DO_INSTALL" = "1" ]; then
-  DEST="/Applications/Vianes.app"
+assert_no_running_desktop_apps() {
   if pgrep -f "/Applications/Vianes.app/Contents/MacOS/Vianes" >/dev/null 2>&1; then
     echo "Error: /Applications/Vianes.app is currently running." >&2
-    echo "Please quit Vianes completely (Cmd+Q or tray Quit) before running --install." >&2
+    echo "请先完全退出 Vianes（Cmd+Q 或托盘菜单「完全退出 Vianes」），再执行 --install / --open。" >&2
     exit 1
   fi
+  if pgrep -f "Fourth Spark\.app/Contents/MacOS/" >/dev/null 2>&1; then
+    echo "Error: Legacy 'Fourth Spark.app' is currently running." >&2
+    echo "请先完全退出旧版 Fourth Spark.app（Cmd+Q 或托盘菜单「完全退出」），再执行 --install / --open，避免与新版 Vianes.app 并发竞争 ~/.fourth-spark 锁与活态 userData 数据库。" >&2
+    exit 1
+  fi
+}
+
+if [ "$DO_INSTALL" = "1" ]; then
+  DEST="/Applications/Vianes.app"
+  assert_no_running_desktop_apps
   if [ ! -w "/Applications" ]; then
     echo "Error: /Applications is not writable by the current user." >&2
     echo "Copy \"$APP_PATH\" into /Applications via Finder instead." >&2
@@ -302,6 +311,7 @@ if [ "$DO_INSTALL" = "1" ]; then
     rmdir "$STAGE" 2>/dev/null || true
   fi
   if [ "$DO_OPEN" = "1" ]; then
+    assert_no_running_desktop_apps
     open "$DEST"
   fi
 fi
