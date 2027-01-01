@@ -98,13 +98,21 @@ function statusMeta(peer: PeerInfo): { label: string; dot: string; badge: string
     case "online":
       return {
         label: peer.latencyMs != null ? `在线 · ${peer.latencyMs}ms` : "在线",
-        dot: "bg-emerald-500",
-        badge: "bg-emerald-500/12 text-emerald-400",
+        dot: "bg-status-success-solid",
+        badge: "bg-status-success-bg text-status-success-fg",
       }
     case "connecting":
-      return { label: "连接中…", dot: "bg-amber-500 animate-pulse", badge: "bg-amber-500/12 text-amber-400" }
+      return {
+        label: "连接中…",
+        dot: "bg-status-warning-solid animate-pulse",
+        badge: "bg-status-warning-bg text-status-warning-fg",
+      }
     case "auth_error":
-      return { label: "密钥不匹配", dot: "bg-red-500", badge: "bg-red-500/12 text-red-400" }
+      return {
+        label: "密钥不匹配",
+        dot: "bg-status-error-solid",
+        badge: "bg-status-error-bg text-status-error-fg",
+      }
     default:
       return { label: "离线", dot: "bg-fg-5", badge: "bg-elevated text-fg-4" }
   }
@@ -330,7 +338,7 @@ export function PeersSettingsSection() {
                   value={peerName}
                   onChange={(e) => setPeerName(e.target.value)}
                   placeholder="例如：MacBook-Pro / Office-Mac"
-                  className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-blue-500"
+                  className="h-9 w-full rounded-lg border border-strong bg-base px-3 text-xs text-fg outline-none focus:border-focus"
                 />
               </label>
 
@@ -342,7 +350,7 @@ export function PeersSettingsSection() {
                     value={advertisedUrl}
                     onChange={(e) => setAdvertisedUrl(e.target.value)}
                     placeholder="http://100.x.y.z:3000"
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-strong bg-base px-3 font-mono text-xs text-fg outline-none focus:border-focus"
                   />
                   {advertisedUrl && (
                     <Button
@@ -352,7 +360,7 @@ export function PeersSettingsSection() {
                       title="复制本机地址"
                     >
                       {copiedField === "url" ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <Check className="h-3.5 w-3.5 text-status-success-fg" />
                       ) : (
                         <Copy className="h-3.5 w-3.5" />
                       )}
@@ -373,7 +381,7 @@ export function PeersSettingsSection() {
                     className={clsx(
                       "rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
                       advertisedUrl === u
-                        ? "border-blue-500/50 bg-blue-500/12 text-blue-400"
+                        ? "border-selected/50 bg-brand-tint text-selected"
                         : "border-line bg-base text-fg-3 hover:border-line-hard hover:text-fg",
                     )}
                   >
@@ -386,7 +394,7 @@ export function PeersSettingsSection() {
             <div className="rounded-xl border border-line bg-base/70 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                  <ShieldCheck className="h-4 w-4 text-status-success-fg" />
                   <span className="text-xs font-medium text-fg-2">本机配对密钥</span>
                   <span className="font-mono text-[10px] text-fg-5">ID: {self.peerId.slice(0, 8)}</span>
                 </div>
@@ -405,7 +413,7 @@ export function PeersSettingsSection() {
                     className="flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11px] text-fg-3 hover:text-fg"
                   >
                     {copiedField === "token" ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
+                      <Check className="h-3 w-3 text-status-success-fg" />
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
@@ -417,7 +425,7 @@ export function PeersSettingsSection() {
                         type="button"
                         disabled={regenerating}
                         onClick={() => void handleRegenerateToken()}
-                        className="flex h-7 items-center gap-1 rounded-md border border-red-500/40 bg-red-500/12 px-2 text-[11px] font-medium text-danger hover:bg-red-500/20 disabled:opacity-50"
+                        className="flex h-7 items-center gap-1 rounded-md border border-status-error-border/45 bg-status-error-bg px-2 text-[11px] font-medium text-status-error-fg hover:border-status-error-border/75 disabled:opacity-50"
                       >
                         确认重置
                       </button>
@@ -433,7 +441,7 @@ export function PeersSettingsSection() {
                     <button
                       type="button"
                       onClick={() => setConfirmRegen(true)}
-                      className="flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11px] text-fg-3 hover:border-red-500/30 hover:text-danger"
+                      className="flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11px] text-fg-3 hover:border-status-error-border/45 hover:text-status-error-fg"
                     >
                       重置密钥
                     </button>
@@ -455,7 +463,7 @@ export function PeersSettingsSection() {
                   value={tagsInput}
                   onChange={(e) => setTagsInput(e.target.value)}
                   placeholder="逗号分隔，例如：gpu, docker, linux, ios-build"
-                  className="h-9 w-full rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+                  className="h-9 w-full rounded-lg border border-strong bg-base px-3 font-mono text-xs text-fg outline-none focus:border-focus"
                 />
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
                   <span className="text-[10px] text-fg-5">常用：</span>
@@ -472,7 +480,7 @@ export function PeersSettingsSection() {
                         className={clsx(
                           "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
                           active
-                            ? "border-violet-500/45 bg-violet-500/15 text-violet-300"
+                            ? "border-status-running-border/45 bg-status-running-bg text-status-running-fg"
                             : "border-line bg-base text-fg-4 hover:border-line-hard hover:text-fg",
                         )}
                       >
@@ -490,7 +498,7 @@ export function PeersSettingsSection() {
                   value={descriptionInput}
                   onChange={(e) => setDescriptionInput(e.target.value)}
                   placeholder="例如：公司主力机，可访问内网数据库与 GPU 集群"
-                  className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-blue-500"
+                  className="h-9 w-full rounded-lg border border-strong bg-base px-3 text-xs text-fg outline-none focus:border-focus"
                 />
                 <p className="text-[10px] text-fg-5">
                   AI 拆解并分发跨设备任务时会读取此说明与标签，自动挑选最合适的执行节点。
@@ -515,7 +523,7 @@ export function PeersSettingsSection() {
       {/* 2. Add Peer Form */}
       <SectionCard
         title="添加对端设备"
-        description="输入同一 Tailscale 内网中另一台 Fourth Spark 设备的地址与配对密钥，握手后将自动双向建立连接"
+        description="输入同一 Tailscale 内网中另一台 Vianes 设备的地址与配对密钥，握手后将自动双向建立连接"
         icon={<Plus className="h-4 w-4" />}
         iconTone="purple"
       >
@@ -528,7 +536,7 @@ export function PeersSettingsSection() {
                 value={newUrl}
                 onChange={(e) => setNewUrl(e.target.value)}
                 placeholder="http://100.x.y.z:3000"
-                className="h-9 w-full rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+                className="h-9 w-full rounded-lg border border-strong bg-base px-3 font-mono text-xs text-fg outline-none focus:border-focus"
               />
             </label>
             <label className="block space-y-1">
@@ -538,7 +546,7 @@ export function PeersSettingsSection() {
                 value={newToken}
                 onChange={(e) => setNewToken(e.target.value)}
                 placeholder="粘贴对端的配对密钥"
-                className="h-9 w-full rounded-lg border border-line bg-base px-3 font-mono text-xs text-fg outline-none focus:border-blue-500"
+                className="h-9 w-full rounded-lg border border-strong bg-base px-3 font-mono text-xs text-fg outline-none focus:border-focus"
               />
             </label>
             <label className="block space-y-1">
@@ -548,13 +556,13 @@ export function PeersSettingsSection() {
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="留空则使用对端设备名"
-                className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-blue-500"
+                className="h-9 w-full rounded-lg border border-strong bg-base px-3 text-xs text-fg outline-none focus:border-focus"
               />
             </label>
           </div>
 
           {addError && (
-            <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-2 text-xs text-danger">
+            <div className="flex items-center gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span>{addError}</span>
             </div>
@@ -611,7 +619,7 @@ export function PeersSettingsSection() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Monitor className="h-4 w-4 shrink-0 text-violet-400" />
+                        <Monitor className="h-4 w-4 shrink-0 text-status-running-fg" />
                         <span className="text-sm font-semibold text-fg">{peer.name}</span>
                         <span
                           className={clsx(
@@ -644,7 +652,7 @@ export function PeersSettingsSection() {
                           {peer.capabilities?.tags?.map((tag) => (
                             <span
                               key={`tag-${tag}`}
-                              className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 ring-1 ring-inset ring-violet-500/20"
+                              className="rounded bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] text-status-running-fg ring-1 ring-inset ring-status-running-border/35"
                             >
                               #{tag}
                             </span>
@@ -662,7 +670,7 @@ export function PeersSettingsSection() {
 
                       {peer.lastSyncSummary && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-fg-4">
-                          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-emerald-400">
+                          <span className="rounded bg-status-success-bg px-1.5 py-0.5 font-mono text-status-success-fg">
                             拉取 {peer.lastSyncSummary.pulled} · 推送 {peer.lastSyncSummary.pushed}
                           </span>
                           {formatSyncSummaryDetails(peer.lastSyncSummary).map((chip) => (
@@ -674,7 +682,9 @@ export function PeersSettingsSection() {
                       )}
 
                       {(peer.lastError || peer.lastSyncError) && (
-                        <p className="pt-0.5 text-[11px] text-amber-400">{peer.lastSyncError || peer.lastError}</p>
+                        <p className="pt-0.5 text-[11px] text-status-warning-fg">
+                          {peer.lastSyncError || peer.lastError}
+                        </p>
                       )}
                     </div>
 
@@ -709,7 +719,7 @@ export function PeersSettingsSection() {
                         onClick={() => void handleToggleEnabled(peer)}
                         title={peer.enabled ? "停用该设备" : "启用该设备"}
                       >
-                        <Power className={clsx("h-3.5 w-3.5", peer.enabled ? "text-emerald-400" : "text-fg-5")} />
+                        <Power className={clsx("h-3.5 w-3.5", peer.enabled ? "text-status-success-fg" : "text-fg-5")} />
                       </Button>
                       <InlineConfirm
                         title="移除互联设备"
@@ -745,7 +755,7 @@ export function PeersSettingsSection() {
                     className={clsx(
                       "flex items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors",
                       enabled
-                        ? "border-blue-500/35 bg-blue-500/6 hover:bg-blue-500/10"
+                        ? "border-selected/45 bg-brand-tint/65 hover:bg-brand-tint"
                         : "border-line bg-base/50 opacity-70 hover:opacity-100",
                     )}
                   >
@@ -756,10 +766,15 @@ export function PeersSettingsSection() {
                     <span
                       className={clsx(
                         "mt-0.5 flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors",
-                        enabled ? "bg-blue-500 justify-end" : "bg-elevated justify-start",
+                        enabled ? "bg-action-primary justify-end" : "bg-elevated justify-start",
                       )}
                     >
-                      <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
+                      <span
+                        className={clsx(
+                          "h-4 w-4 rounded-full shadow-xs",
+                          enabled ? "bg-action-on-primary" : "bg-surface-canvas",
+                        )}
+                      />
                     </span>
                   </button>
                 )

@@ -19,8 +19,8 @@ function IssueNumberBadge({ number, state }: { number: number; state: string }) 
       className={clsx(
         "flex h-7 min-w-10 shrink-0 items-center justify-center rounded-lg px-1.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset",
         state === "open"
-          ? "bg-emerald-500/12 text-success ring-emerald-500/25"
-          : "bg-purple-500/12 text-purple ring-purple-500/25",
+          ? "bg-status-success-bg text-status-success-fg ring-status-success-border/35"
+          : "bg-status-running-bg text-status-running-fg ring-status-running-border/35",
       )}
     >
       #{number}
@@ -35,7 +35,7 @@ function RepoBadgeChip({ name, onClick }: { name: string; onClick?: () => void }
         type="button"
         onClick={onClick}
         title={`仅查看仓库 ${name}`}
-        className="pointer-events-auto relative z-10 inline-flex max-w-[132px] shrink-0 items-center gap-1 rounded-md border border-line/80 bg-elevated/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3 transition-colors hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-accent"
+        className="pointer-events-auto relative z-10 inline-flex max-w-[132px] shrink-0 items-center gap-1 rounded-md border border-line/80 bg-elevated/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3 transition-colors hover:border-selected/50 hover:bg-brand-tint hover:text-selected"
       >
         <Box className="h-2.5 w-2.5 shrink-0 opacity-75" />
         <span className="truncate">{name}</span>
@@ -75,14 +75,14 @@ function IssueRowInner({
     <li
       className={clsx(
         "group relative flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150",
-        isActive ? "bg-blue-500/10 shadow-2xs" : "hover:bg-elevated/70",
+        isActive ? "bg-brand-tint shadow-2xs" : "hover:bg-elevated/70",
       )}
     >
       <button
         type="button"
         onClick={onSelect}
         aria-label={`#${issue.number} ${issue.title}`}
-        className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/45"
       />
       <ActiveIndicator active={isActive} />
       <div className="pointer-events-none relative z-10">
@@ -92,7 +92,7 @@ function IssueRowInner({
       <div className="pointer-events-none relative z-10 min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           {isEpic && (
-            <span className="shrink-0 rounded-md bg-amber-500/12 px-1 py-0.5 text-[9px] font-bold tracking-wide text-warn ring-1 ring-inset ring-amber-500/20">
+            <span className="shrink-0 rounded-md bg-status-warning-bg px-1 py-0.5 text-[9px] font-bold tracking-wide text-status-warning-fg ring-1 ring-inset ring-status-warning-border/35">
               EPIC
             </span>
           )}
@@ -108,7 +108,7 @@ function IssueRowInner({
             {issue.availablePeers && issue.availablePeers.length > 1 && (
               <span
                 title={`已在多台设备克隆：${issue.availablePeers.map((p) => p.peerName).join("、")}`}
-                className="rounded bg-blue-500/10 px-1 py-0.5 text-[9.5px] font-medium text-blue-400"
+                className="rounded bg-status-info-bg px-1 py-0.5 text-[9.5px] font-medium text-status-info-fg"
               >
                 {issue.availablePeers.length} 端可用
               </span>
@@ -126,7 +126,7 @@ function IssueRowInner({
 
         {milestone && (
           <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-fg-4">
-            <Flag className="h-2.5 w-2.5 text-purple" />
+            <Flag className="h-2.5 w-2.5 text-status-running-fg" />
             {milestone.title}
           </span>
         )}
@@ -189,7 +189,7 @@ function FullWidthIssueRowInner({
         type="button"
         onClick={onSelect}
         aria-label={`#${issue.number} ${issue.title}`}
-        className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/45"
       />
       <div className="pointer-events-none relative z-10">
         <IssueNumberBadge number={issue.number} state={issue.state} />
@@ -198,7 +198,7 @@ function FullWidthIssueRowInner({
       <div className="pointer-events-none relative z-10 min-w-0 flex-1">
         <div className="flex items-center gap-2">
           {isEpic && (
-            <span className="shrink-0 rounded-md bg-amber-500/12 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-warn ring-1 ring-inset ring-amber-500/20">
+            <span className="shrink-0 rounded-md bg-status-warning-bg px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-status-warning-fg ring-1 ring-inset ring-status-warning-border/35">
               EPIC
             </span>
           )}
@@ -206,7 +206,7 @@ function FullWidthIssueRowInner({
             {issue.title}
           </span>
           {milestone && (
-            <span className="hidden shrink-0 items-center gap-1 rounded-full bg-purple-500/10 px-2 py-0.5 text-[10px] font-medium text-purple sm:flex">
+            <span className="hidden shrink-0 items-center gap-1 rounded-full bg-status-running-bg px-2 py-0.5 text-[10px] font-medium text-status-running-fg sm:flex">
               <Flag className="h-2.5 w-2.5" />
               {milestone.title}
             </span>

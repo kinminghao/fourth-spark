@@ -143,7 +143,7 @@ function CompactQuotaBar({ bar }: { bar: CompactQuotaBarItem }) {
             title={`已用 ${bar.usedPercent}% / 剩余 ${remaining}%`}
             className={clsx(
               "font-mono text-[11px] font-semibold tabular-nums",
-              danger ? "text-red-400" : warn ? "text-amber-400" : "text-fg",
+              danger ? "text-status-error-fg" : warn ? "text-status-warning-fg" : "text-fg",
             )}
           >
             剩余 {remaining}%
@@ -324,10 +324,10 @@ export function QuotaUsagePopover({
     lowestRemaining === null
       ? null
       : lowestRemaining <= 10
-        ? "bg-red-500"
+        ? "bg-status-error-solid"
         : lowestRemaining <= 30
-          ? "bg-amber-500"
-          : "bg-emerald-500"
+          ? "bg-status-warning-solid"
+          : "bg-status-success-solid"
 
   const descriptionText = lowestRemaining !== null ? `最低余量 ${lowestRemaining}%` : "Claude · AGY · Codex"
 
@@ -359,9 +359,9 @@ export function QuotaUsagePopover({
           description={descriptionText}
           descriptionClassName={
             lowestRemaining !== null && lowestRemaining <= 10
-              ? "text-red-400"
+              ? "text-status-error-fg"
               : lowestRemaining !== null && lowestRemaining <= 30
-                ? "text-amber-400"
+                ? "text-status-warning-fg"
                 : "text-fg-4"
           }
           highlight={isOpen}
@@ -376,7 +376,7 @@ export function QuotaUsagePopover({
             {/* Header */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-blue-500">
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-brand-tint text-selected">
                   <Gauge className="h-3.5 w-3.5" />
                 </div>
                 <div className="min-w-0">
@@ -421,10 +421,10 @@ export function QuotaUsagePopover({
                   {hasClaude && snapshot?.claude && (
                     <div className="rounded-xl border border-line bg-base p-3">
                       <div className="mb-2 flex items-center gap-1.5">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-link" />
                         <span className="text-xs font-semibold text-fg">Claude Code</span>
                         {snapshot.claude.subscriptionType && (
-                          <span className="rounded bg-blue-500/12 px-1.5 py-0.25 font-mono text-[10px] uppercase text-blue-400">
+                          <span className="rounded bg-brand-tint px-1.5 py-0.25 font-mono text-[10px] uppercase text-selected">
                             {snapshot.claude.subscriptionType}
                           </span>
                         )}
@@ -476,7 +476,7 @@ export function QuotaUsagePopover({
                   {hasAntigravity && snapshot?.antigravity && (
                     <div className="rounded-xl border border-line bg-base p-3">
                       <div className="mb-2 flex items-center gap-1.5">
-                        <Gauge className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <Gauge className="h-3.5 w-3.5 shrink-0 text-status-success-fg" />
                         <span className="text-xs font-semibold text-fg">Antigravity</span>
                         <span className="ml-auto rounded bg-elevated px-1.5 py-0.25 font-mono text-[10px] text-fg-4">
                           /usage
@@ -525,10 +525,10 @@ export function QuotaUsagePopover({
                   {hasCodex && snapshot?.codex && (
                     <div className="rounded-xl border border-line bg-base p-3">
                       <div className="mb-2 flex items-center gap-1.5">
-                        <Terminal className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-status-warning-fg" />
                         <span className="text-xs font-semibold text-fg">Codex</span>
                         {snapshot.codex.planType && (
-                          <span className="rounded bg-amber-500/12 px-1.5 py-0.25 font-mono text-[10px] uppercase text-amber-400">
+                          <span className="rounded bg-status-warning-bg px-1.5 py-0.25 font-mono text-[10px] uppercase text-status-warning-fg">
                             {snapshot.codex.planType}
                           </span>
                         )}

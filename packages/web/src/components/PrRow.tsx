@@ -19,10 +19,10 @@ function PrNumberBadge({ number, state }: { number: number; state: string }) {
       className={clsx(
         "flex h-7 min-w-10 shrink-0 items-center justify-center rounded-lg px-1.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset",
         state === "merged"
-          ? "bg-purple-500/12 text-purple ring-purple-500/25"
+          ? "bg-status-running-bg text-status-running-fg ring-status-running-border/35"
           : state === "closed"
-            ? "bg-red-500/12 text-danger ring-red-500/25"
-            : "bg-emerald-500/12 text-success ring-emerald-500/25",
+            ? "bg-status-error-bg text-status-error-fg ring-status-error-border/35"
+            : "bg-status-success-bg text-status-success-fg ring-status-success-border/35",
       )}
     >
       #{number}
@@ -37,7 +37,7 @@ function RepoBadgeChip({ name, onClick }: { name: string; onClick?: () => void }
         type="button"
         onClick={onClick}
         title={`仅查看仓库 ${name}`}
-        className="pointer-events-auto relative z-10 inline-flex max-w-[132px] shrink-0 items-center gap-1 rounded-md border border-line/80 bg-elevated/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3 transition-colors hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-accent"
+        className="pointer-events-auto relative z-10 inline-flex max-w-[132px] shrink-0 items-center gap-1 rounded-md border border-line/80 bg-elevated/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-3 transition-colors hover:border-selected/50 hover:bg-brand-tint hover:text-selected"
       >
         <Box className="h-2.5 w-2.5 shrink-0 opacity-75" />
         <span className="truncate">{name}</span>
@@ -71,14 +71,14 @@ function CompactPrRowInner({
     <li
       className={clsx(
         "group relative flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150",
-        isActive ? "bg-blue-500/10 shadow-2xs" : "hover:bg-elevated/70",
+        isActive ? "bg-brand-tint shadow-2xs" : "hover:bg-elevated/70",
       )}
     >
       <button
         type="button"
         onClick={onSelect}
         aria-label={`#${pr.number} ${pr.title}`}
-        className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/45"
       />
       <ActiveIndicator active={isActive} />
       <div className="pointer-events-none relative z-10">
@@ -101,7 +101,7 @@ function CompactPrRowInner({
             {pr.availablePeers && pr.availablePeers.length > 1 && (
               <span
                 title={`已在多台设备克隆：${pr.availablePeers.map((p) => p.peerName).join("、")}`}
-                className="rounded bg-blue-500/10 px-1 py-0.5 text-[9.5px] font-medium text-blue-400"
+                className="rounded bg-status-info-bg px-1 py-0.5 text-[9.5px] font-medium text-status-info-fg"
               >
                 {pr.availablePeers.length} 端可用
               </span>
@@ -168,7 +168,7 @@ function FullWidthPrRowInner({
         type="button"
         onClick={onSelect}
         aria-label={`#${pr.number} ${pr.title}`}
-        className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/45"
       />
       <div className="pointer-events-none relative z-10">
         <PrNumberBadge number={pr.number} state={pr.state} />

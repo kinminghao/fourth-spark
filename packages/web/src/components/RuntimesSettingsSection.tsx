@@ -99,14 +99,14 @@ export function RuntimesSettingsSection() {
         }
       >
         {error && (
-          <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-2 text-xs text-danger">
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {!loading && activeCount === 0 && (
-          <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-warn">
+          <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-3.5 py-2.5 text-xs text-status-warning-fg">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="space-y-0.5">
               <p className="font-medium">当前未检测到已启用的执行引擎</p>
@@ -211,9 +211,9 @@ export function RuntimesSettingsSection() {
                           className={clsx(
                             "inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors",
                             !installed
-                              ? "border border-blue-500/40 bg-blue-500/10 text-accent hover:bg-blue-500/15"
+                              ? "border border-selected/45 bg-brand-tint text-selected hover:border-selected/75"
                               : !supported
-                                ? "border border-amber-500/40 bg-amber-500/10 text-warn hover:bg-amber-500/15"
+                                ? "border border-status-warning-border/45 bg-status-warning-bg text-status-warning-fg hover:border-status-warning-border/75"
                                 : "border border-line bg-surface text-fg-4 hover:border-line-hard hover:text-fg-2",
                           )}
                         >
@@ -239,14 +239,14 @@ export function RuntimesSettingsSection() {
                         disabled={!canToggle || isBusy}
                         onClick={() => void handleToggle(rt)}
                         className={clsx(
-                          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-40",
-                          rt.enabled ? "border-blue-500/60 bg-blue-600" : "border-line bg-elevated",
+                          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-focus/35 disabled:cursor-not-allowed disabled:opacity-40",
+                          rt.enabled ? "border-action-primary bg-action-primary" : "border-strong bg-elevated",
                         )}
                       >
                         <span
                           className={clsx(
-                            "inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform",
-                            rt.enabled ? "translate-x-4" : "translate-x-0.5",
+                            "inline-block h-3.5 w-3.5 rounded-full shadow-xs transition-transform",
+                            rt.enabled ? "translate-x-4 bg-action-on-primary" : "translate-x-0.5 bg-surface-canvas",
                           )}
                         />
                       </button>

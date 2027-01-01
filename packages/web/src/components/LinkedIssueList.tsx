@@ -32,7 +32,7 @@ export function LinkedIssueList({ issues, onSelect }: { issues: Issue[]; onSelec
             <button
               type="button"
               onClick={() => onSelect(issue.id)}
-              className="group flex w-full flex-col gap-1.5 rounded-lg border border-line bg-elevated/30 px-4 py-3 text-left transition-colors hover:border-blue-500/40 hover:bg-elevated/60"
+              className="group flex w-full flex-col gap-1.5 rounded-lg border border-line bg-elevated/30 px-4 py-3 text-left transition-colors hover:border-selected/50 hover:bg-elevated/60"
             >
               <div className="flex items-center gap-2">
                 <span

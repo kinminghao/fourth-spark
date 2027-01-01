@@ -96,9 +96,9 @@ function formatReset(resetsAt: string | undefined): string | null {
 }
 
 function barColor(pct: number): string {
-  if (pct >= 90) return "bg-red-500"
-  if (pct >= 70) return "bg-amber-500"
-  return "bg-blue-500"
+  if (pct >= 90) return "bg-status-error-solid"
+  if (pct >= 70) return "bg-status-warning-solid"
+  return "bg-action-primary"
 }
 
 function UsageBar({ label, window: w }: { label: string; window: UsageWindow | null | undefined }) {
@@ -121,7 +121,7 @@ function UsageBar({ label, window: w }: { label: string; window: UsageWindow | n
           <span
             className={clsx(
               "text-sm font-bold leading-none tabular-nums",
-              danger ? "text-red-400" : warn ? "text-amber-400" : "text-fg",
+              danger ? "text-status-error-fg" : warn ? "text-status-warning-fg" : "text-fg",
             )}
           >
             {pct}%
@@ -130,11 +130,7 @@ function UsageBar({ label, window: w }: { label: string; window: UsageWindow | n
       </div>
       <div className="h-2.5 overflow-hidden rounded-full bg-elevated ring-1 ring-inset ring-line/60">
         <div
-          className={clsx(
-            "h-full rounded-full transition-all duration-500 ease-out",
-            barColor(pct),
-            danger ? "shadow-sm shadow-red-500/50" : warn ? "shadow-sm shadow-amber-500/40" : null,
-          )}
+          className={clsx("h-full rounded-full transition-all duration-500 ease-out", barColor(pct))}
           style={{ width: `${Math.min(pct, 100)}%` }}
         />
       </div>
@@ -162,16 +158,16 @@ function AccountCard({
     <div
       className={clsx(
         "relative overflow-hidden rounded-xl border bg-base p-4 shadow-sm transition-colors",
-        active ? "border-blue-500/30 ring-1 ring-inset ring-blue-500/20" : "border-line",
+        active ? "border-selected/50 ring-1 ring-inset ring-selected/25" : "border-line",
       )}
     >
-      {active && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-blue-500" />}
+      {active && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-action-primary" />}
 
       <div className="flex items-center gap-2.5">
         <div
           className={clsx(
             "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-            active ? "bg-blue-500/15 text-blue-500" : "bg-elevated text-fg-4",
+            active ? "bg-brand-tint text-selected" : "bg-elevated text-fg-4",
           )}
         >
           <User className="h-3.5 w-3.5" />
@@ -179,8 +175,8 @@ function AccountCard({
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg">{account.label}</span>
 
         {active && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold text-blue-500">
-            <span className="h-1.5 w-1.5 rounded-full bg-blue-500 shadow-sm shadow-blue-500/60" />
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-brand-tint px-2 py-0.5 text-[10px] font-semibold text-selected">
+            <span className="h-1.5 w-1.5 rounded-full bg-action-primary" />
             当前
           </span>
         )}
@@ -189,7 +185,7 @@ function AccountCard({
             type="button"
             onClick={() => onSwitch(account.id)}
             disabled={switching}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] font-medium text-fg-4 transition-colors hover:border-blue-500/50 hover:text-blue-500 disabled:opacity-40"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-strong px-2 py-0.5 text-[10px] font-medium text-fg-4 transition-colors hover:border-selected hover:text-link disabled:opacity-40"
           >
             {switching && <Loader2 className="h-2.5 w-2.5 fs-spin" />}
             切换
@@ -202,7 +198,7 @@ function AccountCard({
           </span>
         )}
         {account.needsReauth && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-medium text-red-400">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-error-bg px-2 py-0.5 text-[10px] font-medium text-status-error-fg">
             <AlertTriangle className="h-2.5 w-2.5" />
             需重新登录
           </span>
@@ -213,7 +209,7 @@ function AccountCard({
             disabled={deleting}
             size="sm"
             title="删除账号"
-            triggerClassName="text-fg-5 transition-colors hover:text-red-400 disabled:opacity-40"
+            triggerClassName="text-fg-5 transition-colors hover:text-status-error-fg disabled:opacity-40"
           />
         )}
       </div>
@@ -228,7 +224,7 @@ function AccountCard({
       {mutedError && account.error && !account.usage ? (
         <div className="mt-3 text-[11px] text-fg-5">用量暂不可用</div>
       ) : account.error && !account.usage ? (
-        <div className="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div className="mt-3 flex items-start gap-2 rounded-lg bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{account.error}</span>
         </div>
@@ -281,7 +277,7 @@ function ApiKeyLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
 
   return (
     <div
-      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-surface-scrim/55 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
@@ -305,7 +301,7 @@ function ApiKeyLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
               href={OPENCODE_GO_CONSOLE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="ml-1 text-blue-500 hover:underline"
+              className="ml-1 text-link hover:underline"
             >
               订阅 / 获取 API Key
             </a>
@@ -313,7 +309,7 @@ function ApiKeyLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
               href={OPENCODE_GO_GUIDE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="ml-2 text-blue-500 hover:underline"
+              className="ml-2 text-link hover:underline"
             >
               接入指南
             </a>
@@ -329,20 +325,20 @@ function ApiKeyLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
               }}
               placeholder="oc_sk_…"
               autoFocus
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-2 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+              className="fs-input mt-1 w-full px-3 py-2 font-mono text-sm placeholder:text-fg-4"
             />
           </label>
           {step === "error" && (
-            <div className="flex items-start gap-1.5 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
-              <span className="text-xs text-red-400">{error}</span>
+            <div className="flex items-start gap-1.5 rounded-md border border-status-error-border/40 bg-status-error-bg px-3 py-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-error-fg" />
+              <span className="text-xs text-status-error-fg">{error}</span>
             </div>
           )}
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-line px-3 py-2 text-xs font-medium text-fg-3 transition-colors hover:bg-elevated"
+              className="rounded-md border border-strong bg-action-secondary px-3 py-2 text-xs font-medium text-action-on-secondary transition-colors hover:bg-action-secondary-hover"
             >
               取消
             </button>
@@ -350,7 +346,7 @@ function ApiKeyLoginModal({ onClose, onSuccess }: { onClose: () => void; onSucce
               type="button"
               onClick={() => void submit()}
               disabled={!key.trim() || step === "loading"}
-              className="flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-md bg-action-primary px-4 py-2 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
             >
               {step === "loading" && <Loader2 className="h-3 w-3 fs-spin" />}
               {step === "loading" ? "添加中…" : "添加"}
@@ -441,8 +437,8 @@ function ProviderAccountSection({
             <p className="text-xs">加载中…</p>
           </div>
         ) : error && !data ? (
-          <div className="flex flex-col items-center gap-2.5 py-8 text-red-400">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/10">
+          <div className="flex flex-col items-center gap-2.5 py-8 text-status-error-fg">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-status-error-bg">
               <AlertTriangle className="h-5 w-5" />
             </div>
             <p className="max-w-xs text-center text-xs leading-relaxed">{error}</p>
@@ -476,7 +472,7 @@ function ProviderAccountSection({
         </button>
       </div>
       {error && data && (
-        <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2 text-xs text-danger">
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
@@ -508,7 +504,7 @@ function OpencodeGoSection() {
             href={OPENCODE_GO_CONSOLE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="ml-1 text-blue-500 hover:underline"
+            className="ml-1 text-link hover:underline"
           >
             订阅 / 获取 API Key
           </a>
@@ -516,7 +512,7 @@ function OpencodeGoSection() {
             href={OPENCODE_GO_GUIDE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="ml-2 text-blue-500 hover:underline"
+            className="ml-2 text-link hover:underline"
           >
             接入指南
           </a>
@@ -544,7 +540,7 @@ function GitHostRow({ host, onDelete }: { host: GitHost; onDelete: () => void })
       <InlineConfirm
         onConfirm={onDelete}
         size="md"
-        triggerClassName="text-fg-5 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
+        triggerClassName="text-fg-5 opacity-0 transition-opacity hover:text-status-error-fg group-hover:opacity-100"
       />
     </div>
   )
@@ -573,7 +569,7 @@ function TokenGuidance({ platform, host }: { platform: string; host: string }) {
     <p className="text-[11px] leading-relaxed text-fg-5">
       需要 <span className="font-medium text-fg-4">{guide.scope}</span> 权限。
       {link ? (
-        <a href={link} target="_blank" rel="noopener noreferrer" className="ml-1 text-blue-500 hover:underline">
+        <a href={link} target="_blank" rel="noopener noreferrer" className="ml-1 text-link hover:underline">
           去创建 Token →
         </a>
       ) : (
@@ -808,7 +804,7 @@ function AgentsMdSection() {
       </div>
 
       {error && (
-        <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2 text-xs text-danger">
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
@@ -999,7 +995,7 @@ function ModelManagementSection() {
       iconTone="accent"
       actions={
         pinnedCount > 0 ? (
-          <span className="rounded-full border border-blue-500/25 bg-blue-500/10 px-2.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-accent">
+          <span className="rounded-full border border-selected/35 bg-brand-tint px-2.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-selected">
             已选 {pinnedCount} 个
           </span>
         ) : undefined
@@ -1047,7 +1043,7 @@ function ModelManagementSection() {
                   >
                     {g.provider}
                     {count > 0 && (
-                      <span className="rounded-full bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-blue-500">
+                      <span className="rounded-full bg-brand-tint px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-selected">
                         {count}
                       </span>
                     )}
@@ -1086,14 +1082,14 @@ function ModelManagementSection() {
                         key={m.id}
                         className={clsx(
                           "flex cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-elevated/60",
-                          checked && "bg-blue-500/5",
+                          checked && "bg-brand-tint/60",
                         )}
                       >
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => void toggleModel(m.id)}
-                          className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-line accent-blue-500"
+                          className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-strong accent-action-primary"
                         />
                         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">{m.name || m.id}</span>
                         <span className="flex shrink-0 items-center gap-2">
@@ -1145,7 +1141,7 @@ function ServerSection() {
   return (
     <SectionCard
       title="服务器连接"
-      description="配置远程 Fourth Spark Server 地址。"
+      description="配置远程 Vianes Server 地址。"
       icon={<Wifi className="h-4 w-4" />}
       iconTone="accent"
     >
@@ -1329,7 +1325,7 @@ function QuickInputSection() {
                   type="checkbox"
                   checked={item.autoSend ?? false}
                   onChange={(e) => updateItem(i, { autoSend: e.target.checked })}
-                  className="h-3.5 w-3.5 rounded border-line accent-blue-500"
+                  className="h-3.5 w-3.5 rounded border-strong accent-action-primary"
                 />
                 直接发送
               </label>
@@ -1474,12 +1470,14 @@ export function SettingsPage() {
                               className={clsx(
                                 "relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-all duration-150",
                                 active
-                                  ? "bg-blue-500/10 font-semibold text-fg"
+                                  ? "bg-brand-tint font-semibold text-selected"
                                   : "font-medium text-fg-3 hover:bg-elevated/70 hover:text-fg",
                               )}
                             >
                               <ActiveIndicator active={active} />
-                              <t.icon className={clsx("h-3.5 w-3.5 shrink-0", active ? "text-accent" : "text-fg-4")} />
+                              <t.icon
+                                className={clsx("h-3.5 w-3.5 shrink-0", active ? "text-selected" : "text-fg-4")}
+                              />
                               <span className="truncate">{t.label}</span>
                             </button>
                           </li>

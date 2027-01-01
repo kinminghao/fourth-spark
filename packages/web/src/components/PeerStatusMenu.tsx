@@ -9,11 +9,11 @@ import { RailLabel, railIconBoxClass, railRowClass } from "./rail-ui"
 function statusDotClass(status: string): string {
   switch (status) {
     case "online":
-      return "bg-emerald-500"
+      return "bg-status-success-solid"
     case "connecting":
-      return "bg-amber-500 animate-pulse"
+      return "bg-status-warning-solid animate-pulse"
     case "auth_error":
-      return "bg-red-500"
+      return "bg-status-error-solid"
     default:
       return "bg-fg-5"
   }
@@ -123,7 +123,7 @@ export function PeerStatusMenu({
               aria-hidden="true"
               className={clsx(
                 "absolute right-1 top-1 h-2 w-2 rounded-full ring-2 ring-surface",
-                onlinePeers.length > 0 ? "bg-emerald-500" : "bg-fg-5",
+                onlinePeers.length > 0 ? "bg-status-success-solid" : "bg-fg-5",
               )}
             />
           )}
@@ -170,15 +170,15 @@ export function PeerStatusMenu({
               }}
               className={clsx(
                 "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
-                peerScope === "all" ? "bg-blue-500/12 text-fg" : "text-fg-2 hover:bg-elevated/70",
+                peerScope === "all" ? "bg-brand-tint text-selected" : "text-fg-2 hover:bg-elevated/70",
               )}
             >
-              <Network className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+              <Network className="h-3.5 w-3.5 shrink-0 text-link" />
               <div className="min-w-0 flex-1">
                 <div className="font-medium">全部设备</div>
                 <div className="text-[10px] text-fg-4">聚合本机与 {onlinePeers.length} 台在线对端</div>
               </div>
-              {peerScope === "all" && <Check className="h-3.5 w-3.5 shrink-0 text-blue-400" />}
+              {peerScope === "all" && <Check className="h-3.5 w-3.5 shrink-0 text-selected" />}
             </button>
 
             {/* Local device */}
@@ -190,20 +190,20 @@ export function PeerStatusMenu({
               }}
               className={clsx(
                 "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
-                peerScope === "local" ? "bg-blue-500/12 text-fg" : "text-fg-2 hover:bg-elevated/70",
+                peerScope === "local" ? "bg-brand-tint text-selected" : "text-fg-2 hover:bg-elevated/70",
               )}
             >
-              <Laptop className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <Laptop className="h-3.5 w-3.5 shrink-0 text-status-success-fg" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate font-medium">{self?.peerName ?? "本机"}</span>
-                  <span className="rounded bg-emerald-500/12 px-1 py-0.5 text-[9px] font-medium text-emerald-400">
+                  <span className="rounded bg-status-success-bg px-1 py-0.5 text-[9px] font-medium text-status-success-fg">
                     本机
                   </span>
                 </div>
                 <div className="truncate text-[10px] text-fg-4">{self?.runtimes.join(" · ") || "在线"}</div>
               </div>
-              {peerScope === "local" && <Check className="h-3.5 w-3.5 shrink-0 text-blue-400" />}
+              {peerScope === "local" && <Check className="h-3.5 w-3.5 shrink-0 text-selected" />}
             </button>
 
             {/* Remote peers */}
@@ -219,11 +219,11 @@ export function PeerStatusMenu({
                   }}
                   className={clsx(
                     "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
-                    selected ? "bg-violet-500/12 text-fg" : "text-fg-2 hover:bg-elevated/70",
+                    selected ? "bg-status-running-bg text-status-running-fg" : "text-fg-2 hover:bg-elevated/70",
                   )}
                 >
                   <span className="relative flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                    <Monitor className="h-3.5 w-3.5 text-violet-400" />
+                    <Monitor className="h-3.5 w-3.5 text-status-running-fg" />
                     <span
                       className={clsx(
                         "absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-surface",
@@ -246,7 +246,7 @@ export function PeerStatusMenu({
                       {peer.status === "online" ? `${peer.repoCount} 仓库 · ${peer.runningCount} 运行中` : peer.url}
                     </div>
                   </div>
-                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-violet-400" />}
+                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-status-running-fg" />}
                 </button>
               )
             })}
@@ -259,7 +259,7 @@ export function PeerStatusMenu({
                 setOpen(false)
                 navigate("/delegations")
               }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-violet-300 transition-colors hover:bg-violet-500/12"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-status-running-fg transition-colors hover:bg-status-running-bg"
             >
               <GitFork className="h-3.5 w-3.5" />
               查看集群委派任务

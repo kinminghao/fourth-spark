@@ -762,7 +762,7 @@ export function IssuesPage({
               {sidebarOpen && (
                 <>
                   <div
-                    className="fs-backdrop absolute inset-0 z-10 bg-black/30 backdrop-blur-[2px]"
+                    className="fs-backdrop absolute inset-0 z-10 bg-surface-scrim/30 backdrop-blur-[2px]"
                     onClick={() => setSidebarOpen(false)}
                   />
                   <div className="fs-glass fs-drawer-right absolute right-0 top-0 bottom-0 z-20 flex w-[284px] flex-col border-l border-line shadow-2xl">

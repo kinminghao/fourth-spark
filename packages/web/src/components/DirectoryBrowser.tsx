@@ -104,7 +104,7 @@ export function DirectoryBrowser({ onSelect }: DirectoryBrowserProps) {
             <Loader2 className="h-4 w-4 animate-spin text-fg-4" />
           </div>
         ) : error ? (
-          <div className="px-3 py-4 text-center text-xs text-red-500">{error}</div>
+          <div className="px-3 py-4 text-center text-xs text-status-error-fg">{error}</div>
         ) : (
           <>
             {parent !== null && (
@@ -126,7 +126,7 @@ export function DirectoryBrowser({ onSelect }: DirectoryBrowserProps) {
                   className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm hover:bg-elevated"
                 >
                   {entry.isGitRepo ? (
-                    <GitBranch className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    <GitBranch className="h-3.5 w-3.5 shrink-0 text-status-success-fg" />
                   ) : (
                     <Folder className="h-3.5 w-3.5 shrink-0 text-fg-4" />
                   )}
@@ -134,7 +134,7 @@ export function DirectoryBrowser({ onSelect }: DirectoryBrowserProps) {
                     {entry.name}
                   </span>
                   {entry.isGitRepo && (
-                    <span className="ml-auto shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">
+                    <span className="ml-auto shrink-0 rounded bg-status-success-bg px-1.5 py-0.5 text-[10px] font-medium text-status-success-fg">
                       git
                     </span>
                   )}

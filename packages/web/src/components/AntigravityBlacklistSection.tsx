@@ -196,14 +196,14 @@ export function AntigravityBlacklistSection() {
           rules.map((rule, index) => (
             <span
               key={`${rule}-${index}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/8 px-2.5 py-1 font-mono text-xs text-fg-2"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-2.5 py-1 font-mono text-xs text-status-warning-fg"
             >
               <span>{rule}</span>
               <button
                 type="button"
                 aria-label={`删除规则 ${rule}`}
                 onClick={() => handleRemove(index)}
-                className="rounded p-0.5 text-fg-4 transition-colors hover:bg-red-500/12 hover:text-danger"
+                className="rounded p-0.5 text-status-warning-fg/75 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -237,7 +237,9 @@ export function AntigravityBlacklistSection() {
       </div>
 
       {error && (
-        <p className="mt-2 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-1.5 text-xs text-danger">{error}</p>
+        <p className="mt-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-1.5 text-xs text-status-error-fg">
+          {error}
+        </p>
       )}
       {statusMessage && !error && <p className="mt-2 text-xs text-success">{statusMessage}</p>}
 

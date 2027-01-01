@@ -126,12 +126,12 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
       {expanded && (
         <div className="mt-2">
           {error && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/8 px-2.5 py-1.5 text-xs text-danger">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-2.5 py-1.5 text-xs text-status-error-fg">
               <span className="truncate">{error}</span>
               <button
                 type="button"
                 onClick={() => setMutationError(null)}
-                className="shrink-0 rounded p-0.5 transition-colors hover:bg-red-500/15"
+                className="shrink-0 rounded p-0.5 transition-colors hover:bg-status-error-border/15"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -151,9 +151,9 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
                 const branchTail = isTempBranch ? ws.branch.slice(WS_BRANCH_PREFIX.length) : ws.branch
                 const statusColor =
                   ws.status === "active"
-                    ? "bg-emerald-500/12 text-success"
+                    ? "bg-status-success-bg text-status-success-fg"
                     : ws.status === "idle"
-                      ? "bg-amber-500/12 text-warn"
+                      ? "bg-status-warning-bg text-status-warning-fg"
                       : "bg-elevated text-fg-4"
                 const statusLabel =
                   ws.status === "active"
@@ -174,7 +174,7 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
                     <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       {ws.running && ws.port && (
                         <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-success-solid"
                           title={`运行中 :${ws.port}`}
                         />
                       )}
@@ -195,7 +195,7 @@ function WorkspacesSection({ repoId }: { repoId: string }) {
                       onClick={() => void handleRemove(ws.id)}
                       disabled={!canDelete || removingId === ws.id}
                       title={canDelete ? "删除工作空间" : "活跃工作空间无法删除"}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-red-500/10 hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-fg-4"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-fg-4 transition-colors hover:bg-status-error-bg hover:text-status-error-fg disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-fg-4"
                     >
                       {removingId === ws.id ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -329,7 +329,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
             className={clsx(
               "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
               selectedDevice === "all"
-                ? "border-blue-500/40 bg-blue-500/12 text-accent"
+                ? "border-selected/50 bg-brand-tint text-selected"
                 : "border-line bg-surface text-fg-3 hover:border-line-hard hover:text-fg",
             )}
           >
@@ -344,8 +344,8 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                 "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                 selectedDevice === d.id
                   ? d.isLocal
-                    ? "border-blue-500/40 bg-blue-500/12 text-accent"
-                    : "border-violet-500/40 bg-violet-500/12 text-violet-400"
+                    ? "border-selected/50 bg-brand-tint text-selected"
+                    : "border-status-running-border/45 bg-status-running-bg text-status-running-fg"
                   : "border-line bg-surface text-fg-3 hover:border-line-hard hover:text-fg",
               )}
             >
@@ -381,7 +381,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                 key={repo.id}
                 className={clsx(
                   "fs-card-interactive rounded-xl p-4",
-                  isActive && "border-blue-500/45 ring-1 ring-blue-500/15",
+                  isActive && "border-selected/50 ring-1 ring-selected/20",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -403,7 +403,12 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                   <StatusPill
                     tone={repo.running ? "success" : "neutral"}
                     icon={
-                      <span className={clsx("h-1.5 w-1.5 rounded-full", repo.running ? "bg-emerald-500" : "bg-fg-5")} />
+                      <span
+                        className={clsx(
+                          "h-1.5 w-1.5 rounded-full",
+                          repo.running ? "bg-status-success-solid" : "bg-fg-5",
+                        )}
+                      />
                     }
                   >
                     {repo.running ? "运行中" : "已停止"}
@@ -466,7 +471,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                   <button
                     type="button"
                     onClick={() => navigate("/settings")}
-                    className="mt-2.5 flex w-full items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-left text-xs text-warn transition-colors hover:bg-amber-500/15"
+                    className="mt-2.5 flex w-full items-center gap-1.5 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-2.5 py-1.5 text-left text-xs text-status-warning-fg transition-colors hover:border-status-warning-border/70"
                   >
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>缺少 Git 源站凭证，Issue/PR 同步不可用</span>
@@ -483,7 +488,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                     type="button"
                     onClick={() => void pull(repo.id)}
                     disabled={pullingId === repo.id}
-                    className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/8 px-2.5 text-xs font-medium text-accent transition-all duration-150 hover:bg-blue-500/15 active:scale-[0.98] disabled:opacity-50"
+                    className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-selected/40 bg-brand-tint px-2.5 text-xs font-medium text-selected transition-all duration-150 hover:border-selected/70 active:scale-[0.98] disabled:opacity-50"
                   >
                     {pullingId === repo.id ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -501,8 +506,8 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                     className={clsx(
                       "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-all duration-150 active:scale-[0.98] disabled:opacity-50",
                       repo.running
-                        ? "border-amber-500/30 bg-amber-500/8 text-warn hover:bg-amber-500/15"
-                        : "border-emerald-500/30 bg-emerald-500/8 text-success hover:bg-emerald-500/15",
+                        ? "border-status-warning-border/40 bg-status-warning-bg text-status-warning-fg hover:border-status-warning-border/70"
+                        : "border-status-success-border/40 bg-status-success-bg text-status-success-fg hover:border-status-success-border/70",
                     )}
                   >
                     {togglingId === repo.id ? (
@@ -605,7 +610,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                             <span
                               className={clsx(
                                 "ml-auto text-[10px] font-medium",
-                                repo.worktreeEnabled ? "text-purple" : "text-fg-4",
+                                repo.worktreeEnabled ? "text-status-running-fg" : "text-fg-4",
                               )}
                             >
                               {repo.worktreeEnabled ? "已开启" : "已关闭"}
@@ -626,7 +631,7 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                         <div className="border-t border-line/80 p-1">
                           <button
                             type="button"
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-danger transition-colors hover:bg-red-500/10"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-status-error-fg transition-colors hover:bg-status-error-bg"
                             onClick={() => {
                               setMenuOpenId(null)
                               setConfirmingId(repo.id)
@@ -641,8 +646,8 @@ export function RepoListContent({ embedded = false }: { embedded?: boolean }) {
                   </div>
                 </div>
                 {confirmingId === repo.id && (
-                  <div className="mt-2.5 flex items-center justify-between rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2">
-                    <span className="text-xs font-medium text-danger">确认删除此仓库？</span>
+                  <div className="mt-2.5 flex items-center justify-between rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2">
+                    <span className="text-xs font-medium text-status-error-fg">确认删除此仓库？</span>
                     <div className="flex items-center gap-1.5">
                       <Button
                         variant="danger"

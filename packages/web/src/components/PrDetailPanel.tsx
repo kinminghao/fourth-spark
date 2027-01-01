@@ -254,7 +254,7 @@ export function PrDetailPanel({
                 <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold bg-fg-6/15 text-fg-4">DRAFT</span>
               )}
               {pr.mergeable === "false" && pr.state === "open" && (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold bg-red-500/15 text-red-400">
+                <span className="shrink-0 rounded bg-status-error-bg px-1.5 py-0.5 text-[10px] font-semibold text-status-error-fg">
                   Conflict
                 </span>
               )}
@@ -282,7 +282,7 @@ export function PrDetailPanel({
                   {pr.authorLogin}
                 </span>
               )}
-              {pr.mergedAt && <span className="text-purple-400">合并于 {relativeTime(pr.mergedAt)}</span>}
+              {pr.mergedAt && <span className="text-status-running-fg">合并于 {relativeTime(pr.mergedAt)}</span>}
             </div>
           </div>
         </div>
@@ -303,7 +303,7 @@ export function PrDetailPanel({
             <button
               type="button"
               onClick={onEnterMatch}
-              className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+              className="flex h-8 items-center gap-1.5 rounded-md border border-strong px-2.5 text-xs text-fg-3 transition-colors hover:border-selected hover:text-link"
             >
               <Link2 className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">关联 Issue</span>
@@ -316,7 +316,7 @@ export function PrDetailPanel({
                 disabled={Boolean(assigningAgentId)}
                 onClick={() => setAssignMenuOpen((v) => !v)}
                 aria-expanded={assignMenuOpen}
-                className="flex h-8 items-center gap-1.5 rounded-md border border-blue-500/35 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-400 transition-colors hover:border-blue-500/60 hover:bg-blue-500/15 disabled:opacity-50"
+                className="flex h-8 items-center gap-1.5 rounded-md border border-selected/45 bg-brand-tint px-2.5 text-xs font-medium text-selected transition-colors hover:border-selected/75 disabled:opacity-50"
               >
                 {assigningAgentId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
                 <span>指派审查</span>
@@ -362,7 +362,7 @@ export function PrDetailPanel({
                       setAssignMenuOpen(false)
                       setAssignModalOpen(true)
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-blue-400 transition-colors hover:bg-elevated"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-link transition-colors hover:bg-elevated"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     <span>附带补充说明派发…</span>
@@ -377,7 +377,7 @@ export function PrDetailPanel({
                 <button
                   type="button"
                   onClick={handleResolveConflict}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-amber-500/30 px-2.5 text-xs font-medium text-amber-400 transition-colors hover:border-amber-500/60 hover:bg-amber-500/10"
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-status-warning-border/40 px-2.5 text-xs font-medium text-status-warning-fg transition-colors hover:border-status-warning-border/75 hover:bg-status-warning-bg"
                 >
                   <Wrench className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">解冲突</span>
@@ -387,7 +387,7 @@ export function PrDetailPanel({
                 type="button"
                 disabled={merging || pr.mergeable === "false"}
                 onClick={() => void handleMerge(false)}
-                className="flex h-8 items-center gap-1.5 rounded-md border border-emerald-500/30 px-2.5 text-xs font-medium text-emerald-400 transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/10 disabled:opacity-40"
+                className="flex h-8 items-center gap-1.5 rounded-md border border-status-success-border/40 px-2.5 text-xs font-medium text-status-success-fg transition-colors hover:border-status-success-border/75 hover:bg-status-success-bg disabled:opacity-40"
               >
                 <GitMerge className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">合入</span>
@@ -397,7 +397,7 @@ export function PrDetailPanel({
                   type="button"
                   disabled={merging || pr.mergeable === "false"}
                   onClick={() => void handleMerge(true)}
-                  className="flex h-8 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+                  className="flex h-8 items-center gap-1.5 rounded-md bg-action-primary px-3 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
                 >
                   <GitMerge className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">合入并关闭 Issues</span>
@@ -438,8 +438,8 @@ export function PrDetailPanel({
                         className={clsx(
                           "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
                           issue.state === "open"
-                            ? "bg-emerald-500/15 text-emerald-400"
-                            : "bg-purple-500/15 text-purple-400",
+                            ? "bg-status-success-bg text-status-success-fg"
+                            : "bg-status-running-bg text-status-running-fg",
                         )}
                       >
                         #{issue.number}
@@ -450,7 +450,7 @@ export function PrDetailPanel({
                       type="button"
                       onClick={() => void handleUnlink(issue.number)}
                       title="取消关联"
-                      className="shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                      className="shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
                     >
                       <XCircle className="h-3.5 w-3.5" />
                     </button>
@@ -476,13 +476,13 @@ export function PrDetailPanel({
                   </span>
                 )}
                 {pr.additions != null && (
-                  <span className="flex items-center gap-1 text-emerald-400">
+                  <span className="flex items-center gap-1 text-status-success-fg">
                     <Plus className="h-3 w-3" />
                     <span className="font-mono font-medium">{pr.additions}</span>
                   </span>
                 )}
                 {pr.deletions != null && (
-                  <span className="flex items-center gap-1 text-red-400">
+                  <span className="flex items-center gap-1 text-status-error-fg">
                     <Minus className="h-3 w-3" />
                     <span className="font-mono font-medium">{pr.deletions}</span>
                   </span>
@@ -510,10 +510,10 @@ export function PrDetailPanel({
                             className={clsx(
                               "w-14 shrink-0 rounded px-1 py-0.5 text-center font-mono text-[10px] font-medium",
                               f.status === "added"
-                                ? "bg-emerald-500/15 text-emerald-400"
+                                ? "bg-status-success-bg text-status-success-fg"
                                 : f.status === "removed"
-                                  ? "bg-red-500/15 text-red-400"
-                                  : "bg-blue-500/15 text-blue-400",
+                                  ? "bg-status-error-bg text-status-error-fg"
+                                  : "bg-status-info-bg text-status-info-fg",
                             )}
                           >
                             {f.status === "added"
@@ -527,8 +527,8 @@ export function PrDetailPanel({
                           <span className="min-w-0 flex-1 truncate font-mono text-fg-3" title={f.filename}>
                             {f.filename}
                           </span>
-                          <span className="shrink-0 font-mono text-[11px] text-emerald-400">+{f.additions}</span>
-                          <span className="shrink-0 font-mono text-[11px] text-red-400">-{f.deletions}</span>
+                          <span className="shrink-0 font-mono text-[11px] text-status-success-fg">+{f.additions}</span>
+                          <span className="shrink-0 font-mono text-[11px] text-status-error-fg">-{f.deletions}</span>
                         </div>
                       ))}
                     </div>

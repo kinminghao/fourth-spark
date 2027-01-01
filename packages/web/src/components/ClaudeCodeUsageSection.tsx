@@ -129,7 +129,7 @@ function ClaudeCodeQuotaBucketBar({ bucket }: { bucket: ClaudeCodeQuotaBucket })
           <span
             className={clsx(
               "text-sm font-bold leading-none tabular-nums",
-              danger ? "text-red-400" : warn ? "text-amber-400" : "text-fg",
+              danger ? "text-status-error-fg" : warn ? "text-status-warning-fg" : "text-fg",
             )}
           >
             剩余 {remaining}%
@@ -138,11 +138,7 @@ function ClaudeCodeQuotaBucketBar({ bucket }: { bucket: ClaudeCodeQuotaBucket })
       </div>
       <div className="h-2.5 overflow-hidden rounded-full bg-elevated ring-1 ring-inset ring-line/60">
         <div
-          className={clsx(
-            "h-full rounded-full transition-all duration-500 ease-out",
-            remainingBarColor(remaining),
-            danger ? "shadow-sm shadow-red-500/50" : warn ? "shadow-sm shadow-amber-500/40" : null,
-          )}
+          className={clsx("h-full rounded-full transition-all duration-500 ease-out", remainingBarColor(remaining))}
           style={{ width: `${remaining}%` }}
         />
       </div>
@@ -227,7 +223,7 @@ export function ClaudeCodeUsageSection() {
           <span>Claude Code 额度</span>
           <span className="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-4">CLI</span>
           {data?.subscriptionType && (
-            <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] uppercase text-accent">
+            <span className="rounded-md bg-brand-tint px-1.5 py-0.5 font-mono text-[10px] uppercase text-selected">
               {data.subscriptionType}
             </span>
           )}
@@ -264,7 +260,7 @@ export function ClaudeCodeUsageSection() {
             <p className="text-xs">正在从 claude CLI 获取账号额度…</p>
           </div>
         ) : error && !data ? (
-          <div className="flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2.5 text-xs text-danger">
+          <div className="flex items-start gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2.5 text-xs text-status-error-fg">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">{error}</span>
           </div>
@@ -279,14 +275,14 @@ export function ClaudeCodeUsageSection() {
           ) : data.errorCode === "not_authenticated" ||
             data.errorCode === "token_expired" ||
             data.errorCode === "unsupported_auth" ? (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-2.5 text-xs text-warn">
+            <div className="flex items-start gap-2 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-3 py-2.5 text-xs text-status-warning-fg">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 break-words">
                 {data.error ?? "Claude Code CLI 尚未登录，请先在终端运行 `claude auth login` 后刷新。"}
               </span>
             </div>
           ) : (
-            <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2.5 text-xs text-red-400">
+            <div className="flex items-start gap-2 rounded-lg bg-status-error-bg px-3 py-2.5 text-xs text-status-error-fg">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 break-words">{data.error ?? "无法获取 Claude Code 额度。"}</span>
             </div>
@@ -307,7 +303,7 @@ export function ClaudeCodeUsageSection() {
         ) : null}
 
         {error && data && (
-          <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
+          <div className="flex items-start gap-2 rounded-lg bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">{error}</span>
           </div>

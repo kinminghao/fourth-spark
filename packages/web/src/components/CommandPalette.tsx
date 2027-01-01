@@ -72,7 +72,7 @@ function HighlightedText({ text, tokens }: { text: string; tokens: readonly stri
     <>
       {segments.map((seg, i) =>
         seg.match ? (
-          <mark key={`${i}-${seg.text}`} className="rounded-xs bg-blue-500/20 px-0.5 font-semibold text-fg">
+          <mark key={`${i}-${seg.text}`} className="rounded-xs bg-brand-tint px-0.5 font-semibold text-selected">
             {seg.text}
           </mark>
         ) : (
@@ -86,21 +86,21 @@ function HighlightedText({ text, tokens }: { text: string; tokens: readonly stri
 function recentKindIcon(kind: RecentVisitKind): ReactNode {
   switch (kind) {
     case "session":
-      return <MessageSquare className="h-3.5 w-3.5 text-blue-400" />
+      return <MessageSquare className="h-3.5 w-3.5 text-status-info-fg" />
     case "issue":
-      return <CircleDot className="h-3.5 w-3.5 text-emerald-400" />
+      return <CircleDot className="h-3.5 w-3.5 text-status-success-fg" />
     case "pr":
-      return <GitPullRequest className="h-3.5 w-3.5 text-purple-400" />
+      return <GitPullRequest className="h-3.5 w-3.5 text-status-running-fg" />
     case "agent":
-      return <Bot className="h-3.5 w-3.5 text-purple-400" />
+      return <Bot className="h-3.5 w-3.5 text-status-running-fg" />
     case "repo":
       return <Box className="h-3.5 w-3.5 text-fg-4" />
     case "schedule":
-      return <CalendarClock className="h-3.5 w-3.5 text-accent" />
+      return <CalendarClock className="h-3.5 w-3.5 text-link" />
     case "memory":
-      return <Brain className="h-3.5 w-3.5 text-amber-400" />
+      return <Brain className="h-3.5 w-3.5 text-status-warning-fg" />
     case "fragment":
-      return <FileCode2 className="h-3.5 w-3.5 text-cyan-400" />
+      return <FileCode2 className="h-3.5 w-3.5 text-status-info-fg" />
   }
 }
 
@@ -307,7 +307,7 @@ export function CommandPalette({
         subtitle: "留在当前页后台启动协作者任务",
         keywords: "assign task dispatch 派活 新建任务 agent",
         badge: "派活",
-        icon: <Plus className="h-4 w-4 text-blue-500" />,
+        icon: <Plus className="h-4 w-4 text-link" />,
         onSelect: () => {
           onClose()
           onOpenAssignTask(null)
@@ -323,7 +323,7 @@ export function CommandPalette({
         label: "前往工作台",
         subtitle: "收件箱动态、跨仓库视图与项目树",
         keywords: "inbox work workbench 工作台 收件箱 待处理",
-        icon: <Inbox className="h-4 w-4 text-blue-400" />,
+        icon: <Inbox className="h-4 w-4 text-status-info-fg" />,
         onSelect: () => {
           onClose()
           navigate("/inbox")
@@ -336,7 +336,7 @@ export function CommandPalette({
         label: "前往任务看板",
         subtitle: "跨仓库 Issue · Agent · PR 自动流转看板",
         keywords: "board kanban 看板 任务状态 流转",
-        icon: <Kanban className="h-4 w-4 text-blue-500" />,
+        icon: <Kanban className="h-4 w-4 text-link" />,
         onSelect: () => {
           onClose()
           navigate("/board")
@@ -349,7 +349,7 @@ export function CommandPalette({
         label: "前往 Agents 协作者团队",
         subtitle: "查看全部全局协作者工作台与配置",
         keywords: "agents 协作者 团队",
-        icon: <Bot className="h-4 w-4 text-purple-400" />,
+        icon: <Bot className="h-4 w-4 text-status-running-fg" />,
         onSelect: () => {
           onClose()
           navigate("/agents")
@@ -362,7 +362,7 @@ export function CommandPalette({
         label: "前往定时任务",
         subtitle: "管理 Cron 周期与单次定时调度",
         keywords: "schedules cron timer 定时任务 调度",
-        icon: <CalendarClock className="h-4 w-4 text-accent" />,
+        icon: <CalendarClock className="h-4 w-4 text-link" />,
         onSelect: () => {
           onClose()
           navigate("/schedules")
@@ -379,7 +379,7 @@ export function CommandPalette({
           label: "研发 · Issues（跨仓库）",
           subtitle: "跨仓库浏览、筛选与指派 Issue",
           keywords: "dev issues 研发 议题 跨仓库",
-          icon: <CircleDot className="h-4 w-4 text-emerald-400" />,
+          icon: <CircleDot className="h-4 w-4 text-status-success-fg" />,
           onSelect: () => {
             onClose()
             navigate("/dev/issues")
@@ -392,7 +392,7 @@ export function CommandPalette({
           label: "研发 · Pull Requests（跨仓库）",
           subtitle: "跨仓库审查、合并与指派 PR",
           keywords: "dev pulls pr 合并请求 review 跨仓库",
-          icon: <GitPullRequest className="h-4 w-4 text-blue-400" />,
+          icon: <GitPullRequest className="h-4 w-4 text-status-info-fg" />,
           onSelect: () => {
             onClose()
             navigate("/dev/pulls")
@@ -408,7 +408,7 @@ export function CommandPalette({
       label: repoName ? `运行面板 · ${shortRepo(repoName)}` : "运行面板（跨仓库）",
       subtitle: "跨仓库 Agent 会话工作区",
       keywords: "run workspace 运行面板 对话",
-      icon: <Play className="h-4 w-4 text-emerald-400" />,
+      icon: <Play className="h-4 w-4 text-status-success-fg" />,
       onSelect: () => {
         onClose()
         navigate(activeRepoId ? `/run?repo=${encodeURIComponent(activeRepoId)}` : "/run")
@@ -441,9 +441,9 @@ export function CommandPalette({
         keywords: "theme dark light 外观 主题 深色 浅色",
         icon:
           preference === "dark" ? (
-            <Sun className="h-4 w-4 text-amber-400" />
+            <Sun className="h-4 w-4 text-status-warning-fg" />
           ) : (
-            <Moon className="h-4 w-4 text-blue-400" />
+            <Moon className="h-4 w-4 text-status-info-fg" />
           ),
         onSelect: () => {
           cycleTheme()
@@ -555,7 +555,7 @@ export function CommandPalette({
         subtitle,
         keywords: `repo 仓库 ${repo.name} ${repo.branch ?? ""} ${repo.localPath}`,
         badge: isActive ? "当前" : undefined,
-        icon: <Box className={clsx("h-3.5 w-3.5", isActive ? "text-blue-500" : "text-fg-4")} />,
+        icon: <Box className={clsx("h-3.5 w-3.5", isActive ? "text-link" : "text-fg-4")} />,
         onSelect: () => {
           setActiveRepo(repo.id)
           saveRecent({
@@ -628,7 +628,12 @@ export function CommandPalette({
         subtitle,
         keywords: `issue #${issue.number} ${rName ?? ""} ${issue.labels?.map((l) => l.name).join(" ") ?? ""}`,
         icon: (
-          <CircleDot className={clsx("h-3.5 w-3.5", issue.state === "open" ? "text-emerald-400" : "text-purple-400")} />
+          <CircleDot
+            className={clsx(
+              "h-3.5 w-3.5",
+              issue.state === "open" ? "text-status-success-fg" : "text-status-running-fg",
+            )}
+          />
         ),
         onSelect: () => {
           saveRecent({ id: `issue:${issue.id}`, kind: "issue", label, subtitle, path })
@@ -671,7 +676,11 @@ export function CommandPalette({
           <GitPullRequest
             className={clsx(
               "h-3.5 w-3.5",
-              pr.state === "open" ? "text-emerald-400" : pr.state === "merged" ? "text-purple-400" : "text-red-400",
+              pr.state === "open"
+                ? "text-status-success-fg"
+                : pr.state === "merged"
+                  ? "text-status-running-fg"
+                  : "text-status-error-fg",
             )}
           />
         ),
@@ -770,7 +779,7 @@ export function CommandPalette({
         matchLabel: formatMatchSourceLabel(s.matchSource),
         badge,
         score: s.score,
-        icon: <MessageSquare className={clsx("h-3.5 w-3.5", isRunning ? "text-blue-400" : "text-fg-4")} />,
+        icon: <MessageSquare className={clsx("h-3.5 w-3.5", isRunning ? "text-status-running-fg" : "text-fg-4")} />,
         onSelect: () => {
           saveRecent({
             id: `session:${s.id}`,
@@ -809,9 +818,9 @@ export function CommandPalette({
         score: msg.score,
         icon:
           msg.matchSource === "todo" ? (
-            <CheckSquare className="h-3.5 w-3.5 text-emerald-400" />
+            <CheckSquare className="h-3.5 w-3.5 text-status-success-fg" />
           ) : (
-            <MessageSquareText className="h-3.5 w-3.5 text-blue-400" />
+            <MessageSquareText className="h-3.5 w-3.5 text-status-info-fg" />
           ),
         onSelect: () => {
           saveRecent({
@@ -847,7 +856,12 @@ export function CommandPalette({
         badge: issue.labels[0]?.name,
         score: issue.score,
         icon: (
-          <CircleDot className={clsx("h-3.5 w-3.5", issue.state === "open" ? "text-emerald-400" : "text-purple-400")} />
+          <CircleDot
+            className={clsx(
+              "h-3.5 w-3.5",
+              issue.state === "open" ? "text-status-success-fg" : "text-status-running-fg",
+            )}
+          />
         ),
         onSelect: () => {
           saveRecent({ id: `issue:${issue.id}`, kind: "issue", label, subtitle, path })
@@ -889,7 +903,11 @@ export function CommandPalette({
           <GitPullRequest
             className={clsx(
               "h-3.5 w-3.5",
-              pr.state === "open" ? "text-emerald-400" : pr.state === "merged" ? "text-purple-400" : "text-red-400",
+              pr.state === "open"
+                ? "text-status-success-fg"
+                : pr.state === "merged"
+                  ? "text-status-running-fg"
+                  : "text-status-error-fg",
             )}
           />
         ),
@@ -963,7 +981,7 @@ export function CommandPalette({
         subtitle,
         badge: mem.category,
         score: mem.score,
-        icon: <Brain className="h-3.5 w-3.5 text-amber-400" />,
+        icon: <Brain className="h-3.5 w-3.5 text-status-warning-fg" />,
         onSelect: () => {
           saveRecent({ id: `memory:${mem.id}`, kind: "memory", label, subtitle, badge: mem.category, path })
           onClose()
@@ -984,7 +1002,7 @@ export function CommandPalette({
         snippet: frag.snippet,
         matchLabel: formatMatchSourceLabel(frag.matchSource),
         score: frag.score,
-        icon: <FileCode2 className="h-3.5 w-3.5 text-cyan-400" />,
+        icon: <FileCode2 className="h-3.5 w-3.5 text-status-info-fg" />,
         onSelect: () => {
           saveRecent({ id: `fragment:${frag.id}`, kind: "fragment", label: frag.name, subtitle, path })
           onClose()
@@ -1257,7 +1275,7 @@ export function CommandPalette({
             subtitle: "打开派活弹窗并自动填入当前输入内容",
             badge: "派活",
             score: -1,
-            icon: <Send className="h-3.5 w-3.5 text-blue-500" />,
+            icon: <Send className="h-3.5 w-3.5 text-link" />,
             onSelect: () => {
               onClose()
               onOpenAssignTask({ instruction: cleanQuery })
@@ -1344,7 +1362,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[10vh] backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-surface-scrim/55 px-4 pt-[10vh] backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -1357,12 +1375,12 @@ export function CommandPalette({
         {/* Search bar */}
         <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
           {serverLoading ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-400" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-link" />
           ) : (
             <Search className="h-4 w-4 shrink-0 text-fg-4" />
           )}
           {parsedInput.prefixLabel && (
-            <span className="shrink-0 rounded-md bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-400">
+            <span className="shrink-0 rounded-md bg-brand-tint px-1.5 py-0.5 font-mono text-[10px] font-medium text-selected">
               {parsedInput.prefixLabel}
             </span>
           )}
@@ -1422,7 +1440,7 @@ export function CommandPalette({
                   onClick={() => switchToScope(tab.id)}
                   className={clsx(
                     "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
-                    active ? "bg-blue-500/15 text-blue-400" : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
+                    active ? "bg-brand-tint text-selected" : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
                   )}
                 >
                   <span>{tab.label}</span>
@@ -1442,7 +1460,7 @@ export function CommandPalette({
               className={clsx(
                 "inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors",
                 repoOnly
-                  ? "border-blue-500/40 bg-blue-500/12 text-blue-400"
+                  ? "border-selected/50 bg-brand-tint text-selected"
                   : "border-line bg-surface text-fg-4 hover:text-fg-2",
               )}
             >
@@ -1500,7 +1518,7 @@ export function CommandPalette({
                         onClick={() => {
                           if (g.expandScope) switchToScope(g.expandScope)
                         }}
-                        className="font-mono text-[10px] text-blue-400 hover:underline"
+                        className="font-mono text-[10px] text-link hover:underline"
                       >
                         查看全部 {g.total} 条 →
                       </button>
@@ -1516,7 +1534,7 @@ export function CommandPalette({
                             onMouseEnter={() => setActiveIndex(flatIndex)}
                             className={clsx(
                               "group/row flex w-full items-center gap-1.5 rounded-lg pr-2 transition-colors",
-                              active ? "bg-blue-500/12 text-fg" : "text-fg-2 hover:bg-elevated/60",
+                              active ? "bg-brand-tint text-selected" : "text-fg-2 hover:bg-elevated/60",
                             )}
                           >
                             <button
@@ -1561,7 +1579,7 @@ export function CommandPalette({
                                 className={clsx(
                                   "shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition-opacity",
                                   active
-                                    ? "border-blue-500/35 bg-blue-500/15 text-blue-400 opacity-100 hover:bg-blue-500/25"
+                                    ? "border-selected/45 bg-surface-canvas text-selected opacity-100 hover:border-selected/75"
                                     : "border-line bg-base text-fg-4 opacity-0 group-hover/row:opacity-100 hover:text-fg",
                                 )}
                               >
@@ -1592,7 +1610,7 @@ export function CommandPalette({
               : "↑↓ 选择 · ⏎ 打开 · 前缀 # @ ! $ ? / >"}
           </span>
           <div className="flex items-center gap-2.5">
-            {serverFailed && <span className="text-amber-400">离线回退模式</span>}
+            {serverFailed && <span className="text-status-warning-fg">离线回退模式</span>}
             {serverData && !serverLoading && !serverFailed && <span>{serverData.tookMs}ms</span>}
             <span>⌘K / Ctrl+K</span>
           </div>

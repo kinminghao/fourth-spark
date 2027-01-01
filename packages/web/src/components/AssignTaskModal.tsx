@@ -268,7 +268,7 @@ export function AssignTaskModal({
 
   return (
     <div
-      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-surface-scrim/55 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={() => {
         if (!submitting) onClose()
       }}
@@ -284,11 +284,7 @@ export function AssignTaskModal({
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
           <div className="flex items-center gap-2">
-            {isHandoff ? (
-              <ArrowRightLeft className="h-4 w-4 text-blue-400" />
-            ) : (
-              <Sparkles className="h-4 w-4 text-blue-400" />
-            )}
+            {isHandoff ? <ArrowRightLeft className="h-4 w-4 text-link" /> : <Sparkles className="h-4 w-4 text-link" />}
             <h3 className="text-sm font-semibold text-fg">
               {isHandoff ? "转交给其他协作者（Handoff）" : "派发任务给协作者"}
             </h3>
@@ -307,11 +303,11 @@ export function AssignTaskModal({
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {/* Handoff context preview */}
           {handoff && (
-            <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 px-3 py-2.5 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5 font-medium text-blue-400">
+            <div className="rounded-lg border border-status-info-border/35 bg-status-info-bg/70 px-3 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 font-medium text-status-info-fg">
                 <span>自动附带交接上下文</span>
                 {handoff.sourceAgentName && (
-                  <span className="rounded bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10px]">
+                  <span className="rounded border border-status-info-border/30 bg-status-info-bg px-1.5 py-0.5 font-mono text-[10px]">
                     来自 {handoff.sourceAgentName}
                   </span>
                 )}
@@ -355,7 +351,7 @@ export function AssignTaskModal({
                       className={clsx(
                         "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
                         active
-                          ? "border-blue-500 bg-blue-500/10 text-fg"
+                          ? "border-selected bg-brand-tint text-selected"
                           : "border-line bg-base/70 text-fg-2 hover:border-fg-5",
                       )}
                     >
@@ -412,7 +408,7 @@ export function AssignTaskModal({
                     key={preset}
                     type="button"
                     onClick={() => setInstruction(preset)}
-                    className="rounded-md border border-line bg-base px-2 py-0.5 text-[11px] text-fg-4 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+                    className="rounded-md border border-strong bg-base px-2 py-0.5 text-[11px] text-fg-4 transition-colors hover:border-selected/60 hover:text-link"
                   >
                     {idx === 0 ? "审查代码" : idx === 1 ? "继续实现" : "整理提 PR"}
                   </button>
@@ -454,14 +450,14 @@ export function AssignTaskModal({
                   : "输入任务指令…（可直接粘贴或拖拽截图）"
               }
               className={clsx(
-                "w-full resize-y rounded-lg border bg-base px-3 py-2 text-xs leading-relaxed text-fg placeholder:text-fg-5 outline-none transition-colors focus:border-blue-500",
-                dragOver ? "border-blue-500 ring-2 ring-blue-500/20" : "border-line",
+                "w-full resize-y rounded-lg border bg-base px-3 py-2 text-xs leading-relaxed text-fg placeholder:text-fg-4 outline-none transition-colors focus:border-focus",
+                dragOver ? "border-selected ring-2 ring-selected/25" : "border-strong",
               )}
             />
           </div>
 
           {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+            <div className="rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
               {error}
             </div>
           )}
@@ -475,7 +471,7 @@ export function AssignTaskModal({
               type="button"
               disabled={submitting}
               onClick={onClose}
-              className="rounded-lg border border-line px-3 py-1.5 text-xs text-fg-3 transition-colors hover:bg-elevated hover:text-fg"
+              className="rounded-lg border border-strong bg-action-secondary px-3 py-1.5 text-xs text-action-on-secondary transition-colors hover:bg-action-secondary-hover"
             >
               取消
             </button>
@@ -483,7 +479,7 @@ export function AssignTaskModal({
               type="button"
               disabled={!canSubmit}
               onClick={() => void handleSubmit()}
-              className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-lg bg-action-primary px-3.5 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:cursor-not-allowed disabled:opacity-40"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
               <span>{isHandoff ? "确认转交" : "后台派发"}</span>
