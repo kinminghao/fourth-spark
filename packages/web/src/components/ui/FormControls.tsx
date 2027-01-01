@@ -29,7 +29,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         className={clsx(
-          "min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-5 focus:outline-none",
+          "min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-4 focus:outline-none",
           inputClassName,
         )}
       />
@@ -38,7 +38,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
           type="button"
           onClick={() => onChange("")}
           aria-label="清空搜索"
-          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-fg-4 transition-colors hover:bg-elevated hover:text-fg"
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-fg-4 transition-colors hover:bg-surface-hover hover:text-fg"
         >
           <X className="h-3 w-3" />
         </button>
@@ -54,7 +54,10 @@ export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLIn
   return (
     <input
       ref={ref}
-      className={clsx("fs-input w-full px-3 py-1.5 text-sm placeholder:text-fg-5 disabled:opacity-50", className)}
+      className={clsx(
+        "fs-input w-full px-3 py-1.5 text-sm placeholder:text-fg-4 disabled:border-default disabled:bg-action-disabled disabled:text-text-disabled",
+        className,
+      )}
       {...props}
     />
   )
@@ -67,7 +70,10 @@ export const SelectInput = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HT
   return (
     <select
       ref={ref}
-      className={clsx("fs-input w-full px-2.5 py-1.5 text-xs disabled:opacity-50", className)}
+      className={clsx(
+        "fs-input w-full px-2.5 py-1.5 text-xs disabled:border-default disabled:bg-action-disabled disabled:text-text-disabled",
+        className,
+      )}
       {...props}
     />
   )
@@ -79,7 +85,7 @@ export const TextAreaInput = forwardRef<HTMLTextAreaElement, TextareaHTMLAttribu
       <textarea
         ref={ref}
         className={clsx(
-          "fs-input w-full resize-y px-3 py-2 text-sm leading-relaxed placeholder:text-fg-5 disabled:opacity-50",
+          "fs-input w-full resize-y px-3 py-2 text-sm leading-relaxed placeholder:text-fg-4 disabled:border-default disabled:bg-action-disabled disabled:text-text-disabled",
           className,
         )}
         {...props}

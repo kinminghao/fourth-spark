@@ -6,22 +6,22 @@ export type ButtonSize = "xs" | "sm" | "md"
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-blue-600 text-white shadow-xs hover:bg-blue-500 active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
+    "bg-action-primary text-action-on-primary shadow-xs hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98] disabled:bg-action-disabled disabled:text-text-disabled disabled:shadow-none disabled:active:scale-100",
   secondary:
-    "border border-line bg-base/90 text-fg-2 shadow-2xs hover:border-line-hard hover:bg-elevated/70 hover:text-fg active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
+    "border border-strong bg-action-secondary text-action-on-secondary shadow-2xs hover:bg-action-secondary-hover active:bg-action-secondary-pressed active:scale-[0.98] disabled:border-default disabled:bg-action-disabled disabled:text-text-disabled disabled:active:scale-100",
   ghost:
-    "text-fg-4 hover:bg-elevated/80 hover:text-fg active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
-  tint: "border border-blue-500/25 bg-blue-500/10 text-accent hover:border-blue-500/40 hover:bg-blue-500/15 active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
+    "text-fg-4 hover:bg-surface-hover hover:text-fg active:bg-surface-pressed active:scale-[0.98] disabled:text-text-disabled disabled:opacity-60 disabled:active:scale-100",
+  tint: "border border-selected/45 bg-brand-tint text-selected hover:border-selected hover:bg-brand-tint/85 active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
   danger:
-    "border border-red-500/30 bg-red-500/10 text-danger hover:border-red-500/50 hover:bg-red-500/15 active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
+    "border border-status-error-border/55 bg-status-error-bg text-status-error-fg hover:border-status-error-border active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
   dangerGhost:
-    "text-fg-4 hover:bg-red-500/10 hover:text-danger active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
+    "text-fg-4 hover:bg-status-error-bg hover:text-status-error-fg active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
   xs: "h-6 gap-1 rounded-md px-2 text-[11px]",
-  sm: "h-7 gap-1.5 rounded-lg px-2.5 text-xs",
-  md: "h-8 gap-1.5 rounded-lg px-3.5 text-xs",
+  sm: "h-7 gap-1.5 rounded-[7px] px-2.5 text-xs",
+  md: "h-8 gap-1.5 rounded-[7px] px-3.5 text-xs",
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -34,7 +34,7 @@ export function Button({ variant = "secondary", size = "sm", className, type = "
     <button
       type={type}
       className={clsx(
-        "inline-flex shrink-0 items-center justify-center font-medium transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none disabled:cursor-not-allowed",
+        "inline-flex shrink-0 items-center justify-center font-medium transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action-focus-ring disabled:cursor-not-allowed",
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,
@@ -53,8 +53,8 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 
 const ICON_SIZE_CLASSES: Record<"xs" | "sm" | "md", string> = {
   xs: "h-6 w-6 rounded-md",
-  sm: "h-7 w-7 rounded-lg",
-  md: "h-8 w-8 rounded-lg",
+  sm: "h-7 w-7 rounded-[7px]",
+  md: "h-8 w-8 rounded-[7px]",
 }
 
 export function IconButton({
@@ -69,9 +69,9 @@ export function IconButton({
     <button
       type={type}
       className={clsx(
-        "inline-flex shrink-0 items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-40",
+        "inline-flex shrink-0 items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action-focus-ring disabled:cursor-not-allowed disabled:opacity-40",
         ICON_SIZE_CLASSES[size],
-        active ? "bg-blue-500/12 text-accent ring-1 ring-inset ring-blue-500/25" : VARIANT_CLASSES[variant],
+        active ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/45" : VARIANT_CLASSES[variant],
         className,
       )}
       {...props}

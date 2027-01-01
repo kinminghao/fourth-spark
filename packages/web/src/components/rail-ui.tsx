@@ -20,14 +20,14 @@ export function railRowClass({
   tone?: RailTone
 }): string {
   return clsx(
-    "relative flex h-10 w-full items-center rounded-lg px-1 transition-colors duration-150",
+    "relative flex h-10 w-full items-center rounded-[7px] px-1 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-action-focus-ring",
     active
       ? tone === "violet"
-        ? "bg-violet-500/12 text-violet-400"
-        : "bg-blue-500/12 text-blue-500"
+        ? "bg-status-running-bg text-status-running-fg"
+        : "bg-brand-tint text-selected"
       : focused
-        ? "bg-elevated/90 text-fg"
-        : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+        ? "bg-surface-hover text-fg"
+        : "text-fg-4 hover:bg-surface-hover/80 hover:text-fg-2",
   )
 }
 
@@ -45,9 +45,14 @@ export function railIconBoxClass({
   tone?: RailTone
 }): string {
   return clsx(
-    "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+    "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
     dockIconScale(dockIndex, active ? dockIndex : hoveredIndex),
-    focused && (active ? (tone === "violet" ? "bg-violet-500/15" : "bg-blue-500/15") : "bg-base/70 shadow-xs"),
+    focused &&
+      (active
+        ? tone === "violet"
+          ? "bg-status-running-bg ring-1 ring-inset ring-status-running-border/35"
+          : "bg-brand-tint ring-1 ring-inset ring-selected/35"
+        : "bg-surface-canvas/80 shadow-xs"),
   )
 }
 
@@ -83,8 +88,8 @@ export function RailLabel({
           "truncate text-xs leading-tight transition-colors duration-150",
           highlight
             ? tone === "violet"
-              ? "font-semibold text-violet-400"
-              : "font-semibold text-blue-500"
+              ? "font-semibold text-status-running-fg"
+              : "font-semibold text-selected"
             : focused
               ? "font-semibold text-fg"
               : "font-medium text-fg-2",

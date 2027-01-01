@@ -30,7 +30,7 @@ export function PreviewPage() {
   }, [])
 
   useEffect(() => {
-    document.title = parsed ? `${parsed.file.name} — Fourth Spark` : "文件预览 — Fourth Spark"
+    document.title = parsed ? `${parsed.file.name} — Vianes` : "文件预览 — Vianes"
   }, [parsed])
 
   const ThemeIcon = themePreference === "light" ? Sun : themePreference === "dark" ? Moon : Monitor
@@ -68,7 +68,7 @@ export function PreviewPage() {
             onClick={cycleTheme}
             title={`切换主题（当前：${themeLabel}）`}
             aria-label={`切换主题（当前：${themeLabel}）`}
-            className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/40 hover:text-fg"
+            className="flex items-center gap-1 rounded-[7px] border border-strong bg-action-secondary px-2 py-1 text-[11px] text-action-on-secondary transition-colors hover:border-focus hover:bg-action-secondary-hover"
           >
             <ThemeIcon className="h-3 w-3" />
             <span>{themeLabel}</span>
@@ -77,7 +77,7 @@ export function PreviewPage() {
             href={file.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/40 hover:text-fg"
+            className="flex items-center gap-1 rounded-[7px] border border-strong bg-action-secondary px-2 py-1 text-[11px] text-action-on-secondary transition-colors hover:border-focus hover:bg-action-secondary-hover"
           >
             <span>查看原文</span>
             <ExternalLink className="h-3 w-3" />

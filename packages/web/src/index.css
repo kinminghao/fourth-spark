@@ -1,21 +1,19 @@
 @import "tailwindcss";
+@import "./styles/vianes-fonts.css";
+@import "./styles/vianes-tokens.css";
 
 /*
- * Fourth Spark — semantic theme layer (Linear / macOS frosted glass aesthetic).
+ * Vianes — semantic theme bridge & shared workbench surfaces.
  * Tailwind v4 CSS-first config; no tailwind.config.js / postcss.config.js.
  *
- * All structural and semantic accent colors go through --t-* CSS custom
- * properties so surfaces, text, borders, and status indicators stay crisp
- * and WCAG-readable in both light and dark modes.
+ * All legacy --t-* tokens map directly onto Vianes Brand Assets v1.0.0 semantic
+ * CSS custom properties (packages/web/src/styles/vianes-tokens.css) so existing
+ * views and newly migrated Vianes components stay WCAG-compliant across light,
+ * system-dark, and explicit dark modes.
  */
 
-/* ── Tailwind v4 design tokens ─────────────────────────────────────────── */
-@theme {
-  --font-sans:
-    "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
-  --font-mono:
-    "JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
+/* ── Legacy Tailwind v4 token bridge (maps --t-* → Vianes semantics) ────── */
+@theme inline {
   /* Surfaces */
   --color-base: var(--t-base);
   --color-surface: var(--t-surface);
@@ -43,182 +41,128 @@
   --color-purple: var(--t-purple);
 }
 
-/* ── Light palette (default) ───────────────────────────────────────────── */
+/* ── Shared Vianes-mapped semantic bridge (Light default) ───────────────── */
 :root {
-  color-scheme: light;
-
   /* iOS Dynamic Island / notch / home indicator safe areas */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
-  --t-base: #ffffff;
-  --t-surface: #f7f7f9;
-  --t-elevated: #ececf0;
-  --t-term: #fafafa;
-  --t-line: #e4e4e8;
-  --t-line-hard: #d1d1d8;
+  --t-base: var(--surface-canvas);
+  --t-surface: var(--surface-panel);
+  --t-elevated: var(--surface-hover);
+  --t-term: var(--surface-code);
+  --t-line: var(--border-default);
+  --t-line-hard: var(--border-strong);
 
-  --t-fg: #141418;
-  --t-fg-2: #36363e;
-  --t-fg-3: #52525b;
-  --t-fg-4: #6e6e78;
-  --t-fg-5: #8e8e98;
-  --t-fg-6: #b8b8c2;
+  --t-fg: var(--text-primary);
+  --t-fg-2: var(--text-secondary);
+  --t-fg-3: var(--text-muted);
+  --t-fg-4: var(--text-muted);
+  --t-fg-5: var(--text-disabled);
+  --t-fg-6: var(--color-neutral-300);
 
-  /* Semantic accents — light mode (high readability) */
-  --t-accent: #2563eb;
-  --t-accent-solid: #2563eb;
-  --t-success: #059669;
-  --t-warn: #d97706;
-  --t-danger: #dc2626;
-  --t-purple: #7c3aed;
+  /* Semantic accents — auto-resolved from Vianes tokens */
+  --t-accent: var(--text-link);
+  --t-accent-solid: var(--action-primary);
+  --t-success: var(--status-success-foreground);
+  --t-warn: var(--status-warning-foreground);
+  --t-danger: var(--status-error-foreground);
+  --t-purple: var(--status-running-foreground);
 
-  /* Shadows & glass */
-  --t-glass-bg: rgba(247, 247, 249, 0.88);
-  --t-glass-base: rgba(255, 255, 255, 0.86);
-  --t-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
-  --t-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
-  --t-shadow-card-hover: 0 8px 24px -8px rgba(15, 23, 42, 0.12), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
-  --t-shadow-popover: 0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 4px 10px -4px rgba(15, 23, 42, 0.08);
-  --t-shadow-modal: 0 24px 64px -12px rgba(15, 23, 42, 0.24), 0 8px 20px -8px rgba(15, 23, 42, 0.1);
-  --t-diff-del: rgba(220, 38, 38, 0.08);
-  --t-diff-add: rgba(5, 150, 105, 0.08);
+  /* Shadows & glass — light */
+  --t-glass-bg: color-mix(in srgb, var(--surface-panel) 88%, transparent);
+  --t-glass-base: color-mix(in srgb, var(--surface-canvas) 88%, transparent);
+  --t-inner-highlight: inset 0 1px 0 color-mix(in srgb, var(--color-neutral-0) 75%, transparent);
+  --t-shadow-card:
+    0 2px 3px color-mix(in srgb, var(--surface-scrim) 3%, transparent),
+    0 1px 1px color-mix(in srgb, var(--surface-scrim) 2%, transparent);
+  --t-shadow-card-hover:
+    0 8px 24px -8px color-mix(in srgb, var(--brand-graphite) 12%, transparent),
+    0 2px 6px -2px color-mix(in srgb, var(--brand-graphite) 5%, transparent);
+  --t-shadow-popover:
+    0 12px 32px -8px color-mix(in srgb, var(--brand-graphite) 16%, transparent),
+    0 4px 10px -4px color-mix(in srgb, var(--brand-graphite) 8%, transparent);
+  --t-shadow-modal:
+    0 24px 64px -12px color-mix(in srgb, var(--brand-graphite) 24%, transparent),
+    0 8px 20px -8px color-mix(in srgb, var(--brand-graphite) 10%, transparent);
+  --t-diff-del: color-mix(in srgb, var(--status-error-border) 10%, transparent);
+  --t-diff-add: color-mix(in srgb, var(--status-success-border) 10%, transparent);
 
-  --t-scrollbar: #d4d4d8;
-  --t-scrollbar-hover: #a1a1aa;
+  --t-scrollbar: var(--color-neutral-300);
+  --t-scrollbar-hover: var(--color-neutral-400);
 
-  --t-hl-comment: #8c8fa1;
-  --t-hl-keyword: #ea76cb;
-  --t-hl-string: #df8e1d;
-  --t-hl-number: #179299;
-  --t-hl-attr: #04a5e5;
-  --t-hl-meta: #d20f39;
-  --t-link: #04a5e5;
+  /* Syntax highlighting & Markdown — WCAG-verified on Vianes canvas & code surfaces */
+  --t-hl-comment: var(--text-muted);
+  --t-hl-keyword: var(--status-running-foreground);
+  --t-hl-string: var(--status-success-foreground);
+  --t-hl-number: var(--text-link);
+  --t-hl-attr: var(--status-info-foreground);
+  --t-hl-meta: var(--status-error-foreground);
+  --t-link: var(--text-link);
 
-  --t-heading: #8839ef;
-  --t-strong: #fe640b;
-  --t-emph: #df8e1d;
-  --t-marker: #1e66f5;
-  --t-th: #8839ef;
-  --t-blockquote: #df8e1d;
-  --t-code-inline: #40a02b;
-  --t-hr: #9ca0b0;
+  --t-heading: var(--text-primary);
+  --t-strong: var(--text-primary);
+  --t-emph: var(--text-secondary);
+  --t-marker: var(--text-link);
+  --t-th: var(--text-primary);
+  --t-blockquote: var(--text-secondary);
+  --t-blockquote-border: var(--border-selected);
+  --t-code-inline: var(--text-selected);
+  --t-hr: var(--border-default);
 }
 
-/* ── Dark palette — system preference ──────────────────────────────────── */
+/* ── Dark elevation & subtle tone adjustments — system preference ───────── */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    color-scheme: dark;
+    --t-elevated: var(--surface-elevated);
+    --t-fg-3: var(--color-neutral-300);
+    --t-fg-6: var(--color-neutral-600);
 
-    --t-base: #09090b;
-    --t-surface: #131316;
-    --t-elevated: #1f1f24;
-    --t-term: #0c0c0f;
-    --t-line: #232329;
-    --t-line-hard: #32323b;
+    --t-glass-bg: color-mix(in srgb, var(--surface-panel) 88%, transparent);
+    --t-glass-base: color-mix(in srgb, var(--surface-canvas) 86%, transparent);
+    --t-inner-highlight: inset 0 1px 0 color-mix(in srgb, var(--color-neutral-0) 5%, transparent);
+    --t-shadow-card: 0 1px 2px color-mix(in srgb, var(--surface-scrim) 30%, transparent);
+    --t-shadow-card-hover:
+      0 12px 30px -10px color-mix(in srgb, var(--surface-scrim) 55%, transparent),
+      0 0 0 1px color-mix(in srgb, var(--action-primary) 18%, transparent);
+    --t-shadow-popover:
+      0 16px 40px -8px color-mix(in srgb, var(--surface-scrim) 60%, transparent),
+      0 4px 12px -4px color-mix(in srgb, var(--surface-scrim) 35%, transparent);
+    --t-shadow-modal:
+      0 28px 72px -12px color-mix(in srgb, var(--surface-scrim) 72%, transparent),
+      0 0 0 1px color-mix(in srgb, var(--color-neutral-0) 6%, transparent);
+    --t-diff-del: color-mix(in srgb, var(--status-error-border) 12%, transparent);
+    --t-diff-add: color-mix(in srgb, var(--status-success-border) 12%, transparent);
 
-    --t-fg: #f4f4f6;
-    --t-fg-2: #d4d4dc;
-    --t-fg-3: #a1a1ad;
-    --t-fg-4: #767683;
-    --t-fg-5: #5c5c68;
-    --t-fg-6: #45454f;
-
-    /* Semantic accents — dark mode (luminous & legible) */
-    --t-accent: #60a5fa;
-    --t-accent-solid: #3b82f6;
-    --t-success: #34d399;
-    --t-warn: #fbbf24;
-    --t-danger: #f87171;
-    --t-purple: #c084fc;
-
-    /* Shadows & glass */
-    --t-glass-bg: rgba(19, 19, 22, 0.88);
-    --t-glass-base: rgba(9, 9, 11, 0.84);
-    --t-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-    --t-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
-    --t-shadow-card-hover: 0 12px 30px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(59, 130, 246, 0.14);
-    --t-shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.6), 0 4px 12px -4px rgba(0, 0, 0, 0.35);
-    --t-shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
-    --t-diff-del: rgba(248, 113, 113, 0.09);
-    --t-diff-add: rgba(52, 211, 153, 0.09);
-
-    --t-scrollbar: #32323b;
-    --t-scrollbar-hover: #4e4e5a;
-
-    --t-hl-comment: #7f849c;
-    --t-hl-keyword: #f5c2e7;
-    --t-hl-string: #f9e2af;
-    --t-hl-number: #94e2d5;
-    --t-hl-attr: #89dceb;
-    --t-hl-meta: #f38ba8;
-    --t-link: #89dceb;
-
-    --t-heading: #cba6f7;
-    --t-strong: #fab387;
-    --t-emph: #f9e2af;
-    --t-marker: #89b4fa;
-    --t-th: #cba6f7;
-    --t-blockquote: #f9e2af;
-    --t-code-inline: #a6e3a1;
-    --t-hr: #32323b;
+    --t-scrollbar: var(--color-neutral-700);
+    --t-scrollbar-hover: var(--color-neutral-600);
   }
 }
 
-/* ── Dark palette — explicit override ──────────────────────────────────── */
+/* ── Dark elevation & subtle tone adjustments — explicit override ───────── */
 [data-theme="dark"] {
-  color-scheme: dark;
+  --t-elevated: var(--surface-elevated);
+  --t-fg-3: var(--color-neutral-300);
+  --t-fg-6: var(--color-neutral-600);
 
-  --t-base: #09090b;
-  --t-surface: #131316;
-  --t-elevated: #1f1f24;
-  --t-term: #0c0c0f;
-  --t-line: #232329;
-  --t-line-hard: #32323b;
+  --t-glass-bg: color-mix(in srgb, var(--surface-panel) 88%, transparent);
+  --t-glass-base: color-mix(in srgb, var(--surface-canvas) 86%, transparent);
+  --t-inner-highlight: inset 0 1px 0 color-mix(in srgb, var(--color-neutral-0) 5%, transparent);
+  --t-shadow-card: 0 1px 2px color-mix(in srgb, var(--surface-scrim) 30%, transparent);
+  --t-shadow-card-hover:
+    0 12px 30px -10px color-mix(in srgb, var(--surface-scrim) 55%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--action-primary) 18%, transparent);
+  --t-shadow-popover:
+    0 16px 40px -8px color-mix(in srgb, var(--surface-scrim) 60%, transparent),
+    0 4px 12px -4px color-mix(in srgb, var(--surface-scrim) 35%, transparent);
+  --t-shadow-modal:
+    0 28px 72px -12px color-mix(in srgb, var(--surface-scrim) 72%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--color-neutral-0) 6%, transparent);
+  --t-diff-del: color-mix(in srgb, var(--status-error-border) 12%, transparent);
+  --t-diff-add: color-mix(in srgb, var(--status-success-border) 12%, transparent);
 
-  --t-fg: #f4f4f6;
-  --t-fg-2: #d4d4dc;
-  --t-fg-3: #a1a1ad;
-  --t-fg-4: #767683;
-  --t-fg-5: #5c5c68;
-  --t-fg-6: #45454f;
-
-  --t-accent: #60a5fa;
-  --t-accent-solid: #3b82f6;
-  --t-success: #34d399;
-  --t-warn: #fbbf24;
-  --t-danger: #f87171;
-  --t-purple: #c084fc;
-
-  --t-glass-bg: rgba(19, 19, 22, 0.88);
-  --t-glass-base: rgba(9, 9, 11, 0.84);
-  --t-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --t-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --t-shadow-card-hover: 0 12px 30px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(59, 130, 246, 0.14);
-  --t-shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.6), 0 4px 12px -4px rgba(0, 0, 0, 0.35);
-  --t-shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
-  --t-diff-del: rgba(248, 113, 113, 0.09);
-  --t-diff-add: rgba(52, 211, 153, 0.09);
-
-  --t-scrollbar: #32323b;
-  --t-scrollbar-hover: #4e4e5a;
-
-  --t-hl-comment: #7f849c;
-  --t-hl-keyword: #f5c2e7;
-  --t-hl-string: #f9e2af;
-  --t-hl-number: #94e2d5;
-  --t-hl-attr: #89dceb;
-  --t-hl-meta: #f38ba8;
-  --t-link: #89dceb;
-
-  --t-heading: #cba6f7;
-  --t-strong: #fab387;
-  --t-emph: #f9e2af;
-  --t-marker: #89b4fa;
-  --t-th: #cba6f7;
-  --t-blockquote: #f9e2af;
-  --t-code-inline: #a6e3a1;
-  --t-hr: #32323b;
+  --t-scrollbar: var(--color-neutral-700);
+  --t-scrollbar-hover: var(--color-neutral-600);
 }
 
 /* ── Base element styles ───────────────────────────────────────────────── */
@@ -237,12 +181,12 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  background-color: var(--color-base);
-  color: var(--color-fg);
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
 }
 
 ::selection {
-  background-color: rgba(59, 130, 246, 0.22);
+  background-color: color-mix(in srgb, var(--action-primary) 22%, transparent);
 }
 
 /* ── Shared Design System Surfaces & Utilities ─────────────────────────── */
@@ -269,13 +213,13 @@ body {
 
 .fs-card {
   background-color: var(--color-surface);
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--border-default);
   box-shadow: var(--t-shadow-card), var(--t-inner-highlight);
 }
 
 .fs-card-interactive {
   background-color: var(--color-surface);
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--border-default);
   box-shadow: var(--t-shadow-card), var(--t-inner-highlight);
   transition:
     border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -285,7 +229,7 @@ body {
 }
 
 .fs-card-interactive:hover {
-  border-color: rgba(59, 130, 246, 0.38);
+  border-color: color-mix(in srgb, var(--action-primary) 42%, transparent);
   box-shadow: var(--t-shadow-card-hover), var(--t-inner-highlight);
   transform: translateY(-1px);
 }
@@ -294,7 +238,7 @@ body {
   background-color: var(--t-glass-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--border-default);
   box-shadow: var(--t-shadow-popover), var(--t-inner-highlight);
   animation: fs-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -303,7 +247,7 @@ body {
   background-color: var(--t-glass-bg);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--border-default);
   box-shadow: var(--t-shadow-modal), var(--t-inner-highlight);
   animation: fs-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -317,10 +261,11 @@ body {
 }
 
 .fs-input {
-  border: 1px solid var(--color-line);
-  background-color: var(--color-base);
-  color: var(--color-fg);
-  border-radius: 0.5rem;
+  border: 1px solid var(--component-input-border);
+  background-color: var(--component-input-background);
+  color: var(--component-input-text);
+  border-radius: var(--vianes-radius-md);
+  box-shadow: var(--vianes-shadow-input);
   transition:
     border-color 150ms ease,
     box-shadow 150ms ease,
@@ -328,14 +273,14 @@ body {
 }
 
 .fs-input:hover:not(:disabled) {
-  border-color: var(--color-line-hard);
+  border-color: var(--component-input-hover);
 }
 
 .fs-input:focus,
 .fs-input:focus-within {
   outline: none;
-  border-color: rgba(59, 130, 246, 0.7);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+  border-color: var(--component-input-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--action-primary) 18%, transparent);
 }
 
 /* ── Scrollbar ─────────────────────────────────────────────────────────── */
@@ -422,9 +367,10 @@ body {
 .markdown-body h3,
 .markdown-body h4 {
   margin: 1rem 0 0.5rem;
+  font-family: var(--font-display);
   font-weight: 600;
   line-height: 1.35;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: var(--t-heading);
 }
 
@@ -442,10 +388,10 @@ body {
 
 .markdown-body blockquote {
   margin: 0 0 0.75rem;
-  padding: 0.4rem 0.85rem;
-  border-left: 3px solid var(--t-blockquote);
+  padding: 0.45rem 0.85rem;
+  border-left: 3px solid var(--t-blockquote-border);
   border-radius: 0 0.5rem 0.5rem 0;
-  background-color: color-mix(in srgb, var(--t-blockquote) 7%, transparent);
+  background-color: var(--surface-panel);
   color: var(--t-blockquote);
 }
 
@@ -459,8 +405,8 @@ body {
 }
 
 .markdown-body :not(pre) > code {
-  background-color: var(--color-elevated);
-  border: 1px solid var(--color-line);
+  background-color: var(--surface-selected);
+  border: 1px solid var(--border-default);
   padding: 0.1rem 0.35rem;
   border-radius: 0.375rem;
   color: var(--t-code-inline);
@@ -469,9 +415,9 @@ body {
 .markdown-body pre {
   margin: 0 0 0.75rem;
   padding: 0.85rem 1rem;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: 0.75rem;
+  background-color: var(--surface-code);
+  border: 1px solid var(--border-default);
+  border-radius: var(--vianes-radius-lg);
   box-shadow: var(--t-shadow-card);
   overflow-x: auto;
 }
@@ -486,9 +432,9 @@ body {
 /* ── Mermaid diagram block (MermaidBlock component) ───────────────────── */
 .md-mermaid-card {
   margin: 0 0 0.85rem;
-  border: 1px solid var(--color-line);
-  border-radius: 0.75rem;
-  background-color: var(--color-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--vianes-radius-lg);
+  background-color: var(--surface-panel);
   box-shadow: var(--t-shadow-card);
   overflow: hidden;
 }
@@ -499,7 +445,7 @@ body {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.4rem 0.75rem;
-  border-bottom: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--border-default);
   background-color: var(--color-elevated);
 }
 
@@ -523,14 +469,14 @@ body {
 
 .md-mermaid-btn:hover {
   color: var(--t-fg);
-  border-color: var(--color-line);
-  background-color: var(--color-surface);
+  border-color: var(--border-default);
+  background-color: var(--surface-panel);
 }
 
 .md-mermaid-body {
   padding: 1rem;
   overflow-x: auto;
-  background-color: var(--color-base);
+  background-color: var(--surface-canvas);
 }
 
 .md-mermaid-svg {
@@ -568,9 +514,9 @@ body {
   gap: 0.3rem;
   margin-bottom: 0.4rem;
   padding: 0.2rem 0.55rem;
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--border-default);
   border-radius: 0.5rem;
-  background: var(--color-surface);
+  background: var(--surface-panel);
   color: var(--t-fg-4);
   font-size: 0.7rem;
   font-family: var(--font-mono);
@@ -583,15 +529,15 @@ body {
 
 .md-table-toggle:hover {
   color: var(--t-fg-2);
-  border-color: var(--color-line-hard);
+  border-color: var(--border-strong);
   background: var(--color-elevated);
 }
 
 .md-table-scroll {
   overflow-x: auto;
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--border-default);
   border-radius: 0.625rem;
-  background-color: var(--color-base);
+  background-color: var(--surface-canvas);
 }
 
 /* ── Fit mode: table constrained to container ─────────────────────────── */
@@ -618,8 +564,8 @@ body {
 
 .markdown-body th,
 .markdown-body td {
-  border-bottom: 1px solid var(--color-line);
-  border-right: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--border-default);
+  border-right: 1px solid var(--border-default);
   padding: 0.5rem 0.75rem;
   text-align: left;
   white-space: nowrap;
@@ -648,15 +594,15 @@ body {
 }
 
 .markdown-body th {
-  background-color: var(--color-surface);
+  background-color: var(--surface-panel);
   font-weight: 600;
   color: var(--t-th);
 }
 
 .markdown-body th.fs-annotatable-cell-draft,
 .markdown-body td.fs-annotatable-cell-draft {
-  background-color: rgba(59, 130, 246, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.4);
+  background-color: color-mix(in srgb, var(--action-primary) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action-primary) 45%, transparent);
 }
 
 .markdown-body th.fs-annotatable-cell-sent,
@@ -869,7 +815,7 @@ body {
 @keyframes highlight-flash {
   0%,
   15% {
-    outline: 2px solid var(--color-blue-500, #3b82f6);
+    outline: 2px solid var(--action-primary);
     outline-offset: 2px;
     border-radius: 8px;
   }
