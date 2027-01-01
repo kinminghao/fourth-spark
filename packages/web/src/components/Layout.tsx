@@ -1068,7 +1068,7 @@ function DesktopIconRail({
         className={clsx(
           "absolute inset-y-0 left-0 flex flex-col border-r border-line px-1 py-2 transition-[width,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           expanded
-            ? "w-[192px] bg-surface/95 shadow-[8px_0_28px_-6px_rgba(0,0,0,0.28)] backdrop-blur-md"
+            ? "w-[192px] bg-surface/95 shadow-[8px_0_28px_-6px_color-mix(in_srgb,var(--surface-scrim)_28%,transparent)] backdrop-blur-md"
             : "w-12 bg-surface",
         )}
       >
