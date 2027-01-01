@@ -1674,9 +1674,9 @@ export function generateOpenApiSpec(): import("openapi3-ts/oas31").OpenAPIObject
   return generator.generateDocument({
     openapi: "3.1.0",
     info: {
-      title: "Fourth Spark API",
+      title: "Vianes API",
       version: "1.0.0",
-      description: "AI coding agent management platform — manage repos, sessions, issues, and more",
+      description: "Vianes multi-runtime AI coding agent workbench API — manage repos, sessions, issues, and more",
     },
     tags: [
       { name: "Health", description: "Server and repo health checks" },

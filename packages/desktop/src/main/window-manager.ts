@@ -78,11 +78,11 @@ export class WindowManager {
     this.installPermissionHandler()
 
     const bounds = this.resolveInitialBounds()
-    const backgroundColor = nativeTheme.shouldUseDarkColors ? "#09090b" : "#ffffff"
+    const backgroundColor = nativeTheme.shouldUseDarkColors ? "#17181C" : "#FFFFFF"
     const windowIcon = this.resolveWindowIconPath()
 
     const win = new BrowserWindow({
-      title: "Fourth Spark",
+      title: "Vianes",
       width: bounds.width,
       height: bounds.height,
       ...(bounds.x !== undefined ? { x: bounds.x } : {}),
@@ -147,8 +147,8 @@ export class WindowManager {
         ) {
           this.trayHiddenNotified = true
           new Notification({
-            title: "Fourth Spark",
-            body: "Fourth Spark 已最小化到系统托盘继续运行。",
+            title: "Vianes",
+            body: "Vianes 已最小化到系统托盘继续运行。",
           }).show()
         }
       }

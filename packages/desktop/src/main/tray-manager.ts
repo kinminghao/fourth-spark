@@ -61,7 +61,7 @@ export class TrayManager {
         image.setTemplateImage(true)
       }
       const tray = new Tray(image)
-      tray.setToolTip(`Fourth Spark v${this.appVersion}`)
+      tray.setToolTip(`Vianes v${this.appVersion}`)
       tray.on("click", () => {
         if (process.platform !== "darwin") {
           this.actions.showWindow()
@@ -184,7 +184,7 @@ export class TrayManager {
         : []),
       { type: "separator" },
       {
-        label: "完全退出 Fourth Spark",
+        label: "完全退出 Vianes",
         click: () => this.actions.quitApp(),
       },
     ])
@@ -225,7 +225,7 @@ export class TrayManager {
 }
 
 function formatTrayStatusLabel(appVersion: string, snapshot: EngineStatusSnapshot): string {
-  const ver = `Fourth Spark v${appVersion}`
+  const ver = `Vianes v${appVersion}`
   if (snapshot.mode === "remote") {
     if (snapshot.state === "ready" && snapshot.ready) {
       return `${ver} · 远程 (${snapshot.ready.host}:${snapshot.ready.port})`
