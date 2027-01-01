@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { AcpProcess } from "../../../../src/runtimes/antigravity/acp-process"
+import { AcpError, AcpProcess } from "../../../../src/runtimes/antigravity/acp-process"
 
 const FAKE_SERVER = String.raw`
 let buffer = ""
@@ -128,5 +128,60 @@ describe("AcpProcess", () => {
     expect(requests[0].method).toBe("session/request_permission")
 
     proc.kill()
+  })
+
+  test("timeout rejects with AcpError(-32001) including timeoutMs and stderrTail", async () => {
+    dir = mkdtempSync(join(tmpdir(), "acp-process-timeout-"))
+    const script = join(dir, "fake-acp-hang.ts")
+    writeFileSync(
+      script,
+      `
+const decoder = new TextDecoder()
+let buffer = ""
+for await (const chunk of Bun.stdin.stream()) {
+  buffer += decoder.decode(chunk, { stream: true })
+  let boundary = buffer.indexOf("\\n")
+  while (boundary >= 0) {
+    const line = buffer.slice(0, boundary)
+    buffer = buffer.slice(boundary + 1)
+    boundary = buffer.indexOf("\\n")
+    if (!line.trim()) continue
+    const msg = JSON.parse(line)
+    if (msg.method === "session/new") {
+      process.stderr.write("dial tcp 100.127.174.242:443: i/o timeout\\n")
+    }
+  }
+}
+`,
+    )
+
+    const proc = new AcpProcess({
+      cwd: dir,
+      binary: process.execPath,
+      args: [script],
+    })
+
+    await proc.start()
+    try {
+      let caught: unknown
+      try {
+        await proc.request("session/new", { cwd: dir, mcpServers: [] }, 180)
+      } catch (err) {
+        caught = err
+      }
+      expect(caught).toBeInstanceOf(AcpError)
+      const acpErr = caught as AcpError
+      expect(acpErr.code).toBe(-32001)
+      expect(acpErr.message).toContain("180ms")
+      expect(acpErr.message).toContain("session/new")
+      expect(acpErr.message).toContain("dial tcp 100.127.174.242:443: i/o timeout")
+      expect(acpErr.data).toMatchObject({
+        method: "session/new",
+        timeoutMs: 180,
+        stderrTail: expect.stringContaining("dial tcp 100.127.174.242:443: i/o timeout"),
+      })
+    } finally {
+      proc.kill()
+    }
   })
 })

@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import {
   type DesktopEventEnvelope,
@@ -22,7 +22,7 @@ import type {
 import { DEFAULT_PREFERRED_PORT, getDesktopDataDir } from "./desktop-config"
 import { pickLocalPort } from "./port-picker"
 import { type ProbedLocalInstance, probeExistingLocalInstance } from "./runtime-probe"
-import { appendDockerBinaryPaths, resolveShellPath } from "./shell-path"
+import { appendDockerBinaryPaths, type ResolvedShellEnv, resolveShellEnv } from "./shell-path"
 
 export const MAX_STDERR_TAIL_LINES = 80
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 12_000
@@ -52,6 +52,7 @@ export interface LocalSidecarAdapterOptions {
   sigkillTimeoutMs?: number
   /** Dependency injection hooks for headless unit tests. */
   resolvePathFn?: () => Promise<string>
+  resolveShellEnvFn?: () => Promise<ResolvedShellEnv>
   pickPortFn?: (preferredPort: number) => Promise<number>
   probeExistingFn?: (dataDir: string) => Promise<ProbedLocalInstance | null>
   spawnFn?: typeof spawn
@@ -284,10 +285,8 @@ export class LocalSidecarAdapter implements EngineAdapter {
     }
 
     const preferredPort = startOptions.preferredPort ?? DEFAULT_PREFERRED_PORT
-    const [resolvedPath, chosenPort] = await Promise.all([
-      this.options.resolvePathFn
-        ? this.options.resolvePathFn()
-        : resolveShellPath({ env: baseEnv, platform: this.options.platform }),
+    const [shellEnv, chosenPort] = await Promise.all([
+      this.resolveSidecarShellEnv(baseEnv),
       this.options.pickPortFn ? this.options.pickPortFn(preferredPort) : pickLocalPort({ preferredPort }),
     ])
     // P1-2: Never spawn an orphan sidecar if stop() or a newer start() preempted us during async setup
@@ -308,10 +307,17 @@ export class LocalSidecarAdapter implements EngineAdapter {
 
     const spawnEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
-      PATH: resolvedPath,
+      ...shellEnv.env,
+      PATH: shellEnv.path,
       FOURTH_SPARK_DATA_DIR: dataDir,
       FOURTH_SPARK_MANAGED_BY_DESKTOP: "1",
       FOURTH_SPARK_NO_UPDATE_CHECK: "1",
+    }
+
+    try {
+      mkdirSync(dataDir, { recursive: true })
+    } catch {
+      // Allow custom spawnFn tests with virtual paths to proceed; real spawn surfaces ENOENT if invalid
     }
 
     const spawnFn = this.options.spawnFn ?? spawn
@@ -335,6 +341,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
       let child: ChildProcess
       try {
         child = spawnFn(sidecar.command, args, {
+          cwd: dataDir,
           stdio: ["pipe", "pipe", "pipe"],
           env: spawnEnv,
           windowsHide: true,
@@ -643,12 +650,10 @@ export class LocalSidecarAdapter implements EngineAdapter {
       throw createLocalEngineError(error)
     }
 
-    const basePath = this.options.resolvePathFn
-      ? await this.options.resolvePathFn()
-      : await resolveShellPath({ env: baseEnv, platform: this.options.platform })
+    const shellEnv = await this.resolveSidecarShellEnv(baseEnv)
     assertNotAborted()
 
-    const dockerPath = appendDockerBinaryPaths(basePath, {
+    const dockerPath = appendDockerBinaryPaths(shellEnv.path, {
       homeDir: baseEnv.HOME,
       platform: this.options.platform,
     })
@@ -656,10 +661,17 @@ export class LocalSidecarAdapter implements EngineAdapter {
     const args = [...sidecar.argsPrefix, "db", "migrate-from-docker", "--json", "--data-dir", dataDir]
     const spawnEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
+      ...shellEnv.env,
       PATH: dockerPath,
       FOURTH_SPARK_DATA_DIR: dataDir,
       FOURTH_SPARK_MANAGED_BY_DESKTOP: "1",
       FOURTH_SPARK_NO_UPDATE_CHECK: "1",
+    }
+
+    try {
+      mkdirSync(dataDir, { recursive: true })
+    } catch {
+      // ignore for virtual paths in tests
     }
 
     const spawnFn = this.options.spawnFn ?? spawn
@@ -688,6 +700,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
       try {
         // Keep stdin open ("pipe") so the sidecar's desktop EOF watchdog only fires on stop()/crash
         child = spawnFn(sidecar.command, args, {
+          cwd: dataDir,
           stdio: ["pipe", "pipe", "pipe"],
           env: spawnEnv,
           windowsHide: true,
@@ -901,6 +914,19 @@ export class LocalSidecarAdapter implements EngineAdapter {
       ...(tail.length > 0 ? { stderrTail: tail } : {}),
       ...(existingInstanceUrl ? { existingInstanceUrl } : {}),
     }
+  }
+
+  private async resolveSidecarShellEnv(baseEnv: Record<string, string | undefined>): Promise<ResolvedShellEnv> {
+    if (this.options.resolveShellEnvFn) {
+      return this.options.resolveShellEnvFn()
+    }
+    if (this.options.resolvePathFn) {
+      return {
+        path: await this.options.resolvePathFn(),
+        env: {},
+      }
+    }
+    return resolveShellEnv({ env: baseEnv, platform: this.options.platform })
   }
 
   private async probeExisting(dataDir: string): Promise<ProbedLocalInstance | null> {

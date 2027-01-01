@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs"
+import { tmpdir } from "node:os"
 import type { Subprocess } from "bun"
+import { getDataDir } from "../../cli/log-path"
 import { childEnv } from "../../lib/child-env"
 import { logger } from "../../middleware/logger"
 
@@ -48,6 +51,7 @@ export type AgyUsageRunner = (timeoutMs: number) => Promise<AgyUsageCommandOutpu
 
 const USAGE_CACHE_TTL_MS = 30_000
 const DEFAULT_TIMEOUT_MS = 20_000
+const DEFAULT_SIGKILL_GRACE_MS = 2_000
 const AUTH_ERROR_RE =
   /authentication required|not signed in|unauthenticated|please sign in|login required|not logged in/i
 
@@ -190,15 +194,46 @@ export function parseAntigravityUsageOutput(raw: string, fetchedAt = Date.now())
   }
 }
 
-async function runAgyUsageCommand(timeoutMs: number): Promise<AgyUsageCommandOutput> {
+function resolveUsageCwd(): string {
+  const dataDir = getDataDir()
+  return existsSync(dataDir) ? dataDir : tmpdir()
+}
+
+function signalUsageProcess(proc: Subprocess<"ignore", "pipe", "pipe">, signal: "SIGTERM" | "SIGKILL"): void {
+  if (process.platform !== "win32" && typeof proc.pid === "number" && proc.pid > 0) {
+    try {
+      process.kill(-proc.pid, signal)
+      return
+    } catch {
+      // Fall back to direct child signal if process group already exited
+    }
+  }
+  try {
+    proc.kill(signal)
+  } catch {}
+}
+
+export interface RunAgyUsageCommandOptions {
+  sigkillGraceMs?: number
+  cwd?: string
+}
+
+export async function runAgyUsageCommand(
+  timeoutMs: number,
+  options: RunAgyUsageCommandOptions = {},
+): Promise<AgyUsageCommandOutput> {
   const binary = process.env.FOURTH_SPARK_AGY_BIN ?? "agy"
+  const cwd = options.cwd ?? resolveUsageCwd()
+  const sigkillGraceMs = options.sigkillGraceMs ?? DEFAULT_SIGKILL_GRACE_MS
   let proc: Subprocess<"ignore", "pipe", "pipe">
   try {
     proc = Bun.spawn([binary, "usage", "--json"], {
+      cwd,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
       env: childEnv(),
+      detached: process.platform !== "win32",
     }) as Subprocess<"ignore", "pipe", "pipe">
   } catch (err) {
     const code = isRecord(err) && typeof err.code === "string" ? err.code : undefined
@@ -212,11 +247,13 @@ async function runAgyUsageCommand(timeoutMs: number): Promise<AgyUsageCommandOut
   }
 
   let timedOut = false
+  let killTimer: ReturnType<typeof setTimeout> | undefined
   const timer = setTimeout(() => {
     timedOut = true
-    try {
-      proc.kill()
-    } catch {}
+    signalUsageProcess(proc, "SIGTERM")
+    killTimer = setTimeout(() => {
+      signalUsageProcess(proc, "SIGKILL")
+    }, sigkillGraceMs)
   }, timeoutMs)
 
   try {
@@ -226,6 +263,7 @@ async function runAgyUsageCommand(timeoutMs: number): Promise<AgyUsageCommandOut
     return { exitCode, stdout, stderr, timedOut }
   } finally {
     clearTimeout(timer)
+    if (killTimer) clearTimeout(killTimer)
   }
 }
 

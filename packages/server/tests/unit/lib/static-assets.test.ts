@@ -216,4 +216,31 @@ describe("serveStaticRequest", () => {
     expect(internalSymlinkRes?.status).toBe(200)
     expect(await internalSymlinkRes?.text()).toBe("body { color: red; }")
   })
+
+  test("returns 404 for /.well-known and /.well-known/* in both embedded and disk modes", async () => {
+    const dir = makeTempDir("fs-well-known-")
+    const indexPath = join(dir, "index.html")
+    writeFileSync(indexPath, "<!doctype html><div id='root'>spa</div>")
+
+    const embeddedSource = {
+      mode: "embedded" as const,
+      assets: { "/index.html": indexPath },
+    }
+    const diskSource = {
+      mode: "disk" as const,
+      dir,
+      reason: "env" as const,
+    }
+
+    for (const source of [embeddedSource, diskSource]) {
+      for (const pathname of [
+        "/.well-known",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/api/repos/repo-1/mcp/s/sess-1",
+      ]) {
+        const res = await serveStaticRequest(source, pathname)
+        expect(res?.status).toBe(404)
+      }
+    }
+  })
 })

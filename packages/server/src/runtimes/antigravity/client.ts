@@ -114,6 +114,12 @@ export type AntigravityClientOptions = {
   }
   /** Resolve persisted Commander session identity when restoring a session after restart. */
   resolveIsCommander?: (sessionId: string) => Promise<boolean> | boolean
+  /** Override ACP initialize timeout in ms (primarily for unit tests). */
+  initializeTimeoutMs?: number
+  /** Override ACP session/new timeout in ms (primarily for unit tests). */
+  sessionNewTimeoutMs?: number
+  /** Override ACP session/load & session/resume timeout in ms (primarily for unit tests). */
+  sessionLoadTimeoutMs?: number
 }
 
 type PendingPermission = {
@@ -327,16 +333,18 @@ export class AntigravityClient implements RuntimeClient {
     }
     const process = this.createAcpProcess(state, 1, cwd, state.agent)
     state.process = process
+    let mcpServersCount = 0
 
     try {
       const { supportsHttpMcp } = await this.initializeProcess(process)
       const mcpServers = this.buildMcpServers(id, supportsHttpMcp, state.isCommander)
+      mcpServersCount = mcpServers.length
       const result = await this.requestSessionWithMcpFallback(
         process,
         "session/new",
         { cwd },
         mcpServers,
-        SESSION_NEW_TIMEOUT_MS,
+        this.options.sessionNewTimeoutMs ?? SESSION_NEW_TIMEOUT_MS,
       )
       const externalId = readSessionId(result)
       if (!externalId) {
@@ -352,6 +360,20 @@ export class AntigravityClient implements RuntimeClient {
       applySessionConfig(adapter, result)
       return this.toSession(state)
     } catch (err) {
+      const pid = process.pid
+      const stderrTail = process.stderrTail()
+      logger.warn(
+        {
+          sessionId: id,
+          cwd,
+          agent: state.agent,
+          mcpServersCount,
+          pid,
+          stderrTail: stderrTail || undefined,
+          err,
+        },
+        "Antigravity ACP createSession failed",
+      )
       process.kill()
       if (err instanceof AcpError && err.message.startsWith("Failed to start Antigravity CLI")) {
         throw new RuntimeError(RUNTIME_ID, err.message, 503, "")
@@ -362,6 +384,14 @@ export class AntigravityClient implements RuntimeClient {
           "Antigravity CLI is not signed in. Sign in with the official `agy` CLI and retry.",
           401,
           err.message,
+        )
+      }
+      if (err instanceof AcpError && err.code === -32001) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          `Failed to create Antigravity session: ${err.message}. ${ACP_TIMEOUT_DIAGNOSTIC_HINT}`,
+          500,
+          stderrTail,
         )
       }
       if (err instanceof RuntimeError) throw err
@@ -1011,7 +1041,7 @@ export class AntigravityClient implements RuntimeClient {
         },
         clientInfo: { name: "fourth-spark", version: APP_VERSION },
       },
-      INITIALIZE_TIMEOUT_MS,
+      this.options.initializeTimeoutMs ?? INITIALIZE_TIMEOUT_MS,
     )
     const agentCaps = isRecord(result) && isRecord(result.agentCapabilities) ? result.agentCapabilities : null
     const rawMcpCaps = agentCaps ? (agentCaps.mcpCapabilities ?? agentCaps.mcp_capabilities) : null
@@ -1087,11 +1117,14 @@ export class AntigravityClient implements RuntimeClient {
 
     const process = this.createAcpProcess(state, generation, targetCwd)
     state.process = process
+    let mcpServersCount = 0
     let replayAdapter = createSessionState(state.id)
     state.replayingAdapter = replayAdapter
     try {
       const { supportsHttpMcp } = await this.initializeProcess(process)
       const mcpServers = this.buildMcpServers(state.id, supportsHttpMcp, state.isCommander)
+      mcpServersCount = mcpServers.length
+      const loadTimeoutMs = this.options.sessionLoadTimeoutMs ?? SESSION_LOAD_TIMEOUT_MS
       let result: unknown
       let restoreMethod: "load" | "resume" = "load"
       try {
@@ -1100,7 +1133,7 @@ export class AntigravityClient implements RuntimeClient {
           "session/load",
           { sessionId: externalId, cwd: targetCwd },
           mcpServers,
-          SESSION_LOAD_TIMEOUT_MS,
+          loadTimeoutMs,
         )
       } catch (loadErr) {
         // Discard any partial replay notifications received during a failed session/load
@@ -1113,7 +1146,7 @@ export class AntigravityClient implements RuntimeClient {
             "session/resume",
             { sessionId: externalId, cwd: targetCwd },
             mcpServers,
-            SESSION_LOAD_TIMEOUT_MS,
+            loadTimeoutMs,
           )
           restoreMethod = "resume"
         } catch {
@@ -1163,6 +1196,21 @@ export class AntigravityClient implements RuntimeClient {
         this.emit("session.config.warning", { sessionID: state.id, warnings: restoreWarnings })
       }
     } catch (err) {
+      const pid = process.pid
+      const stderrTail = process.stderrTail()
+      logger.warn(
+        {
+          sessionId: state.id,
+          externalId,
+          cwd: targetCwd,
+          agent: state.agent,
+          mcpServersCount,
+          pid,
+          stderrTail: stderrTail || undefined,
+          err,
+        },
+        "Antigravity ACP restoreSession failed",
+      )
       if (state.generation === generation) {
         state.replayingAdapter = undefined
         process.kill()
@@ -1178,6 +1226,14 @@ export class AntigravityClient implements RuntimeClient {
           "Antigravity CLI is not signed in. Sign in with the official `agy` CLI and retry.",
           401,
           err.message,
+        )
+      }
+      if (err instanceof AcpError && err.code === -32001) {
+        throw new RuntimeError(
+          RUNTIME_ID,
+          `Failed to restore Antigravity session: ${err.message}. ${ACP_TIMEOUT_DIAGNOSTIC_HINT}`,
+          409,
+          stderrTail,
         )
       }
       if (err instanceof RuntimeError) throw err
@@ -1869,6 +1925,9 @@ function hasOptionValue(options: unknown[], target: string): boolean {
   }
   return false
 }
+
+const ACP_TIMEOUT_DIAGNOSTIC_HINT =
+  "Check network/proxy connectivity to daily-cloudcode-pa.googleapis.com and inspect ~/.gemini/antigravity-cli/log/acp-server-*.log for details."
 
 function shouldRetryWithoutMcp(process: AcpProcess, err: unknown): boolean {
   if (!process.alive || !(err instanceof AcpError)) return false
