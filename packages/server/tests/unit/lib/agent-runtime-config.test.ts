@@ -88,4 +88,49 @@ describe("agent-runtime-config", () => {
     expect(merged["claude-code"]).toEqual({ mode: "bypass" })
     expect(merged.antigravity).toEqual({ mode: "bypass" })
   })
+
+  test("does not leak legacy OpenCode baseAgent to Antigravity when runtimeConfigs.antigravity.baseAgent is unset", () => {
+    const commanderBoundToAntigravity = {
+      role: "commander",
+      runtimeType: "antigravity",
+      baseAgent: "Sisyphus - ultraworker",
+      runtimeConfigs: {
+        antigravity: { mode: "bypass" },
+      },
+    }
+
+    const resolved = resolveAgentConfigForRuntime({
+      agent: commanderBoundToAntigravity,
+      runtimeType: "antigravity",
+      isCommanderWorkspace: true,
+    })
+    expect(resolved.baseAgent).toBeUndefined()
+    expect(resolved.mode).toBe("bypass")
+
+    // Also prevents builtin OpenCode baseAgent leak even without a per-runtime antigravity profile
+    const withoutProfile = resolveAgentConfigForRuntime({
+      agent: {
+        role: "commander",
+        runtimeType: "antigravity",
+        baseAgent: "Sisyphus - ultraworker",
+        runtimeConfigs: {},
+      },
+      runtimeType: "antigravity",
+    })
+    expect(withoutProfile.baseAgent).toBeUndefined()
+
+    // Explicit runtimeConfigs.antigravity.baseAgent is still respected
+    const withExplicitBaseAgent = resolveAgentConfigForRuntime({
+      agent: {
+        role: "worker",
+        runtimeType: "antigravity",
+        baseAgent: "Sisyphus - ultraworker",
+        runtimeConfigs: {
+          antigravity: { baseAgent: "my-custom-agy-agent", mode: "bypass" },
+        },
+      },
+      runtimeType: "antigravity",
+    })
+    expect(withExplicitBaseAgent.baseAgent).toBe("my-custom-agy-agent")
+  })
 })

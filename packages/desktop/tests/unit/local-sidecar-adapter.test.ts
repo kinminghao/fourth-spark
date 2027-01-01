@@ -428,4 +428,63 @@ setInterval(() => {}, 1000)
     expect(migrationErr?.message).toMatch(/取消/)
     expect(adapter.getStatus().state).toBe("stopped")
   })
+
+  test("passes cwd === dataDir and merges probed proxy/TLS shell env into spawnFn", async () => {
+    const root = makeTempDir()
+    const dataDir = join(root, "sidecar-data")
+    const script = writeFakeSidecar(
+      root,
+      "env-checking-sidecar.ts",
+      `
+process.stdout.write("__FOURTH_SPARK_EVENT__ " + JSON.stringify({
+  protocol: 1,
+  type: "ready",
+  version: "0.21.0",
+  pid: process.pid,
+  host: "127.0.0.1",
+  port: 3460,
+  url: "http://127.0.0.1:3460",
+  db: { mode: "embedded", host: "127.0.0.1", port: 55432, version: "16.16.0" },
+}) + "\\n")
+process.stdin.on("data", () => process.exit(0))
+`,
+    )
+
+    const { spawn: realSpawn } = await import("node:child_process")
+    let capturedCwd: string | URL | undefined
+    let capturedEnv: NodeJS.ProcessEnv | undefined
+
+    const adapter = new LocalSidecarAdapter({
+      binaryPath: script,
+      env: {
+        ...process.env,
+        HTTP_PROXY: "http://explicit-http:9000",
+      },
+      resolveShellEnvFn: async () => ({
+        path: process.env.PATH ?? "",
+        env: {
+          HTTP_PROXY: "http://explicit-http:9000",
+          HTTPS_PROXY: "http://shell-https:7890",
+          NO_PROXY: "localhost,127.0.0.1",
+          NODE_EXTRA_CA_CERTS: "/etc/ssl/corp-ca.pem",
+        },
+      }),
+      pickPortFn: async () => 3460,
+      spawnFn: ((command: string, args: readonly string[], options: import("node:child_process").SpawnOptions) => {
+        capturedCwd = options.cwd
+        capturedEnv = options.env
+        return realSpawn(command, args, options)
+      }) as unknown as typeof realSpawn,
+    })
+
+    const ready = await adapter.start({ dataDir })
+    expect(ready.port).toBe(3460)
+    expect(capturedCwd).toBe(dataDir)
+    expect(capturedEnv?.HTTP_PROXY).toBe("http://explicit-http:9000")
+    expect(capturedEnv?.HTTPS_PROXY).toBe("http://shell-https:7890")
+    expect(capturedEnv?.NO_PROXY).toBe("localhost,127.0.0.1")
+    expect(capturedEnv?.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/corp-ca.pem")
+
+    await adapter.stop("DESKTOP_SHUTDOWN")
+  })
 })

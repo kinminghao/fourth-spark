@@ -1,7 +1,9 @@
 import { isSessionConfigRuntime, RUNTIME_IDS } from "../core/runtime-capabilities"
 import type { AgentRuntimeConfig, AgentRuntimeConfigs } from "../db/schema"
+import { BUILTIN_BASE_AGENTS } from "./base-agents"
 
 const KNOWN_RUNTIMES = new Set<string>(RUNTIME_IDS)
+const OPENCODE_LEGACY_BASE_AGENTS = new Set<string>(BUILTIN_BASE_AGENTS.map((a) => a.name))
 
 /**
  * Default per-runtime execution profiles for Commander agents.
@@ -136,8 +138,14 @@ export function resolveAgentConfigForRuntime(params: {
   if (agent) {
     if (usesSessionConfig) {
       if (agent.runtimeType === runtimeType) {
-        if ((runtimeType === "antigravity" || runtimeType === "claude-code") && cleanStr(agent.baseAgent)) {
-          resolved.baseAgent = cleanStr(agent.baseAgent)
+        const legacyBaseAgent = cleanStr(agent.baseAgent)
+        const canFallbackAntigravityBaseAgent =
+          runtimeType === "antigravity" &&
+          Boolean(legacyBaseAgent) &&
+          !agent.runtimeConfigs?.antigravity &&
+          !OPENCODE_LEGACY_BASE_AGENTS.has(legacyBaseAgent as string)
+        if (legacyBaseAgent && (runtimeType === "claude-code" || canFallbackAntigravityBaseAgent)) {
+          resolved.baseAgent = legacyBaseAgent
         }
         if (cleanStr(agent.model)) resolved.model = cleanStr(agent.model)
         if (cleanStr(agent.variant)) resolved.variant = cleanStr(agent.variant)

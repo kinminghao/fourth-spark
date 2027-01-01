@@ -41,6 +41,45 @@ GitHub Releases 提供开箱即用的 Electron 桌面客户端（内置 `fourth-
 - **Linux AppImage 说明**：在启用严格 AppArmor 的 Ubuntu 24.04+ 上推荐优先安装 `.deb`；若使用 `.AppImage` 遇到 SUID sandbox 提示，可附带 `--no-sandbox` 启动。
 - **系统托盘与多模式**：关闭窗口默认驻留托盘继续运行后端（Linux 缺失托盘扩展时退化为正常退出）；可随时通过托盘菜单**切换到远程服务器**、**查看日志**或一键**安装 CLI 到 PATH**（安全复制至 `~/.fourth-spark/bin/fourth-spark` 并建立软链，不破坏应用包）。
 
+### macOS 本地源码编译安装
+
+无需 Apple Developer 账号或从 GitHub Releases 下载安装包，可直接在本机源码编译打包（通常不带 `com.apple.quarantine` 属性）：
+
+```bash
+# 仅构建 .app（最快）并安全备份替换 /Applications/Fourth Spark.app（需先退出正在运行的应用）
+bun run desktop:install:mac -- --install
+
+# 构建 .dmg 安装包并复制到桌面（不改动 /Applications）
+bun run desktop:install:mac -- --dmg --output-dir "$HOME/Desktop"
+
+# 指定架构（默认自动识别 arm64 / x64）或仅构建 .app 不安装
+bash scripts/install-desktop-mac.sh --dir --arch arm64
+```
+
+脚本会自动串联 `scripts/build.sh bun-darwin-<arch>` → `stage-sidecar.ts --binary` → `packages/desktop` 构建 → `electron-builder` 打包，并校验内置 sidecar 架构、可执行权限以及无 `com.apple.quarantine`。替换 `/Applications/Fourth Spark.app` 前请确认源码提交不低于已安装版本，避免触发数据库降级拦截。
+
+### 边开发边用（日常版 + 开发版双开隔离）
+
+保持日常 `/Applications/Fourth Spark.app`（`127.0.0.1:3000`、`~/.fourth-spark`）持续运行的同时，使用隔离脚本拉起开发版：
+
+```bash
+# 1. 启动隔离开发后端 (:3100) + Vite 前端 (:5174)，Ctrl+C 一键干净退出
+bun run dev:isolated
+
+# 2. 按需双开独立开发 Electron 窗口（Remote 模式直连开发 Vite，不抢日常单实例锁）
+bun run dev:isolated:desktop
+
+# 也可单独启动各子服务，或开启 --isolated-home 进一步隔离硬编码 HOME 路径
+bash scripts/dev-isolated.sh server --isolated-home
+bash scripts/dev-isolated.sh web
+```
+
+默认隔离项：
+- **数据与临时目录**：`FOURTH_SPARK_DATA_DIR=~/.fourth-spark-dev` 与 **`FOURTH_SPARK_TMP_DIR=~/.fourth-spark-dev/tmp`**（关键：隔离 OpenCode 孤儿进程 PID 文件 `pid-map.opencode.json`，防止开发服务误杀日常版 OpenCode 进程）。
+- **端口与环境变量**：后端 `127.0.0.1:3100`、Vite `127.0.0.1:5174`（`--strictPort` + `VITE_API_TARGET`）、OpenCode 端口段 `8201–8299`；清除 `DATABASE_URL` 并以 `bun --no-env-file` 启动以防误连日常数据库；自动复用本机已有 `~/.fourth-spark/pg/runtime/16.16.0/bin` 可执行程序（数据目录仍完全独立）。
+- **Electron 双开**：使用独立 `~/.fourth-spark-dev-shell` 数据目录、独立 `--user-data-dir`（分离 `SingletonLock`）并自动写入 `remote` 模式 `desktop.json` 指向开发 Vite。
+- **`--isolated-home` 说明**：可选将开发后端 `HOME` 设为 `~/.fourth-spark-dev/home`，进一步隔离 `~/.fourth-spark/worktrees`、`~/.fourth-spark/repos` 与 `~/.config/opencode`（代价是需在开发 `HOME` 下单独配置 Agent CLI 登录与 SSH）。
+
 ---
 
 ## 快速安装（命令行：零 Node/npm、零 Docker）

@@ -3,7 +3,36 @@ import { homedir } from "node:os"
 import { basename, delimiter, join, resolve } from "node:path"
 
 export const SHELL_PATH_MARKER = "__FS_PATH__"
+export const SHELL_ENV_MARKER = "__FS_ENV__"
 export const DEFAULT_SHELL_PROBE_TIMEOUT_MS = 3_000
+
+/**
+ * Whitelisted non-secret network, TLS, locale, and CLI override environment
+ * variables probed alongside `PATH` from the user's login shell on macOS/Linux.
+ */
+export const PROBED_SHELL_ENV_KEYS = [
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
+  "SSL_CERT_FILE",
+  "NODE_EXTRA_CA_CERTS",
+  "REQUESTS_CA_BUNDLE",
+  "LANG",
+  "LC_ALL",
+  "FOURTH_SPARK_AGY_BIN",
+] as const
+
+const PROBED_SHELL_ENV_KEY_SET = new Set<string>(PROBED_SHELL_ENV_KEYS)
+
+export interface ResolvedShellEnv {
+  path: string
+  env: Record<string, string>
+}
 
 const POSIX_COMPATIBLE_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"])
 
@@ -99,6 +128,51 @@ export function extractMarkedShellPath(output: string): string | null {
   return extracted.length > 0 ? extracted : null
 }
 
+export function buildShellEnvProbeCommand(keys: readonly string[] = PROBED_SHELL_ENV_KEYS): string {
+  const envFormat = keys.map((key) => `${key}=%s\\n`).join("")
+  const envArgs = keys.map((key) => `"\${${key}:-}"`).join(" ")
+  return `printf "${SHELL_PATH_MARKER}%s${SHELL_PATH_MARKER}" "\${PATH:-}"; printf "${SHELL_ENV_MARKER}${envFormat}${SHELL_ENV_MARKER}" ${envArgs}`
+}
+
+export function extractMarkedShellEnv(output: string): Record<string, string> {
+  const firstIdx = output.indexOf(SHELL_ENV_MARKER)
+  if (firstIdx === -1) return {}
+  const start = firstIdx + SHELL_ENV_MARKER.length
+  const secondIdx = output.indexOf(SHELL_ENV_MARKER, start)
+  if (secondIdx === -1) return {}
+
+  const payload = output.slice(start, secondIdx)
+  const entries = payload.includes("\0") ? payload.split("\0") : payload.split(/\r?\n/)
+  const extracted: Record<string, string> = {}
+
+  for (const entry of entries) {
+    const eqIdx = entry.indexOf("=")
+    if (eqIdx <= 0) continue
+    const key = entry.slice(0, eqIdx).trim()
+    if (!PROBED_SHELL_ENV_KEY_SET.has(key)) continue
+    const value = entry.slice(eqIdx + 1).trim()
+    if (!value) continue
+    extracted[key] = value
+  }
+  return extracted
+}
+
+function mergeWhitelistedEnv(
+  baseEnv: Record<string, string | undefined>,
+  probedEnv: Record<string, string>,
+): Record<string, string> {
+  const merged: Record<string, string> = {}
+  for (const key of PROBED_SHELL_ENV_KEYS) {
+    const explicit = baseEnv[key]?.trim()
+    if (explicit) {
+      merged[key] = explicit
+    } else if (probedEnv[key]) {
+      merged[key] = probedEnv[key]
+    }
+  }
+  return merged
+}
+
 export function mergePathLists(pathStrings: Array<string | undefined | null>, sep = delimiter): string {
   const seen = new Set<string>()
   const merged: string[] = []
@@ -188,11 +262,15 @@ export function defaultShellPathExecutor(shell: string, args: string[], timeoutM
 }
 
 /**
- * Resolve the user's full login-shell `PATH` so GUI-launched Electron apps on
- * macOS (Finder/Spotlight) and Linux desktops can discover Homebrew, nvm,
- * bun, git, and installed Agent CLIs (`opencode`, `claude`, `agy`, `codex`).
+ * Resolve the user's full login-shell `PATH` and whitelisted proxy/TLS/locale
+ * environment variables in a single login-shell probe so GUI-launched Electron
+ * apps on macOS (Finder/Spotlight) and Linux desktops inherit both CLI paths
+ * and shell-configured network settings.
+ *
+ * Explicit non-empty values in `options.env` always take precedence over values
+ * probed from the login shell.
  */
-export async function resolveShellPath(options: ResolveShellPathOptions = {}): Promise<string> {
+export async function resolveShellEnv(options: ResolveShellPathOptions = {}): Promise<ResolvedShellEnv> {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const homeDir = options.homeDir ?? env.HOME ?? homedir()
@@ -202,21 +280,40 @@ export async function resolveShellPath(options: ResolveShellPathOptions = {}): P
   const fallbackPath = getDefaultFallbackPathEntries(homeDir, platform).join(delimiter)
 
   if (platform === "win32") {
-    return mergePathLists([env.PATH, fallbackPath])
+    return {
+      path: mergePathLists([env.PATH, fallbackPath]),
+      env: mergeWhitelistedEnv(env, {}),
+    }
   }
 
   const shell = resolveProbeShell(env.SHELL, platform)
-  const probeCommand = `printf "${SHELL_PATH_MARKER}%s${SHELL_PATH_MARKER}" "$PATH"`
+  const probeCommand = buildShellEnvProbeCommand()
 
   let probedPath: string | null = null
+  let probedEnv: Record<string, string> = {}
   try {
     const result = await execShell(shell, ["-ilc", probeCommand], timeoutMs)
     if (!result.timedOut) {
       probedPath = extractMarkedShellPath(result.stdout)
+      probedEnv = extractMarkedShellEnv(result.stdout)
     }
   } catch {
     probedPath = null
+    probedEnv = {}
   }
 
-  return mergePathLists([probedPath, env.PATH, fallbackPath])
+  return {
+    path: mergePathLists([probedPath, env.PATH, fallbackPath]),
+    env: mergeWhitelistedEnv(env, probedEnv),
+  }
+}
+
+/**
+ * Resolve the user's full login-shell `PATH` so GUI-launched Electron apps on
+ * macOS (Finder/Spotlight) and Linux desktops can discover Homebrew, nvm,
+ * bun, git, and installed Agent CLIs (`opencode`, `claude`, `agy`, `codex`).
+ */
+export async function resolveShellPath(options: ResolveShellPathOptions = {}): Promise<string> {
+  const resolved = await resolveShellEnv(options)
+  return resolved.path
 }

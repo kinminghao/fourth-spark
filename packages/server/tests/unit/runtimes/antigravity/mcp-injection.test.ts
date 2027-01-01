@@ -58,6 +58,10 @@ for await (const chunk of Bun.stdin.stream()) {
         write({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } })
         continue
       }
+      if (mode === "timeout-new") {
+        process.stderr.write("Post https://daily-cloudcode-pa.googleapis.com: i/o timeout\\n")
+        continue
+      }
       if (mode === "reject-mcp" && mcpServers.length > 0) {
         write({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid mcpServers config" } })
         continue
@@ -371,6 +375,45 @@ describe("AntigravityClient MCP injection", () => {
           headers: [],
         },
       ])
+    } finally {
+      client.killAllSync()
+    }
+  })
+
+  test("does not retry with empty mcpServers on session/new timeout (-32001) and surfaces diagnostic hints", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fs-agy-mcp-timeout-"))
+    tempDirs.push(dir)
+    const { binPath, logPath } = createFakeAcp(dir)
+    process.env.FOURTH_SPARK_AGY_BIN = binPath
+    process.env.FAKE_ACP_MCP_MODE = "timeout-new"
+    process.env.FAKE_ACP_MCP_LOG = logPath
+
+    const client = new AntigravityClient(dir, {
+      configCachePath: join(dir, "config-cache.json"),
+      sessionNewTimeoutMs: 180,
+      mcpServer: {
+        name: "fourth-spark-git",
+        urlForSession: (sessionId) => `http://127.0.0.1:3000/api/repos/repo-1/mcp/s/${sessionId}`,
+      },
+    })
+    try {
+      let error: unknown
+      try {
+        await client.createSession({ title: "timeout-session" })
+      } catch (err) {
+        error = err
+      }
+      expect(error).toBeInstanceOf(RuntimeError)
+      const runtimeErr = error as RuntimeError
+      expect(runtimeErr.status).toBe(500)
+      expect(runtimeErr.message).toContain("180ms")
+      expect(runtimeErr.message).toContain("daily-cloudcode-pa.googleapis.com")
+      expect(runtimeErr.message).toContain("~/.gemini/antigravity-cli/log/acp-server-*.log")
+      expect(runtimeErr.message).toContain("i/o timeout")
+      // Timeout must NOT trigger a second retry with empty mcpServers
+      const requests = readLog(logPath)
+      expect(requests).toHaveLength(1)
+      expect(requests[0]?.params.mcpServers).toHaveLength(1)
     } finally {
       client.killAllSync()
     }

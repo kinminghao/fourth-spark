@@ -1,7 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.5.13/schema.json",
   "files": {
-    "includes": ["**", "!**/dist", "!**/build", "!**/drizzle", "!**/.omo", "!**/*.min.js"]
+    "includes": ["**", "!**/dist", "!**/build", "!**/drizzle", "!**/.omo", "!**/*.min.js", "!docs/brand"]
   },
   "assist": { "actions": { "source": { "organizeImports": "on" } } },
   "linter": {

@@ -166,6 +166,10 @@ export async function serveStaticRequest(source: StaticAssetSource, urlPathname:
     return new Response("Not Found", { status: 404 })
   }
 
+  if (normalized === "/.well-known" || normalized.startsWith("/.well-known/")) {
+    return new Response("Not Found", { status: 404 })
+  }
+
   const lookupPath = normalized === "/" ? "/index.html" : normalized
 
   if (source.mode === "embedded") {

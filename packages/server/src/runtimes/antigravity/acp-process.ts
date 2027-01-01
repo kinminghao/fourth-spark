@@ -102,7 +102,16 @@ export class AcpProcess {
         timeoutMs > 0
           ? setTimeout(() => {
               this.pending.delete(id)
-              reject(new AcpError(-32001, `ACP request timed out: ${method}`))
+              const stderr = this.stderrTail().trim()
+              const detail = stderr ? ` (stderr: ${summarizeStderr(stderr)})` : ""
+              reject(
+                new AcpError(-32001, `ACP request timed out after ${timeoutMs}ms: ${method}${detail}`, {
+                  method,
+                  timeoutMs,
+                  pid: this.pid,
+                  ...(stderr ? { stderrTail: stderr } : {}),
+                }),
+              )
             }, timeoutMs)
           : undefined
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
@@ -299,4 +308,15 @@ function isJsonRpcId(value: unknown): value is JsonRpcId {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+function summarizeStderr(stderr: string, maxChars = 300): string {
+  const singleLine = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(-3)
+    .join(" | ")
+  if (singleLine.length <= maxChars) return singleLine
+  return `...${singleLine.slice(-(maxChars - 3))}`
 }

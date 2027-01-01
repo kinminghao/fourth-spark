@@ -9,6 +9,8 @@
     "dev:server": "bun run --filter server dev",
     "dev:web": "bun run --filter web dev",
     "dev:desktop": "bun run --filter desktop dev:desktop",
+    "dev:isolated": "bash scripts/dev-isolated.sh all",
+    "dev:isolated:desktop": "bash scripts/dev-isolated.sh desktop",
     "build": "bun run --filter '*' build",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
@@ -18,6 +20,7 @@
     "test:web": "bun run --filter web test",
     "test:desktop": "bun run --filter desktop test",
     "test:db": "bun run --filter server test:db",
+    "desktop:install:mac": "bash scripts/install-desktop-mac.sh",
     "desktop:package:mac": "bun run --filter desktop package:mac",
     "desktop:package:linux": "bun run --filter desktop package:linux",
     "desktop:package:win": "bun run --filter desktop package:win:x64"

@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { usageRoutes } from "../../../../src/routes/usage"
 import {
   type AgyUsageCommandOutput,
   collectAntigravityUsage,
   invalidateAntigravityUsageCache,
   parseAntigravityUsageOutput,
+  runAgyUsageCommand,
 } from "../../../../src/runtimes/antigravity/usage"
 
 const SAMPLE_AGY_USAGE_JSON = JSON.stringify({
@@ -67,6 +71,8 @@ const SAMPLE_AGY_USAGE_JSON = JSON.stringify({
 
 describe("Antigravity /usage parser and collector", () => {
   const originalBin = process.env.FOURTH_SPARK_AGY_BIN
+  const originalDataDir = process.env.FOURTH_SPARK_DATA_DIR
+  const tempDirs: string[] = []
 
   beforeEach(() => {
     invalidateAntigravityUsageCache()
@@ -78,6 +84,15 @@ describe("Antigravity /usage parser and collector", () => {
       delete process.env.FOURTH_SPARK_AGY_BIN
     } else {
       process.env.FOURTH_SPARK_AGY_BIN = originalBin
+    }
+    if (originalDataDir === undefined) {
+      delete process.env.FOURTH_SPARK_DATA_DIR
+    } else {
+      process.env.FOURTH_SPARK_DATA_DIR = originalDataDir
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()
+      if (dir) rmSync(dir, { recursive: true, force: true })
     }
   })
 
@@ -210,5 +225,45 @@ describe("Antigravity /usage parser and collector", () => {
     expect(body.available).toBe(false)
     expect(body.errorCode).toBe("not_installed")
     expect(body.groups).toEqual([])
+  })
+
+  test("runAgyUsageCommand runs in dataDir cwd and escalates SIGTERM to SIGKILL on stubborn timeout", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fs-agy-usage-test-"))
+    tempDirs.push(dir)
+    const cwdCapturePath = join(dir, "cwd.txt")
+    const sigtermMarkerPath = join(dir, "got-sigterm.txt")
+    const binPath = join(dir, "stubborn-agy.sh")
+
+    writeFileSync(
+      binPath,
+      [
+        "#!/bin/sh",
+        `trap 'printf "sigterm-ignored" > "${sigtermMarkerPath}"' TERM`,
+        `pwd > "${cwdCapturePath}"`,
+        "while :; do",
+        "  sleep 1",
+        "done",
+        "",
+      ].join("\n"),
+    )
+    chmodSync(binPath, 0o755)
+
+    process.env.FOURTH_SPARK_AGY_BIN = binPath
+    process.env.FOURTH_SPARK_DATA_DIR = dir
+
+    const t0 = Date.now()
+    const result = await collectAntigravityUsage({
+      forceRefresh: true,
+      timeoutMs: 800,
+      runner: (timeoutMs) => runAgyUsageCommand(timeoutMs, { sigkillGraceMs: 200 }),
+    })
+    const elapsed = Date.now() - t0
+
+    expect(result.available).toBe(false)
+    expect(result.errorCode).toBe("timeout")
+    expect(elapsed).toBeGreaterThanOrEqual(950)
+    expect(elapsed).toBeLessThan(4_000)
+    expect(realpathSync((await Bun.file(cwdCapturePath).text()).trim())).toBe(realpathSync(dir))
+    expect(await Bun.file(sigtermMarkerPath).text()).toBe("sigterm-ignored")
   })
 })
