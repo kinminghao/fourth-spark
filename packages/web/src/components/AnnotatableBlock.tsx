@@ -86,7 +86,7 @@ function DraftCommentCard({
 
   if (editing) {
     return (
-      <div className="rounded-lg border border-blue-500/40 bg-base p-2 shadow-2xs">
+      <div className="rounded-lg border border-focus/60 bg-base p-2 shadow-2xs">
         <textarea
           ref={editRef}
           rows={2}
@@ -108,7 +108,7 @@ function DraftCommentCard({
             type="button"
             disabled={!draftText.trim()}
             onClick={saveEdit}
-            className="flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+            className="flex items-center gap-1 rounded-md bg-action-primary px-2 py-0.5 text-[11px] font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
           >
             <Check className="h-3 w-3" />
             保存
@@ -119,8 +119,8 @@ function DraftCommentCard({
   }
 
   return (
-    <div className="group/card flex items-start gap-2 rounded-lg border border-blue-500/25 bg-blue-500/[0.06] px-2.5 py-1.5 text-xs">
-      <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-accent" />
+    <div className="group/card flex items-start gap-2 rounded-lg border border-selected/35 bg-brand-tint/70 px-2.5 py-1.5 text-xs">
+      <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-selected" />
       <p className="m-0! min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed text-fg">{item.comment}</p>
       <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity md:opacity-0 md:group-hover/card:opacity-100 md:focus-within:opacity-100">
         <button
@@ -137,7 +137,7 @@ function DraftCommentCard({
           aria-label="删除批注"
           title="删除批注"
           onClick={onDelete}
-          className="flex h-5 w-5 items-center justify-center rounded text-fg-4 transition-colors hover:bg-red-500/12 hover:text-danger"
+          className="flex h-5 w-5 items-center justify-center rounded text-fg-4 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
         >
           <Trash2 className="h-3 w-3" />
         </button>
@@ -168,7 +168,7 @@ function SentCommentsCollapsedSection({
         className={clsx(
           "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
           allResolved
-            ? "border-emerald-500/30 bg-emerald-500/8 text-success hover:bg-emerald-500/14"
+            ? "border-status-success-border/40 bg-status-success-bg text-status-success-fg hover:bg-status-success-bg/80"
             : "border-line bg-surface/80 text-fg-4 hover:border-line-hard hover:text-fg-2",
         )}
       >
@@ -186,7 +186,7 @@ function SentCommentsCollapsedSection({
               className={clsx(
                 "flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
                 item.resolved
-                  ? "border-emerald-500/20 bg-emerald-500/[0.04] text-fg-4"
+                  ? "border-status-success-border/30 bg-status-success-bg/50 text-fg-4"
                   : "border-line/80 bg-surface/75 text-fg-2",
               )}
             >
@@ -195,10 +195,10 @@ function SentCommentsCollapsedSection({
                 onClick={() => onToggleResolved(item.id)}
                 aria-label={item.resolved ? "标为未核对" : "标为已核对"}
                 title={item.resolved ? "标为未核对" : "标为已核对"}
-                className="mt-0.5 shrink-0 text-fg-4 transition-colors hover:text-success"
+                className="mt-0.5 shrink-0 text-fg-4 transition-colors hover:text-status-success-fg"
               >
                 {item.resolved ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-success" />
+                  <CheckCircle2 className="h-3.5 w-3.5 text-status-success-fg" />
                 ) : (
                   <Circle className="h-3.5 w-3.5" />
                 )}
@@ -216,7 +216,7 @@ function SentCommentsCollapsedSection({
                 aria-label="删除已发批注"
                 title="删除"
                 onClick={() => onDelete(item.id)}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-5 transition-colors hover:bg-red-500/12 hover:text-danger"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-5 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
@@ -314,7 +314,7 @@ export function AnnotatableBlock({
   const wrapperClass = clsx(
     "fs-annotatable-block group/annot relative rounded-md transition-colors duration-150",
     hasDraft
-      ? "border-l-2 border-accent/75 bg-blue-500/[0.04] pl-2.5 -ml-2.5"
+      ? "border-l-2 border-selected bg-brand-tint/50 pl-2.5 -ml-2.5"
       : hasSent
         ? "border-l-2 border-fg-5/45 pl-2.5 -ml-2.5"
         : !disabled && "hover:bg-surface/65",
@@ -336,7 +336,7 @@ export function AnnotatableBlock({
               setActiveComposer(blockKey)
             }}
             className={clsx(
-              "fs-glass absolute right-0 top-0 z-10 inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 font-mono text-[10px] text-fg-3 shadow-2xs transition-all duration-150 hover:border-blue-500/50 hover:text-accent",
+              "fs-glass absolute right-0 top-0 z-10 inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 font-mono text-[10px] text-fg-3 shadow-2xs transition-all duration-150 hover:border-focus hover:text-link",
               annotationMode || hasDraft
                 ? "opacity-90"
                 : "opacity-0 group-hover/annot:opacity-100 focus-visible:opacity-100",
@@ -370,7 +370,7 @@ export function AnnotatableBlock({
       )}
 
       {composerOpen && (
-        <div className="mt-2 rounded-lg border border-blue-500/45 bg-base p-2.5 shadow-xs ring-2 ring-blue-500/10">
+        <div className="mt-2 rounded-lg border border-focus/60 bg-base p-2.5 shadow-xs ring-2 ring-focus/15">
           <textarea
             ref={composerRef}
             rows={2}
@@ -399,7 +399,7 @@ export function AnnotatableBlock({
                 type="button"
                 disabled={!inputText.trim()}
                 onClick={submitNewComment}
-                className="flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+                className="flex items-center gap-1 rounded-md bg-action-primary px-2.5 py-0.5 text-[11px] font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
               >
                 <Check className="h-3 w-3" />
                 保存批注

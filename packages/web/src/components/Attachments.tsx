@@ -64,7 +64,7 @@ export function ImageLightbox({ url, label, onClose }: { url: string; label: str
       aria-modal="true"
       aria-label={label}
       onClick={onClose}
-      className="fs-backdrop fixed inset-0 z-[60] flex cursor-zoom-out flex-col items-center justify-center bg-black/75 p-6 backdrop-blur-md"
+      className="fs-backdrop fixed inset-0 z-[60] flex cursor-zoom-out flex-col items-center justify-center bg-surface-scrim/75 p-6 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -250,7 +250,7 @@ function TextPreviewLightbox({ text, label, onClose }: { text: string; label: st
       aria-modal="true"
       aria-label={label}
       onClick={onClose}
-      className="fs-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm md:p-8"
+      className="fs-backdrop fixed inset-0 z-50 flex items-center justify-center bg-surface-scrim/70 p-4 backdrop-blur-sm md:p-8"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -385,7 +385,7 @@ export function AttachmentStrip({
                 type="button"
                 onClick={() => onRemove(file._id)}
                 aria-label="Remove attachment"
-                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface text-fg-3 shadow-xs transition-all duration-150 hover:border-red-500/40 hover:text-danger md:opacity-0 md:group-hover:opacity-100"
+                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface text-fg-3 shadow-xs transition-all duration-150 hover:border-status-error-border hover:text-status-error-fg md:opacity-0 md:group-hover:opacity-100"
               >
                 <X className="h-2.5 w-2.5" strokeWidth={2.5} />
               </button>
@@ -396,7 +396,7 @@ export function AttachmentStrip({
           ))}
         </div>
       )}
-      {error && <div className="mb-2 font-mono text-[11px] text-red-400">{error}</div>}
+      {error && <div className="mb-2 font-mono text-[11px] text-status-error-fg">{error}</div>}
     </div>
   )
 }

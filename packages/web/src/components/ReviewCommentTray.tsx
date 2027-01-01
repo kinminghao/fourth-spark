@@ -90,14 +90,14 @@ export function ReviewCommentTray({
       {draftComments.length > 0 && activeMessageId && (
         <section
           aria-label="待发段落批注"
-          className="overflow-hidden rounded-xl border border-blue-500/30 bg-blue-500/[0.05] shadow-2xs"
+          className="overflow-hidden rounded-xl border border-selected/35 bg-brand-tint/65 shadow-2xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
             <button
               type="button"
               onClick={() => setDraftOpen((v) => !v)}
               aria-expanded={draftOpen}
-              className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-accent transition-colors hover:opacity-85"
+              className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-selected transition-colors hover:opacity-85"
             >
               {draftOpen ? (
                 <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -126,7 +126,7 @@ export function ReviewCommentTray({
                 type="button"
                 onClick={() => clearMessageDrafts(sessionId, activeMessageId)}
                 title="清空当前待发批注"
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-red-500/10 hover:text-danger"
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-fg-4 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
               >
                 <Trash2 className="h-3 w-3" />
                 <span>清空</span>
@@ -135,7 +135,7 @@ export function ReviewCommentTray({
                 type="button"
                 disabled={sendDisabled}
                 onClick={onSendComments}
-                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-0.5 text-[11px] font-medium text-white shadow-2xs transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-md bg-action-primary px-2.5 py-0.5 text-[11px] font-medium text-action-on-primary shadow-2xs transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Send className="h-3 w-3" />
                 <span>汇总发送</span>
@@ -144,7 +144,7 @@ export function ReviewCommentTray({
           </div>
 
           {draftOpen && (
-            <ul className="max-h-40 divide-y divide-line/60 overflow-y-auto border-t border-blue-500/20 bg-base/75">
+            <ul className="max-h-40 divide-y divide-line/60 overflow-y-auto border-t border-selected/25 bg-base/75">
               {draftComments.map((item, idx) => (
                 <li key={item.id} className="flex items-start gap-2 px-3 py-1.5 text-xs">
                   <span className="mt-0.5 shrink-0 font-mono text-[10px] font-semibold text-accent">{idx + 1}.</span>
@@ -175,7 +175,7 @@ export function ReviewCommentTray({
                       onClick={() => deleteComment(sessionId, item.id)}
                       aria-label={`删除第 ${idx + 1} 条批注`}
                       title="删除批注"
-                      className="flex h-6 w-6 items-center justify-center rounded text-fg-4 transition-colors hover:bg-red-500/12 hover:text-danger"
+                      className="flex h-6 w-6 items-center justify-center rounded text-fg-4 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -208,7 +208,7 @@ export function ReviewCommentTray({
                 type="button"
                 onClick={() => clearSentComments(sessionId)}
                 title="清空已发批注记录"
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-fg-4 transition-colors hover:bg-red-500/10 hover:text-danger"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-fg-4 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
               >
                 <Trash2 className="h-3 w-3" />
                 <span>清空已发</span>
@@ -225,7 +225,7 @@ export function ReviewCommentTray({
                     key={item.id}
                     className={clsx(
                       "flex items-start gap-2 px-3 py-1.5 text-xs transition-colors",
-                      item.resolved && "bg-emerald-500/[0.03] text-fg-4",
+                      item.resolved && "bg-status-success-bg/45 text-fg-4",
                     )}
                   >
                     <button
@@ -275,7 +275,7 @@ export function ReviewCommentTray({
                         onClick={() => deleteComment(sessionId, item.id)}
                         aria-label="删除已发批注"
                         title="删除"
-                        className="flex h-6 w-6 items-center justify-center rounded text-fg-5 transition-colors hover:bg-red-500/12 hover:text-danger"
+                        className="flex h-6 w-6 items-center justify-center rounded text-fg-5 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
                       >
                         <X className="h-3 w-3" />
                       </button>

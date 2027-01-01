@@ -95,13 +95,13 @@ function SwipeHintArrow({ direction }: { direction: "left" | "right" }) {
   return (
     <div className="pointer-events-none fixed inset-0 z-[9999] flex items-center justify-center">
       <div
-        className={`flex items-center gap-1 rounded-full bg-blue-500/20 px-6 py-4 ${
+        className={`flex items-center gap-1 rounded-full bg-brand-tint/90 px-6 py-4 ${
           direction === "left" ? "fs-swipe-left" : "fs-swipe-right"
         }`}
       >
-        <Icon className="h-8 w-8 text-blue-400" strokeWidth={2.5} />
-        <Icon className="h-8 w-8 text-blue-400/60" strokeWidth={2.5} />
-        <Icon className="h-8 w-8 text-blue-400/30" strokeWidth={2.5} />
+        <Icon className="h-8 w-8 text-selected" strokeWidth={2.5} />
+        <Icon className="h-8 w-8 text-selected/60" strokeWidth={2.5} />
+        <Icon className="h-8 w-8 text-selected/30" strokeWidth={2.5} />
       </div>
     </div>
   )
@@ -156,7 +156,7 @@ function SwipeTooltip({
             <button
               type="button"
               onClick={onNext}
-              className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white shadow-sm shadow-blue-600/20 transition-colors hover:bg-blue-500"
+              className="rounded-lg bg-action-primary px-3 py-1 text-xs font-medium text-action-on-primary shadow-sm transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed"
             >
               {isLast ? "完成" : "下一步"}
             </button>
@@ -308,7 +308,7 @@ export function GuideTour() {
   if (showSwipeHint) {
     return createPortal(
       <>
-        <div className="fixed inset-0 z-[9998] bg-black/60" onClick={closeTour} />
+        <div className="fixed inset-0 z-[9998] bg-surface-scrim/60" onClick={closeTour} />
         <SwipeHintArrow direction={current.mobileSwipeHint!} />
         <SwipeTooltip
           step={current}
@@ -328,13 +328,13 @@ export function GuideTour() {
   return createPortal(
     <div className="fixed inset-0 z-[9999]">
       <div
-        className="absolute inset-0 bg-black/60 transition-[clip-path] duration-200"
+        className="absolute inset-0 bg-surface-scrim/60 transition-[clip-path] duration-200"
         style={{ clipPath: clipPathWithHole(rect!) }}
         onClick={closeTour}
       />
 
       <div
-        className="pointer-events-none absolute rounded-lg ring-2 ring-blue-500 ring-offset-2 ring-offset-transparent transition-all duration-200"
+        className="pointer-events-none absolute rounded-lg ring-2 ring-focus ring-offset-2 ring-offset-transparent transition-all duration-200"
         style={{
           top: rect?.top,
           left: rect?.left,
@@ -377,7 +377,7 @@ export function GuideTour() {
             <button
               type="button"
               onClick={next}
-              className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white shadow-sm shadow-blue-600/20 transition-colors hover:bg-blue-500"
+              className="rounded-lg bg-action-primary px-3 py-1 text-xs font-medium text-action-on-primary shadow-sm transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed"
             >
               {isLast ? "完成" : "下一步"}
             </button>

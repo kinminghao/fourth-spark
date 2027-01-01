@@ -89,7 +89,7 @@ export function FilePreviewContent({
             href={newTabUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-base px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-blue-500/40 hover:text-fg"
+            className="flex shrink-0 items-center gap-1 rounded-md border border-strong bg-action-secondary px-2 py-0.5 text-[11px] text-action-on-secondary transition-colors hover:border-focus hover:text-link"
           >
             <span>在新标签页打开</span>
             <ExternalLink className="h-3 w-3" />
@@ -103,10 +103,10 @@ export function FilePreviewContent({
             src={file.url}
             sandbox={HTML_IFRAME_SANDBOX}
             title={file.name}
-            className="h-full w-full border-0 bg-white"
+            className="h-full w-full border-0 bg-brand-white"
           />
         ) : isPdf ? (
-          <iframe src={file.url} title={file.name} className="h-full w-full border-0 bg-white" />
+          <iframe src={file.url} title={file.name} className="h-full w-full border-0 bg-brand-white" />
         ) : isImage ? (
           <div className="flex h-full items-center justify-center overflow-auto bg-base p-6">
             <img
@@ -174,7 +174,7 @@ export function FilePreviewModal({
       aria-modal="true"
       aria-label={file.name}
       onClick={onClose}
-      className="fs-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm sm:p-6"
+      className="fs-backdrop fixed inset-0 z-50 flex items-center justify-center bg-surface-scrim/70 p-4 backdrop-blur-sm sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -189,7 +189,7 @@ export function FilePreviewModal({
               href={newTabUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/40 hover:text-fg"
+              className="flex items-center gap-1 rounded-md border border-strong bg-action-secondary px-2 py-1 text-[11px] text-action-on-secondary transition-colors hover:border-focus hover:text-link"
             >
               <span>在新标签页打开</span>
               <ExternalLink className="h-3 w-3" />

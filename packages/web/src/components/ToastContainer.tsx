@@ -22,10 +22,10 @@ function ToastIcon({ variant }: { variant: ToastVariant }) {
 }
 
 const VARIANT_CLASSES: Record<ToastVariant, { badge: string; bar: string }> = {
-  info: { badge: "bg-blue-500/12 text-accent", bar: "bg-blue-500" },
-  success: { badge: "bg-emerald-500/12 text-success", bar: "bg-emerald-500" },
-  warning: { badge: "bg-amber-500/12 text-warn", bar: "bg-amber-500" },
-  error: { badge: "bg-red-500/12 text-danger", bar: "bg-red-500" },
+  info: { badge: "bg-status-info-bg text-status-info-fg", bar: "bg-status-info-solid" },
+  success: { badge: "bg-status-success-bg text-status-success-fg", bar: "bg-status-success-solid" },
+  warning: { badge: "bg-status-warning-bg text-status-warning-fg", bar: "bg-status-warning-solid" },
+  error: { badge: "bg-status-error-bg text-status-error-fg", bar: "bg-status-error-solid" },
 }
 
 export function ToastContainer() {
@@ -120,7 +120,7 @@ export function ToastContainer() {
                       removeToast(t.id)
                       t.action?.onClick()
                     }}
-                    className="shrink-0 rounded-md border border-line bg-elevated px-2 py-0.5 text-[11px] font-medium text-fg transition-colors hover:border-blue-500/40 hover:text-accent"
+                    className="shrink-0 rounded-md border border-strong bg-action-secondary px-2 py-0.5 text-[11px] font-medium text-action-on-secondary transition-colors hover:border-focus hover:text-link"
                   >
                     {t.action.label}
                   </button>
