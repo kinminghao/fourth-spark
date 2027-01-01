@@ -1,0 +1,354 @@
+{
+  "component": {
+    "primaryButton": {
+      "background": {
+        "$type": "color",
+        "$value": "{action.primary}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{action.primaryHover}"
+      },
+      "pressed": {
+        "$type": "color",
+        "$value": "{action.primaryPressed}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{action.onPrimary}"
+      },
+      "disabledBackground": {
+        "$type": "color",
+        "$value": "{action.disabled}"
+      },
+      "disabledText": {
+        "$type": "color",
+        "$value": "{text.disabled}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{action.focusRing}"
+      }
+    },
+    "secondaryButton": {
+      "background": {
+        "$type": "color",
+        "$value": "{action.secondary}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{action.secondaryHover}"
+      },
+      "pressed": {
+        "$type": "color",
+        "$value": "{action.secondaryPressed}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{action.onSecondary}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.strong}"
+      },
+      "disabledBackground": {
+        "$type": "color",
+        "$value": "{action.disabled}"
+      },
+      "disabledText": {
+        "$type": "color",
+        "$value": "{text.disabled}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{action.focusRing}"
+      }
+    },
+    "input": {
+      "background": {
+        "$type": "color",
+        "$value": "{surface.elevated}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{text.primary}"
+      },
+      "placeholder": {
+        "$type": "color",
+        "$value": "{text.muted}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.strong}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{text.secondary}"
+      },
+      "error": {
+        "$type": "color",
+        "$value": "{status.error.foreground}"
+      },
+      "disabledBackground": {
+        "$type": "color",
+        "$value": "{action.disabled}"
+      },
+      "disabledText": {
+        "$type": "color",
+        "$value": "{text.disabled}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{action.focusRing}"
+      }
+    },
+    "navigationItem": {
+      "background": {
+        "$type": "color",
+        "$value": "{surface.panel}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{text.secondary}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{surface.hover}"
+      },
+      "selected": {
+        "$type": "color",
+        "$value": "{surface.selected}"
+      },
+      "selectedText": {
+        "$type": "color",
+        "$value": "{text.selected}"
+      },
+      "indicator": {
+        "$type": "color",
+        "$value": "{border.selected}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{action.focusRing}"
+      }
+    },
+    "tab": {
+      "text": {
+        "$type": "color",
+        "$value": "{text.muted}"
+      },
+      "active": {
+        "$type": "color",
+        "$value": "{text.link}"
+      },
+      "indicator": {
+        "$type": "color",
+        "$value": "{border.selected}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{surface.hover}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{action.focusRing}"
+      }
+    },
+    "agentCard": {
+      "background": {
+        "$type": "color",
+        "$value": "{surface.elevated}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.default}"
+      },
+      "selected": {
+        "$type": "color",
+        "$value": "{surface.selected}"
+      },
+      "indicator": {
+        "$type": "color",
+        "$value": "{border.selected}"
+      },
+      "title": {
+        "$type": "color",
+        "$value": "{text.primary}"
+      },
+      "detail": {
+        "$type": "color",
+        "$value": "{text.muted}"
+      },
+      "running": {
+        "$type": "color",
+        "$value": "{status.running.foreground}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{border.focus}"
+      }
+    },
+    "taskCard": {
+      "background": {
+        "$type": "color",
+        "$value": "{surface.canvas}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.default}"
+      },
+      "title": {
+        "$type": "color",
+        "$value": "{text.primary}"
+      },
+      "detail": {
+        "$type": "color",
+        "$value": "{text.secondary}"
+      },
+      "selected": {
+        "$type": "color",
+        "$value": "{surface.selected}"
+      },
+      "indicator": {
+        "$type": "color",
+        "$value": "{border.selected}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{border.focus}"
+      }
+    },
+    "statusBadge": {
+      "success": {
+        "foreground": {
+          "$type": "color",
+          "$value": "{status.success.foreground}"
+        },
+        "background": {
+          "$type": "color",
+          "$value": "{status.success.background}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{status.success.border}"
+        }
+      },
+      "warning": {
+        "foreground": {
+          "$type": "color",
+          "$value": "{status.warning.foreground}"
+        },
+        "background": {
+          "$type": "color",
+          "$value": "{status.warning.background}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{status.warning.border}"
+        }
+      },
+      "error": {
+        "foreground": {
+          "$type": "color",
+          "$value": "{status.error.foreground}"
+        },
+        "background": {
+          "$type": "color",
+          "$value": "{status.error.background}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{status.error.border}"
+        }
+      },
+      "info": {
+        "foreground": {
+          "$type": "color",
+          "$value": "{status.info.foreground}"
+        },
+        "background": {
+          "$type": "color",
+          "$value": "{status.info.background}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{status.info.border}"
+        }
+      },
+      "running": {
+        "foreground": {
+          "$type": "color",
+          "$value": "{status.running.foreground}"
+        },
+        "background": {
+          "$type": "color",
+          "$value": "{status.running.background}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{status.running.border}"
+        }
+      }
+    },
+    "tooltip": {
+      "background": {
+        "$type": "color",
+        "$value": "{surface.tooltip}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{text.onTooltip}"
+      }
+    },
+    "dialog": {
+      "background": {
+        "$type": "color",
+        "$value": "{surface.overlay}"
+      },
+      "title": {
+        "$type": "color",
+        "$value": "{text.primary}"
+      },
+      "body": {
+        "$type": "color",
+        "$value": "{text.secondary}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.default}"
+      },
+      "scrim": {
+        "$type": "color",
+        "$value": "{surface.scrim}"
+      }
+    },
+    "progressIndicator": {
+      "track": {
+        "$type": "color",
+        "$value": "{action.track}"
+      },
+      "value": {
+        "$type": "color",
+        "$value": "{action.primary}"
+      },
+      "label": {
+        "$type": "color",
+        "$value": "{text.secondary}"
+      }
+    },
+    "selectionHighlight": {
+      "background": {
+        "$type": "color",
+        "$value": "{surface.selected}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{text.selected}"
+      },
+      "edge": {
+        "$type": "color",
+        "$value": "{border.selected}"
+      }
+    }
+  }
+}

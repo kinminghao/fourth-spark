@@ -1,0 +1,23 @@
+[
+  {
+    "file": "source/fonts/Geist.ttf",
+    "version": "Version 1.800",
+    "notice": "Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)",
+    "license": "licenses/Geist-OFL.txt",
+    "sha256": "73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659"
+  },
+  {
+    "file": "source/fonts/GeistMono.ttf",
+    "version": "Version 1.701",
+    "notice": "Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)",
+    "license": "licenses/GeistMono-OFL.txt",
+    "sha256": "d00e590b8eb3a59acc329b2d044fd143ae935090b7da33199ebee27cc7de8196"
+  },
+  {
+    "file": "source/fonts/Inter.ttf",
+    "version": "Version 4.001;git-66647c0bb",
+    "notice": "Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)",
+    "license": "licenses/Inter-OFL.txt",
+    "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+  }
+]

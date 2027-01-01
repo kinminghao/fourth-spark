@@ -1,0 +1,496 @@
+{
+  "A1": {
+    "id": "A1",
+    "parent": "A1",
+    "name": "Manrope",
+    "w": 690,
+    "t": -12,
+    "pairs": [
+      -8,
+      -10,
+      -6,
+      0,
+      4
+    ],
+    "em": 2000,
+    "cap": 1440,
+    "word": "VIANES",
+    "width": 6828.6,
+    "spacing": [
+      65.1,
+      78.2,
+      72.1,
+      127.8,
+      72.7
+    ],
+    "inkReference": 0.4592
+  },
+  "A2": {
+    "id": "A2",
+    "parent": "A2",
+    "name": "Space Grotesk",
+    "w": 555,
+    "t": 0,
+    "pairs": [
+      -7,
+      -6,
+      -5,
+      0,
+      6
+    ],
+    "em": 1000,
+    "cap": 700,
+    "word": "VIANES",
+    "width": 3270.911,
+    "spacing": [
+      85.1,
+      85.7,
+      86.1,
+      142.4,
+      82.4
+    ],
+    "inkReference": 0.4539
+  },
+  "B1": {
+    "id": "B1",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 615,
+    "t": -20,
+    "pairs": [
+      -10,
+      -8,
+      -7,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7290.115,
+    "spacing": [
+      66.2,
+      68.4,
+      69.2,
+      124.2,
+      82.5
+    ],
+    "inkReference": 0.4724
+  },
+  "B2": {
+    "id": "B2",
+    "parent": "B2",
+    "name": "Geist",
+    "w": 600,
+    "t": -12,
+    "pairs": [
+      0,
+      -6,
+      0,
+      0,
+      -3
+    ],
+    "em": 1000,
+    "cap": 710,
+    "word": "VIANES",
+    "width": 3522.4,
+    "spacing": [
+      62.2,
+      71.2,
+      63.0,
+      132.2,
+      87.0
+    ],
+    "inkReference": 0.4656
+  },
+  "C1": {
+    "id": "C1",
+    "parent": "C1",
+    "name": "Source Sans 3",
+    "w": 625,
+    "t": 8,
+    "pairs": [
+      -6,
+      -6,
+      -6,
+      -17,
+      1
+    ],
+    "em": 1000,
+    "cap": 653.44,
+    "word": "VIANES",
+    "width": 3111.544,
+    "spacing": [
+      78.9,
+      80.6,
+      80.7,
+      154.9,
+      97.6
+    ],
+    "inkReference": 0.4623
+  },
+  "C2": {
+    "id": "C2",
+    "parent": "C2",
+    "name": "IBM Plex Sans",
+    "w": 600,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      -9,
+      -16,
+      0
+    ],
+    "em": 1000,
+    "cap": 698,
+    "word": "VIANES",
+    "width": 3572.66,
+    "spacing": [
+      68.8,
+      74.3,
+      93.6,
+      147.5,
+      96.9
+    ],
+    "inkReference": 0.4575
+  },
+  "D1": {
+    "id": "D1",
+    "parent": "D1",
+    "name": "Sora",
+    "w": 575,
+    "t": -22,
+    "pairs": [
+      -12,
+      -11,
+      -9,
+      -9,
+      4
+    ],
+    "em": 1000,
+    "cap": 730,
+    "word": "VIANES",
+    "width": 3743.5,
+    "spacing": [
+      85.2,
+      80.8,
+      80.4,
+      153.2,
+      74.4
+    ],
+    "inkReference": 0.4626
+  },
+  "D2": {
+    "id": "D2",
+    "parent": "D2",
+    "name": "Outfit",
+    "w": 555,
+    "t": 8,
+    "pairs": [
+      -10,
+      -10,
+      -9,
+      -8,
+      14
+    ],
+    "em": 1000,
+    "cap": 701.65,
+    "word": "VIANES",
+    "width": 3499.687,
+    "spacing": [
+      93.6,
+      93.2,
+      85.9,
+      147.7,
+      69.6
+    ],
+    "inkReference": 0.4522
+  },
+  "E1": {
+    "id": "E1",
+    "parent": "A1",
+    "name": "Manrope",
+    "w": 690,
+    "t": -12,
+    "pairs": [
+      28,
+      14,
+      21,
+      0,
+      18
+    ],
+    "em": 2000,
+    "cap": 1440,
+    "word": "VIANES",
+    "width": 7098.6,
+    "spacing": [
+      63.5,
+      69.7,
+      64.0,
+      127.8,
+      86.7
+    ],
+    "inkReference": 0.4348
+  },
+  "E2": {
+    "id": "E2",
+    "parent": "A2",
+    "name": "Space Grotesk",
+    "w": 555,
+    "t": 0,
+    "pairs": [
+      -7,
+      -6,
+      -5,
+      0,
+      6
+    ],
+    "em": 1000,
+    "cap": 700,
+    "word": "VIANES",
+    "width": 3270.863,
+    "spacing": [
+      85.1,
+      85.7,
+      86.2,
+      142.5,
+      82.4
+    ],
+    "inkReference": 0.453
+  },
+  "FA": {
+    "id": "FA",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 615,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7546.115,
+    "spacing": [
+      96.2,
+      96.4,
+      96.2,
+      144.2,
+      102.5
+    ],
+    "inkReference": 0.4564
+  },
+  "FB": {
+    "id": "FB",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 615,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "Vianes",
+    "width": 6678.268,
+    "spacing": [
+      80.9,
+      92.8,
+      133.2,
+      109.2,
+      83.3
+    ],
+    "inkReference": 0.394
+  },
+  "FC": {
+    "id": "FC",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 615,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "vianes",
+    "width": 6400.199,
+    "spacing": [
+      75.0,
+      92.8,
+      133.2,
+      109.2,
+      83.3
+    ],
+    "inkReference": 0.3842
+  },
+  "W500": {
+    "id": "W500",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 500,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7412.518,
+    "spacing": [
+      105.5,
+      105.2,
+      105.5,
+      161.0,
+      112.9
+    ],
+    "inkReference": 0.3925
+  },
+  "W600": {
+    "id": "W600",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 600,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7529.036,
+    "spacing": [
+      97.3,
+      97.7,
+      97.3,
+      146.3,
+      104.1
+    ],
+    "inkReference": 0.4482
+  },
+  "W700": {
+    "id": "W700",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 700,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7645.561,
+    "spacing": [
+      89.5,
+      89.6,
+      89.5,
+      131.6,
+      94.9
+    ],
+    "inkReference": 0.5012
+  },
+  "T0": {
+    "id": "T0",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 615,
+    "t": -24,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7300.355,
+    "spacing": [
+      72.2,
+      72.4,
+      72.2,
+      120.2,
+      78.5
+    ],
+    "inkReference": 0.4717
+  },
+  "T1": {
+    "id": "T1",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 615,
+    "t": 0,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7546.115,
+    "spacing": [
+      96.2,
+      96.4,
+      96.2,
+      144.2,
+      102.5
+    ],
+    "inkReference": 0.4564
+  },
+  "T2": {
+    "id": "T2",
+    "parent": "B1",
+    "name": "Inter",
+    "w": 615,
+    "t": 24,
+    "pairs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "em": 2048,
+    "cap": 1490,
+    "word": "VIANES",
+    "width": 7791.875,
+    "spacing": [
+      120.2,
+      120.4,
+      120.2,
+      168.2,
+      126.5
+    ],
+    "inkReference": 0.442
+  }
+}

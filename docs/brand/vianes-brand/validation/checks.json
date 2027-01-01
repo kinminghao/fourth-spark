@@ -1,0 +1,43 @@
+{
+  "logos": 27,
+  "logoPNG": 324,
+  "platformPNG": 165,
+  "marketingPNG": 15,
+  "ico": 6,
+  "masks": {
+    "adaptive": {
+      "radiusUpper": 0.29320217458275316,
+      "radiusLimit": 0.3055555555555556
+    },
+    "web": {
+      "radiusUpper": 0.3800768929776429,
+      "radiusLimit": 0.4
+    },
+    "circle": {
+      "radiusUpper": 0.41265491237572666,
+      "radiusLimit": 0.5
+    }
+  },
+  "native": {
+    "iconutil": "10 PNG",
+    "Xcode": "Xcode 26.6",
+    "ios": "Assets.car",
+    "macos": "Assets.car",
+    "android": "Android Asset Packaging Tool (aapt) 2.19-12782657 · 17 compiled"
+  },
+  "contrast": {
+    "tested": 284,
+    "passed": 284,
+    "failed": 0
+  },
+  "colors": 86,
+  "resolvedPerTheme": 147,
+  "fonts": 3,
+  "tools": {
+    "Pillow": "13.0.0",
+    "numpy": "2.6.0",
+    "scipy": "1.18.1",
+    "fontTools": "4.69.1",
+    "uharfbuzz": "0.57.0"
+  }
+}

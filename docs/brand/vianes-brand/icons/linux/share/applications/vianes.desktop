@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Vianes
+Icon=vianes
+Exec=vianes
+Terminal=false
+Categories=Development;

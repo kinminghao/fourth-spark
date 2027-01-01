@@ -1,0 +1,72 @@
+{
+  "brand": {
+    "primary": {
+      "$type": "color",
+      "$value": "#315CF5"
+    },
+    "secondary": {
+      "$type": "color",
+      "$value": "#233EB8"
+    },
+    "accent": {
+      "$type": "color",
+      "$value": "#7B9BFF"
+    },
+    "deep": {
+      "$type": "color",
+      "$value": "#172554"
+    },
+    "light": {
+      "$type": "color",
+      "$value": "#EDF2FF"
+    },
+    "neutral": {
+      "$type": "color",
+      "$value": "#69758D"
+    }
+  },
+  "light": {
+    "action": {
+      "$type": "color",
+      "$value": "#315CF5"
+    },
+    "onAction": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "active": {
+      "$type": "color",
+      "$value": "#233EB8"
+    },
+    "logoLeft": {
+      "$type": "color",
+      "$value": "#172554"
+    },
+    "logoSweep": {
+      "$type": "color",
+      "$value": "#315CF5"
+    }
+  },
+  "dark": {
+    "action": {
+      "$type": "color",
+      "$value": "#7B9BFF"
+    },
+    "onAction": {
+      "$type": "color",
+      "$value": "#111216"
+    },
+    "active": {
+      "$type": "color",
+      "$value": "#7B9BFF"
+    },
+    "logoLeft": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "logoSweep": {
+      "$type": "color",
+      "$value": "#7B9BFF"
+    }
+  }
+}

@@ -1,0 +1,242 @@
+{
+  "A1": {
+    "12": {
+      "width": 56.890625,
+      "ink": 0.5027,
+      "runs": 6
+    },
+    "16": {
+      "width": 75.859375,
+      "ink": 0.4223,
+      "runs": 6
+    },
+    "24": {
+      "width": 113.796875,
+      "ink": 0.4483,
+      "runs": 6
+    },
+    "192": {
+      "width": 910.46875,
+      "ink": 0.4531,
+      "runs": 6
+    },
+    "font": "Manrope ExtraLight",
+    "postscript": "Manrope-ExtraLight_wght2B20000"
+  },
+  "A2": {
+    "12": {
+      "width": 56.0625,
+      "ink": 0.4749,
+      "runs": 6
+    },
+    "16": {
+      "width": 74.75,
+      "ink": 0.4355,
+      "runs": 6
+    },
+    "24": {
+      "width": 112.140625,
+      "ink": 0.4506,
+      "runs": 6
+    },
+    "192": {
+      "width": 897.15625,
+      "ink": 0.4535,
+      "runs": 6
+    },
+    "font": "Space Grotesk Light",
+    "postscript": "SpaceGrotesk-Light_wght22B0000"
+  },
+  "B1": {
+    "12": {
+      "width": 58.703125,
+      "ink": 0.449,
+      "runs": 6
+    },
+    "16": {
+      "width": 78.28125,
+      "ink": 0.4632,
+      "runs": 6
+    },
+    "24": {
+      "width": 117.421875,
+      "ink": 0.4376,
+      "runs": 6
+    },
+    "192": {
+      "width": 939.390625,
+      "ink": 0.4652,
+      "runs": 6
+    },
+    "font": "Inter",
+    "postscript": "Inter-Regular_opsz_wght2670000"
+  },
+  "B2": {
+    "12": {
+      "width": 59.53125,
+      "ink": 0.4462,
+      "runs": 6
+    },
+    "16": {
+      "width": 79.375,
+      "ink": 0.4595,
+      "runs": 6
+    },
+    "24": {
+      "width": 119.0625,
+      "ink": 0.4759,
+      "runs": 6
+    },
+    "192": {
+      "width": 952.53125,
+      "ink": 0.4652,
+      "runs": 6
+    },
+    "font": "Geist",
+    "postscript": "Geist-SemiBold"
+  },
+  "C1": {
+    "12": {
+      "width": 57.140625,
+      "ink": 0.4643,
+      "runs": 6
+    },
+    "16": {
+      "width": 76.1875,
+      "ink": 0.4522,
+      "runs": 6
+    },
+    "24": {
+      "width": 114.28125,
+      "ink": 0.4653,
+      "runs": 6
+    },
+    "192": {
+      "width": 914.25,
+      "ink": 0.4562,
+      "runs": 6
+    },
+    "font": "Source Sans 3 ExtraLight",
+    "postscript": "SourceSans3-Roman_wght2710000"
+  },
+  "C2": {
+    "12": {
+      "width": 61.40625,
+      "ink": 0.476,
+      "runs": 6
+    },
+    "16": {
+      "width": 81.890625,
+      "ink": 0.4371,
+      "runs": 6
+    },
+    "24": {
+      "width": 122.828125,
+      "ink": 0.4515,
+      "runs": 6
+    },
+    "192": {
+      "width": 982.734375,
+      "ink": 0.4575,
+      "runs": 6
+    },
+    "font": "IBM Plex Sans",
+    "postscript": "IBMPlexSans-SemiBold"
+  },
+  "D1": {
+    "12": {
+      "width": 61.53125,
+      "ink": 0.4637,
+      "runs": 6
+    },
+    "16": {
+      "width": 82.046875,
+      "ink": 0.4373,
+      "runs": 6
+    },
+    "24": {
+      "width": 123.0625,
+      "ink": 0.4659,
+      "runs": 6
+    },
+    "192": {
+      "width": 984.578125,
+      "ink": 0.4565,
+      "runs": 6
+    },
+    "font": "Sora",
+    "postscript": "Sora-Regular_wght23F0000"
+  },
+  "D2": {
+    "12": {
+      "width": 59.84375,
+      "ink": 0.4594,
+      "runs": 6
+    },
+    "16": {
+      "width": 79.796875,
+      "ink": 0.4217,
+      "runs": 6
+    },
+    "24": {
+      "width": 119.703125,
+      "ink": 0.4338,
+      "runs": 6
+    },
+    "192": {
+      "width": 957.65625,
+      "ink": 0.4344,
+      "runs": 6
+    },
+    "font": "Outfit Thin",
+    "postscript": "Outfit-Thin_wght22B0000"
+  },
+  "E1": {
+    "12": {
+      "width": 59.140625,
+      "ink": 0.4654,
+      "runs": 6
+    },
+    "16": {
+      "width": 78.859375,
+      "ink": 0.4142,
+      "runs": 6
+    },
+    "24": {
+      "width": 118.296875,
+      "ink": 0.4311,
+      "runs": 6
+    },
+    "192": {
+      "width": 946.46875,
+      "ink": 0.4346,
+      "runs": 6
+    },
+    "font": "Manrope ExtraLight",
+    "postscript": "Manrope-ExtraLight_wght2B20000"
+  },
+  "E2": {
+    "12": {
+      "width": 56.0625,
+      "ink": 0.4617,
+      "runs": 6
+    },
+    "16": {
+      "width": 74.75,
+      "ink": 0.4469,
+      "runs": 6
+    },
+    "24": {
+      "width": 112.140625,
+      "ink": 0.4513,
+      "runs": 6
+    },
+    "192": {
+      "width": 897.140625,
+      "ink": 0.4527,
+      "runs": 6
+    },
+    "font": "Space Grotesk Light",
+    "postscript": "SpaceGrotesk-Light_wght22B0000"
+  }
+}

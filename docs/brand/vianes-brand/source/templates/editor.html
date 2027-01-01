@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vianes · 商店截图模板</title>
+<style>*{box-sizing:border-box}body{font:16px system-ui;margin:4vw;color:#17181c}select,button,input{font:inherit;padding:8px;max-width:100%}canvas{display:block;max-height:70vh;max-width:100%;margin:18px 0}button{background:#c34718;color:white;border:none;border-radius:6px}button:disabled{background:#565b68}</style>
+<h2>商店截图模板</h2><p>选择真实截图后等比置入，不裁切。请在本地确认隐私信息与各商店的当前要求。</p>
+<select aria-label="模板"></select> <input aria-label="截图" type="file" accept="image/png,image/jpeg"> <button disabled>导出 PNG</button><canvas></canvas>
+<script>const frames=__DATA__,sel=document.querySelector('select'),input=document.querySelector('input'),btn=document.querySelector('button'),c=document.querySelector('canvas'),ctx=c.getContext('2d')
+sel.innerHTML=frames.map(f=>'<option>'+f.file.split('/').slice(2).join('/')+'</option>').join('')
+async function redraw(){
+btn.disabled=true
+const f=frames[sel.selectedIndex],slot=f.slot,src=new Image()
+src.src=URL.createObjectURL(new Blob([input.files.length?f.art.replace(/<rect id="screenshot-slot"[^>]*>/,''):f.art],{type:'image/svg+xml'}))
+await src.decode();c.width=src.width;c.height=src.height;ctx.drawImage(src,0,0);URL.revokeObjectURL(src.src)
+if(!input.files.length)return
+const pic=await createImageBitmap(input.files[0]),[x,y,w,h]=slot,k=Math.min(w/pic.width,h/pic.height),pw=pic.width*k,ph=pic.height*k
+ctx.drawImage(pic,x+(w-pw)/2,y+(h-ph)/2,pw,ph);pic.close();btn.disabled=false
+}
+btn.onclick=()=>c.toBlob(blob=>{const a=document.createElement('a');a.download=sel.value.split('/').pop().replace('-template.svg','.png');a.href=URL.createObjectURL(blob);a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)})
+sel.onchange=input.onchange=redraw;redraw()</script></html>

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vianes · 品牌设计总览</title>
+<link rel="icon" href="vianes-brand/icons/web/favicon.svg">
+<style>
+@font-face{font-family:Inter;src:url(vianes-brand/source/fonts/Inter.ttf);font-weight:100 900}
+*{box-sizing:border-box}
+:root{font:15px/1.5 Inter,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#17181c;background:#f7f7f9}
+body{margin:0;display:grid;grid-template-columns:216px minmax(0,1fr);height:100vh;height:100dvh}
+a{color:inherit;text-decoration:none}
+a:focus-visible,select:focus-visible{outline:3px solid #e55f0d;outline-offset:2px}
+aside{background:#17181c;color:#edeef1;display:flex;flex-direction:column;padding:30px 14px 20px;overflow:auto}
+.brand{margin:3px 12px 34px;display:flex}
+.brand img{width:144px}
+nav a,aside footer a{display:flex;align-items:center;gap:10px;border-radius:7px;padding:12px;font-weight:500;margin:3px 0;font-size:14px}
+nav small{display:block;margin:28px 12px 10px;color:#a1a5b0;font-size:12px}
+nav span{width:42px;font:13px Inter;color:#c2c5cd}
+nav a:hover,aside footer a:hover{background:#282a32}
+nav a[aria-current],nav a[aria-current] span{background:#393333;color:#ffad69}
+nav svg{width:18px}
+aside footer{margin-top:auto;padding-top:32px;color:#c2c5cd}
+aside footer a{border-top:1px solid #393e49;border-radius:0;justify-content:space-between}
+main{min-width:0;min-height:0;display:flex;flex-direction:column}
+header{background:white;border-bottom:1px solid #dddfe4;min-height:64px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:10px 3.4%;gap:12px}
+h1{font-size:17px;font-weight:600;margin:0}
+.actions{display:flex;align-items:center;gap:22px;font-size:14px;font-weight:500}
+.actions a:hover,.under a:hover{color:#9f3817;text-decoration:underline}
+.actions a:last-child{background:#c34718;padding:8px 14px;border-radius:7px;color:white}
+.actions a:last-child:hover{background:#9f3817;text-decoration:none}
+#overview{overflow:auto;min-height:0;padding:28px 3.4% 40px}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));max-width:1660px;gap:22px;margin:auto}
+article{background:white;border:1px solid #dddfe4;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+article:hover{border-color:#a1a5b0}
+.open{display:block;flex:1}
+.open:hover h2{color:#9f3817}
+.open img{width:100%;aspect-ratio:1.95;display:block;object-fit:contain;padding:8px;background:#fff;border-bottom:1px solid #edeef1}
+article:first-child img{padding:0;object-fit:cover;background:#17181c}
+.copy{padding:17px 18px 14px}
+.eyebrow{color:#9f3817;font-weight:600;font-size:12px}
+h2{display:flex;justify-content:space-between;align-items:center;font-size:19px;font-weight:600;margin:4px 0 7px}
+h2 span{font-size:18px}
+.copy p{color:#565b68;margin:0;font-size:14px}
+.under{display:flex;justify-content:space-between;padding:12px 0;margin:0 18px;border-top:1px solid #edeef1;color:#565b68;font-size:13px}
+iframe{width:100%;min-height:0;flex:1;border:0;background:white}
+select{display:none}
+[hidden]{display:none!important}
+@media(max-width:1220px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){
+ body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ aside{flex-direction:row;align-items:center;justify-content:space-between;padding:12px 4%;gap:10px}
+ .brand{margin:0}.brand img{width:116px}
+ nav,aside footer{display:none}
+ select{display:block;max-width:56%;font:inherit;font-size:14px;color:#fff;background:#282a32;border:1px solid #565b68;border-radius:6px;padding:7px}
+ header{min-height:53px;padding:8px 4%}h1{font-size:15px}
+ .actions{font-size:13px;gap:13px}.actions a:last-child{padding:7px 10px}
+ #overview{padding:18px 4%}#grid{gap:15px}
+}
+@media(max-width:620px){#grid{grid-template-columns:1fr}h1{font-size:14px}header{gap:5px}.actions{gap:10px}}
+</style>
+</head>
+<body>
+<aside>
+  <a class="brand" href="#overview" aria-label="返回品牌设计总览"><img alt="Vianes" src="vianes-brand/assets/logo/horizontal/vianes-horizontal-dark.svg"></a>
+  <nav aria-label="设计阶段">
+    <a href="#overview"><svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 1h6v6H1zM11 1h6v6h-6zM1 11h6v6H1zM11 11h6v6h-6z"/></svg>全部设计</a>
+  </nav>
+  <select aria-label="选择设计阶段"><option value="overview">全部设计</option></select>
+  <footer><a href="vianes-brand/marketing/app-stores/editor.html" target="_blank" rel="noopener">商店截图工具 <span>↗</span></a></footer>
+</aside>
+<main>
+  <header>
+    <h1>品牌设计总览</h1>
+    <div class="actions">
+      <a id="full" target="_blank" rel="noopener"></a>
+      <a id="zip" download></a>
+    </div>
+  </header>
+  <section id="overview" aria-label="全部品牌设计">
+    <div id="grid"></div>
+    <noscript>请启用 JavaScript 切换各阶段，或直接打开 <a href="vianes-brand/preview/index.html">正式品牌资产</a>。</noscript>
+  </section>
+</main>
+<script>
+const entries = [
+  {id:'release', version:'1.0.0', title:'正式品牌资产', description:'标准标识、平台图标、色彩令牌与传播素材', root:'vianes-brand', page:'preview', image:'marketing/github/social-preview.png', zip:'vianes-brand-assets-v1.0.0'},
+  {id:'v7', version:'V7', title:'标志几何', description:'C3 原始参考、矢量轮廓叠加与多尺寸测试', root:'vianes-logo-v7', page:'preview', image:'comparison/reference-comparison.png'},
+  {id:'v8.1', version:'V8.1', title:'配色探索', description:'切换七套配色，比较官网、工作台与图标', root:'vianes-logo-v8.1', page:'review', image:'comparison/marks-icons.png'},
+  {id:'v8.2', version:'V8.2', title:'余烬橙精修', description:'比较六种橙色、标志着色与功能状态', root:'vianes-logo-v8.2', page:'review', image:'comparison/logo-modes.png'},
+  {id:'v8.3', version:'V8.3', title:'色彩定稿', description:'深浅主题、完整色阶与组件状态规范', root:'vianes-brand-v8.3', page:'preview', image:'previews/color-system.png'},
+  {id:'v9.1', version:'V9.1', title:'字标评审', description:'大小写、十个字体候选与 B2 排版记录', root:'vianes-wordmark-v9.1', page:'review', image:'boards/04-final-shortlist.png'}
+]
+const $ = selector => document.querySelector(selector)
+const pageURL = e => e.root + '/' + e.page + '/index.html'
+const zipURL = e => 'releases/' + (e.zip || e.root) + '.zip'
+for (const e of entries) {
+  if (e.id === 'v7') $('nav').insertAdjacentHTML('beforeend','<small>历史评审</small>')
+  $('nav').insertAdjacentHTML('beforeend','<a href="#'+e.id+'"><span>'+e.version+'</span>'+e.title+'</a>')
+  $('select').add(new Option(e.version+'　'+e.title,e.id))
+  const image = e.root + '/' + e.image
+  $('#grid').insertAdjacentHTML('beforeend',
+    '<article><a class="open" href="#'+e.id+'"><img src="'+image+'" alt="">'+
+    '<div class="copy"><div class="eyebrow">'+e.version+'</div><h2>'+e.title+'<span aria-hidden="true">→</span></h2>'+
+    '<p>'+e.description+'</p></div></a><div class="under">'+
+    '<a href="'+image+'" target="_blank" rel="noopener">查看大图 ↗</a>'+
+    '<a href="'+zipURL(e)+'" download>下载 ZIP ↓</a></div></article>')
+}
+function show() {
+  const entry = entries.find(e => '#'+e.id === location.hash)
+  const id = entry ? entry.id : 'overview'
+  $('select').value = id
+  document.querySelectorAll('nav a').forEach(a => {
+    if (a.hash === '#'+id) a.setAttribute('aria-current','page')
+    else a.removeAttribute('aria-current')
+  })
+  $('#overview').hidden = !!entry
+  $('h1').textContent = entry ? entry.title : '品牌设计总览'
+  document.title = 'Vianes · '+$('h1').textContent
+  $('#full').href = entry ? pageURL(entry) : 'vianes-brand/guidelines/Vianes-Brand-Guidelines-v1.0.pdf'
+  $('#full').textContent = entry ? '独立打开 ↗' : '品牌手册 ↗'
+  $('#zip').href = zipURL(entry || entries[0])
+  $('#zip').textContent = entry ? '下载 ZIP ↓' : '下载正式版 ↓'
+  // Keep each visited review alive so switching stages preserves its controls.
+  document.querySelectorAll('iframe').forEach(frame => frame.hidden = frame.name !== id)
+  if (!entry || document.querySelector('iframe[name="'+id+'"]')) return
+  const frame = document.createElement('iframe')
+  frame.name = id
+  frame.title = entry.version+' '+entry.title
+  frame.src = pageURL(entry)
+  $('main').append(frame)
+}
+$('select').onchange = event => { location.hash = event.target.value }
+window.addEventListener('hashchange',show)
+show()
+</script>
+</body>
+</html>

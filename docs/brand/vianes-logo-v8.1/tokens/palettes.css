@@ -1,0 +1,96 @@
+/* VIANES V8.1 · exploratory tokens */
+[data-palette="A"] {
+  --primary: #006D77;
+  --secondary: #124F5B;
+  --accent: #66C7BD;
+  --deep: #0C3038;
+  --light: #E9F5F5;
+  --neutral: #67797D;
+  --action: #006D77;
+}
+[data-palette="B"] {
+  --primary: #315CF5;
+  --secondary: #233EB8;
+  --accent: #7B9BFF;
+  --deep: #172554;
+  --light: #EDF2FF;
+  --neutral: #69758D;
+  --action: #315CF5;
+}
+[data-palette="C"] {
+  --primary: #6956D9;
+  --secondary: #4C399E;
+  --accent: #A89AF5;
+  --deep: #29234D;
+  --light: #F3F0FF;
+  --neutral: #777387;
+  --action: #6956D9;
+}
+[data-palette="D"] {
+  --primary: #198F81;
+  --secondary: #116D65;
+  --accent: #7AC9B6;
+  --deep: #172B2D;
+  --light: #EBF5F2;
+  --neutral: #697B78;
+  --action: #116D65;
+}
+[data-palette="E"] {
+  --primary: #2453A6;
+  --secondary: #1B3F78;
+  --accent: #63A4F4;
+  --deep: #10213F;
+  --light: #EDF3FC;
+  --neutral: #67778D;
+  --action: #2453A6;
+}
+[data-palette="F"] {
+  --primary: #17191D;
+  --secondary: #515760;
+  --accent: #C6CBD3;
+  --deep: #0C0D10;
+  --light: #F2F3F5;
+  --neutral: #8A9099;
+  --action: #17191D;
+}
+[data-palette="G"] {
+  --primary: #C34718;
+  --secondary: #843629;
+  --accent: #FFAD69;
+  --deep: #2D202A;
+  --light: #FFF1E7;
+  --neutral: #826F6A;
+  --action: #C34718;
+}
+[data-theme="light"] {
+  --base: #FFFFFF;
+  --surface: #F7F7F9;
+  --elevated: #FFFFFF;
+  --term: #FAFAFB;
+  --line: #E4E4E8;
+  --fg: #141418;
+  --muted: #636570;
+  --success: #168453;
+  --warn: #AC640A;
+  --danger: #C33841;
+  --cta: var(--action);
+  --cta-fg: #FFFFFF;
+  --active: var(--secondary);
+}
+[data-theme="dark"] {
+  --base: #17181C;
+  --surface: #111216;
+  --elevated: #1E2025;
+  --term: #14151A;
+  --line: #32343B;
+  --fg: #F1F2F5;
+  --muted: #A3A6B1;
+  --success: #56C892;
+  --warn: #F1B650;
+  --danger: #FF818A;
+  --cta: var(--accent);
+  --cta-fg: #111216;
+  --active: var(--accent);
+}
+
+[data-palette="F"] { --left-ink: var(--secondary); }

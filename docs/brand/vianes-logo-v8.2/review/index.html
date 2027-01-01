@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VIANES · 余烬橙评审 V8.2</title>
+<link rel="stylesheet" href="../tokens/palettes.css">
+<link rel="stylesheet" href="scenes.css">
+<link rel="stylesheet" href="review.css">
+<link rel="stylesheet" href="ember.css">
+</head>
+<body class="lab">
+<header class="labhead"><div><strong>VIANES</strong><span>/</span> 余烬橙评审 <small>V8.2</small></div><nav><a href="../comparison/applications.png" target="_blank">横向全览 ↗</a><a href="../comparison/logo-modes.png" target="_blank">标识 ↗</a><a href="../comparison/icons.png" target="_blank">小尺寸 ↗</a><a href="../comparison/status.png" target="_blank">状态 ↗</a></nav></header>
+<main class="labmain">
+<div class="picks" aria-label="候选配色"></div>
+<div class="toolbar">
+<div id="scenes" class="group"></div>
+<div class="opt"><button id="side" aria-pressed="false">并排比较</button><select id="second" hidden aria-label="对照色"></select></div>
+</div>
+<div class="renderbar">
+<div id="modes" class="group"></div>
+<button id="zoom" aria-pressed="false" hidden>放大细节</button>
+<div id="duos" class="group"></div>
+<div id="themes" class="group"></div>
+<div id="surfaces" class="group"></div>
+</div>
+<div class="views"></div>
+<aside class="help"><span>按 0–5 键切换主方案，点击色值可复制。</span><span>界面为统一示例，颜色均待选择。</span></aside>
+</main>
+<output id="toast" aria-live="polite"></output>
+<script src="assets/data.js"></script>
+<script src="components.js"></script>
+<script src="ember.js"></script>
+<script src="review.js"></script>
+</body></html>

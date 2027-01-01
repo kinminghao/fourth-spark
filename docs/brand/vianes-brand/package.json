@@ -1,0 +1,5 @@
+{
+  "name":"vianes-brand","version":"1.0.0","private":true,"type":"module",
+  "engines":{"node":">=22"},
+  "dependencies":{"@resvg/resvg-js":"2.6.2","playwright-core":"1.66.1","typescript":"5.9.3"}
+}

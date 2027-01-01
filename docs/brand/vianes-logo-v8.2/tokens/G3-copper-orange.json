@@ -1,0 +1,228 @@
+{
+  "brand": {
+    "primary": {
+      "$type": "color",
+      "$value": "#B85C38"
+    },
+    "secondary": {
+      "$type": "color",
+      "$value": "#7D402A"
+    },
+    "accent": {
+      "$type": "color",
+      "$value": "#E7A184"
+    },
+    "deep": {
+      "$type": "color",
+      "$value": "#302C29"
+    },
+    "light": {
+      "$type": "color",
+      "$value": "#FAF6F0"
+    },
+    "neutral": {
+      "$type": "color",
+      "$value": "#7B726A"
+    }
+  },
+  "grays": {
+    "0": {
+      "$type": "color",
+      "$value": "#FFFEFB"
+    },
+    "50": {
+      "$type": "color",
+      "$value": "#F8F6F3"
+    },
+    "200": {
+      "$type": "color",
+      "$value": "#E7E2DB"
+    },
+    "500": {
+      "$type": "color",
+      "$value": "#7B726A"
+    },
+    "800": {
+      "$type": "color",
+      "$value": "#47423D"
+    },
+    "950": {
+      "$type": "color",
+      "$value": "#201D1A"
+    }
+  },
+  "tonal": {
+    "start": {
+      "$type": "color",
+      "$value": "#944423"
+    },
+    "end": {
+      "$type": "color",
+      "$value": "#C9774F"
+    }
+  },
+  "light": {
+    "signal": {
+      "$type": "color",
+      "$value": "#B85C38"
+    },
+    "base": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "surface": {
+      "$type": "color",
+      "$value": "#F7F7F9"
+    },
+    "elevated": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "term": {
+      "$type": "color",
+      "$value": "#FAFAFB"
+    },
+    "line": {
+      "$type": "color",
+      "$value": "#E4E4E8"
+    },
+    "fg": {
+      "$type": "color",
+      "$value": "#141418"
+    },
+    "muted": {
+      "$type": "color",
+      "$value": "#595C66"
+    },
+    "edge": {
+      "$type": "color",
+      "$value": "#81838C"
+    },
+    "success": {
+      "$type": "color",
+      "$value": "#146C43"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#796000"
+    },
+    "error": {
+      "$type": "color",
+      "$value": "#B42449"
+    },
+    "info": {
+      "$type": "color",
+      "$value": "#195BA4"
+    },
+    "running": {
+      "$type": "color",
+      "$value": "#5944B5"
+    },
+    "action": {
+      "$type": "color",
+      "$value": "#B85C38"
+    },
+    "onAction": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "active": {
+      "$type": "color",
+      "$value": "#7D402A"
+    },
+    "logoLeft": {
+      "$type": "color",
+      "$value": "#302C29"
+    },
+    "logoSweep": {
+      "$type": "color",
+      "$value": "#B85C38"
+    },
+    "focus": {
+      "$type": "color",
+      "$value": "#B85C38"
+    }
+  },
+  "dark": {
+    "signal": {
+      "$type": "color",
+      "$value": "#E7A184"
+    },
+    "base": {
+      "$type": "color",
+      "$value": "#17181C"
+    },
+    "surface": {
+      "$type": "color",
+      "$value": "#111216"
+    },
+    "elevated": {
+      "$type": "color",
+      "$value": "#1E2025"
+    },
+    "term": {
+      "$type": "color",
+      "$value": "#14151A"
+    },
+    "line": {
+      "$type": "color",
+      "$value": "#32343B"
+    },
+    "fg": {
+      "$type": "color",
+      "$value": "#F1F2F5"
+    },
+    "muted": {
+      "$type": "color",
+      "$value": "#ADB0BB"
+    },
+    "edge": {
+      "$type": "color",
+      "$value": "#82858F"
+    },
+    "success": {
+      "$type": "color",
+      "$value": "#61D69D"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#F2D253"
+    },
+    "error": {
+      "$type": "color",
+      "$value": "#FF87A1"
+    },
+    "info": {
+      "$type": "color",
+      "$value": "#86BDFF"
+    },
+    "running": {
+      "$type": "color",
+      "$value": "#BBA6FF"
+    },
+    "action": {
+      "$type": "color",
+      "$value": "#E7A184"
+    },
+    "onAction": {
+      "$type": "color",
+      "$value": "#111216"
+    },
+    "active": {
+      "$type": "color",
+      "$value": "#E7A184"
+    },
+    "logoLeft": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "logoSweep": {
+      "$type": "color",
+      "$value": "#E7A184"
+    },
+    "focus": {
+      "$type": "color",
+      "$value": "#E7A184"
+    }
+  }
+}
