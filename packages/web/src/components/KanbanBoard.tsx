@@ -47,22 +47,22 @@ const COLUMNS: ColumnMeta[] = [
     key: "in_progress",
     title: "执行中",
     subtitle: "Agent 推进 · 待确认置顶",
-    dotClass: "bg-blue-500",
-    accentBorder: "border-blue-500/45",
+    dotClass: "bg-status-running-solid",
+    accentBorder: "border-status-running-border/55",
   },
   {
     key: "in_review",
     title: "待审核",
     subtitle: "已提交关联 PR",
-    dotClass: "bg-purple-500",
-    accentBorder: "border-purple-500/45",
+    dotClass: "bg-status-info-solid",
+    accentBorder: "border-status-info-border/55",
   },
   {
     key: "done",
     title: "已完成",
     subtitle: "已合入或关闭",
-    dotClass: "bg-emerald-500",
-    accentBorder: "border-emerald-500/45",
+    dotClass: "bg-status-success-solid",
+    accentBorder: "border-status-success-border/55",
   },
 ]
 
@@ -338,7 +338,7 @@ export function KanbanBoard({
                 }}
                 className={clsx(
                   "flex w-12 shrink-0 flex-col items-center rounded-xl border bg-surface/60 py-3 transition-colors",
-                  isDropTarget ? "border-emerald-500 bg-emerald-500/10" : "border-line",
+                  isDropTarget ? "border-status-success-border bg-status-success-bg" : "border-line",
                 )}
               >
                 <button
@@ -375,7 +375,7 @@ export function KanbanBoard({
               }}
               className={clsx(
                 "flex min-w-[292px] flex-1 flex-col overflow-hidden rounded-xl border bg-surface/55 transition-colors",
-                isDropTarget ? clsx("bg-elevated/40 ring-1 ring-blue-500/35", col.accentBorder) : "border-line",
+                isDropTarget ? clsx("bg-elevated/40 ring-1 ring-focus/40", col.accentBorder) : "border-line",
               )}
             >
               {/* Column Header */}
@@ -386,7 +386,7 @@ export function KanbanBoard({
                     <h3 className="truncate text-xs font-semibold text-fg">{col.title}</h3>
                     <CountBadge count={totalCount} highlight={col.key === "in_progress" && totalCount > 0} />
                     {col.key === "in_progress" && countsData.needsAction > 0 && (
-                      <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-400">
+                      <span className="rounded-full bg-status-warning-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-status-warning-fg">
                         {countsData.needsAction} 待确认
                       </span>
                     )}
@@ -408,7 +408,7 @@ export function KanbanBoard({
 
               {/* Drop action banner */}
               {isDropTarget && hint && (
-                <div className="mx-2 mt-2 rounded-lg border border-dashed border-blue-500/50 bg-blue-500/10 px-2.5 py-1.5 text-center text-[11px] font-medium text-blue-400">
+                <div className="mx-2 mt-2 rounded-lg border border-dashed border-selected/55 bg-brand-tint px-2.5 py-1.5 text-center text-[11px] font-medium text-selected">
                   {hint}
                 </div>
               )}
@@ -452,9 +452,9 @@ export function KanbanBoard({
                         className={clsx(
                           "group flex flex-col gap-2 rounded-lg border bg-base p-3 shadow-2xs transition-all cursor-grab active:cursor-grabbing",
                           isNeedsInput
-                            ? "border-amber-500/50 bg-amber-500/[0.04] hover:border-amber-500/75"
+                            ? "border-status-warning-border/55 bg-status-warning-bg/40 hover:border-status-warning-border/80"
                             : isErrored
-                              ? "border-red-500/45 bg-red-500/[0.04] hover:border-red-500/70"
+                              ? "border-status-error-border/55 bg-status-error-bg/40 hover:border-status-error-border/80"
                               : "border-line hover:border-line-hard hover:shadow-xs",
                           isBeingDragged && "opacity-45",
                         )}
@@ -467,8 +467,8 @@ export function KanbanBoard({
                             className={clsx(
                               "flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-[11px] font-medium transition-colors",
                               isNeedsInput
-                                ? "bg-amber-500/15 text-amber-400 hover:bg-amber-500/22"
-                                : "bg-red-500/15 text-red-400 hover:bg-red-500/22",
+                                ? "bg-status-warning-bg text-status-warning-fg hover:opacity-90"
+                                : "bg-status-error-bg text-status-error-fg hover:opacity-90",
                             )}
                           >
                             <span className="flex items-center gap-1.5 truncate">
@@ -489,9 +489,9 @@ export function KanbanBoard({
                           <PeerBadge peerName={card.peerName} isLocal={card.isLocal} />
                           <span className="flex items-center gap-0.5 font-mono text-[10px] font-semibold text-fg-4">
                             {card.state === "closed" ? (
-                              <CheckCircle2 className="h-3 w-3 text-purple-400" />
+                              <CheckCircle2 className="h-3 w-3 text-status-running-fg" />
                             ) : (
-                              <CircleDot className="h-3 w-3 text-emerald-400" />
+                              <CircleDot className="h-3 w-3 text-status-success-fg" />
                             )}
                             #{card.number}
                           </span>
@@ -508,7 +508,7 @@ export function KanbanBoard({
                               `/dev/issues?id=${encodeURIComponent(card.issueId)}&repo=${encodeURIComponent(card.repoId)}`,
                             )
                           }
-                          className="line-clamp-2 text-left text-xs font-medium leading-snug text-fg transition-colors hover:text-blue-400"
+                          className="line-clamp-2 text-left text-xs font-medium leading-snug text-fg transition-colors hover:text-link"
                         >
                           {card.title}
                         </button>
@@ -550,11 +550,11 @@ export function KanbanBoard({
                                   className={clsx(
                                     "inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
                                     hasConflict
-                                      ? "border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/15"
+                                      ? "border-status-error-border/45 bg-status-error-bg text-status-error-fg hover:border-status-error-border/75"
                                       : isMerged
-                                        ? "border-purple-500/35 bg-purple-500/10 text-purple-400 hover:bg-purple-500/15"
+                                        ? "border-status-running-border/45 bg-status-running-bg text-status-running-fg hover:border-status-running-border/75"
                                         : pr.state === "open"
-                                          ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15"
+                                          ? "border-status-success-border/45 bg-status-success-bg text-status-success-fg hover:border-status-success-border/75"
                                           : "border-line bg-surface text-fg-4 hover:text-fg",
                                   )}
                                 >
@@ -595,7 +595,7 @@ export function KanbanBoard({
                                     defaultInstruction: buildIssueAssignInstruction(card, "start"),
                                   })
                                 }
-                                className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-400 transition-colors hover:bg-blue-500/20"
+                                className="inline-flex items-center gap-1 rounded-md border border-selected/45 bg-brand-tint px-2 py-0.5 text-[11px] font-medium text-selected transition-colors hover:border-selected/75"
                               >
                                 <Play className="h-2.5 w-2.5 fill-current" />
                                 派活
@@ -606,7 +606,7 @@ export function KanbanBoard({
                               <button
                                 type="button"
                                 onClick={() => openSessionInInbox(card)}
-                                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-blue-500/40 hover:text-blue-400"
+                                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:border-selected/50 hover:text-link"
                               >
                                 <Inbox className="h-3 w-3" />
                                 <span>会话</span>
@@ -625,7 +625,7 @@ export function KanbanBoard({
                                     defaultInstruction: buildPrReviewInstruction(card),
                                   })
                                 }}
-                                className="inline-flex items-center gap-1 rounded-md border border-purple-500/35 bg-purple-500/10 px-2 py-0.5 text-[11px] font-medium text-purple-400 transition-colors hover:bg-purple-500/20"
+                                className="inline-flex items-center gap-1 rounded-md border border-status-running-border/45 bg-status-running-bg px-2 py-0.5 text-[11px] font-medium text-status-running-fg transition-colors hover:border-status-running-border/75"
                               >
                                 <Bot className="h-3 w-3" />
                                 审查

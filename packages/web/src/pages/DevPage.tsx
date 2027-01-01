@@ -95,8 +95,8 @@ function DevRepoSelector({
         className={clsx(
           "flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
           scopeRepoId
-            ? "border-blue-500/35 bg-blue-500/10 text-accent hover:bg-blue-500/15"
-            : "border-line bg-base text-fg-2 hover:border-line-hard hover:bg-elevated/70 hover:text-fg",
+            ? "border-selected/50 bg-brand-tint text-selected hover:border-selected/75"
+            : "border-strong bg-base text-fg-2 hover:bg-elevated/70 hover:text-fg",
         )}
       >
         {selectedRepo ? (
@@ -130,7 +130,7 @@ function DevRepoSelector({
                 className={clsx(
                   "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
                   scopeRepoId === null
-                    ? "bg-blue-500/12 font-medium text-accent"
+                    ? "bg-brand-tint font-medium text-selected"
                     : "text-fg-2 hover:bg-elevated/80 hover:text-fg",
                 )}
               >
@@ -160,7 +160,7 @@ function DevRepoSelector({
                     className={clsx(
                       "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
                       active
-                        ? "bg-blue-500/12 font-medium text-accent"
+                        ? "bg-brand-tint font-medium text-selected"
                         : "text-fg-2 hover:bg-elevated/80 hover:text-fg",
                     )}
                   >
@@ -407,8 +407,8 @@ export function DevPage() {
           className={clsx(
             "flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
             agentOnly
-              ? "border-blue-500/40 bg-blue-500/12 text-accent shadow-2xs"
-              : "border-line bg-base text-fg-3 hover:border-line-hard hover:bg-elevated/70 hover:text-fg",
+              ? "border-selected/50 bg-brand-tint text-selected shadow-2xs"
+              : "border-strong bg-base text-fg-3 hover:bg-elevated/70 hover:text-fg",
           )}
         >
           <Bot className="h-3.5 w-3.5 shrink-0" />

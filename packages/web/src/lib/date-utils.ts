@@ -26,11 +26,13 @@ export function fmtDate(iso: string): string {
 }
 
 export function prStateColor(state: string): string {
-  if (state === "merged") return "bg-purple-500/15 text-purple-400"
-  if (state === "closed") return "bg-red-500/15 text-red-400"
-  return "bg-emerald-500/15 text-emerald-400"
+  if (state === "merged") return "bg-status-running-bg text-status-running-fg"
+  if (state === "closed") return "bg-status-error-bg text-status-error-fg"
+  return "bg-status-success-bg text-status-success-fg"
 }
 
 export function issueStateColor(state: string): string {
-  return state === "open" ? "bg-emerald-500/15 text-emerald-400" : "bg-purple-500/15 text-purple-400"
+  return state === "open"
+    ? "bg-status-success-bg text-status-success-fg"
+    : "bg-status-running-bg text-status-running-fg"
 }

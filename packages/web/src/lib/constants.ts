@@ -37,16 +37,14 @@ export const VERSION_CHECK_INTERVAL_MS = 30 * 60_000
 // Avatar palette
 // ---------------------------------------------------------------------------
 
-// Deterministic initial-letter avatar. Static class strings so Tailwind can pick them up.
+// Deterministic initial-letter avatar. Static Vianes semantic class strings so Tailwind can pick them up.
 export const AGENT_AVATAR_PALETTE = [
-  { bg: "bg-blue-500/15", text: "text-blue-500" },
-  { bg: "bg-purple-500/15", text: "text-purple-500" },
-  { bg: "bg-emerald-500/15", text: "text-emerald-500" },
-  { bg: "bg-amber-500/15", text: "text-amber-500" },
-  { bg: "bg-rose-500/15", text: "text-rose-500" },
-  { bg: "bg-cyan-500/15", text: "text-cyan-500" },
-  { bg: "bg-indigo-500/15", text: "text-indigo-500" },
-  { bg: "bg-orange-500/15", text: "text-orange-500" },
+  { bg: "bg-brand-tint", text: "text-selected" },
+  { bg: "bg-status-running-bg", text: "text-status-running-fg" },
+  { bg: "bg-status-success-bg", text: "text-status-success-fg" },
+  { bg: "bg-status-warning-bg", text: "text-status-warning-fg" },
+  { bg: "bg-status-error-bg", text: "text-status-error-fg" },
+  { bg: "bg-status-info-bg", text: "text-status-info-fg" },
 ] as const
 
 export function agentAvatar(name: string): { bg: string; text: string; initial: string } {

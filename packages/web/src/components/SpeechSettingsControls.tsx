@@ -47,7 +47,7 @@ export function SpeechSettingsControls() {
               className={clsx(
                 "rounded-lg border px-2.5 py-1 font-mono text-xs tabular-nums transition-all duration-150",
                 rate === option
-                  ? "border-blue-500/40 bg-blue-500/12 font-semibold text-accent shadow-2xs"
+                  ? "border-selected/50 bg-brand-tint font-semibold text-selected shadow-2xs"
                   : "border-line bg-base text-fg-3 hover:border-line-hard hover:bg-elevated hover:text-fg",
               )}
             >

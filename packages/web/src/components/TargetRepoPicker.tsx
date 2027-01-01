@@ -49,7 +49,7 @@ function RepoCard({
         className={clsx(
           "flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 pr-8 text-left transition-all",
           selected
-            ? "border-blue-500 bg-blue-500/10 ring-1 ring-blue-500/25 shadow-2xs"
+            ? "border-selected bg-brand-tint ring-1 ring-selected/30 shadow-2xs"
             : "border-line bg-base/75 hover:border-fg-5 hover:bg-elevated/50",
         )}
       >
@@ -73,7 +73,7 @@ function RepoCard({
             {selected && (
               <span
                 aria-hidden="true"
-                className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-blue-500 text-white"
+                className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-action-primary text-action-on-primary"
               >
                 <Check className="h-2.5 w-2.5" strokeWidth={3} />
               </span>
@@ -81,13 +81,13 @@ function RepoCard({
             {runningCount > 0 ? (
               <span
                 title={`${runningCount} 个任务运行中`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.2 font-mono text-[9.5px] font-semibold text-amber-500"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-running-bg px-1.5 py-0.2 font-mono text-[9.5px] font-semibold text-status-running-fg"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                <span className="h-1.5 w-1.5 rounded-full bg-status-running-solid" />
                 {runningCount}
               </span>
             ) : frequent && !pinned ? (
-              <span className="shrink-0 rounded bg-emerald-500/12 px-1 py-0.2 text-[9.5px] font-medium text-emerald-600 dark:text-emerald-400">
+              <span className="shrink-0 rounded bg-status-success-bg px-1 py-0.2 text-[9.5px] font-medium text-status-success-fg">
                 常用
               </span>
             ) : null}
@@ -118,12 +118,12 @@ function RepoCard({
         className={clsx(
           "absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md transition-all",
           pinned
-            ? "text-amber-400 hover:bg-amber-500/15"
-            : "text-fg-5 opacity-0 hover:bg-elevated hover:text-amber-400 group-hover:opacity-100 focus:opacity-100",
+            ? "text-status-warning-fg hover:bg-status-warning-bg"
+            : "text-fg-5 opacity-0 hover:bg-elevated hover:text-status-warning-fg group-hover:opacity-100 focus:opacity-100",
           selected && !pinned && "opacity-60",
         )}
       >
-        <Star className={clsx("h-3.5 w-3.5", pinned && "fill-amber-400")} />
+        <Star className={clsx("h-3.5 w-3.5", pinned && "fill-current")} />
       </button>
     </div>
   )
@@ -186,7 +186,7 @@ export function TargetRepoPicker({
             目标仓库
           </span>
           {selectedMeta && (
-            <span className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-fg">
+            <span className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full border border-selected/45 bg-brand-tint px-2 py-0.5 text-[11px] font-medium text-selected">
               <span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", selectedMeta.visual.dot)} />
               <span className="truncate">{selectedMeta.shortName}</span>
               {selectedMeta.branch && (
@@ -211,7 +211,7 @@ export function TargetRepoPicker({
               }}
               placeholder={`筛选 ${repos.length} 个项目…`}
               aria-label="筛选目标仓库"
-              className="w-full rounded-md border border-line bg-base py-1 pl-6.5 pr-6 text-[11px] text-fg placeholder:text-fg-5 outline-none transition-colors focus:border-blue-500"
+              className="w-full rounded-md border border-strong bg-base py-1 pl-6.5 pr-6 text-[11px] text-fg placeholder:text-fg-4 outline-none transition-colors focus:border-focus"
             />
             {query && (
               <button
@@ -237,7 +237,7 @@ export function TargetRepoPicker({
           <button
             type="button"
             onClick={() => setQuery("")}
-            className="rounded-md border border-line bg-base px-2 py-1 text-[11px] text-fg-3 hover:border-blue-500/40 hover:text-fg"
+            className="rounded-md border border-strong bg-base px-2 py-1 text-[11px] text-fg-3 hover:border-selected/50 hover:text-fg"
           >
             清除筛选
           </button>

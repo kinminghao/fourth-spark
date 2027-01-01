@@ -53,9 +53,9 @@ describe("AntigravityUsageSection helpers", () => {
     expect(formatAntigravityReset("2026-12-13T00:00:00Z", now)).toBe("6d 12h 后重置")
     expect(formatAntigravityReset("2026-12-06T11:00:00Z", now)).toBe("已重置")
 
-    expect(remainingBarColor(89)).toBe("bg-emerald-500")
-    expect(remainingBarColor(25)).toBe("bg-amber-500")
-    expect(remainingBarColor(8)).toBe("bg-red-500")
+    expect(remainingBarColor(89)).toBe("bg-status-success-solid")
+    expect(remainingBarColor(25)).toBe("bg-status-warning-solid")
+    expect(remainingBarColor(8)).toBe("bg-status-error-solid")
   })
 })
 

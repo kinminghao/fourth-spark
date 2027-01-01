@@ -26,14 +26,14 @@ export function TreeNode({
         onClick={() => onSelect(issue.id)}
         className={clsx(
           "group flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
-          isCurrent ? "bg-blue-500/12 font-medium text-accent" : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
+          isCurrent ? "bg-brand-tint font-medium text-selected" : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
         )}
         style={{ paddingLeft: `${depth * 18 + 8}px` }}
       >
         <span
           className={clsx(
             "h-1.5 w-1.5 shrink-0 rounded-full",
-            issue.state === "open" ? "bg-emerald-500" : "bg-purple-500",
+            issue.state === "open" ? "bg-status-success-solid" : "bg-status-running-solid",
           )}
         />
         <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-4">#{issue.number}</span>
@@ -104,7 +104,7 @@ export function IssueTreeSidebar({
           <div className="border-b border-line px-3 py-2">
             <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
               <div
-                className="h-full rounded-full bg-blue-500 transition-[width] duration-300"
+                className="h-full rounded-full bg-action-primary transition-[width] duration-300"
                 style={{ width: `${pct}%` }}
               />
             </div>

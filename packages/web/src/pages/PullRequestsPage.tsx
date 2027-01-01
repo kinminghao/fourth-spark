@@ -49,16 +49,18 @@ function IssueMatchRow({ issue, linked, onToggle }: { issue: Issue; linked: bool
         onClick={onToggle}
         className={clsx(
           "group relative flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left transition-colors",
-          linked ? "bg-emerald-500/10" : "hover:bg-elevated/70",
+          linked ? "bg-status-success-bg" : "hover:bg-elevated/70",
         )}
       >
-        <ActiveIndicator active={linked} className="bg-emerald-500" />
+        <ActiveIndicator active={linked} className="bg-status-success-solid" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span
               className={clsx(
                 "shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold",
-                issue.state === "open" ? "bg-emerald-500/12 text-success" : "bg-purple-500/12 text-purple",
+                issue.state === "open"
+                  ? "bg-status-success-bg text-status-success-fg"
+                  : "bg-status-running-bg text-status-running-fg",
               )}
             >
               #{issue.number}
@@ -124,7 +126,7 @@ function PrDetailWithTabs({
             onClick={() => onTabChange("pr")}
             className={clsx(
               "flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-medium transition-colors",
-              tab === "pr" ? "border-blue-500 text-fg" : "border-transparent text-fg-4 hover:text-fg-2",
+              tab === "pr" ? "border-selected text-link" : "border-transparent text-fg-4 hover:text-fg-2",
             )}
           >
             <GitPullRequest className="h-3.5 w-3.5" />
@@ -135,7 +137,7 @@ function PrDetailWithTabs({
             onClick={() => onTabChange("issue")}
             className={clsx(
               "flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-medium transition-colors",
-              tab === "issue" ? "border-blue-500 text-fg" : "border-transparent text-fg-4 hover:text-fg-2",
+              tab === "issue" ? "border-selected text-link" : "border-transparent text-fg-4 hover:text-fg-2",
             )}
           >
             <CircleDot className="h-3.5 w-3.5" />
@@ -143,7 +145,7 @@ function PrDetailWithTabs({
             <span
               className={clsx(
                 "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
-                tab === "issue" ? "bg-blue-500/10 text-blue-500" : "bg-elevated text-fg-5",
+                tab === "issue" ? "bg-brand-tint text-selected" : "bg-elevated text-fg-5",
               )}
             >
               {linkedIssues.length}
@@ -616,7 +618,7 @@ export function PullRequestsPage({
                     className={clsx(
                       "flex items-center justify-between rounded-lg px-2 py-1 text-[11px] font-medium transition-colors",
                       active
-                        ? "bg-blue-500/12 text-accent shadow-2xs"
+                        ? "bg-brand-tint text-selected shadow-2xs"
                         : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
                     )}
                   >

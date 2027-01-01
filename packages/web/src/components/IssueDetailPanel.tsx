@@ -149,7 +149,9 @@ export function IssueDetailPanel({
               <span
                 className={clsx(
                   "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                  issue.state === "open" ? "bg-emerald-500/15 text-emerald-400" : "bg-purple-500/15 text-purple-400",
+                  issue.state === "open"
+                    ? "bg-status-success-bg text-status-success-fg"
+                    : "bg-status-running-bg text-status-running-fg",
                 )}
               >
                 #{issue.number} {issue.state}
@@ -167,7 +169,7 @@ export function IssueDetailPanel({
                 </span>
               ))}
               {milestone && (
-                <span className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-indigo-500/15 text-indigo-400">
+                <span className="flex shrink-0 items-center gap-1 rounded bg-status-running-bg px-1.5 py-0.5 text-[10px] font-medium text-status-running-fg">
                   <Flag className="h-2.5 w-2.5" />
                   {milestone.title}
                 </span>
@@ -224,7 +226,7 @@ export function IssueDetailPanel({
                 useSessionStore.setState({ activeSessionId: null })
                 navigate(`/${encodeURIComponent(repoName)}/run`)
               }}
-              className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+              className="flex h-8 items-center gap-1.5 rounded-md border border-strong px-2.5 text-xs text-fg-3 transition-colors hover:border-selected hover:text-link"
             >
               <GitBranch className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">匹配子任务</span>
@@ -254,8 +256,8 @@ export function IssueDetailPanel({
             className={clsx(
               "flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:opacity-40",
               issue.state === "open"
-                ? "border-red-500/30 text-red-400 hover:border-red-500/60 hover:bg-red-500/10"
-                : "border-emerald-500/30 text-emerald-400 hover:border-emerald-500/60 hover:bg-emerald-500/10",
+                ? "border-status-error-border/40 text-status-error-fg hover:border-status-error-border/75 hover:bg-status-error-bg"
+                : "border-status-success-border/40 text-status-success-fg hover:border-status-success-border/75 hover:bg-status-success-bg",
             )}
           >
             {issue.state === "open" ? (
@@ -276,7 +278,7 @@ export function IssueDetailPanel({
                 type="button"
                 disabled={assigningAgentId !== null}
                 onClick={() => setAssignMenuOpen((v) => !v)}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-50"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-action-primary px-3 text-xs font-medium text-action-on-primary shadow-xs transition-all duration-150 hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98] disabled:opacity-50"
               >
                 {assigningAgentId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
                 <span className="hidden sm:inline">指派给 Agent</span>
@@ -286,7 +288,7 @@ export function IssueDetailPanel({
               <button
                 type="button"
                 onClick={handleStart}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98]"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-action-primary px-3 text-xs font-medium text-action-on-primary shadow-xs transition-all duration-150 hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98]"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span className="hidden sm:inline">新建任务</span>

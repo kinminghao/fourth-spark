@@ -30,7 +30,9 @@ export function PeerBadge({
       title={remote ? `远端设备：${peerName}` : `本机设备：${peerName}`}
       className={clsx(
         "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none",
-        remote ? "bg-violet-500/12 text-violet-400 ring-1 ring-inset ring-violet-500/20" : "bg-elevated text-fg-4",
+        remote
+          ? "bg-status-running-bg text-status-running-fg ring-1 ring-inset ring-status-running-border/35"
+          : "bg-elevated text-fg-4",
         className,
       )}
     >
