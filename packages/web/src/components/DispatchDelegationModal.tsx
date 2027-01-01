@@ -173,7 +173,7 @@ export function DispatchDelegationModal({
       role="dialog"
       aria-modal="true"
       aria-label="委派子任务"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-surface-scrim/55 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -183,7 +183,7 @@ export function DispatchDelegationModal({
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <GitFork className="h-4 w-4 text-violet-400" />
+              <GitFork className="h-4 w-4 text-link" />
               <h3 className="text-sm font-semibold text-fg">委派子任务（跨仓库 / 跨设备）</h3>
             </div>
             {parentSessionTitle && (
@@ -236,11 +236,11 @@ export function DispatchDelegationModal({
                     className={clsx(
                       "flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors",
                       selectedPeer === ""
-                        ? "border-violet-500/50 bg-violet-500/10"
+                        ? "border-selected/50 bg-brand-tint"
                         : "border-line bg-base/60 hover:border-line-hard",
                     )}
                   >
-                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-400" />
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-link" />
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-fg">自动路由（推荐）</div>
                       <div className="mt-0.5 text-[10px] text-fg-4">按仓库、标签与实时负载自动挑选最佳设备</div>
@@ -259,14 +259,14 @@ export function DispatchDelegationModal({
                         className={clsx(
                           "flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors",
                           selected
-                            ? "border-blue-500/50 bg-blue-500/10"
+                            ? "border-selected/50 bg-brand-tint"
                             : "border-line bg-base/60 hover:border-line-hard",
                         )}
                       >
                         <Icon
                           className={clsx(
                             "mt-0.5 h-4 w-4 shrink-0",
-                            node.isLocal ? "text-emerald-400" : "text-violet-400",
+                            node.isLocal ? "text-status-success-fg" : "text-status-running-fg",
                           )}
                         />
                         <div className="min-w-0 flex-1">
@@ -286,7 +286,7 @@ export function DispatchDelegationModal({
                             {node.tags.slice(0, 4).map((tag) => (
                               <span
                                 key={tag}
-                                className="rounded bg-violet-500/12 px-1 py-0.5 font-mono text-[9px] text-violet-300"
+                                className="rounded bg-status-running-bg px-1 py-0.5 font-mono text-[9px] text-status-running-fg"
                               >
                                 #{tag}
                               </span>
@@ -310,7 +310,7 @@ export function DispatchDelegationModal({
                 <select
                   value={selectedRepo}
                   onChange={(e) => setSelectedRepo(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-line bg-base px-2.5 text-xs text-fg outline-none focus:border-blue-500"
+                  className="h-9 w-full rounded-lg border border-strong bg-base px-2.5 text-xs text-fg outline-none focus:border-focus"
                 >
                   <option value="">自动匹配当前仓库（或目标设备同名克隆）</option>
                   {repoOptions.map((opt) => (
@@ -329,7 +329,7 @@ export function DispatchDelegationModal({
                 <select
                   value={selectedAgent}
                   onChange={(e) => setSelectedAgent(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-line bg-base px-2.5 text-xs text-fg outline-none focus:border-blue-500"
+                  className="h-9 w-full rounded-lg border border-strong bg-base px-2.5 text-xs text-fg outline-none focus:border-focus"
                 >
                   <option value="">使用目标仓库默认 Agent</option>
                   {visibleAgents.map((agent) => (
@@ -361,8 +361,8 @@ export function DispatchDelegationModal({
                           className={clsx(
                             "rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors",
                             active
-                              ? "border-violet-500/50 bg-violet-500/18 text-violet-300"
-                              : "border-line bg-surface text-fg-4 hover:border-line-hard hover:text-fg",
+                              ? "border-selected/50 bg-brand-tint text-selected"
+                              : "border-strong bg-surface text-fg-4 hover:border-focus hover:text-fg",
                           )}
                         >
                           #{tag}
@@ -394,7 +394,7 @@ export function DispatchDelegationModal({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="例如：在后端仓库新增 /api/orders 接口并补单测"
-                className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-blue-500"
+                className="h-9 w-full rounded-lg border border-strong bg-base px-3 text-xs text-fg outline-none focus:border-focus"
               />
             </label>
 
@@ -405,7 +405,7 @@ export function DispatchDelegationModal({
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder="描述完整的目标、上下文和验收标准。子任务会在独立会话与 Worktree 中自主执行，完成后将汇总结果返回给当前父会话。"
-                className="w-full resize-y rounded-lg border border-line bg-base px-3 py-2 text-xs leading-relaxed text-fg outline-none focus:border-blue-500"
+                className="w-full resize-y rounded-lg border border-strong bg-base px-3 py-2 text-xs leading-relaxed text-fg outline-none focus:border-focus"
               />
             </label>
 
@@ -420,7 +420,7 @@ export function DispatchDelegationModal({
             </label>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-2 text-xs text-danger">
+              <div className="flex items-start gap-2 rounded-lg border border-status-error-border/35 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="whitespace-pre-wrap">{error}</span>
               </div>
@@ -439,7 +439,7 @@ export function DispatchDelegationModal({
             <button
               type="submit"
               disabled={submitting || !prompt.trim()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-violet-500 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-action-primary px-3.5 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
               派发子任务

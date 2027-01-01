@@ -51,14 +51,12 @@ const SP_KEY = "__system_prompt__"
 
 // Static class strings so Tailwind can pick them up.
 const CATEGORY_PALETTE = [
-  { bg: "bg-blue-500/10", text: "text-blue-400" },
-  { bg: "bg-amber-500/10", text: "text-amber-400" },
-  { bg: "bg-green-500/10", text: "text-green-400" },
-  { bg: "bg-purple-500/10", text: "text-purple-400" },
-  { bg: "bg-cyan-500/10", text: "text-cyan-400" },
-  { bg: "bg-rose-500/10", text: "text-rose-400" },
-  { bg: "bg-indigo-500/10", text: "text-indigo-400" },
-  { bg: "bg-orange-500/10", text: "text-orange-400" },
+  { bg: "bg-brand-tint", text: "text-selected" },
+  { bg: "bg-status-info-bg", text: "text-status-info-fg" },
+  { bg: "bg-status-success-bg", text: "text-status-success-fg" },
+  { bg: "bg-status-running-bg", text: "text-status-running-fg" },
+  { bg: "bg-status-warning-bg", text: "text-status-warning-fg" },
+  { bg: "bg-status-error-bg", text: "text-status-error-fg" },
 ] as const
 
 const CATEGORY_STYLE_GENERAL = { bg: "bg-elevated", text: "text-fg-4" } as const
@@ -107,7 +105,7 @@ function VersionHistoryModal({ memory, onClose }: { memory: AgentMemory; onClose
       icon={<Clock className="h-4 w-4" />}
     >
       <div className="space-y-3">
-        <div className="rounded-xl border border-blue-500/25 bg-blue-500/8 p-3.5">
+        <div className="rounded-xl border border-selected/35 bg-brand-tint p-3.5">
           <div className="mb-1 flex items-center gap-2 text-[11px]">
             <span className="font-semibold text-accent">当前版本</span>
             <span className="text-fg-4">{formatRelativeTime(memory.updatedAt)}</span>
@@ -182,18 +180,18 @@ function MemoryItem({
 
   if (editing) {
     return (
-      <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 space-y-2">
+      <div className="rounded-lg border border-selected/40 bg-brand-tint/45 p-3 space-y-2">
         <textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}
           rows={3}
-          className="w-full resize-y rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs leading-relaxed text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+          className="w-full resize-y rounded-md border border-strong bg-surface px-3 py-2 font-mono text-xs leading-relaxed text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
         />
         <div className="flex items-center gap-3">
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-fg focus:border-blue-500 focus:outline-none"
+            className="rounded-md border border-strong bg-surface px-2 py-1 text-xs text-fg focus:border-focus focus:outline-none"
           >
             {categories.map((cat) => (
               <option key={cat} value={cat}>
@@ -217,7 +215,7 @@ function MemoryItem({
             type="button"
             onClick={() => void handleSave()}
             disabled={saving || !content.trim()}
-            className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+            className="rounded-md bg-action-primary px-3 py-1 text-xs font-medium text-action-on-primary hover:bg-action-primary-hover disabled:opacity-40"
           >
             {saving ? "保存中…" : "保存"}
           </button>
@@ -231,7 +229,7 @@ function MemoryItem({
       data-memory-id={memory.id}
       className={clsx(
         "group/mem rounded-lg border px-3 py-2.5 transition-colors",
-        highlighted ? "border-blue-500/60 bg-blue-500/8 ring-1 ring-blue-500/25" : "border-line bg-base",
+        highlighted ? "border-selected/60 bg-brand-tint ring-1 ring-selected/30" : "border-line bg-base",
       )}
     >
       <div className="flex items-start gap-2">
@@ -252,7 +250,7 @@ function MemoryItem({
         {memory.supersededBy && (
           <>
             <span>·</span>
-            <span className="text-amber-400">
+            <span className="text-status-warning-fg">
               {memory.supersededBy === "user-deleted"
                 ? "已删除"
                 : memory.supersededBy === "consolidated-out"
@@ -274,16 +272,16 @@ function MemoryItem({
                 className={clsx(
                   "rounded px-1.5 py-0.5 text-[10px] font-medium transition-opacity hover:opacity-80",
                   latest.action === "update"
-                    ? "bg-blue-500/10 text-blue-400"
+                    ? "bg-status-info-bg text-status-info-fg"
                     : latest.action === "merge"
-                      ? "bg-purple-500/10 text-purple-400"
+                      ? "bg-status-running-bg text-status-running-fg"
                       : latest.action === "decay"
-                        ? "bg-amber-500/10 text-amber-400"
+                        ? "bg-status-warning-bg text-status-warning-fg"
                         : latest.action === "reinforce"
-                          ? "bg-emerald-500/10 text-emerald-400"
+                          ? "bg-status-success-bg text-status-success-fg"
                           : latest.action === "manual"
                             ? "bg-fg/10 text-fg-3"
-                            : "bg-green-500/10 text-green-400",
+                            : "bg-status-success-bg text-status-success-fg",
                 )}
               >
                 {versionStyle?.label ?? latest.action} · {memory.history.length}版
@@ -521,7 +519,7 @@ function MemorySection({ agentId, highlightMemoryId }: { agentId: string; highli
     <section data-guide="agent-memory-section" className="rounded-xl border border-line bg-surface p-5 space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Brain className="h-4 w-4 text-purple-400" />
+          <Brain className="h-4 w-4 text-status-running-fg" />
           <h2 className="text-sm font-semibold text-fg">记忆</h2>
           {!loading && (
             <span className="rounded-full bg-elevated px-1.5 py-0.5 text-[10px] tabular-nums text-fg-4">
@@ -641,7 +639,7 @@ function MemorySection({ agentId, highlightMemoryId }: { agentId: string; highli
                         className={clsx(
                           "flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2 transition-colors",
                           selected.has(s.id)
-                            ? "border-purple-500/30 bg-purple-500/5"
+                            ? "border-selected/45 bg-brand-tint"
                             : "border-line bg-base hover:bg-elevated/60",
                         )}
                       >
@@ -649,7 +647,7 @@ function MemorySection({ agentId, highlightMemoryId }: { agentId: string; highli
                           type="checkbox"
                           checked={selected.has(s.id)}
                           onChange={() => toggleSession(s.id)}
-                          className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-line accent-purple-500"
+                          className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-strong accent-action-primary"
                         />
                         <div className="min-w-0 flex-1">
                           <span className="block truncate text-xs text-fg">{s.title || s.id.slice(-8)}</span>
@@ -658,7 +656,7 @@ function MemorySection({ agentId, highlightMemoryId }: { agentId: string; highli
                         <span
                           className={clsx(
                             "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
-                            extracted ? "bg-green-500/10 text-green-400" : "bg-elevated text-fg-5",
+                            extracted ? "bg-status-success-bg text-status-success-fg" : "bg-elevated text-fg-5",
                           )}
                         >
                           {extracted ? "已提取" : "未提取"}
@@ -672,7 +670,7 @@ function MemorySection({ agentId, highlightMemoryId }: { agentId: string; highli
                     type="button"
                     onClick={() => void handleExtract()}
                     disabled={extracting}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-purple-600 py-2 text-xs font-medium text-white transition-colors hover:bg-purple-500 disabled:opacity-40"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-action-primary py-2 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover disabled:opacity-40"
                   >
                     {extracting ? <Loader2 className="h-3.5 w-3.5 fs-spin" /> : <Brain className="h-3.5 w-3.5" />}
                     {extracting ? "提取中…" : `提取选中 Session 的记忆 (${selected.size})`}
@@ -682,7 +680,9 @@ function MemorySection({ agentId, highlightMemoryId }: { agentId: string; highli
                   <p
                     className={clsx(
                       "mt-1.5 rounded-md px-3 py-1.5 text-xs",
-                      extractResult.includes("成功") ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400",
+                      extractResult.includes("成功")
+                        ? "bg-status-success-bg text-status-success-fg"
+                        : "bg-status-error-bg text-status-error-fg",
                     )}
                   >
                     {extractResult}
@@ -755,27 +755,27 @@ function CollaboratorWorkbench({
     return (
       <div
         key={s.id}
-        className="flex items-start gap-3 rounded-lg border border-line bg-base px-4 py-3 transition-colors hover:border-blue-500/40"
+        className="flex items-start gap-3 rounded-lg border border-line bg-base px-4 py-3 transition-colors hover:border-selected/45"
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {isRunning ? (
-              <span className="inline-flex items-center gap-1 rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
+              <span className="inline-flex items-center gap-1 rounded bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] text-status-running-fg">
                 <Loader2 className="h-2.5 w-2.5 animate-spin" />
                 运行中
               </span>
             ) : needsInput ? (
-              <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+              <span className="inline-flex items-center gap-1 rounded bg-status-warning-bg px-1.5 py-0.5 font-mono text-[10px] text-status-warning-fg">
                 <AlertTriangle className="h-2.5 w-2.5" />
                 需确认
               </span>
             ) : isErr ? (
-              <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] text-red-400">
+              <span className="inline-flex items-center gap-1 rounded bg-status-error-bg px-1.5 py-0.5 font-mono text-[10px] text-status-error-fg">
                 <AlertTriangle className="h-2.5 w-2.5" />
                 出错
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">
+              <span className="inline-flex items-center gap-1 rounded bg-status-success-bg px-1.5 py-0.5 font-mono text-[10px] text-status-success-fg">
                 <CheckCircle2 className="h-2.5 w-2.5" />
                 已交付
               </span>
@@ -805,7 +805,7 @@ function CollaboratorWorkbench({
             type="button"
             onClick={() => openInInbox(s)}
             title="在收件箱中查看决策摘要"
-            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+            className="inline-flex items-center gap-1 rounded-md border border-strong bg-surface px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-focus hover:text-link"
           >
             <Inbox className="h-3 w-3" />
             <span className="hidden sm:inline">收件箱</span>
@@ -815,7 +815,7 @@ function CollaboratorWorkbench({
               type="button"
               onClick={() => openInWorkspace(s)}
               title="打开完整运行面板"
-              className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+              className="inline-flex items-center gap-1 rounded-md border border-strong bg-surface px-2 py-1 text-[11px] text-fg-3 transition-colors hover:border-focus hover:text-link"
             >
               <span className="hidden sm:inline">工作区</span>
               <ArrowUpRight className="h-3 w-3" />
@@ -845,7 +845,7 @@ function CollaboratorWorkbench({
         <button
           type="button"
           onClick={onAssign}
-          className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+          className="flex items-center gap-1.5 rounded-md bg-action-primary px-3.5 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover"
         >
           <Send className="h-3.5 w-3.5" />
           立即派发任务
@@ -857,7 +857,7 @@ function CollaboratorWorkbench({
   return (
     <div className="space-y-4">
       {activeSessions.length > 0 && (
-        <section className="fs-card space-y-2.5 rounded-xl border-blue-500/30 p-4">
+        <section className="fs-card space-y-2.5 rounded-xl border-status-running-border/40 p-4">
           <div className="flex items-center gap-2">
             <Activity className="h-3.5 w-3.5 text-accent" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-2">
@@ -1221,7 +1221,7 @@ function ConfigSection({
                 {agent.fragments.map((f) => (
                   <span
                     key={f.id}
-                    className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-400"
+                    className="rounded bg-status-info-bg px-1.5 py-0.5 text-[10px] font-medium text-status-info-fg"
                   >
                     {f.name}
                   </span>
@@ -1241,7 +1241,7 @@ function ConfigSection({
   }
 
   return (
-    <section className="rounded-xl border border-blue-500/30 bg-surface p-5 space-y-3">
+    <section className="rounded-xl border border-selected/35 bg-surface p-5 space-y-3">
       <h2 className="text-sm font-semibold text-fg">编辑配置</h2>
       {!isSystem && (
         <>
@@ -1252,7 +1252,7 @@ function ConfigSection({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+                className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
               />
             </label>
             <label className="w-36">
@@ -1260,7 +1260,7 @@ function ConfigSection({
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as AgentRole)}
-                className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+                className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
               >
                 <option value="worker">执行者（Worker）</option>
                 <option value="commander">指挥官（Commander）</option>
@@ -1282,7 +1282,7 @@ function ConfigSection({
                     setBaseAgent(baseAgents[0].name)
                   }
                 }}
-                className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+                className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
               >
                 <option value="">跟随仓库默认</option>
                 {(runtimes.length > 0
@@ -1322,7 +1322,7 @@ function ConfigSection({
                   value={baseAgent}
                   onChange={(e) => setBaseAgent(e.target.value)}
                   placeholder="默认主 Agent"
-                  className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+                  className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
                 />
               </label>
             ) : isCodex ? null : (
@@ -1331,7 +1331,7 @@ function ConfigSection({
                 <select
                   value={baseAgent}
                   onChange={(e) => setBaseAgent(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+                  className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
                 >
                   {baseAgentOptions.map((a) => (
                     <option key={a.name} value={a.name}>
@@ -1349,7 +1349,7 @@ function ConfigSection({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="一句话描述这个 Agent 的用途"
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
             />
           </label>
         </>
@@ -1365,7 +1365,7 @@ function ConfigSection({
               setVariant("")
               setMode("")
             }}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
           >
             <option value="">跟随仓库默认</option>
             {(runtimes.length > 0
@@ -1403,7 +1403,7 @@ function ConfigSection({
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
             >
               <option value="">默认模型</option>
               {model && !sessionConfigModelChoices.some((m) => m.value === model) && (
@@ -1419,7 +1419,7 @@ function ConfigSection({
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
             >
               <option value="">默认模型</option>
               {pinnedModels.map((m) => (
@@ -1435,7 +1435,7 @@ function ConfigSection({
           <select
             value={variant}
             onChange={(e) => setVariant(e.target.value)}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
           >
             <option value="">默认</option>
             {usesSessionConfig ? (
@@ -1479,7 +1479,7 @@ function ConfigSection({
             <select
               value={mode}
               onChange={(e) => setMode(e.target.value)}
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
             >
               <option value="">默认</option>
               {isCodex ? (
@@ -1536,12 +1536,12 @@ function ConfigSection({
                   onClick={() => setProfileTab(tab.id)}
                   className={clsx(
                     "rounded-md px-2 py-1 font-mono text-[11px] transition-colors",
-                    profileTab === tab.id ? "bg-blue-500/15 font-semibold text-blue-400" : "text-fg-4 hover:text-fg-2",
+                    profileTab === tab.id ? "bg-brand-tint font-semibold text-selected" : "text-fg-4 hover:text-fg-2",
                   )}
                 >
                   {tab.label}
                   {hasCfg && (
-                    <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" />
+                    <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-status-success-solid align-middle" />
                   )}
                 </button>
               )
@@ -1570,7 +1570,7 @@ function ConfigSection({
                 <select
                   value={cur.model ?? ""}
                   onChange={(e) => updateTabField("model", e.target.value)}
-                  className="mt-1 w-full rounded-md border border-line bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-blue-500 focus:outline-none"
+                  className="mt-1 w-full rounded-md border border-strong bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-focus focus:outline-none"
                 >
                   <option value="">默认模型</option>
                   {cur.model &&
@@ -1596,7 +1596,7 @@ function ConfigSection({
                 <select
                   value={cur.variant ?? ""}
                   onChange={(e) => updateTabField("variant", e.target.value)}
-                  className="mt-1 w-full rounded-md border border-line bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-blue-500 focus:outline-none"
+                  className="mt-1 w-full rounded-md border border-strong bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-focus focus:outline-none"
                 >
                   <option value="">默认</option>
                   {isTabSessionConfig ? (
@@ -1630,7 +1630,7 @@ function ConfigSection({
                   <select
                     value={cur.mode ?? ""}
                     onChange={(e) => updateTabField("mode", e.target.value)}
-                    className="mt-1 w-full rounded-md border border-line bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-blue-500 focus:outline-none"
+                    className="mt-1 w-full rounded-md border border-strong bg-base px-2.5 py-1.5 font-mono text-xs text-fg focus:border-focus focus:outline-none"
                   >
                     <option value="">默认{agent.role === "commander" ? "（指挥官自动 Bypass）" : ""}</option>
                     <option value="bypass">bypass（免审 + 黑名单保护）</option>
@@ -1668,7 +1668,7 @@ function ConfigSection({
         <select
           value={memoryModel}
           onChange={(e) => setMemoryModel(e.target.value)}
-          className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+          className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
         >
           <option value="">跟随主模型</option>
           {pinnedModels.map((m) => (
@@ -1689,7 +1689,7 @@ function ConfigSection({
                   return (
                     <div
                       key={id}
-                      className="flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1"
+                      className="flex items-center gap-2 rounded border border-status-warning-border/35 bg-status-warning-bg px-2 py-1"
                     >
                       <div className="flex flex-col">
                         <button
@@ -1709,7 +1709,7 @@ function ConfigSection({
                           ▼
                         </button>
                       </div>
-                      <span className="flex-1 truncate text-xs font-medium text-amber-400">✎ 补充指令</span>
+                      <span className="flex-1 truncate text-xs font-medium text-status-warning-fg">✎ 补充指令</span>
                     </div>
                   )
                 }
@@ -1718,7 +1718,7 @@ function ConfigSection({
                 return (
                   <div
                     key={id}
-                    className="flex items-center gap-2 rounded border border-blue-500/30 bg-blue-500/5 px-2 py-1"
+                    className="flex items-center gap-2 rounded border border-status-info-border/35 bg-status-info-bg px-2 py-1"
                   >
                     <div className="flex flex-col">
                       <button
@@ -1739,7 +1739,11 @@ function ConfigSection({
                       </button>
                     </div>
                     <span className="flex-1 truncate text-xs text-fg">{frag.name}</span>
-                    <button type="button" onClick={() => toggleFragment(id)} className="text-fg-5 hover:text-red-400">
+                    <button
+                      type="button"
+                      onClick={() => toggleFragment(id)}
+                      className="text-fg-5 hover:text-status-error-fg"
+                    >
                       <X className="h-3 w-3" />
                     </button>
                   </div>
@@ -1751,7 +1755,7 @@ function ConfigSection({
                   onChange={(e) => {
                     if (e.target.value) toggleFragment(e.target.value)
                   }}
-                  className="w-full rounded border border-dashed border-line bg-base px-2 py-1 text-xs text-fg-4 focus:border-blue-500 focus:outline-none"
+                  className="w-full rounded border border-dashed border-strong bg-base px-2 py-1 text-xs text-fg-4 focus:border-focus focus:outline-none"
                 >
                   <option value="">+ 添加片段…</option>
                   {fragments
@@ -1772,7 +1776,7 @@ function ConfigSection({
               value={systemPrompt}
               onChange={(e) => setSystemPrompt(e.target.value)}
               rows={4}
-              className="mt-1 w-full resize-y rounded-md border border-line bg-base px-3 py-2 font-mono text-sm leading-relaxed text-fg focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full resize-y rounded-md border border-strong bg-base px-3 py-2 font-mono text-sm leading-relaxed text-fg focus:border-focus focus:outline-none"
             />
           </label>
 
@@ -1807,7 +1811,7 @@ function ConfigSection({
           type="button"
           onClick={() => void submit()}
           disabled={saving || !name.trim()}
-          className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+          className="rounded-md bg-action-primary px-4 py-1.5 text-xs font-medium text-action-on-primary hover:bg-action-primary-hover disabled:opacity-40"
         >
           {saving ? "保存中…" : "保存"}
         </button>
@@ -1962,7 +1966,7 @@ export function AgentDetailPage() {
               {runningCount > 0 && (
                 <span
                   aria-hidden="true"
-                  className="absolute -bottom-0.5 -right-0.5 h-3 w-3 animate-pulse rounded-full bg-blue-500 ring-2 ring-surface"
+                  className="absolute -bottom-0.5 -right-0.5 h-3 w-3 animate-pulse rounded-full bg-status-running-solid ring-2 ring-surface"
                 />
               )}
             </div>

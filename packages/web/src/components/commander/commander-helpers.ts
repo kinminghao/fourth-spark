@@ -73,7 +73,7 @@ export const PROFILE_STATUS_META: Record<
   stale: { label: "已过期", shortLabel: "Stale", tone: "warn" },
   empty: { label: "未建档", shortLabel: "Missing", tone: "neutral" },
   failed: { label: "失败", shortLabel: "Failed", tone: "danger" },
-  refreshing: { label: "刷新中", shortLabel: "Refreshing", tone: "accent" },
+  refreshing: { label: "刷新中", shortLabel: "Refreshing", tone: "running" },
 }
 
 export const REFRESH_MODE_LABELS: Record<CommanderProfileRefreshMode, string> = {
@@ -90,16 +90,16 @@ export const HEALTH_LEVEL_META: Record<RuntimeHealthLevel, { label: string; tone
 }
 
 export const AUTH_STATUS_META: Record<RuntimeAuthStatus, { label: string; className: string }> = {
-  authenticated: { label: "已登录", className: "text-emerald-400" },
-  unauthenticated: { label: "未登录", className: "text-danger" },
-  expired: { label: "凭证过期", className: "text-danger" },
+  authenticated: { label: "已登录", className: "text-status-success-fg" },
+  unauthenticated: { label: "未登录", className: "text-status-error-fg" },
+  expired: { label: "凭证过期", className: "text-status-error-fg" },
   unknown: { label: "未检测", className: "text-fg-5" },
 }
 
 export const QUOTA_STATUS_META: Record<RuntimeQuotaStatus, { label: string; className: string; barClassName: string }> =
   {
-    ok: { label: "充足", className: "text-emerald-400", barClassName: "bg-emerald-500" },
-    low: { label: "偏低", className: "text-amber-400", barClassName: "bg-amber-500" },
-    exhausted: { label: "已耗尽", className: "text-danger", barClassName: "bg-red-500" },
+    ok: { label: "充足", className: "text-status-success-fg", barClassName: "bg-status-success-solid" },
+    low: { label: "偏低", className: "text-status-warning-fg", barClassName: "bg-status-warning-solid" },
+    exhausted: { label: "已耗尽", className: "text-status-error-fg", barClassName: "bg-status-error-solid" },
     unknown: { label: "未检测", className: "text-fg-5", barClassName: "bg-fg-5" },
   }

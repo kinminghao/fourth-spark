@@ -40,11 +40,11 @@ export function CostTrendChart() {
         <h2 className="text-sm font-semibold text-fg">花费趋势</h2>
         <div className="flex items-center gap-3 text-[11px] text-fg-4">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-blue-500" />
+            <span className="h-2 w-2 rounded-full bg-action-primary" />
             用户
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            <span className="h-2 w-2 rounded-full bg-status-info-solid" />
             系统
           </span>
         </div>
@@ -55,12 +55,12 @@ export function CostTrendChart() {
         <div className="mt-3 h-[210px] md:h-[250px]">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="var(--t-line)" strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="var(--t-fg-4)" />
-              <YAxis tick={{ fontSize: 11 }} stroke="var(--t-fg-4)" tickFormatter={(v: number) => formatCost(v)} />
-              <Tooltip content={<AnalyticsTooltip />} cursor={{ fill: "var(--t-elevated)", opacity: 0.45 }} />
-              <Bar dataKey="userCost" stackId="cost" fill="#3b82f6" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="systemCost" stackId="cost" fill="#f59e0b" radius={[3, 3, 0, 0]} />
+              <CartesianGrid stroke="var(--border-default)" strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="var(--text-muted)" />
+              <YAxis tick={{ fontSize: 11 }} stroke="var(--text-muted)" tickFormatter={(v: number) => formatCost(v)} />
+              <Tooltip content={<AnalyticsTooltip />} cursor={{ fill: "var(--surface-hover)", opacity: 0.45 }} />
+              <Bar dataKey="userCost" stackId="cost" fill="var(--action-primary)" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="systemCost" stackId="cost" fill="var(--status-info-solid)" radius={[3, 3, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

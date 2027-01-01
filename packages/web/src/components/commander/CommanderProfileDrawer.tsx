@@ -75,9 +75,9 @@ function CopyCommandRow({ label, command }: { label: string; command: string }) 
       <button
         type="button"
         onClick={() => void handleCopy()}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-medium text-fg-3 transition-colors hover:border-blue-500/40 hover:text-fg"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-strong bg-surface px-2 py-1 text-[11px] font-medium text-fg-3 transition-colors hover:border-focus hover:text-fg"
       >
-        {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+        {copied ? <Check className="h-3 w-3 text-status-success-fg" /> : <Copy className="h-3 w-3" />}
         {copied ? "已复制" : "复制"}
       </button>
     </div>
@@ -204,7 +204,7 @@ export function CommanderProfileDrawer({
         type="button"
         aria-label="关闭仓库画像抽屉"
         onClick={onClose}
-        className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-surface-scrim/50 backdrop-blur-[1px]"
       />
 
       <section
@@ -260,8 +260,8 @@ export function CommanderProfileDrawer({
                       className={clsx(
                         "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium",
                         inst.isLocal
-                          ? "bg-blue-500/12 text-blue-400 ring-1 ring-inset ring-blue-500/20"
-                          : "bg-violet-500/12 text-violet-400 ring-1 ring-inset ring-violet-500/20",
+                          ? "bg-status-info-bg text-status-info-fg ring-1 ring-inset ring-status-info-border/30"
+                          : "bg-status-running-bg text-status-running-fg ring-1 ring-inset ring-status-running-border/30",
                       )}
                     >
                       {inst.isLocal ? <Laptop className="h-3 w-3" /> : <Monitor className="h-3 w-3" />}
@@ -340,7 +340,7 @@ export function CommanderProfileDrawer({
         {/* Scrollable Body */}
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
           {profile.lastError && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-danger">
+            <div className="flex items-start gap-2 rounded-xl border border-status-error-border/35 bg-status-error-bg px-3.5 py-2.5 text-xs text-status-error-fg">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">最近一次画像探索失败</div>
@@ -395,7 +395,7 @@ export function CommanderProfileDrawer({
                     <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-fg-2">
                       {structured.capabilities.map((cap) => (
                         <li key={cap} className="flex items-start gap-1.5">
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-success-fg" />
                           <span>{cap}</span>
                         </li>
                       ))}
@@ -433,7 +433,7 @@ export function CommanderProfileDrawer({
                         structured.techStack.map((tech) => (
                           <span
                             key={tech}
-                            className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2 py-0.5 font-mono text-[11px] text-blue-400"
+                            className="rounded-md border border-status-info-border/30 bg-status-info-bg px-2 py-0.5 font-mono text-[11px] text-status-info-fg"
                           >
                             {tech}
                           </span>
@@ -450,7 +450,7 @@ export function CommanderProfileDrawer({
                         structured.envConstraints.map((env) => (
                           <span
                             key={env}
-                            className="rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] text-amber-400"
+                            className="rounded-md border border-status-warning-border/30 bg-status-warning-bg px-2 py-0.5 font-mono text-[11px] text-status-warning-fg"
                           >
                             {env}
                           </span>
@@ -555,7 +555,7 @@ export function CommanderProfileDrawer({
               </div>
 
               {/* 6. High-Risk Redlines */}
-              <div className="rounded-xl border border-red-500/25 bg-red-500/5 p-4">
+              <div className="rounded-xl border border-status-error-border/35 bg-status-error-bg/50 p-4">
                 <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-danger">
                   <ShieldAlert className="h-3.5 w-3.5" />
                   6. 高危红线与协作规范
@@ -568,7 +568,7 @@ export function CommanderProfileDrawer({
                         structured.redlines.highRiskPaths.map((p) => (
                           <code
                             key={p}
-                            className="rounded border border-red-500/25 bg-red-500/10 px-2 py-0.5 font-mono text-[11px] text-danger"
+                            className="rounded border border-status-error-border/35 bg-status-error-bg px-2 py-0.5 font-mono text-[11px] text-status-error-fg"
                           >
                             {p}
                           </code>
@@ -584,7 +584,7 @@ export function CommanderProfileDrawer({
                       <ul className="mt-1 space-y-1 text-xs leading-relaxed text-fg-2">
                         {structured.redlines.collaborationRules.map((rule) => (
                           <li key={rule} className="flex items-start gap-1.5">
-                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
+                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-status-error-solid" />
                             <span>{rule}</span>
                           </li>
                         ))}
@@ -606,7 +606,7 @@ export function CommanderProfileDrawer({
           )}
 
           {/* Lower Section: Human Governance (never overwritten by machine refresh) */}
-          <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-4">
+          <div className="rounded-xl border border-status-running-border/35 bg-status-running-bg/45 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-fg">
@@ -637,7 +637,7 @@ export function CommanderProfileDrawer({
                     className={clsx(
                       "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors",
                       pinnedSet.has("domainGroup")
-                        ? "bg-purple-500/20 text-purple ring-1 ring-inset ring-purple-500/30"
+                        ? "bg-status-running-bg text-status-running-fg ring-1 ring-inset ring-status-running-border/40"
                         : "bg-elevated text-fg-4 hover:text-fg-2",
                     )}
                   >
@@ -667,7 +667,7 @@ export function CommanderProfileDrawer({
                     className={clsx(
                       "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors",
                       pinnedSet.has("summaryOneLiner")
-                        ? "bg-purple-500/20 text-purple ring-1 ring-inset ring-purple-500/30"
+                        ? "bg-status-running-bg text-status-running-fg ring-1 ring-inset ring-status-running-border/40"
                         : "bg-elevated text-fg-4 hover:text-fg-2",
                     )}
                   >
@@ -699,7 +699,7 @@ export function CommanderProfileDrawer({
                         className={clsx(
                           "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
                           active
-                            ? "border-purple-500/35 bg-purple-500/15 text-purple"
+                            ? "border-status-running-border/45 bg-status-running-bg text-status-running-fg"
                             : "border-line bg-base text-fg-4 hover:border-line-hard hover:text-fg-2",
                         )}
                       >

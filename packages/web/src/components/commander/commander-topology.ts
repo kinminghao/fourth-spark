@@ -26,8 +26,101 @@ export interface FleetTopologyGraph {
   externalNodeCount: number
 }
 
+export type FleetTopologyTheme = "light" | "dark"
+
 export interface FleetTopologyMermaidOptions {
   includeExternal?: boolean
+  theme?: FleetTopologyTheme
+}
+
+function normalizeMermaidHex(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ""
+  if (/^#[0-9a-f]{3,8}$/i.test(trimmed)) return trimmed
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/i.exec(trimmed)
+  if (rgbMatch) {
+    const hex = [rgbMatch[1], rgbMatch[2], rgbMatch[3]]
+      .map((channel) =>
+        Math.max(0, Math.min(255, Number(channel)))
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+    return `#${hex}`
+  }
+  return ""
+}
+
+function readTopologyTokens(theme?: FleetTopologyTheme): Record<string, string> {
+  const tokenNames = [
+    "--status-success-background",
+    "--status-success-border",
+    "--status-success-foreground",
+    "--status-warning-background",
+    "--status-warning-border",
+    "--status-warning-foreground",
+    "--status-error-background",
+    "--status-error-border",
+    "--status-error-foreground",
+    "--status-running-background",
+    "--status-running-border",
+    "--status-running-foreground",
+    "--surface-panel",
+    "--surface-selected",
+    "--border-strong",
+    "--border-selected",
+    "--text-secondary",
+    "--text-selected",
+  ] as const
+
+  const resolved: Record<string, string> = {}
+  if (typeof window === "undefined" || typeof document === "undefined") return resolved
+
+  const root = document.documentElement
+  const currentAttr = root.getAttribute("data-theme")
+  const systemDark =
+    typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches
+  const activeTheme: FleetTopologyTheme =
+    currentAttr === "dark" || currentAttr === "light" ? currentAttr : systemDark ? "dark" : "light"
+
+  let target: Element = root
+  let probe: HTMLSpanElement | null = null
+  if (theme && theme !== activeTheme) {
+    probe = document.createElement("span")
+    probe.setAttribute("data-theme", theme)
+    probe.style.display = "none"
+    root.appendChild(probe)
+    target = probe
+  }
+
+  try {
+    const computed = window.getComputedStyle(target)
+    for (const name of tokenNames) {
+      const hex = normalizeMermaidHex(computed.getPropertyValue(name))
+      if (hex) resolved[name] = hex
+    }
+  } finally {
+    probe?.remove()
+  }
+
+  return resolved
+}
+
+function formatClassDef(
+  name: FleetTopologyNode["status"],
+  tokens: Record<string, string>,
+  spec: { fill: string; stroke: string; color: string; dashed?: boolean },
+): string {
+  const styles: string[] = []
+  const fill = tokens[spec.fill]
+  const stroke = tokens[spec.stroke]
+  const color = tokens[spec.color]
+  if (fill) styles.push(`fill:${fill}`)
+  if (stroke) styles.push(`stroke:${stroke}`)
+  styles.push("stroke-width:1.5px")
+  if (spec.dashed) styles.push("stroke-dasharray:4 4")
+  if (color) styles.push(`color:${color}`)
+  return `  classDef ${name} ${styles.join(",")}`
 }
 
 function normalizeRefKey(raw: string): string {
@@ -323,12 +416,50 @@ export function buildFleetTopologyMermaid(graph: FleetTopologyGraph, options?: F
     }
   }
 
-  lines.push("  classDef ready fill:#0f2e24,stroke:#10b981,stroke-width:1.5px,color:#d1fae5")
-  lines.push("  classDef stale fill:#33260b,stroke:#f59e0b,stroke-width:1.5px,color:#fef3c7")
-  lines.push("  classDef empty fill:#1e293b,stroke:#64748b,stroke-width:1.5px,color:#e2e8f0")
-  lines.push("  classDef failed fill:#3b1116,stroke:#ef4444,stroke-width:1.5px,color:#fee2e2")
-  lines.push("  classDef refreshing fill:#172554,stroke:#3b82f6,stroke-width:1.5px,color:#dbeafe")
-  lines.push("  classDef external fill:#1f2430,stroke:#94a3b8,stroke-width:1.5px,stroke-dasharray:4 4,color:#cbd5e1")
+  const tokens = readTopologyTokens(options?.theme)
+  lines.push(
+    formatClassDef("ready", tokens, {
+      fill: "--status-success-background",
+      stroke: "--status-success-border",
+      color: "--status-success-foreground",
+    }),
+  )
+  lines.push(
+    formatClassDef("stale", tokens, {
+      fill: "--status-warning-background",
+      stroke: "--status-warning-border",
+      color: "--status-warning-foreground",
+    }),
+  )
+  lines.push(
+    formatClassDef("empty", tokens, {
+      fill: "--surface-panel",
+      stroke: "--border-strong",
+      color: "--text-secondary",
+    }),
+  )
+  lines.push(
+    formatClassDef("failed", tokens, {
+      fill: "--status-error-background",
+      stroke: "--status-error-border",
+      color: "--status-error-foreground",
+    }),
+  )
+  lines.push(
+    formatClassDef("refreshing", tokens, {
+      fill: "--status-running-background",
+      stroke: "--status-running-border",
+      color: "--status-running-foreground",
+    }),
+  )
+  lines.push(
+    formatClassDef("external", tokens, {
+      fill: "--surface-selected",
+      stroke: "--border-selected",
+      color: "--text-selected",
+      dashed: true,
+    }),
+  )
 
   const statusBuckets: Record<FleetTopologyNode["status"], string[]> = {
     ready: [],

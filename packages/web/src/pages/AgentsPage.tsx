@@ -94,7 +94,7 @@ function SortableAgentCard({
       <div
         className={clsx(
           "fs-card-interactive flex h-full cursor-pointer flex-col rounded-xl",
-          isBusy && "border-blue-500/40 ring-1 ring-blue-500/15",
+          isBusy && "border-status-running-border/45 ring-1 ring-status-running-border/20",
         )}
         onClick={onClick}
       >
@@ -119,7 +119,7 @@ function SortableAgentCard({
             {isBusy && (
               <span
                 aria-hidden="true"
-                className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full bg-blue-500 ring-2 ring-surface"
+                className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full bg-status-running-solid ring-2 ring-surface"
               />
             )}
           </div>
@@ -196,7 +196,7 @@ function SortableAgentCard({
                 onAssign()
               }}
               title={isCommander ? `进入指挥官控制室` : `派发任务给 ${agent.name}`}
-              className="hover:border-blue-500/40 hover:text-accent"
+              className="hover:border-selected/45 hover:text-link"
             >
               {isCommander ? (
                 <>
@@ -428,7 +428,7 @@ function CustomAgentForm({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="代码审查员"
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
           />
         </label>
         <label className="w-36">
@@ -436,7 +436,7 @@ function CustomAgentForm({
           <select
             value={role}
             onChange={(e) => setRole(e.target.value as AgentRole)}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
           >
             <option value="worker">执行者（Worker）</option>
             <option value="commander">指挥官（Commander）</option>
@@ -458,7 +458,7 @@ function CustomAgentForm({
                 setBaseAgent(baseAgents[0].name)
               }
             }}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
           >
             <option value="">跟随仓库默认</option>
             {(runtimes.length > 0
@@ -498,7 +498,7 @@ function CustomAgentForm({
               value={baseAgent}
               onChange={(e) => setBaseAgent(e.target.value)}
               placeholder="默认主 Agent"
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
             />
           </label>
         ) : isCodex ? null : (
@@ -507,7 +507,7 @@ function CustomAgentForm({
             <select
               value={baseAgent}
               onChange={(e) => setBaseAgent(e.target.value)}
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg focus:border-focus focus:outline-none"
             >
               {baseAgentOptions.map((a) => (
                 <option key={a.name} value={a.name}>
@@ -525,7 +525,7 @@ function CustomAgentForm({
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="一句话描述这个 Agent 的用途"
-          className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+          className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 text-sm text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
         />
       </label>
       <div className="flex flex-wrap gap-3">
@@ -535,7 +535,7 @@ function CustomAgentForm({
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
             >
               <option value="">默认模型</option>
               {model && !sessionConfigModelChoices.some((m) => m.value === model) && (
@@ -552,7 +552,7 @@ function CustomAgentForm({
               <select
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+                className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
               >
                 <option value="">默认模型</option>
                 {pinnedModels.map((m) => (
@@ -572,7 +572,7 @@ function CustomAgentForm({
           <select
             value={variant}
             onChange={(e) => setVariant(e.target.value)}
-            className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
           >
             <option value="">默认</option>
             {usesSessionConfig ? (
@@ -616,7 +616,7 @@ function CustomAgentForm({
             <select
               value={mode}
               onChange={(e) => setMode(e.target.value)}
-              className="mt-1 w-full rounded-md border border-line bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-strong bg-base px-3 py-1.5 font-mono text-sm text-fg focus:border-focus focus:outline-none"
             >
               <option value="">默认</option>
               {isCodex ? (
@@ -657,7 +657,7 @@ function CustomAgentForm({
               return (
                 <div
                   key={id}
-                  className="flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1"
+                  className="flex items-center gap-2 rounded border border-status-warning-border/35 bg-status-warning-bg px-2 py-1"
                 >
                   <div className="flex flex-col">
                     <button
@@ -686,7 +686,7 @@ function CustomAgentForm({
             return (
               <div
                 key={id}
-                className="flex items-center gap-2 rounded border border-blue-500/30 bg-blue-500/5 px-2 py-1"
+                className="flex items-center gap-2 rounded border border-status-info-border/35 bg-status-info-bg px-2 py-1"
               >
                 <div className="flex flex-col">
                   <button
@@ -707,7 +707,11 @@ function CustomAgentForm({
                   </button>
                 </div>
                 <span className="flex-1 truncate text-xs text-fg">{frag.name}</span>
-                <button type="button" onClick={() => toggleFragment(id)} className="text-fg-5 hover:text-red-400">
+                <button
+                  type="button"
+                  onClick={() => toggleFragment(id)}
+                  className="text-fg-5 hover:text-status-error-fg"
+                >
                   <X className="h-3 w-3" />
                 </button>
               </div>
@@ -719,7 +723,7 @@ function CustomAgentForm({
               onChange={(e) => {
                 if (e.target.value) toggleFragment(e.target.value)
               }}
-              className="w-full rounded border border-dashed border-line bg-base px-2 py-1 text-xs text-fg-4 focus:border-blue-500 focus:outline-none"
+              className="w-full rounded border border-dashed border-strong bg-base px-2 py-1 text-xs text-fg-4 focus:border-focus focus:outline-none"
             >
               <option value="">+ 添加片段…</option>
               {availableFragments
@@ -741,7 +745,7 @@ function CustomAgentForm({
           onChange={(e) => setSystemPrompt(e.target.value)}
           rows={3}
           placeholder="agent 级别的补充指令…"
-          className="mt-1 w-full resize-y rounded-md border border-line bg-base px-3 py-2 font-mono text-sm leading-relaxed text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+          className="mt-1 w-full resize-y rounded-md border border-strong bg-base px-3 py-2 font-mono text-sm leading-relaxed text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
         />
       </label>
 
@@ -771,7 +775,7 @@ function CustomAgentForm({
           type="button"
           onClick={() => void submit()}
           disabled={saving || !name.trim()}
-          className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+          className="rounded-md bg-action-primary px-4 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover disabled:opacity-40"
         >
           {saving ? "保存中…" : initial ? "更新" : "创建"}
         </button>
@@ -800,7 +804,7 @@ function FragmentRow({
       data-fragment-id={fragment.id}
       className={clsx(
         "group flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors",
-        highlighted ? "border-blue-500/60 bg-blue-500/8 ring-1 ring-blue-500/25" : "border-line bg-base",
+        highlighted ? "border-selected/60 bg-brand-tint ring-1 ring-selected/30" : "border-line bg-base",
       )}
     >
       <div className="min-w-0 flex-1">
@@ -810,7 +814,7 @@ function FragmentRow({
       <div className="flex items-center gap-1">
         <InlineConfirm
           onConfirm={onDelete}
-          triggerClassName="text-fg-5 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
+          triggerClassName="text-fg-5 opacity-0 transition-opacity hover:text-status-error-fg group-hover:opacity-100"
         >
           <button
             type="button"
@@ -855,14 +859,14 @@ function FragmentForm({
         value={name}
         onChange={(e) => setName(e.target.value)}
         placeholder="片段名称"
-        className="w-full rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+        className="w-full rounded-md border border-strong bg-surface px-3 py-1.5 text-sm text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
       />
       <textarea
         value={content}
         onChange={(e) => setContent(e.target.value)}
         rows={3}
         placeholder="提示词内容…"
-        className="w-full resize-y rounded-md border border-line bg-surface px-3 py-2 font-mono text-sm leading-relaxed text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+        className="w-full resize-y rounded-md border border-strong bg-surface px-3 py-2 font-mono text-sm leading-relaxed text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
       />
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded-md px-3 py-1 text-xs text-fg-4 hover:bg-elevated">
@@ -872,7 +876,7 @@ function FragmentForm({
           type="button"
           onClick={() => void submit()}
           disabled={saving || !name.trim()}
-          className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+          className="rounded-md bg-action-primary px-3 py-1 text-xs font-medium text-action-on-primary hover:bg-action-primary-hover disabled:opacity-40"
         >
           {saving ? "保存中…" : initial ? "更新" : "创建"}
         </button>
@@ -950,11 +954,11 @@ function ImportAgentForm({ onImported, onCancel }: { onImported: () => void; onC
         onChange={(e) => setJsonText(e.target.value)}
         rows={4}
         placeholder="或粘贴 JSON 内容…"
-        className="w-full resize-y rounded-md border border-line bg-base px-3 py-2 font-mono text-xs leading-relaxed text-fg placeholder:text-fg-6 focus:border-blue-500 focus:outline-none"
+        className="w-full resize-y rounded-md border border-strong bg-base px-3 py-2 font-mono text-xs leading-relaxed text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
       />
 
       {error && (
-        <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div className="flex items-start gap-2 rounded-lg bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{error}</span>
         </div>
@@ -968,7 +972,7 @@ function ImportAgentForm({ onImported, onCancel }: { onImported: () => void; onC
           type="button"
           onClick={() => void doImport(jsonText)}
           disabled={importing || !jsonText.trim()}
-          className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+          className="rounded-md bg-action-primary px-4 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover disabled:opacity-40"
         >
           {importing ? "导入中…" : "导入"}
         </button>
@@ -1053,7 +1057,7 @@ function BaseAgentPresetPanel({
           <Loader2 className="h-3.5 w-3.5 fs-spin" /> 加载中…
         </div>
       ) : error ? (
-        <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div className="flex items-start gap-2 rounded-lg bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{error}</span>
         </div>
@@ -1067,7 +1071,7 @@ function BaseAgentPresetPanel({
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-medium text-fg">{preset.label}</span>
                   {preset.installed && (
-                    <span className="rounded bg-green-500/10 px-1.5 py-0.5 text-[10px] font-medium text-green-400">
+                    <span className="rounded bg-status-success-bg px-1.5 py-0.5 text-[10px] font-medium text-status-success-fg">
                       已安装
                     </span>
                   )}
@@ -1092,7 +1096,9 @@ function BaseAgentPresetPanel({
         <div
           className={clsx(
             "flex items-start gap-2 rounded-lg px-3 py-2 text-xs",
-            message.kind === "success" ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400",
+            message.kind === "success"
+              ? "bg-status-success-bg text-status-success-fg"
+              : "bg-status-error-bg text-status-error-fg",
           )}
         >
           {message.kind === "success" ? (
@@ -1295,7 +1301,7 @@ export function AgentsPage() {
                   {peerSyncing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : onlinePeerCount > 0 ? (
-                    <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+                    <RefreshCw className="h-3.5 w-3.5 text-status-success-fg" />
                   ) : (
                     <Network className="h-3.5 w-3.5 text-fg-4" />
                   )}
