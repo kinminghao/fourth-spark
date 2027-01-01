@@ -1,0 +1,27 @@
+{
+  "1": {
+    "page": 2,
+    "file": "board-01-brand-identity.png",
+    "title": "Brand Identity"
+  },
+  "2": {
+    "page": 5,
+    "file": "board-02-color-typography.png",
+    "title": "Color & Typography"
+  },
+  "3": {
+    "page": 8,
+    "file": "board-03-platform-icons.png",
+    "title": "Platform Icons"
+  },
+  "4": {
+    "page": 10,
+    "file": "board-04-brand-applications.png",
+    "title": "Brand Applications"
+  },
+  "5": {
+    "page": 12,
+    "file": "board-05-engineering-assets.png",
+    "title": "Engineering Assets"
+  }
+}

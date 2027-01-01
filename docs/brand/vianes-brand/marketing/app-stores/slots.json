@@ -1,0 +1,47 @@
+[
+  {
+    "file": "marketing/app-stores/macos/mac-template.svg",
+    "slot": [
+      187,
+      444,
+      2506,
+      1257
+    ]
+  },
+  {
+    "file": "marketing/app-stores/ios/iphone-template.svg",
+    "slot": [
+      86,
+      623,
+      1148,
+      2050
+    ]
+  },
+  {
+    "file": "marketing/app-stores/ios/ipad-template.svg",
+    "slot": [
+      134,
+      738,
+      1796,
+      1827
+    ]
+  },
+  {
+    "file": "marketing/app-stores/microsoft/desktop-template.svg",
+    "slot": [
+      125,
+      283,
+      1670,
+      738
+    ]
+  },
+  {
+    "file": "marketing/app-stores/google-play/phone-template.svg",
+    "slot": [
+      70,
+      451,
+      940,
+      1338
+    ]
+  }
+]

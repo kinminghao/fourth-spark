@@ -1,0 +1,2629 @@
+{
+  "name": "VIANES Brand Assets",
+  "version": "1.0.0",
+  "entry": "preview/index.html",
+  "master": "source/mark/vianes-c3-refined.svg",
+  "algorithm": "sha256",
+  "files": {
+    ".gitignore": {
+      "bytes": 44,
+      "sha256": "2bf58e4024af613de7491d7b74121f531f82e6df00ea57961c23db01d1f74d45"
+    },
+    "BRAND.md": {
+      "bytes": 550,
+      "sha256": "1d1e398109239abdb0115e8223e3481c22bac3fd47b23753a58816f2ebd132de"
+    },
+    "CHANGELOG.md": {
+      "bytes": 256,
+      "sha256": "f57381080c92a86c1849a7887fa4104f2eb5c6538d22edde953b8c487bb0e860"
+    },
+    "Makefile": {
+      "bytes": 720,
+      "sha256": "927454c6eae4d426d0ff75daf2b6adbe1f3af9c1a2f0da9565e8d86da457e0fd"
+    },
+    "README.md": {
+      "bytes": 2955,
+      "sha256": "14e9af048ff80365cd73f1fd7e98852b7162b42244bcdbb96b2e643771a505d7"
+    },
+    "assets/logo/horizontal/vianes-horizontal-black.svg": {
+      "bytes": 2494,
+      "sha256": "67256c7032591bbba3c7f9f65c0d58f001e76b94fc40c4db43737bbb4b95c09c"
+    },
+    "assets/logo/horizontal/vianes-horizontal-dark.svg": {
+      "bytes": 2494,
+      "sha256": "13e052dea6408f0015f45fade3a3a92044c91532e5dcbc361fcbd789eda320d6"
+    },
+    "assets/logo/horizontal/vianes-horizontal-dual-dark.svg": {
+      "bytes": 2494,
+      "sha256": "e57cbf7cd9da9fe6b374b7540a1f74b162d7ecb161cbc6fe63d8885474cc1880"
+    },
+    "assets/logo/horizontal/vianes-horizontal-dual-light.svg": {
+      "bytes": 2494,
+      "sha256": "df7d8a6c885113ee71187dcb42b4617ae9c2d191fa567cf2debf22670edd5fa3"
+    },
+    "assets/logo/horizontal/vianes-horizontal-light.svg": {
+      "bytes": 2494,
+      "sha256": "4af3a36b4232b0451338a187bd48c4390e0b3c2914f8385d0cc5b03fc73b0c7c"
+    },
+    "assets/logo/horizontal/vianes-horizontal-white.svg": {
+      "bytes": 2494,
+      "sha256": "146c43a4d39536a719f027dc1c123e8d171abba4069ccf45aa73f2143fe3bc30"
+    },
+    "assets/logo/mark/vianes-mark-accent.svg": {
+      "bytes": 901,
+      "sha256": "f522ca5495543f6befc4a8722ec2978349e09039c83f53f2fe76c0afcdc7ab85"
+    },
+    "assets/logo/mark/vianes-mark-black.svg": {
+      "bytes": 901,
+      "sha256": "f6fd22db72a51584719eb637784c9fd57d8d6f078185f1f0b721bdfae6e7b944"
+    },
+    "assets/logo/mark/vianes-mark-dual-dark.svg": {
+      "bytes": 901,
+      "sha256": "786e16c80a361d77e9306debc7fd3f8483503e77eb71d31f855100773d6d5a9f"
+    },
+    "assets/logo/mark/vianes-mark-dual-light.svg": {
+      "bytes": 901,
+      "sha256": "60502fd85fdee87a1a438b7a18209bc8414f26e5225ed9bef2aa80e9566ccb10"
+    },
+    "assets/logo/mark/vianes-mark-gradient.svg": {
+      "bytes": 1099,
+      "sha256": "a90b4ee70ab4f82a14e54494740d89c73f461353453d29c0f574d50cb2af6cfc"
+    },
+    "assets/logo/mark/vianes-mark-primary.svg": {
+      "bytes": 901,
+      "sha256": "064614734c56963a7fdb5ffab53dbaf2766ecf74aee6226527da6327844d64fa"
+    },
+    "assets/logo/mark/vianes-mark-white.svg": {
+      "bytes": 901,
+      "sha256": "c28806c32dc8095c052d8cc2cb6d7ebbe9b012b8d763fbdab8761848508110e5"
+    },
+    "assets/logo/tagline/vianes-tagline-horizontal-dark.svg": {
+      "bytes": 20702,
+      "sha256": "8344f96ec7654c5ab0520a07751f59a03f3c49b1584a116dd8d0e0580403cc3b"
+    },
+    "assets/logo/tagline/vianes-tagline-horizontal-light.svg": {
+      "bytes": 20702,
+      "sha256": "ee8c2e82a5e28fe6b926bb45a79b1681862ef4d3aa88190f2df5e6923590993b"
+    },
+    "assets/logo/tagline/vianes-tagline-vertical-dark.svg": {
+      "bytes": 20690,
+      "sha256": "c6e60e98771471ba2c7ee00997500fa7f5bb0165958b3d69118e1bcf91ea0b87"
+    },
+    "assets/logo/tagline/vianes-tagline-vertical-light.svg": {
+      "bytes": 20690,
+      "sha256": "378bcb153d80cdb3a329f5fcc7cdd429215c86db2c6d565af3c50610ef10b93f"
+    },
+    "assets/logo/vertical/vianes-vertical-black.svg": {
+      "bytes": 2483,
+      "sha256": "9b4ad2bb3c2492966cce63643c0e84870b771547de4e8736d32aa2d1e01ff273"
+    },
+    "assets/logo/vertical/vianes-vertical-dark.svg": {
+      "bytes": 2483,
+      "sha256": "766d7196b312f78884b8ef2808f33f3fda54e631c1c0222a45572002f2bb6bd3"
+    },
+    "assets/logo/vertical/vianes-vertical-dual-dark.svg": {
+      "bytes": 2483,
+      "sha256": "f7fd1a4caf8d95a24cc908bdea44988d9694f4faa9c656934df8c8a58b47dea0"
+    },
+    "assets/logo/vertical/vianes-vertical-dual-light.svg": {
+      "bytes": 2483,
+      "sha256": "1f5aa15d34d254b3fac4fe7f24c42cd7141a9f05b062c1a6c47d5af16e2a621f"
+    },
+    "assets/logo/vertical/vianes-vertical-light.svg": {
+      "bytes": 2483,
+      "sha256": "b4f2653422f55c694a26ed98ca615c40a2785fe2796516f2f5ec4675eb028c5e"
+    },
+    "assets/logo/vertical/vianes-vertical-white.svg": {
+      "bytes": 2483,
+      "sha256": "b4920b2153db6da26aad6721bd08cf880801f8dcdf7abc566f5473cb368e2b22"
+    },
+    "assets/logo/wordmark/vianes-wordmark-black.svg": {
+      "bytes": 1548,
+      "sha256": "8cbec1e874f311109efb655e8ae0e6fa435e56586366e2ac82ab1ccebf1abb1c"
+    },
+    "assets/logo/wordmark/vianes-wordmark-graphite.svg": {
+      "bytes": 1548,
+      "sha256": "3b857c4192de45537b7b070a03eec5fd33bada6d494ee02feae047097c3453a4"
+    },
+    "assets/logo/wordmark/vianes-wordmark-primary.svg": {
+      "bytes": 1548,
+      "sha256": "f2148ad7dbaf719709a9b0cc201e39fcd8445d5fabdfb9be8ea18c8abff061b9"
+    },
+    "assets/logo/wordmark/vianes-wordmark-white.svg": {
+      "bytes": 1548,
+      "sha256": "b431a7007be88b4976fc245f0315f2fd2087dfa66e0517e4ec7a5eb77ebb50de"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-1024.png": {
+      "bytes": 16474,
+      "sha256": "33b4f1c84ecce758afe7251d2fd07588886d1f54ee89c28ceea17c154b4a9571"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-12.png": {
+      "bytes": 130,
+      "sha256": "92eee5dcc653c5c06286cf1d55587fd8cf266563f784430eb5ea591f42f5d3a9"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-128.png": {
+      "bytes": 1801,
+      "sha256": "d95003957d7315c7f67eee6924d496a1a82438f4b319f2f2528b693bc36d4ee4"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-16.png": {
+      "bytes": 166,
+      "sha256": "5ce440f2213de1ed362b498c0aa360191d86ad9fac1b45d3bd822f0ebcb71cbe"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-20.png": {
+      "bytes": 215,
+      "sha256": "e6b7e0f73c17160db6c343974876ac0da23da81625b4d0622dd68bfc92ee5e18"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-24.png": {
+      "bytes": 237,
+      "sha256": "7788fca859a02bff253581d9d791b49ac5969e6014eca28fc5bb23303d4bbd54"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-256.png": {
+      "bytes": 3727,
+      "sha256": "08fe3c2b319b7537783b26ce2728ec1ea3f1a8f6e22c9e68ac1a622d337fa1a0"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-32.png": {
+      "bytes": 332,
+      "sha256": "5ac8d3e86c67e528ea0306684418bae4a7b77fbaf0bc6fb6e5e6416dd6385e98"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-48.png": {
+      "bytes": 562,
+      "sha256": "ce3b1cd12fb7d64e466fd1335a07734b0318e632a41a7b754a6f01b6968b7542"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-512.png": {
+      "bytes": 7615,
+      "sha256": "6b851c3537c8e3e437b7b78ec7b36f2d4d9abfe22bcc57af86a0aaa9b92f0aa1"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-64.png": {
+      "bytes": 790,
+      "sha256": "26dd21d370fe66ef97e6a429b27c0a4afba4bc4f2c7137c8c8d41912d26baa2e"
+    },
+    "assets/raster/horizontal/vianes-horizontal-black-96.png": {
+      "bytes": 1267,
+      "sha256": "04c97e5bcad5564fe8765de1e1b98d4508e7c8ea064cf74b4224281c2f3a7907"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-1024.png": {
+      "bytes": 22126,
+      "sha256": "4857bd2a76394ae41319f2bc46c2dd008d565c498f1863e6ac4153a1fddb241a"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-12.png": {
+      "bytes": 148,
+      "sha256": "c63ff33b8cf16d26d5ccec0cbe23e6d3bbdbbdf818bce68711fe45bd2cc08ed6"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-128.png": {
+      "bytes": 2378,
+      "sha256": "af2a8b2f41afccaffc71d31184aa515d233201521807a010644d526fa274c90e"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-16.png": {
+      "bytes": 195,
+      "sha256": "c20f9da06f922f51fb07f5b252c1de75321dfa043694604de6d4e317881b8ac2"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-20.png": {
+      "bytes": 263,
+      "sha256": "1b32d34b7e3194a1f824f42e502f6f2931004b9d0d4514167a4a14bd88d9a796"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-24.png": {
+      "bytes": 285,
+      "sha256": "6fb3f753cc9ad41d14f93834d9867f0a3a69d107cfe309517f1aec1d4f19cfc0"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-256.png": {
+      "bytes": 4956,
+      "sha256": "db552e768b7155b4815822e919d172943bd0792853d17de8bb4324ec2dcf0180"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-32.png": {
+      "bytes": 425,
+      "sha256": "c0c06ce27c42055462afbdb5caf1f155566ef58b5410dad2bccd3ca4ce48291e"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-48.png": {
+      "bytes": 741,
+      "sha256": "f193b6cbbf5f268280e5e357bc5711358ad887da023ba28b504092dc7cd46036"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-512.png": {
+      "bytes": 10033,
+      "sha256": "893bcf9f934ad240e1335be00e4cef3c5b2ab4401ff2cd3cf5f84ddfa0f6a6cc"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-64.png": {
+      "bytes": 1060,
+      "sha256": "135e4703b63224239035222711ffb0f6b4d6a8b090db89143b99535e1d59e113"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dark-96.png": {
+      "bytes": 1692,
+      "sha256": "965f66caef5f86b2873e7fb87eddc7fc5b41f021dd6b2bccf0d6b02fc96825a7"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-1024.png": {
+      "bytes": 22204,
+      "sha256": "6035ab6e306313e3ed407fc02f7f7609c6f8710280d33dcb6af6f9f0a1cbed36"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-12.png": {
+      "bytes": 150,
+      "sha256": "6ee6249a44515a2b3252b7fc182f8af7557dc7752776dba949536e6642ea8949"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-128.png": {
+      "bytes": 2377,
+      "sha256": "bae19b32ec22a1558b1480130622be9d9c1411d2fea79331aebb2ab0e208b686"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-16.png": {
+      "bytes": 196,
+      "sha256": "24651a8cbd2548cb21951bb217175095503fe8010d235eed6cd96c4c723b9516"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-20.png": {
+      "bytes": 258,
+      "sha256": "8334c03e9b3b6122eaf52143ac589a7850c1a4d5a7018c6c4d49e2fc32e3a5ee"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-24.png": {
+      "bytes": 289,
+      "sha256": "4dae6f9ce009d1dd84bc74ca6d631c8e7e788bcf7e6e1797245eb4cefeba8a48"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-256.png": {
+      "bytes": 4980,
+      "sha256": "5780f079e74d4a01fb0a2032693c5b0b479d4df6e9ed073e7ca8f2e11719412a"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-32.png": {
+      "bytes": 426,
+      "sha256": "603b18716d3cc601eecc091dc1a331d22a3e8b13e28283b8f650935dda5087e1"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-48.png": {
+      "bytes": 744,
+      "sha256": "5980382ef1c0e572a132786870763fd41a29428e253cc0aa1e436f1b58403590"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-512.png": {
+      "bytes": 10024,
+      "sha256": "a0c60912fba1eb4f1515290f18a69ea87d92c7a05e23a46d1d9bc013f3070ee3"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-64.png": {
+      "bytes": 1053,
+      "sha256": "d2ca5c17142c958c32f1c0154eb5728dad6410bffad17617b3475f9cbc7ee9ca"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-dark-96.png": {
+      "bytes": 1670,
+      "sha256": "8e4cbbbd37040c6043906e14ba274870d693ded582205094f0d0bef0e28171eb"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-1024.png": {
+      "bytes": 22742,
+      "sha256": "fd6379301dec7b5ab2012904b7c76f228ab4903f1fb98119334933ced5853e59"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-12.png": {
+      "bytes": 166,
+      "sha256": "a1baa9320f41a8d25bcf5084272edc5f028cc575022e026aff4b7afa09e1c926"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-128.png": {
+      "bytes": 2515,
+      "sha256": "c3b1eaaa88ef31f70ca266dd02bd7dd6696df3bfdc43113baffc63e63acb7539"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-16.png": {
+      "bytes": 238,
+      "sha256": "7abf38bc4b90e8914dee284bdef67511e85a47969a9eecab931de4997c8e8651"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-20.png": {
+      "bytes": 323,
+      "sha256": "54989f13850b2b1312fed0f2d5adfd36e344ab2104b8ec2a4046ca01e4562bea"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-24.png": {
+      "bytes": 364,
+      "sha256": "f02ca339aef9a7fdb3a9663996674b9d38313f885070585711179fbecb1e2a37"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-256.png": {
+      "bytes": 4954,
+      "sha256": "17a1f491855f890878d848bec3f44a6e473a0b25051ca6a3e3139992ec9fad1d"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-32.png": {
+      "bytes": 538,
+      "sha256": "4c7ed77a4910bc7b0f8a4bc9939c7465050f434daf28aa4e0f4be6c08f06464f"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-48.png": {
+      "bytes": 866,
+      "sha256": "35b9aa00c037bc9a208141bb0f8be753839b9470302d9c8fece64b44eee656aa"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-512.png": {
+      "bytes": 9836,
+      "sha256": "57f088689202faf62b263a27fc46c914e5ab0d3acbbccd38fc0cae57ab15e7d3"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-64.png": {
+      "bytes": 1204,
+      "sha256": "dceee6a2ef75ae156d718d7928f948bfd4b7336635e5b2bd8d97ec9e6275d22e"
+    },
+    "assets/raster/horizontal/vianes-horizontal-dual-light-96.png": {
+      "bytes": 1842,
+      "sha256": "fd9f729eb0cc533f7596339867761a6827fee58723732134cb143ff5dcf8fdfd"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-1024.png": {
+      "bytes": 22613,
+      "sha256": "528a5738b14845fa754313ee473d8a8d332e8035ea91f8d40296aecf6a3c91b0"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-12.png": {
+      "bytes": 166,
+      "sha256": "239c18da6370d9076d33708fbf4c490438729bdd70af9418620185152ef097a2"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-128.png": {
+      "bytes": 2490,
+      "sha256": "ace878c81a2cf6920219d18965454a8df040cafec3e41c54b303f1fc9d85ef77"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-16.png": {
+      "bytes": 237,
+      "sha256": "12a8824a2e2b43eea52c4bd468ebeb430eff78b0e6ddc67082c42c2d07c839e4"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-20.png": {
+      "bytes": 322,
+      "sha256": "7c2e6003f6201cbc5884d19d46103c88adb22107fc05c59d25d5b8d1501abf6e"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-24.png": {
+      "bytes": 358,
+      "sha256": "30930c16122a52630ba22ff1ba156215ee8d67b09cc6ed6fea3b60ad070b3921"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-256.png": {
+      "bytes": 4889,
+      "sha256": "5d78d3e06689da035cd3ceee1f970f0dd0b17282d5e9926f5f424f63bcdd67c3"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-32.png": {
+      "bytes": 531,
+      "sha256": "7bc7bb4f2ec9f205178635621896fd59fce84c0a982f7a1b326f40dff49b55fa"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-48.png": {
+      "bytes": 854,
+      "sha256": "3ec709ed2623890b7e50a03e132ed9234ba50fbde28702d414d2a059dd9b5e23"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-512.png": {
+      "bytes": 9692,
+      "sha256": "18a6233c3ee9575fb168ccd94f6a131949d88fef51b4cbcb952900595255e687"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-64.png": {
+      "bytes": 1203,
+      "sha256": "e354e8359a86d11d9160c457f77ddcfa7c12034d2b5d35001ecb03a46b2eb706"
+    },
+    "assets/raster/horizontal/vianes-horizontal-light-96.png": {
+      "bytes": 1829,
+      "sha256": "5d3d1af3e9d04a2911d4e3ee6ecf3c0b157f7132876c09f0adaa1ac217bff4df"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-1024.png": {
+      "bytes": 21579,
+      "sha256": "a16d572ccf3573668cd9972e7b342a820317bf49b1c10c7e17b1ad4844974d14"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-12.png": {
+      "bytes": 135,
+      "sha256": "a48cfb47372ff70d294699b6cb41a8d82bbe161c2c77eae90ac8e08f999606d7"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-128.png": {
+      "bytes": 2244,
+      "sha256": "5b02e9b316530d17738240e33dc8a8a698ffbb9a8b04e0f496c3a7d3909de63f"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-16.png": {
+      "bytes": 176,
+      "sha256": "190bc9bafacb2a3bddf733d92d0814bef7694974e397ff61361150f009a74a47"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-20.png": {
+      "bytes": 231,
+      "sha256": "3dd769894edc1d4488b5aeb8aac6255d931c9dff920366bb1d9d1dce23db53cb"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-24.png": {
+      "bytes": 256,
+      "sha256": "3ca8b90f3f9739036714c3553ae12963c87d410c70d3b2f42949cfc7af16bd8d"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-256.png": {
+      "bytes": 4781,
+      "sha256": "9c19c78548400fa4d906a5e0099cf03a1879f0b576f5e77b60beb0cda482e753"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-32.png": {
+      "bytes": 377,
+      "sha256": "52978ebdb801b7d71d11380d1cf2c36979bc9b39d29c554bbb08b26c755a2cc4"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-48.png": {
+      "bytes": 675,
+      "sha256": "3a4634950774ac2f22809a1d6b8d0c4d620b4cbb1bbdd18a60dcab6b02f9a004"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-512.png": {
+      "bytes": 9827,
+      "sha256": "c3c02722229c037970244a27ae8a313ddbb535e0753565f7fd011590d1b5995a"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-64.png": {
+      "bytes": 976,
+      "sha256": "b7ce635c6c94832d0a0354527a296694d1fa52ae04b7f249a3a41d90b707b3e1"
+    },
+    "assets/raster/horizontal/vianes-horizontal-white-96.png": {
+      "bytes": 1567,
+      "sha256": "b8cb6fdac86ee02a09731cbf7b8f471f80c75dd109e34a3f992586be7b2a6d8f"
+    },
+    "assets/raster/mark/vianes-mark-accent-1024.png": {
+      "bytes": 25812,
+      "sha256": "5877c804447986b5576743299a5e7a4f0b69a5a8234e07299fdb46bce9e63de9"
+    },
+    "assets/raster/mark/vianes-mark-accent-12.png": {
+      "bytes": 307,
+      "sha256": "b5e01c0f1d4615224e8c645b746f9d30abc12b59116f1378e1b91c095e4f04d0"
+    },
+    "assets/raster/mark/vianes-mark-accent-128.png": {
+      "bytes": 2577,
+      "sha256": "6e475dff848f4516476669619c0300177fe0c6a4646cb2eec21b72798a7e4c0b"
+    },
+    "assets/raster/mark/vianes-mark-accent-16.png": {
+      "bytes": 387,
+      "sha256": "10ef703d701e6e03ba11999a0bf8de91fb18c664fb36974c088bbd224663d917"
+    },
+    "assets/raster/mark/vianes-mark-accent-20.png": {
+      "bytes": 457,
+      "sha256": "4195f5a9ce24e6cc35cefab6962b061febe503d5504f50b2c11873a75c910c61"
+    },
+    "assets/raster/mark/vianes-mark-accent-24.png": {
+      "bytes": 539,
+      "sha256": "363f36f56fc3b2a9f3ccd6a9a6d3063c866982ba1c250e41305e6a06d62d5e52"
+    },
+    "assets/raster/mark/vianes-mark-accent-256.png": {
+      "bytes": 5149,
+      "sha256": "575c537bc4147773bb121652031f9cffafed46f447a79db97b718a562efafda1"
+    },
+    "assets/raster/mark/vianes-mark-accent-32.png": {
+      "bytes": 665,
+      "sha256": "354a2ed6e9922befacb5fa7aba0c4500978d863c18e135b6fed25cb86712b03e"
+    },
+    "assets/raster/mark/vianes-mark-accent-48.png": {
+      "bytes": 973,
+      "sha256": "c532630d083d5b3d25f30d0d9fd184a5bd70fb687cfeef544b3ef329d814f004"
+    },
+    "assets/raster/mark/vianes-mark-accent-512.png": {
+      "bytes": 10876,
+      "sha256": "9dcd568cfa4769e499b1caeced736606bd0ff869f2cd87f01d3d44fb64de6935"
+    },
+    "assets/raster/mark/vianes-mark-accent-64.png": {
+      "bytes": 1313,
+      "sha256": "eb620b2c7a3197661284ec8c09b59afbe9776e17ace27414936cf64ff216c3d6"
+    },
+    "assets/raster/mark/vianes-mark-accent-96.png": {
+      "bytes": 1919,
+      "sha256": "0fa9923f25c73896e15087867ee10f70366df5ee16009570d5f4c8c8885ddf51"
+    },
+    "assets/raster/mark/vianes-mark-black-1024.png": {
+      "bytes": 21463,
+      "sha256": "26dc5db6bb9889cd1b30535722eea358c03082cbf010d402565d0aa932727df8"
+    },
+    "assets/raster/mark/vianes-mark-black-12.png": {
+      "bytes": 233,
+      "sha256": "6824a85425f317c932195bd7718f5a9d606f3bc4736b0b454cde87a78c7019e5"
+    },
+    "assets/raster/mark/vianes-mark-black-128.png": {
+      "bytes": 2105,
+      "sha256": "63c839be9b8a240fdabe1aab9f948cf586c479d4ace07e95a724f5f5d44d3618"
+    },
+    "assets/raster/mark/vianes-mark-black-16.png": {
+      "bytes": 296,
+      "sha256": "07118841d864efceb9f69dfee280ef7a2c77aa6dd563439f1d9e21b0bb13673b"
+    },
+    "assets/raster/mark/vianes-mark-black-20.png": {
+      "bytes": 358,
+      "sha256": "bec20f280783a7d028c6242e65c827828799de39ccc4e08d33542c5f1cdc1cdc"
+    },
+    "assets/raster/mark/vianes-mark-black-24.png": {
+      "bytes": 405,
+      "sha256": "0a20fb18f42b8f6f6ba77ae669d28454020b95fe587676865f487f9f6a091a62"
+    },
+    "assets/raster/mark/vianes-mark-black-256.png": {
+      "bytes": 4361,
+      "sha256": "b03b588d4e1f8cb27752b6688aecbafff3e9dc829772078fc1af13015993d009"
+    },
+    "assets/raster/mark/vianes-mark-black-32.png": {
+      "bytes": 507,
+      "sha256": "fc4bc989d1d74f5e9909be753fd041da38952bb3f03c30014365757fc475eb44"
+    },
+    "assets/raster/mark/vianes-mark-black-48.png": {
+      "bytes": 761,
+      "sha256": "8015c3fcb95a5fdeb052d9ee5300b111e1014317ca9c4156eb57fa87d9ff0d4a"
+    },
+    "assets/raster/mark/vianes-mark-black-512.png": {
+      "bytes": 9481,
+      "sha256": "99ae8fdf6c9e01bbeeb3d2d73aeb40471fd37848e5e6a91f5cb75c6c92a04be9"
+    },
+    "assets/raster/mark/vianes-mark-black-64.png": {
+      "bytes": 1030,
+      "sha256": "86b98dcbfebb61575be8cfc9f124a908168de7d91a2ac3a18cf13b80491b5cdf"
+    },
+    "assets/raster/mark/vianes-mark-black-96.png": {
+      "bytes": 1565,
+      "sha256": "e4f40d94ccc7827a481744cf2169cfd84593cf192c56cb30f7954c6a63c2e770"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-1024.png": {
+      "bytes": 26628,
+      "sha256": "9796e9c3d940f7f706c9594621dc0dd655982d89fb255c93d301b855845a3cfc"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-12.png": {
+      "bytes": 305,
+      "sha256": "9fcef7b16a279fdb397aac1525cd779405a5d38c0086dcc074b6c274ba08f1fa"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-128.png": {
+      "bytes": 2612,
+      "sha256": "aee3feb9dabfaa0ba4d917958d25331c405ce8ef91d37afcd059a9dee137698f"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-16.png": {
+      "bytes": 385,
+      "sha256": "501f69f2270982ebc8dca0aed05b1d6a513385affb83cfeeadf98064c74e4172"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-20.png": {
+      "bytes": 460,
+      "sha256": "38c49459fe522d03ad2ead246527cade4359f1a12986bb11730d0ac82ae1279b"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-24.png": {
+      "bytes": 553,
+      "sha256": "198a3f77c9575eb3487dc612d7d82810298231b891cc18d8ff214fcf5c1e2df0"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-256.png": {
+      "bytes": 5298,
+      "sha256": "bba59bcc9057eec66e11682e1577a42c7d48fce6311dc28ce78774adb8f2c326"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-32.png": {
+      "bytes": 661,
+      "sha256": "29cc2ee38b999a53fdfdc17b62a0eba8c6febfa1d8719444c7e6157187f190bf"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-48.png": {
+      "bytes": 986,
+      "sha256": "2433a4e6d5004cd7fee3f3cd284568b1125f24f96ab37640c9010bd6cdcd3890"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-512.png": {
+      "bytes": 11229,
+      "sha256": "d6d5dbfc0ecf8aaccc053f9fe0f58b8622e60680dfd6b173ddeac4967f176fa4"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-64.png": {
+      "bytes": 1334,
+      "sha256": "f192679137de6bb367e3853ff5d5766c11c9a46879970c2df1d7ff44383f8c71"
+    },
+    "assets/raster/mark/vianes-mark-dual-dark-96.png": {
+      "bytes": 1957,
+      "sha256": "2049a310a67735b1f2c75e8c908924fdddb7a21c938c720505f8d9cca511edb1"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-1024.png": {
+      "bytes": 28926,
+      "sha256": "3beeb91e9cb87f326a12243d0999850b68d9dd14ca245e08df6a14179f011ff8"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-12.png": {
+      "bytes": 345,
+      "sha256": "87ab7ac36495caba57aaea959ca697f7efd88a042ca9e0db220678017f341c09"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-128.png": {
+      "bytes": 2744,
+      "sha256": "7108df91780dfcd20a1372e7b50b7895640a1f135b11eb9aed5a28a913c4259c"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-16.png": {
+      "bytes": 440,
+      "sha256": "e86da46c6b7ea632b766996b113d0f093b209af81b0b6fca8621a917ce408b55"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-20.png": {
+      "bytes": 524,
+      "sha256": "643c958bd6e1cf7d56938c659f83f6e899af314c99f5d49c44d6c6bc0e1121e2"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-24.png": {
+      "bytes": 633,
+      "sha256": "4f504ab5c80c12e4a8e6a317268c6dc4f81c8d36dbe3dc35672f74ecd521f8b1"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-256.png": {
+      "bytes": 5556,
+      "sha256": "d308f1b7b75d8b3f95438c0ca2570063f09aa4b1d372887e0a677c555e305e1e"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-32.png": {
+      "bytes": 751,
+      "sha256": "98e45dd019bc061fa7a3f4e5488300942bb4b2247211679df43a4f5498f6d271"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-48.png": {
+      "bytes": 1116,
+      "sha256": "d32e3d314165ec1059edc2d75e0da1109f665d39b81f0568ee0c88f6b8099141"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-512.png": {
+      "bytes": 11711,
+      "sha256": "f771398aaec0bb0d84ccadc78509e2e3f5649d2525695a0369d1702b15918307"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-64.png": {
+      "bytes": 1449,
+      "sha256": "ecdb118efa17c8e6625ebdaac62922d1298561138d83df84f34cb37d2e1b012d"
+    },
+    "assets/raster/mark/vianes-mark-dual-light-96.png": {
+      "bytes": 2119,
+      "sha256": "958537d948351e741f23ff598ba1adc9ceeca313535590a1517574ef97a5077f"
+    },
+    "assets/raster/mark/vianes-mark-gradient-1024.png": {
+      "bytes": 88215,
+      "sha256": "caff87cedb47903c4800813ef8895378b62e0d9da2ce90b1e71126874439926d"
+    },
+    "assets/raster/mark/vianes-mark-gradient-12.png": {
+      "bytes": 367,
+      "sha256": "74a5e3218741ad1b11a79c9103afa87eab23e93333937c807ea0a51951a4c479"
+    },
+    "assets/raster/mark/vianes-mark-gradient-128.png": {
+      "bytes": 6089,
+      "sha256": "0e08455ed9cd33e1d0336c3ac14b08e1bd243f94935e180203c7d83355ed9f74"
+    },
+    "assets/raster/mark/vianes-mark-gradient-16.png": {
+      "bytes": 478,
+      "sha256": "d07791a40b700890d2633944869dfd67a04d7cd695ab2dfb7f95cca6fd3f170b"
+    },
+    "assets/raster/mark/vianes-mark-gradient-20.png": {
+      "bytes": 636,
+      "sha256": "e5740f8a3b816c1a43c59d59d6c874a2f4d1486e8c0a1813043d87b0c63ff484"
+    },
+    "assets/raster/mark/vianes-mark-gradient-24.png": {
+      "bytes": 785,
+      "sha256": "47d9cd806ca5ee899e2b011d842de4e7b8d4dbc289bf6b30d635a5b52a989833"
+    },
+    "assets/raster/mark/vianes-mark-gradient-256.png": {
+      "bytes": 15441,
+      "sha256": "22046c8f6e8bd8cc427466867c57cc3b4b23f015701eb73266833b5c62d48877"
+    },
+    "assets/raster/mark/vianes-mark-gradient-32.png": {
+      "bytes": 969,
+      "sha256": "a8ff4f9f382601425bacdd327782d1cdba40d3d06a21d89969a2fb7d5156e0c5"
+    },
+    "assets/raster/mark/vianes-mark-gradient-48.png": {
+      "bytes": 1784,
+      "sha256": "82c3d02af1a27cf929d46d367e462f71a10f87e246ef789de445adaa642d2968"
+    },
+    "assets/raster/mark/vianes-mark-gradient-512.png": {
+      "bytes": 36848,
+      "sha256": "edb326536ec81f49a98d6714070bdf32ff74606142ccc55df4bb5675cb3095b5"
+    },
+    "assets/raster/mark/vianes-mark-gradient-64.png": {
+      "bytes": 2456,
+      "sha256": "8cac269580b37a75b5cb0ee02133ef73765a72f08780d59b12f7f4086281aa3a"
+    },
+    "assets/raster/mark/vianes-mark-gradient-96.png": {
+      "bytes": 4388,
+      "sha256": "d2fae63d99f13d4ad88f2d1bf7fdcbd7a0d34a898b7a20f9f37cc9ee89083728"
+    },
+    "assets/raster/mark/vianes-mark-primary-1024.png": {
+      "bytes": 27707,
+      "sha256": "21a2074c629cbe81224383ce553556acec01d21cb0cd9df1b59cbf92db9efb88"
+    },
+    "assets/raster/mark/vianes-mark-primary-12.png": {
+      "bytes": 330,
+      "sha256": "ece614e35111c621f70e20ac95427dacf969bafafedb7df1abac75e9c7bc3ec5"
+    },
+    "assets/raster/mark/vianes-mark-primary-128.png": {
+      "bytes": 2621,
+      "sha256": "0f7445caaf4fb953b0aa401b379d30c395622b51def0e3aca5a07fdc8e358809"
+    },
+    "assets/raster/mark/vianes-mark-primary-16.png": {
+      "bytes": 420,
+      "sha256": "dd9a24a317ad43a70c220383acb31746528c9692d9ea0151882808603d17ef7d"
+    },
+    "assets/raster/mark/vianes-mark-primary-20.png": {
+      "bytes": 495,
+      "sha256": "aa5a2bca2965694e74bd26efbee28b3568d94dd30d298a9956be68626b1e75a5"
+    },
+    "assets/raster/mark/vianes-mark-primary-24.png": {
+      "bytes": 605,
+      "sha256": "d95093528f9a1e23e31ba43ae130862482c4b80a2e95b326f112be5a7117233e"
+    },
+    "assets/raster/mark/vianes-mark-primary-256.png": {
+      "bytes": 5235,
+      "sha256": "85f1ae4c5495745dc94bcf4af42647b5f1c591e4c787c7fa4d1a040230b206e4"
+    },
+    "assets/raster/mark/vianes-mark-primary-32.png": {
+      "bytes": 713,
+      "sha256": "a6dba25a2b267ef11cad0a70e060f0e3eb76c5ae67c8b8e6e267a77aa9dad5d7"
+    },
+    "assets/raster/mark/vianes-mark-primary-48.png": {
+      "bytes": 1043,
+      "sha256": "697ccfae727086d0184643e6168972d785903047553092e6d738c7c6da909a3d"
+    },
+    "assets/raster/mark/vianes-mark-primary-512.png": {
+      "bytes": 11062,
+      "sha256": "434d0b751556b90d14178a32a715fc45b483d7d905cbeb3a0e2e78158136e53f"
+    },
+    "assets/raster/mark/vianes-mark-primary-64.png": {
+      "bytes": 1372,
+      "sha256": "08bc30d0178758543863a6fa8fe433e9253093e354dddbe6295fd4bd01232eb7"
+    },
+    "assets/raster/mark/vianes-mark-primary-96.png": {
+      "bytes": 2023,
+      "sha256": "3f08b4119310ea79ee1cb17f0f00519bac1296b1a9e27453808ee44eec465c53"
+    },
+    "assets/raster/mark/vianes-mark-white-1024.png": {
+      "bytes": 25860,
+      "sha256": "8908260be9724292c34177c278908c8a22e3681c7da866b0a11cecc09105e85a"
+    },
+    "assets/raster/mark/vianes-mark-white-12.png": {
+      "bytes": 259,
+      "sha256": "416e09dfced01592201bc2fa322c993885e6efcc8e89d85e1126b66aa5dac6ba"
+    },
+    "assets/raster/mark/vianes-mark-white-128.png": {
+      "bytes": 2544,
+      "sha256": "5a37b384590f29c92232e02e8c20fa18c0003938e81f5f7031cd7e306cd8a5c1"
+    },
+    "assets/raster/mark/vianes-mark-white-16.png": {
+      "bytes": 323,
+      "sha256": "0b260a90778a3abadbec31508a140100545d176fec27b6568f3f135df1786824"
+    },
+    "assets/raster/mark/vianes-mark-white-20.png": {
+      "bytes": 400,
+      "sha256": "aa3482cddd4e622a7acbbd043c51498234121ce41d88cc2c0ebbcdbcfec52ce1"
+    },
+    "assets/raster/mark/vianes-mark-white-24.png": {
+      "bytes": 465,
+      "sha256": "2a6dad5487b2cd5cc1291d8e91378152216f5bd170d1c7f123b97b88f8b87e06"
+    },
+    "assets/raster/mark/vianes-mark-white-256.png": {
+      "bytes": 5351,
+      "sha256": "11318726db8cba93447cc6a11c6f51f16a623d8939593402be6da5f45bdd37aa"
+    },
+    "assets/raster/mark/vianes-mark-white-32.png": {
+      "bytes": 591,
+      "sha256": "41bc06e1699a6a8ee1a4f47c9b4f2c69c0dd77b6de971dc9faeb94c445c2f7dc"
+    },
+    "assets/raster/mark/vianes-mark-white-48.png": {
+      "bytes": 906,
+      "sha256": "b4b2a846f3e8516a34b8347085b274913d2e16c9381d313fa78a40b3355fa687"
+    },
+    "assets/raster/mark/vianes-mark-white-512.png": {
+      "bytes": 11553,
+      "sha256": "12b315917f18905f44ada2d7683768ac82413a69bdd3f4aba29b679d1cf1fc29"
+    },
+    "assets/raster/mark/vianes-mark-white-64.png": {
+      "bytes": 1234,
+      "sha256": "a402d29065b0356dc303acc6050c2c0ea14ebedad6d1109f12a42fcf6a20b3d9"
+    },
+    "assets/raster/mark/vianes-mark-white-96.png": {
+      "bytes": 1912,
+      "sha256": "903e4808b7e35d7d6094d7902a58af81fb7c18794bb056a6edd8081f2d3fee72"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-1024.png": {
+      "bytes": 35740,
+      "sha256": "d9741148822cc3e92d0a73dee0d740e2dc3edbc283716b4003690a04e63c488a"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-12.png": {
+      "bytes": 168,
+      "sha256": "1651facf4aaf2b37a9a9468b9c69c99b3ee95b6f319de40fec392fb92a84796e"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-128.png": {
+      "bytes": 3136,
+      "sha256": "494546d03674c41764e4bc12c941a89df44725229cfef70a66f12aed370e2aee"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-16.png": {
+      "bytes": 229,
+      "sha256": "cc10299ab57f53183f84df27f8d386c177e704c291b5e43a81063a898967ad5e"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-20.png": {
+      "bytes": 264,
+      "sha256": "c0d974921a3fb48d44df07067e0a85d91ba2e148a802251e1ed87758169bb248"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-24.png": {
+      "bytes": 355,
+      "sha256": "7f6a16627cfc754c292a317e41d0f1c2ff5030e82476d98a0b1ab517409bc395"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-256.png": {
+      "bytes": 7074,
+      "sha256": "dea2d0973a513ee201770ad75dc50dc92b7efff4f36b99bdb4ea1a9c0168b8b6"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-32.png": {
+      "bytes": 551,
+      "sha256": "4d3b9783d8f75caffd5eda843bb8fd866950dc0687d6a47c28731298788308a9"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-48.png": {
+      "bytes": 902,
+      "sha256": "cf333c341a70062faa3cee693c3eb3b542fe23e425d3240a2c4b700112b8020a"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-512.png": {
+      "bytes": 15885,
+      "sha256": "83d865eecb94bb2cd057e9df7f4d395ffdf0374d17e1bf570c8cc2db9f4d8bbd"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-64.png": {
+      "bytes": 1277,
+      "sha256": "01f05a5bad84e8148763a334393d8114281d08537057f695d2818041727ed16f"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-dark-96.png": {
+      "bytes": 2161,
+      "sha256": "90f81f8ca4ef7997a73166006c922500fa33007b58e993b3a1a2761263114631"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-1024.png": {
+      "bytes": 35584,
+      "sha256": "9572aadc03527381939f360a8ab49633afe652e2e43c22d7f3c834d22f2eb3c2"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-12.png": {
+      "bytes": 197,
+      "sha256": "1492e053727afbddcc2e6070fffddfbf5778e86cade0d57fac64ec31e2a242a6"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-128.png": {
+      "bytes": 3427,
+      "sha256": "b2b671f101ce381e8460f90dc018b9a693f9d2b06df55e3fa58e5038b0608399"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-16.png": {
+      "bytes": 280,
+      "sha256": "ff3ec306eed213986a3edf448c6285721c5e3e6343ea44b1fb5ad26e2ae0a407"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-20.png": {
+      "bytes": 326,
+      "sha256": "868804af677a469541b443883f2426e2fdf8ea0cf416b7a280acde5e0115b8ee"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-24.png": {
+      "bytes": 454,
+      "sha256": "a0d2e7b9fb725f3cfc68dfe407dc2f69fc48241150d9e0340bc35a52fd6cf514"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-256.png": {
+      "bytes": 7087,
+      "sha256": "4519cf6c0d05d0602401df0737c547548f2a8fb4933ff3b96d5b19de8706fd8c"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-32.png": {
+      "bytes": 679,
+      "sha256": "560ba87341933e8bfdd073236a1eeec76e9b48f62b16494682d442c47183114e"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-48.png": {
+      "bytes": 1103,
+      "sha256": "88a68f43c3b68e3c118ef896aa5fc1314a540c8ce4a302198e9bdcdf50cbe6e9"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-512.png": {
+      "bytes": 15380,
+      "sha256": "8eb34c20ab6ee5eb34a948a0601c6e2059987a0e8d32cb7515f158b2d722a7fa"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-64.png": {
+      "bytes": 1486,
+      "sha256": "452699d3331f14c95d17400c1eb097232c30cad4b48aaad1a11d36aaa7a9a19a"
+    },
+    "assets/raster/tagline/vianes-tagline-horizontal-light-96.png": {
+      "bytes": 2420,
+      "sha256": "0f5d14b45f43e3f8a9387f24970498d589711178292d2254ccf772d37175f835"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-1024.png": {
+      "bytes": 58389,
+      "sha256": "771e9821b55ca10ac4d84dd71a3a252802a8f7cfd2c1a883c3500902ad29ae21"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-12.png": {
+      "bytes": 323,
+      "sha256": "6a9081c7b435985d4dc0d307933f858eab593e98b1b2fa7141f1d24feb093b6b"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-128.png": {
+      "bytes": 5437,
+      "sha256": "1864bf687bc8cd9b4e64b8e71ed6875b7c5b321e3655b0875287b36f4bd43310"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-16.png": {
+      "bytes": 428,
+      "sha256": "2c1755717236b0ddcafa494cf13b50af670cc09ce39ac10bc4242550b0841023"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-20.png": {
+      "bytes": 534,
+      "sha256": "c40469e7f1c6f96170160223b79ee12c532971070b74c0791271d86e7654a1d1"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-24.png": {
+      "bytes": 701,
+      "sha256": "2c1145e1047099287d3079ad6951da2f544a4fcfa746651eb33cda1c76bde38f"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-256.png": {
+      "bytes": 11990,
+      "sha256": "77d2dc9b476e6462474f473bd166a059b079ece212e4ccafeb57fd007a1c738d"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-32.png": {
+      "bytes": 1005,
+      "sha256": "5de3ebfdf4d434aa11f0b5c423707c9a507c241e6d2b4f32b25d0df456e26470"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-48.png": {
+      "bytes": 1663,
+      "sha256": "e86ec528243f3f7be22b8d41df49257d2683e762ae82c8b64e0ea57cb69283a2"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-512.png": {
+      "bytes": 26317,
+      "sha256": "8906e0ddc86cdf6b6ce628da6ba35d0c74fa57bbc6e2b4161b890246c247b774"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-64.png": {
+      "bytes": 2351,
+      "sha256": "abd32ac12979ea5ee80f3c7a50ef4397beb706f5e1400957e38478d55d2d8d5a"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-dark-96.png": {
+      "bytes": 3860,
+      "sha256": "0091adc8e747c5f53f941fc59d6e7c9613f4994f075a7a6deb07132d5a6a3eb6"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-1024.png": {
+      "bytes": 57368,
+      "sha256": "aa238b8bb286468049c5943a04c606adec0c90a236f90292e5ce7c730156f109"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-12.png": {
+      "bytes": 378,
+      "sha256": "6671bfe61dba831c09c651557cbc98df957919b7f0a41f2a1de9067a2106e319"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-128.png": {
+      "bytes": 5791,
+      "sha256": "a5be9e84bd48aba147e760af7c0bfc4c88fd5a28c43c96a9d6038a3a3c57ba88"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-16.png": {
+      "bytes": 538,
+      "sha256": "9443940b46c939ee6e74f690ba25ab1503781f1c77af480100c7be6ca2f509ce"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-20.png": {
+      "bytes": 662,
+      "sha256": "8585dc614d194b3de8bc478bc2403c16972bf9a818e386003fe0842d92796672"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-24.png": {
+      "bytes": 863,
+      "sha256": "c0450e3bcd7c08c3f6b66cb74e95002997f7ca7c109a6552c12832e6ccfd6fb3"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-256.png": {
+      "bytes": 12292,
+      "sha256": "0946248d008494dae7500495f651f3676ac7edc66a8fd27390f1205dff785395"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-32.png": {
+      "bytes": 1224,
+      "sha256": "b70cedbd4ad9c18d4e7e244141a61abdc1e86e47b9b3d11a620bebb167173fb4"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-48.png": {
+      "bytes": 1888,
+      "sha256": "9f95328751d55a84081973e2d1f5b78b84ee4187e5ec29b4df22160004fe7b24"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-512.png": {
+      "bytes": 26007,
+      "sha256": "300a082e14c31108e7bbe43a909cc3e18a5b32dd719ccd4b5dc834d0d43b5261"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-64.png": {
+      "bytes": 2684,
+      "sha256": "944f16a9ef046fe4396f0c2f0f98bc4032d5f960d389269ea30d35a6974441a1"
+    },
+    "assets/raster/tagline/vianes-tagline-vertical-light-96.png": {
+      "bytes": 4175,
+      "sha256": "7e88805dedcf7efa8d826c9f332de2911378744a0416f1f83b9462fcffc11d5b"
+    },
+    "assets/raster/vertical/vianes-vertical-black-1024.png": {
+      "bytes": 30611,
+      "sha256": "e6d3d3373c12b83be6f53d6e4763474b7b4d514f0b01d2b425df9b27e96e7423"
+    },
+    "assets/raster/vertical/vianes-vertical-black-12.png": {
+      "bytes": 223,
+      "sha256": "4bf4e8389085cf7620e20ae11abfe82af1aff06af182c68a8494dee8d54b759b"
+    },
+    "assets/raster/vertical/vianes-vertical-black-128.png": {
+      "bytes": 3157,
+      "sha256": "cab9001ea00797d06e28d62e86e4a01eb1d3eaf86d5135053fc37b985d91f9a6"
+    },
+    "assets/raster/vertical/vianes-vertical-black-16.png": {
+      "bytes": 300,
+      "sha256": "d28036c9ce56423467edd499379bf2717f180ff6b07a7b4bd8ecfcea90a2b988"
+    },
+    "assets/raster/vertical/vianes-vertical-black-20.png": {
+      "bytes": 393,
+      "sha256": "5865f43d347901159ee7003d91143196fcdc6bf7999db90be4b349e95d4aab42"
+    },
+    "assets/raster/vertical/vianes-vertical-black-24.png": {
+      "bytes": 467,
+      "sha256": "87cb67472f0665cf99dcfd3a937ad4963c9bd7df4ee453ec53739919ba7d732c"
+    },
+    "assets/raster/vertical/vianes-vertical-black-256.png": {
+      "bytes": 6784,
+      "sha256": "43e491c63f2752208ad399dd159dfe50582ec5ad21bbe7c1e2aa92124327d777"
+    },
+    "assets/raster/vertical/vianes-vertical-black-32.png": {
+      "bytes": 650,
+      "sha256": "41e51e85f1a79cbd54190908426cf79d8752f4c8ec7f51665ff7062964893d4f"
+    },
+    "assets/raster/vertical/vianes-vertical-black-48.png": {
+      "bytes": 1047,
+      "sha256": "66c703fb5a99db946f9f63dc55b53b84d745877247b35cd165174f6ccdeeec3e"
+    },
+    "assets/raster/vertical/vianes-vertical-black-512.png": {
+      "bytes": 14204,
+      "sha256": "21f3282930d23665aa1268b629416c2934b861e91aa181b5e8935edc94104cca"
+    },
+    "assets/raster/vertical/vianes-vertical-black-64.png": {
+      "bytes": 1526,
+      "sha256": "b747b16c4bf8aabf4f0193b31936b6e31b440f60baf36f6ea3eac1473b7c18e1"
+    },
+    "assets/raster/vertical/vianes-vertical-black-96.png": {
+      "bytes": 2349,
+      "sha256": "1857006c109f192b21345c34504cbfc6e4e6f9975fbc376c34c449b8f8f1d937"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-1024.png": {
+      "bytes": 39701,
+      "sha256": "19a270fc56180eb3a78e96eeb3ff98d27a76ed9ebc97d1c87defe76c329509c5"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-12.png": {
+      "bytes": 287,
+      "sha256": "081c5c5e8bdc9541aee84169c13ee9c84a2ed452666f16cd1916ad6e58eaa0d5"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-128.png": {
+      "bytes": 4015,
+      "sha256": "489f780dd99574f49a7b56be5a0bd8f36c4b33ae3ede0dda0a6bb2136128f896"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-16.png": {
+      "bytes": 391,
+      "sha256": "ee62184a31393446ca45df4e0b281f96b694a5e1c7fc38eed0f8c946a8769e9f"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-20.png": {
+      "bytes": 495,
+      "sha256": "0f131b920cd46a3dcbebec3cb80d790db600c4d9717df236346c361bf9556a0f"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-24.png": {
+      "bytes": 586,
+      "sha256": "962d872a195eb74dcef764f37e37dd247b5a7b7b818d8ddea5e15680f76dff01"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-256.png": {
+      "bytes": 8284,
+      "sha256": "6e0504618d6124939c2a24bcf136627bcc277b556a69e059dc2964366f1f3946"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-32.png": {
+      "bytes": 854,
+      "sha256": "7e5401414783fb8bbf7dfd64952d27c6bc92bbab11d0d950d63d279b63e85545"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-48.png": {
+      "bytes": 1392,
+      "sha256": "f979b924b2260606cd078a7298c0fad63aa436cf399a197e012f9b5af76b6907"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-512.png": {
+      "bytes": 17497,
+      "sha256": "70ec7dc55b7fbcd20b40a2c3f91ea82847972e0716326accbc343a3b1e1dd56e"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-64.png": {
+      "bytes": 1991,
+      "sha256": "0ad19c7cb39a733ebc6e0a28912f868f679fe3fbb8018e3b1378e9a71e86776d"
+    },
+    "assets/raster/vertical/vianes-vertical-dark-96.png": {
+      "bytes": 3057,
+      "sha256": "4e98695218514c7f0d827ced92af069bec495a910e870ef42e214b95aa3421ca"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-1024.png": {
+      "bytes": 39995,
+      "sha256": "db199e759ef0e4f8f021013010df784ed015636581d931bd088096d82171c105"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-12.png": {
+      "bytes": 287,
+      "sha256": "43138d386fc40d0518bd28e140e9aad509a7c13c32d06ccb4747b6bbe216dd38"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-128.png": {
+      "bytes": 4055,
+      "sha256": "d52fc8a2db51f406bace4153e7262d86ac8e68668476e3efe34122ab69781e23"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-16.png": {
+      "bytes": 387,
+      "sha256": "e747b94f0601b0043106de06a77e8e4853d6eb8210bb3b320857b2793b7422ef"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-20.png": {
+      "bytes": 495,
+      "sha256": "b66c6102bc28dac2e3153341671b7b013c21938fbab870fe30777bffd3d05590"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-24.png": {
+      "bytes": 592,
+      "sha256": "6d3b5b6ef7acd2c9b45dd0d459051bd19371d362017fbde3e40febb09b3b2884"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-256.png": {
+      "bytes": 8383,
+      "sha256": "edb8f8422ff3cab251da15256f69e567d42fa8f8657a80c9c26cbc2cb4b9034e"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-32.png": {
+      "bytes": 849,
+      "sha256": "d1ee34412bfbcca253c28d01085ae6bc5c7f74f46d9cb676fba7fc321e429954"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-48.png": {
+      "bytes": 1389,
+      "sha256": "b66ffacd01ab719719e5127562165203eda7cfc5139ee8ae9ae2fc032393bcf0"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-512.png": {
+      "bytes": 17651,
+      "sha256": "ff47b5aaecfba0776c644c724267bd4ccf5b1a6c6ddac46a56e8ed2e2cc3dfbb"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-64.png": {
+      "bytes": 1985,
+      "sha256": "ef8e3c3ed1b0c3055ed970294e95c7316735879fe1a7df8e5764e099ffb35de1"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-dark-96.png": {
+      "bytes": 3077,
+      "sha256": "f1ee6e21dff321bd0f4bc11de855536957b0b7cadc72af6e82f80171babd7330"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-1024.png": {
+      "bytes": 39879,
+      "sha256": "d6fde3756e40353bbf11b532f0a2e6e379c7e3fe873d82babeb075c264ce00ab"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-12.png": {
+      "bytes": 337,
+      "sha256": "0f2d00ecde594557c95a5c151f553172d677f3879fbcaac20291b73e3325eb20"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-128.png": {
+      "bytes": 4180,
+      "sha256": "50f6836c638f1e0c3c3f412bb709bf2bff6c730806decd2cc8d37b666b185223"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-16.png": {
+      "bytes": 488,
+      "sha256": "bf6867ef577d18f73fbee43297e0e8426984d11375c520ae27fc13615de3494b"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-20.png": {
+      "bytes": 607,
+      "sha256": "6a1c6fbadbebe8d9b774ba66be95aa96348854c27fb768e66a2a2ccf3052f51c"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-24.png": {
+      "bytes": 722,
+      "sha256": "0276869a468f2ca7d7c8dcb1284c21541f29f34d3098524e9400d8acb8a62d6c"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-256.png": {
+      "bytes": 8694,
+      "sha256": "f8788067f8baec125d3f03c7877b75516078f54d63d76aa9f788ee83998b419f"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-32.png": {
+      "bytes": 1031,
+      "sha256": "7ca2cd5ce04f81fd0219b4cd470769823e1b7b1054593e2f653fc6b1a0c4484f"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-48.png": {
+      "bytes": 1596,
+      "sha256": "54f99cafbbf0053ac7a146e22e69f811d7d2eb302258118c369e3527720f53f9"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-512.png": {
+      "bytes": 18154,
+      "sha256": "4e5377be457b262e6418e2c9cde6f6d6f96b102cd75307ef37e993364cacff40"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-64.png": {
+      "bytes": 2204,
+      "sha256": "86ab24365445c7ceaf77b425eb389a6020c3420da308771622640137eafce0c2"
+    },
+    "assets/raster/vertical/vianes-vertical-dual-light-96.png": {
+      "bytes": 3231,
+      "sha256": "c6e17fb2d484cef91f685bb4acb848ee2092c169b6d55cb9919d66ac0a588fea"
+    },
+    "assets/raster/vertical/vianes-vertical-light-1024.png": {
+      "bytes": 39125,
+      "sha256": "342f3b364335cdc8ebb1fba14d11ed841b2bf08b7514f58807e38943c39acaa5"
+    },
+    "assets/raster/vertical/vianes-vertical-light-12.png": {
+      "bytes": 336,
+      "sha256": "6f55dfbef4fe1817ea94f0dc139c0ca2d9e4752a732d730eb573841442e33a40"
+    },
+    "assets/raster/vertical/vianes-vertical-light-128.png": {
+      "bytes": 4121,
+      "sha256": "31865550df9d6cb36a78e733d0aaf0f552850b2b2e79345167852e2a0f7e4056"
+    },
+    "assets/raster/vertical/vianes-vertical-light-16.png": {
+      "bytes": 482,
+      "sha256": "3f49ceaba6ddf8ae5a06dae7d8cbbad9833d34ccfc121a0077a03cce00564a03"
+    },
+    "assets/raster/vertical/vianes-vertical-light-20.png": {
+      "bytes": 604,
+      "sha256": "2218008b1c5aa37d15ef9d02c03e822ea45ca196051e2b444ffaa29b158f4e20"
+    },
+    "assets/raster/vertical/vianes-vertical-light-24.png": {
+      "bytes": 718,
+      "sha256": "a1e741bc7d807be38c76348d978d5ae99940311cee7d7e2812364c9a3b966e5f"
+    },
+    "assets/raster/vertical/vianes-vertical-light-256.png": {
+      "bytes": 8525,
+      "sha256": "3f389a9c2f801e1f096aa02a4d2b6c4fd228e58f8271002273c27c7d8ddadb51"
+    },
+    "assets/raster/vertical/vianes-vertical-light-32.png": {
+      "bytes": 1030,
+      "sha256": "e72c44049b69f5d01cf46ebc779e7ec1f3f5cbebb4ce8a15eb4dcdba6c4a6ebb"
+    },
+    "assets/raster/vertical/vianes-vertical-light-48.png": {
+      "bytes": 1575,
+      "sha256": "7047d14b8ed01dcce61d059e6c891d97c3497d44837330d17dfaf52ced91c85f"
+    },
+    "assets/raster/vertical/vianes-vertical-light-512.png": {
+      "bytes": 17815,
+      "sha256": "4f32945fda09882512a27042e98025824f462cd194cc2c58d651cb4bb58faec0"
+    },
+    "assets/raster/vertical/vianes-vertical-light-64.png": {
+      "bytes": 2172,
+      "sha256": "bffc08a16390c9923e0a682dba8bff63d05fee2ab343860af7f829d8b6c00b17"
+    },
+    "assets/raster/vertical/vianes-vertical-light-96.png": {
+      "bytes": 3163,
+      "sha256": "d62a214c19a08f125c47a6e68dde4c5160b96194b81e7e40c2e5f981d3d8ff0d"
+    },
+    "assets/raster/vertical/vianes-vertical-white-1024.png": {
+      "bytes": 39254,
+      "sha256": "2419df466a03476f420942956cf9cf9cfd161b33c788d41f240137ea479cc68a"
+    },
+    "assets/raster/vertical/vianes-vertical-white-12.png": {
+      "bytes": 246,
+      "sha256": "71ac3e85560013fd9db6592f232f3c01583c6f674ff223d267eb13259ade6f74"
+    },
+    "assets/raster/vertical/vianes-vertical-white-128.png": {
+      "bytes": 3917,
+      "sha256": "1e5c19ef25160b747b0c41e4618b48a9b70dd3ae70b978a92bbc6ac0086dc001"
+    },
+    "assets/raster/vertical/vianes-vertical-white-16.png": {
+      "bytes": 341,
+      "sha256": "e99a302067a5388a397852d971b0d1f55104e2b1687f289bd57a1b866596bca6"
+    },
+    "assets/raster/vertical/vianes-vertical-white-20.png": {
+      "bytes": 444,
+      "sha256": "2d086fea49bd0dcdcc143eb7ac93f1826acec46f609ddbd6e63ef75f84233ade"
+    },
+    "assets/raster/vertical/vianes-vertical-white-24.png": {
+      "bytes": 534,
+      "sha256": "ca9ccd63238dd1daca6fbc93e61163c4bd1a1bf33c3dc3d4901b2994817eb137"
+    },
+    "assets/raster/vertical/vianes-vertical-white-256.png": {
+      "bytes": 8299,
+      "sha256": "c58e59ce81eac57d16372812d23498fb1cb640d28093f218a5b154a71f53fe00"
+    },
+    "assets/raster/vertical/vianes-vertical-white-32.png": {
+      "bytes": 774,
+      "sha256": "07d7e38e97b18e6298cdb1b8322113207e97d9688403675367a140c9c79dc08a"
+    },
+    "assets/raster/vertical/vianes-vertical-white-48.png": {
+      "bytes": 1278,
+      "sha256": "773f0d3e463aa32fdd3334f347a0d18cb0cd86bcb1a6125ba636689104fbe091"
+    },
+    "assets/raster/vertical/vianes-vertical-white-512.png": {
+      "bytes": 17587,
+      "sha256": "f38197e4319022abfabbe5d7b38e462cf59e13923d0acdf683edc2f3fd5f1c16"
+    },
+    "assets/raster/vertical/vianes-vertical-white-64.png": {
+      "bytes": 1865,
+      "sha256": "ed6b602d79664914aabc56b6cc3dea6b241bf6cb393832b37ab6c2668b14f62a"
+    },
+    "assets/raster/vertical/vianes-vertical-white-96.png": {
+      "bytes": 2934,
+      "sha256": "b0ca96f006cdc5f24db72c325cc07409be8d96c24253342dc9e9b5e1327f6af0"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-1024.png": {
+      "bytes": 16886,
+      "sha256": "0048db89decd60366c6fe4ba0aa29f38472b5c7d6e6ebb7bc64031ff8edd843d"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-12.png": {
+      "bytes": 148,
+      "sha256": "1bb71e2e5302a28d97c4a9e09345260946cf24e17982ce2e98e8c811675ef3b6"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-128.png": {
+      "bytes": 1898,
+      "sha256": "9c63f0ad2e1f7dcba408023cffcac01d82f377ab75449fb16492db90aa1b7824"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-16.png": {
+      "bytes": 167,
+      "sha256": "efb71ea3957534284f00e8ab181d4e43947d8d2b6aa42f360f830cab0daef860"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-20.png": {
+      "bytes": 209,
+      "sha256": "07ce877afb7dcb10e4bd88b471abd7795e1d14466d543475639518bf5dc45735"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-24.png": {
+      "bytes": 257,
+      "sha256": "2bf87ca509b127af082fd3039b51313c3e1dff02d183e14e697809f56bfcd27a"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-256.png": {
+      "bytes": 3883,
+      "sha256": "ef165e819a88a2849370f28f53e48a320cbf10c67abaff528168161108d804a5"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-32.png": {
+      "bytes": 383,
+      "sha256": "bb0931db269480d6153d994df6ed3a217e60f9014fb1ae0ce1013d91ab7dff42"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-48.png": {
+      "bytes": 639,
+      "sha256": "c35e1f4ec5260ab383addb8f98e35b6f5c760c274ecdd029f165b12bf5096562"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-512.png": {
+      "bytes": 8053,
+      "sha256": "4e6d28024cbacd9c9ad0a2990b802dada5c7c393ef8edb881ea2090cdc63e0d2"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-64.png": {
+      "bytes": 960,
+      "sha256": "aeee94023ce06ecc297e91f2c4d4f43d743066f2066f632c3188c9a2ced41cb2"
+    },
+    "assets/raster/wordmark/vianes-wordmark-black-96.png": {
+      "bytes": 1428,
+      "sha256": "9475ee3312460f99aa9d7c256bf2fb3c719c8250e1f0be2229df144cedad6bfe"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-1024.png": {
+      "bytes": 20969,
+      "sha256": "2fd8f713cb9b8ff7a3bb7f577a09340931859aa807d092c9a3f991559d8dc3bb"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-12.png": {
+      "bytes": 186,
+      "sha256": "47b234ff9b012faea35efc8fce333390bd427d799ac764964e8300e62cc14761"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-128.png": {
+      "bytes": 2382,
+      "sha256": "acc75173067875e5018fb2f4e885835c1c1d5587b6500ae042a99ff6cf9f0e32"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-16.png": {
+      "bytes": 223,
+      "sha256": "abe91662fd56b9a604ea623ba96dac3a5d870029285cdb408b44292a3c505e6d"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-20.png": {
+      "bytes": 299,
+      "sha256": "efff283c522967c46b90f8a4ec077fbb47a131e159437e5cf3e2d7d0e56f02b6"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-24.png": {
+      "bytes": 388,
+      "sha256": "9826383816a61ef1fa546c44232c64aa778e7a0c05293fc306aab783f628a4e1"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-256.png": {
+      "bytes": 4935,
+      "sha256": "45e4240681958ae7b98fd137a93825d7d3ff6abba5950a046c6c90d158b4855c"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-32.png": {
+      "bytes": 584,
+      "sha256": "46249acbbf5d76ee5ff9dd72161450cf6500f7780f11dc01497b912a391146ba"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-48.png": {
+      "bytes": 944,
+      "sha256": "6f678b4f756d86c4b1139600222b848f61b3720353f8cc43157a851766adba23"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-512.png": {
+      "bytes": 10327,
+      "sha256": "84901ed624a9d8513f035bb1e52e5389d645ae02a018b9784f983e55f2b04bde"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-64.png": {
+      "bytes": 1317,
+      "sha256": "33476f453831fe2e8a948f0cc7c072a7594d9194133d21c1c84bce3c90758d58"
+    },
+    "assets/raster/wordmark/vianes-wordmark-graphite-96.png": {
+      "bytes": 1881,
+      "sha256": "b793e6d33ac9ed34c81cb453bd92079fbb4b5266347c163468cefd3b9d44c96b"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-1024.png": {
+      "bytes": 20824,
+      "sha256": "fa9f418d8887c492932d907a14b7aadd112af7668eadf78e3678ef4795ad38d9"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-12.png": {
+      "bytes": 190,
+      "sha256": "f4957e50612978871e5f99cfa41fcfd37e9017ae551f893fa5e985e65985383f"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-128.png": {
+      "bytes": 2362,
+      "sha256": "8cf2c1450b79bc03610b2c0c3c9bd568a2b550a40c4a9310ae6177657202772c"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-16.png": {
+      "bytes": 228,
+      "sha256": "e0e98d7c087129f49d642635ff86e24e058ac7695e82d41eeaa4547ce4aef41a"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-20.png": {
+      "bytes": 305,
+      "sha256": "6d96ad38047a7f1e00575357889e463fac7ed725a103be60cb5cea1445f1308e"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-24.png": {
+      "bytes": 401,
+      "sha256": "1e2dc0434d2db20923e65e0acab647cdc83f5d7d4642df14839318c13a0305f5"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-256.png": {
+      "bytes": 4883,
+      "sha256": "70194bb125139dc57dffafebb8b8b1a3a776b1d6ccb30a1db1e70a67b1949a2f"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-32.png": {
+      "bytes": 603,
+      "sha256": "0ab1750ea4c4ccc57a5721b935b0fa1c17f1c8baeeef30f4735313654b871fb9"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-48.png": {
+      "bytes": 954,
+      "sha256": "33e1071d762951cbf7a171709dbac2f729ba224c8abd4469a105d4c78d30604d"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-512.png": {
+      "bytes": 10069,
+      "sha256": "438c52d30687d12dba930bc9fa6145e452a36ee2b3b34e8ac78892a5fc59a773"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-64.png": {
+      "bytes": 1281,
+      "sha256": "b45a377ff02e40d50c0009d26a2fff0ffd481645caea88ffe5dd8cd966ab77a3"
+    },
+    "assets/raster/wordmark/vianes-wordmark-primary-96.png": {
+      "bytes": 1763,
+      "sha256": "5ca06c6fb3e1a329628fec061a272ac4ae2589f5c76123aa18e110249ef94f38"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-1024.png": {
+      "bytes": 22337,
+      "sha256": "10c9ab13c83d5e30f77b4d17a7b12949cb5bffa02ca14f34e1cf33c3232ef27b"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-12.png": {
+      "bytes": 151,
+      "sha256": "edafe640c2ac7614bd49c9feb4ddeee7f5db7d3a3719939044614cf151acd16f"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-128.png": {
+      "bytes": 2301,
+      "sha256": "fc8b4c425c3f14cab41d396f701017496b6526f23c418865163f7973e982352f"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-16.png": {
+      "bytes": 176,
+      "sha256": "8dbae030605004050bd54e59e034acb37d393d03f312d424b9a57a9a220481d8"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-20.png": {
+      "bytes": 223,
+      "sha256": "387c9d1f057f0a38354d28d91f59723ff0ad33caf1cf91e1482bdb1bf5fc1643"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-24.png": {
+      "bytes": 291,
+      "sha256": "dcb145fa3ef203e4f6e0fe349a46b433b0bf3bb6cda77e88eefed7c57b75e8a8"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-256.png": {
+      "bytes": 4845,
+      "sha256": "958b52b2562c29e83bb11a0432586da16cd35e59bccb7652a610a68f60ff57b2"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-32.png": {
+      "bytes": 446,
+      "sha256": "eaa0f4f067a31a432e24c9ea97776f2c3bcae9b7c76dddda0506a9b1bf056acf"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-48.png": {
+      "bytes": 758,
+      "sha256": "af03758d44308582491acd57747e2cee21096485aba5ea59be1951f710e1f7cb"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-512.png": {
+      "bytes": 10003,
+      "sha256": "9e4480185a0ac17bb13f801558f6752363f694c91ffe3da70a9830b128e5e2b2"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-64.png": {
+      "bytes": 1171,
+      "sha256": "06aa5418d95119c8d604426ad444a540ad0c6972e7645d37c41f53797b6f3010"
+    },
+    "assets/raster/wordmark/vianes-wordmark-white-96.png": {
+      "bytes": 1780,
+      "sha256": "1521b9b9d7ea1db5bec451aab52401f79a727f318cba101284c166e23ee6ece5"
+    },
+    "design-tokens/css/colors.css": {
+      "bytes": 20543,
+      "sha256": "a8eb7b17762fc71985ab80206ec7e2d92951d3db1fcb72aa757e1347b762e125"
+    },
+    "design-tokens/css/tailwind-theme.css": {
+      "bytes": 10479,
+      "sha256": "1cf30fc44626e6731877ccc593a7aa0dbc412e8d8888c1fab2cfa3826d5540cd"
+    },
+    "design-tokens/css/theme-dark.css": {
+      "bytes": 12203,
+      "sha256": "d7f9ecea73ca884d748ffbf5d76a7dc13eb09a3695ace7771bef94879144ad7e"
+    },
+    "design-tokens/css/theme-light.css": {
+      "bytes": 12181,
+      "sha256": "8fe5fe4f2dc88da84442f9865f944f60b807f56ddbe3a0802fa79e7a42272977"
+    },
+    "design-tokens/scales.csv": {
+      "bytes": 5245,
+      "sha256": "0544f1c92b8383559c9e92d6e4c69413803b571aed473731a780fd6433ef7d3f"
+    },
+    "design-tokens/tokens.json": {
+      "bytes": 63792,
+      "sha256": "3319ab6edd69d1197219e06de459e38e1869a4f5b4f0d7dcaaec9787608722a9"
+    },
+    "design-tokens/typescript/tokens.ts": {
+      "bytes": 30524,
+      "sha256": "8382f198709b5ab33f3837aa8f61c08b3f21fd241fc4d13fedba716aa2481d69"
+    },
+    "graphics/backgrounds/brand.svg": {
+      "bytes": 3931,
+      "sha256": "7f6bd4bbdfdd53cbb021cb055fe7dec708527d64b20a3fe3d42aab136782e765"
+    },
+    "graphics/backgrounds/dark.svg": {
+      "bytes": 3931,
+      "sha256": "4c1663c59ba9aadf79337872e35bc688a875590dc716e5d4f8db6cbfe097a72d"
+    },
+    "graphics/backgrounds/light.svg": {
+      "bytes": 3931,
+      "sha256": "58f7f0f26d2174de03c8b7edf4cfcdcd003874a8ddcbe122c9bef76f90c1d290"
+    },
+    "graphics/patterns/fine.svg": {
+      "bytes": 3087,
+      "sha256": "d18d188b20b653bfbf677fe936936d29f4e5d87dcd86518a5f996c14cca529c2"
+    },
+    "graphics/patterns/surface.svg": {
+      "bytes": 314,
+      "sha256": "61a6309e61f0ac404a184aa3fa70672a34ec27e6940d8519605e1da7d35c8e32"
+    },
+    "graphics/trajectories/arc.svg": {
+      "bytes": 270,
+      "sha256": "204358096b9e84b5b0ec29f7dbf5a8a8e2a3821d8f48f6c4bd25c0cc7b37e883"
+    },
+    "graphics/trajectories/converge.svg": {
+      "bytes": 2133,
+      "sha256": "53a551ad66193c896dfe8fb2923706a16a7d96404e7381f4c6e84d8c8e08a129"
+    },
+    "guidelines/Vianes-Brand-Guidelines-v1.0.pdf": {
+      "bytes": 2226381,
+      "sha256": "ddec4855761e24e6ad9a05856efee90276b6d65f6ad93b9d7c32711452dbccf9"
+    },
+    "guidelines/brand-guidelines.md": {
+      "bytes": 5984,
+      "sha256": "ad9a8859ac08fd8a5f7754d9c3db398b23bca0f082996c39695f4016b7af13d8"
+    },
+    "guidelines/manual.html": {
+      "bytes": 37293,
+      "sha256": "f04dddfd4684a7b54cdffca65c1aa3d60f6d917a64913d922e3751df50018083"
+    },
+    "icons/README.md": {
+      "bytes": 3273,
+      "sha256": "9748551597311e7d6d2d8f77261ac064e24d1fd8337ba3590136e1dd5313a229"
+    },
+    "icons/android/google-play.png": {
+      "bytes": 8322,
+      "sha256": "7ce14907c20b20df70ffd41d7a21e431e29266e09abd4ef8fa0a60e19b8bac2a"
+    },
+    "icons/android/res/drawable/vianes_foreground.xml": {
+      "bytes": 1144,
+      "sha256": "eccb77de777ae9be2caef1828e063277e4097a6482a024f5ccef36a37c6a3b82"
+    },
+    "icons/android/res/drawable/vianes_monochrome.xml": {
+      "bytes": 1144,
+      "sha256": "367774bf3981290d4828f28c7d08c09f21229240f1319620358f333b4a4cae8d"
+    },
+    "icons/android/res/mipmap-anydpi-v26/ic_launcher.xml": {
+      "bytes": 212,
+      "sha256": "f152a31811c27ac25ae00c7d3dd52eb789181d3d231ec4582d3eeeb50c9b7e73"
+    },
+    "icons/android/res/mipmap-anydpi-v26/ic_launcher_round.xml": {
+      "bytes": 212,
+      "sha256": "f152a31811c27ac25ae00c7d3dd52eb789181d3d231ec4582d3eeeb50c9b7e73"
+    },
+    "icons/android/res/mipmap-anydpi-v33/ic_launcher.xml": {
+      "bytes": 272,
+      "sha256": "b725e2c5bcd36ca9e23c38daff6943dacd902a05a6e7b3b49ba03b8895d72665"
+    },
+    "icons/android/res/mipmap-anydpi-v33/ic_launcher_round.xml": {
+      "bytes": 272,
+      "sha256": "b725e2c5bcd36ca9e23c38daff6943dacd902a05a6e7b3b49ba03b8895d72665"
+    },
+    "icons/android/res/mipmap-hdpi/ic_launcher.png": {
+      "bytes": 1642,
+      "sha256": "728b25faf75399c89a057e4853982e773de616e98109863e2d84fd1831a1380b"
+    },
+    "icons/android/res/mipmap-hdpi/ic_launcher_round.png": {
+      "bytes": 2160,
+      "sha256": "56c7a11e3cbaf561c573272cdabd21173b4183cc08c0953b78bc5a8d313b3573"
+    },
+    "icons/android/res/mipmap-mdpi/ic_launcher.png": {
+      "bytes": 1100,
+      "sha256": "77f5a1ab52a36ca1e96951e9429fe8b95f01b7ddf7d0fb9510222360da165af7"
+    },
+    "icons/android/res/mipmap-mdpi/ic_launcher_round.png": {
+      "bytes": 1527,
+      "sha256": "7f6147ea4b0d0d85df207621279bcae18f22ea19633da87dd3d4bfbe6b611331"
+    },
+    "icons/android/res/mipmap-xhdpi/ic_launcher.png": {
+      "bytes": 2028,
+      "sha256": "ccc9452771e056e8cbd1d098807322efa4cd9f65278ed2248087ff969fd75094"
+    },
+    "icons/android/res/mipmap-xhdpi/ic_launcher_round.png": {
+      "bytes": 2778,
+      "sha256": "3a400dc927e152745663c76951dc4b5ee5575cf81f5f2c04956f30d4dbc65eef"
+    },
+    "icons/android/res/mipmap-xxhdpi/ic_launcher.png": {
+      "bytes": 3166,
+      "sha256": "4b496d9f07125debd8c7ff758c421aeea41c5006536385f6c9e8a45e7cd99bed"
+    },
+    "icons/android/res/mipmap-xxhdpi/ic_launcher_round.png": {
+      "bytes": 4135,
+      "sha256": "d7f31270b963b656961b0de42928499aa78354a088fbc4068ea0b08fe3c7c30b"
+    },
+    "icons/android/res/mipmap-xxxhdpi/ic_launcher.png": {
+      "bytes": 4089,
+      "sha256": "1f2d032c4b3af0bc37860e51ab1dfef25650aeaf20282830c5ac15d8766f5f83"
+    },
+    "icons/android/res/mipmap-xxxhdpi/ic_launcher_round.png": {
+      "bytes": 5471,
+      "sha256": "9d42faf241fc4c7bd71a2653417317b9cdab25f8a067224a6097ae60cc517be2"
+    },
+    "icons/android/res/values/colors.xml": {
+      "bytes": 71,
+      "sha256": "4a06f19c6a2f243f0c267be8147e7b8b0912b79445d0676b2ef4ac414d4b628d"
+    },
+    "icons/ios/Assets.xcassets/AppIcon.appiconset/Contents.json": {
+      "bytes": 679,
+      "sha256": "3adb662f9cb6269d834ef62db319964986135c80ad833170c262eb383eded97f"
+    },
+    "icons/ios/Assets.xcassets/AppIcon.appiconset/any.png": {
+      "bytes": 19730,
+      "sha256": "df2e0eb3417acd02b16c8e53d1eccc512a9349e4bca098554b11b28474a66962"
+    },
+    "icons/ios/Assets.xcassets/AppIcon.appiconset/dark.png": {
+      "bytes": 21465,
+      "sha256": "df64d55e55020df8f95c55f81702357fc679998589389dcd0db22f42de3cd786"
+    },
+    "icons/ios/Assets.xcassets/AppIcon.appiconset/tinted.png": {
+      "bytes": 9395,
+      "sha256": "dd977aba29b695a40efd3c0e858ca1dbda5879aa96e480f3e02938a643645a80"
+    },
+    "icons/ios/Assets.xcassets/Contents.json": {
+      "bytes": 60,
+      "sha256": "7b225591af0371e8fea9f152cab6dd13013bf49ed2b277380503c4501698cbb7"
+    },
+    "icons/ios/app-store.png": {
+      "bytes": 19730,
+      "sha256": "df2e0eb3417acd02b16c8e53d1eccc512a9349e4bca098554b11b28474a66962"
+    },
+    "icons/linux/share/applications/vianes.desktop": {
+      "bytes": 108,
+      "sha256": "381fdaddc9a56c4a7cbdb97fa6b5e3bbe5b325c5094a5c8fe2eb93aef270e56f"
+    },
+    "icons/linux/share/icons/hicolor/1024x1024/apps/vianes.png": {
+      "bytes": 28798,
+      "sha256": "e40d8f90000a82a3224274e3aa8293973033277e9639f8fb6387aa12e174fc4c"
+    },
+    "icons/linux/share/icons/hicolor/128x128/apps/vianes.png": {
+      "bytes": 2829,
+      "sha256": "86e00df85ac8ff34f812fb9ae93a59e13d69d4583a81a6e7b649146dfc4bb867"
+    },
+    "icons/linux/share/icons/hicolor/16x16/apps/vianes.png": {
+      "bytes": 442,
+      "sha256": "66f2e5a5fbc58b577683ed56c4b76e59d5fceb6d9321f7346f4b7feb601f05be"
+    },
+    "icons/linux/share/icons/hicolor/192x192/apps/vianes.png": {
+      "bytes": 4089,
+      "sha256": "1f2d032c4b3af0bc37860e51ab1dfef25650aeaf20282830c5ac15d8766f5f83"
+    },
+    "icons/linux/share/icons/hicolor/22x22/apps/vianes.png": {
+      "bytes": 614,
+      "sha256": "9f4307bc960822b2af01e1a938811bbb86d78e0414f7eee9581cf7788ef62d7e"
+    },
+    "icons/linux/share/icons/hicolor/24x24/apps/vianes.png": {
+      "bytes": 634,
+      "sha256": "efb380b6f00cb3456076a7ec7e0889f0d96dc641a95d4e74c2663c9994db33de"
+    },
+    "icons/linux/share/icons/hicolor/256x256/apps/vianes.png": {
+      "bytes": 5479,
+      "sha256": "a309bab1afaea0fd5b1725a7030961aa5237843018014eff3a9a3af426b33b56"
+    },
+    "icons/linux/share/icons/hicolor/32x32/apps/vianes.png": {
+      "bytes": 768,
+      "sha256": "5d3e87a36bc9ddc9f56614d6a64ad8924f6d1047e3ef6fdeda6aee45c3e66f45"
+    },
+    "icons/linux/share/icons/hicolor/36x36/apps/vianes.png": {
+      "bytes": 863,
+      "sha256": "dcf09c0f2d4be9e1867a154af86b945de2838b3830d0cb5f4bf52486d50fe365"
+    },
+    "icons/linux/share/icons/hicolor/48x48/apps/vianes.png": {
+      "bytes": 1100,
+      "sha256": "77f5a1ab52a36ca1e96951e9429fe8b95f01b7ddf7d0fb9510222360da165af7"
+    },
+    "icons/linux/share/icons/hicolor/512x512/apps/vianes.png": {
+      "bytes": 11378,
+      "sha256": "f35812789fa0cbf3715d88a6d52ae1173d56a52158b77b01466fe3f987020ade"
+    },
+    "icons/linux/share/icons/hicolor/64x64/apps/vianes.png": {
+      "bytes": 1456,
+      "sha256": "27effa1fd56f3d1adbe8fca222d7c6e941e96f8d893f30d889c6358f0c727761"
+    },
+    "icons/linux/share/icons/hicolor/72x72/apps/vianes.png": {
+      "bytes": 1642,
+      "sha256": "728b25faf75399c89a057e4853982e773de616e98109863e2d84fd1831a1380b"
+    },
+    "icons/linux/share/icons/hicolor/96x96/apps/vianes.png": {
+      "bytes": 2028,
+      "sha256": "ccc9452771e056e8cbd1d098807322efa4cd9f65278ed2248087ff969fd75094"
+    },
+    "icons/linux/share/icons/hicolor/scalable/apps/vianes.svg": {
+      "bytes": 1012,
+      "sha256": "df2202e6448814849c34b974efa57c1d44be4a7fd73626d403adc76908cbe502"
+    },
+    "icons/linux/share/icons/hicolor/symbolic/apps/vianes-symbolic.svg": {
+      "bytes": 901,
+      "sha256": "f6fd22db72a51584719eb637784c9fd57d8d6f078185f1f0b721bdfae6e7b944"
+    },
+    "icons/linux/tray/black-128.png": {
+      "bytes": 2105,
+      "sha256": "63c839be9b8a240fdabe1aab9f948cf586c479d4ace07e95a724f5f5d44d3618"
+    },
+    "icons/linux/tray/black-16.png": {
+      "bytes": 296,
+      "sha256": "07118841d864efceb9f69dfee280ef7a2c77aa6dd563439f1d9e21b0bb13673b"
+    },
+    "icons/linux/tray/black-20.png": {
+      "bytes": 358,
+      "sha256": "bec20f280783a7d028c6242e65c827828799de39ccc4e08d33542c5f1cdc1cdc"
+    },
+    "icons/linux/tray/black-22.png": {
+      "bytes": 380,
+      "sha256": "6f69f6965e41668b0adf29faf130cbc122cd55fd65e61d479432d295ecfa2dcd"
+    },
+    "icons/linux/tray/black-24.png": {
+      "bytes": 405,
+      "sha256": "0a20fb18f42b8f6f6ba77ae669d28454020b95fe587676865f487f9f6a091a62"
+    },
+    "icons/linux/tray/black-256.png": {
+      "bytes": 4361,
+      "sha256": "b03b588d4e1f8cb27752b6688aecbafff3e9dc829772078fc1af13015993d009"
+    },
+    "icons/linux/tray/black-32.png": {
+      "bytes": 507,
+      "sha256": "fc4bc989d1d74f5e9909be753fd041da38952bb3f03c30014365757fc475eb44"
+    },
+    "icons/linux/tray/black-40.png": {
+      "bytes": 652,
+      "sha256": "135c826cf4233046c006995f1c690a5afe6e204b2ce456e43799fd43582af72f"
+    },
+    "icons/linux/tray/black-48.png": {
+      "bytes": 761,
+      "sha256": "8015c3fcb95a5fdeb052d9ee5300b111e1014317ca9c4156eb57fa87d9ff0d4a"
+    },
+    "icons/linux/tray/black-64.png": {
+      "bytes": 1030,
+      "sha256": "86b98dcbfebb61575be8cfc9f124a908168de7d91a2ac3a18cf13b80491b5cdf"
+    },
+    "icons/linux/tray/black-96.png": {
+      "bytes": 1565,
+      "sha256": "e4f40d94ccc7827a481744cf2169cfd84593cf192c56cb30f7954c6a63c2e770"
+    },
+    "icons/linux/tray/white-128.png": {
+      "bytes": 2544,
+      "sha256": "5a37b384590f29c92232e02e8c20fa18c0003938e81f5f7031cd7e306cd8a5c1"
+    },
+    "icons/linux/tray/white-16.png": {
+      "bytes": 323,
+      "sha256": "0b260a90778a3abadbec31508a140100545d176fec27b6568f3f135df1786824"
+    },
+    "icons/linux/tray/white-20.png": {
+      "bytes": 400,
+      "sha256": "aa3482cddd4e622a7acbbd043c51498234121ce41d88cc2c0ebbcdbcfec52ce1"
+    },
+    "icons/linux/tray/white-22.png": {
+      "bytes": 433,
+      "sha256": "f94338b690a06ae6a98ed0136307204651b016c8a6ff5388aca3f8334655bcef"
+    },
+    "icons/linux/tray/white-24.png": {
+      "bytes": 465,
+      "sha256": "2a6dad5487b2cd5cc1291d8e91378152216f5bd170d1c7f123b97b88f8b87e06"
+    },
+    "icons/linux/tray/white-256.png": {
+      "bytes": 5351,
+      "sha256": "11318726db8cba93447cc6a11c6f51f16a623d8939593402be6da5f45bdd37aa"
+    },
+    "icons/linux/tray/white-32.png": {
+      "bytes": 591,
+      "sha256": "41bc06e1699a6a8ee1a4f47c9b4f2c69c0dd77b6de971dc9faeb94c445c2f7dc"
+    },
+    "icons/linux/tray/white-40.png": {
+      "bytes": 765,
+      "sha256": "20e4505f38b445422454b899011ed6e4782fba48251d4558bff74881ee67d1bd"
+    },
+    "icons/linux/tray/white-48.png": {
+      "bytes": 906,
+      "sha256": "b4b2a846f3e8516a34b8347085b274913d2e16c9381d313fa78a40b3355fa687"
+    },
+    "icons/linux/tray/white-64.png": {
+      "bytes": 1234,
+      "sha256": "a402d29065b0356dc303acc6050c2c0ea14ebedad6d1109f12a42fcf6a20b3d9"
+    },
+    "icons/linux/tray/white-96.png": {
+      "bytes": 1912,
+      "sha256": "903e4808b7e35d7d6094d7902a58af81fb7c18794bb056a6edd8081f2d3fee72"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/Contents.json": {
+      "bytes": 1257,
+      "sha256": "ed461a6dfd1ca399f00ea00a338c0caeee5cf5e17690153f0af38b0159454ff2"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_128x128.png": {
+      "bytes": 2014,
+      "sha256": "1ab14cdb56b634cc9d9ef0a48fc2da40c19fedb2225f97f4beaba1efe06f77ac"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png": {
+      "bytes": 3958,
+      "sha256": "6e043442bf42313f966d3541fc1486ddbb67bc654aa7ae53d451ced01742dc90"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_16x16.png": {
+      "bytes": 325,
+      "sha256": "f4ff883abec2d3c6b6b7bdf469b6f59403a0883e4b5f63d9535cee3c1f004747"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_16x16@2x.png": {
+      "bytes": 564,
+      "sha256": "071701f02043f448dc96cbfcab6b23dbe785f52be398d10f5a68817c2a0cf3d3"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_256x256.png": {
+      "bytes": 3958,
+      "sha256": "6e043442bf42313f966d3541fc1486ddbb67bc654aa7ae53d451ced01742dc90"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png": {
+      "bytes": 8276,
+      "sha256": "8120f5349c73740f97b10a10e46633d7719d9253ec4c5e9af8289a2e83f8b85d"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_32x32.png": {
+      "bytes": 564,
+      "sha256": "071701f02043f448dc96cbfcab6b23dbe785f52be398d10f5a68817c2a0cf3d3"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_32x32@2x.png": {
+      "bytes": 1089,
+      "sha256": "882139bd0aa607ecfac2f9042b4cae1cafc0d621c1e58fed1d1862b1dccff301"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_512x512.png": {
+      "bytes": 8276,
+      "sha256": "8120f5349c73740f97b10a10e46633d7719d9253ec4c5e9af8289a2e83f8b85d"
+    },
+    "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png": {
+      "bytes": 19730,
+      "sha256": "df2e0eb3417acd02b16c8e53d1eccc512a9349e4bca098554b11b28474a66962"
+    },
+    "icons/macos/Assets.xcassets/Contents.json": {
+      "bytes": 60,
+      "sha256": "7b225591af0371e8fea9f152cab6dd13013bf49ed2b277380503c4501698cbb7"
+    },
+    "icons/macos/Vianes.icns": {
+      "bytes": 74935,
+      "sha256": "04a0088a86aae501d32ede1b9bdc273553b2e7cbd3bd93d0e269ef044a6ccafe"
+    },
+    "icons/web/apple-touch-icon.png": {
+      "bytes": 2718,
+      "sha256": "5ff3ed74e1806a1cfe2733023a2140e9cd47d034e5810cd39ce467ee50245df1"
+    },
+    "icons/web/favicon-16.png": {
+      "bytes": 442,
+      "sha256": "66f2e5a5fbc58b577683ed56c4b76e59d5fceb6d9321f7346f4b7feb601f05be"
+    },
+    "icons/web/favicon-32.png": {
+      "bytes": 768,
+      "sha256": "5d3e87a36bc9ddc9f56614d6a64ad8924f6d1047e3ef6fdeda6aee45c3e66f45"
+    },
+    "icons/web/favicon-48.png": {
+      "bytes": 1100,
+      "sha256": "77f5a1ab52a36ca1e96951e9429fe8b95f01b7ddf7d0fb9510222360da165af7"
+    },
+    "icons/web/favicon.ico": {
+      "bytes": 2364,
+      "sha256": "9daf34479668e519bab1c3f4802d2743d350dc41e355a08f99443918316dfc13"
+    },
+    "icons/web/favicon.svg": {
+      "bytes": 1012,
+      "sha256": "df2202e6448814849c34b974efa57c1d44be4a7fd73626d403adc76908cbe502"
+    },
+    "icons/web/head.html": {
+      "bytes": 215,
+      "sha256": "7991b7bef3e66379bdcbb50904bd8728c3ba59feb309501c83afb11d89c9e37d"
+    },
+    "icons/web/site.webmanifest": {
+      "bytes": 690,
+      "sha256": "dfce01d16091de9425a259ebb7dc52f1d51cd2b8cb4767a31766ba6b5a2db76c"
+    },
+    "icons/web/vianes-any-192.png": {
+      "bytes": 4089,
+      "sha256": "1f2d032c4b3af0bc37860e51ab1dfef25650aeaf20282830c5ac15d8766f5f83"
+    },
+    "icons/web/vianes-any-512.png": {
+      "bytes": 11378,
+      "sha256": "f35812789fa0cbf3715d88a6d52ae1173d56a52158b77b01466fe3f987020ade"
+    },
+    "icons/web/vianes-maskable-192.png": {
+      "bytes": 2832,
+      "sha256": "98731566964b3c8c994c7c3e167fc47452dee15b608859643d8d65c8efbc95cb"
+    },
+    "icons/web/vianes-maskable-512.png": {
+      "bytes": 7922,
+      "sha256": "0db9d2a32cd84886a9074eadcec1d3b2a2799221dbe7f174c53d06ca046d50d5"
+    },
+    "icons/windows/Assets/AppList.scale-100.png": {
+      "bytes": 1042,
+      "sha256": "d7ba136ae75dd45f4eef459c622a81ddb2106f65be1fef0c89f2084bbfbc35b4"
+    },
+    "icons/windows/Assets/AppList.scale-125.png": {
+      "bytes": 1205,
+      "sha256": "0261f993de10c32c320e3d43453a3422dd337e2f18779977324cfe835c81140f"
+    },
+    "icons/windows/Assets/AppList.scale-150.png": {
+      "bytes": 1509,
+      "sha256": "b8f600b20637a3722d00542a3329c4a26527d966906fdc353387f2ed3958ad7b"
+    },
+    "icons/windows/Assets/AppList.scale-200.png": {
+      "bytes": 1950,
+      "sha256": "5b14f61c8de0f718cfca649ccdd21cac6c4727f4348ddd79e8c94c53937f141c"
+    },
+    "icons/windows/Assets/AppList.scale-400.png": {
+      "bytes": 3778,
+      "sha256": "e259c99df251163a6509b2508de74cfc9d3348714129a4fe7a5e2f213343a6e3"
+    },
+    "icons/windows/Assets/AppList.targetsize-16.png": {
+      "bytes": 442,
+      "sha256": "66f2e5a5fbc58b577683ed56c4b76e59d5fceb6d9321f7346f4b7feb601f05be"
+    },
+    "icons/windows/Assets/AppList.targetsize-16_altform-lightunplated.png": {
+      "bytes": 388,
+      "sha256": "5563fc4f5ed343910e38b69987d36b3fd0fb5dc4084c8ecfcd4ae7a6a797d575"
+    },
+    "icons/windows/Assets/AppList.targetsize-16_altform-unplated.png": {
+      "bytes": 349,
+      "sha256": "31d3eed0e8601c0fb74304bb15298e7e8aef958fcd394aaa5ef6cb22cbf90492"
+    },
+    "icons/windows/Assets/AppList.targetsize-20.png": {
+      "bytes": 547,
+      "sha256": "0729650a384b19c986c9fbafb42e30383c4ae7f4b5352bcc2ba33d2e3101ee37"
+    },
+    "icons/windows/Assets/AppList.targetsize-20_altform-lightunplated.png": {
+      "bytes": 470,
+      "sha256": "b20fb2fc82940bae8b9b2fd18a59d68a7ea196d38f72cadc1b725c8d5e36c3b5"
+    },
+    "icons/windows/Assets/AppList.targetsize-20_altform-unplated.png": {
+      "bytes": 429,
+      "sha256": "cda9480e45a77c3435f5147c7395939aa77e397d235c3532a0b86f52a59c16bc"
+    },
+    "icons/windows/Assets/AppList.targetsize-24.png": {
+      "bytes": 634,
+      "sha256": "efb380b6f00cb3456076a7ec7e0889f0d96dc641a95d4e74c2663c9994db33de"
+    },
+    "icons/windows/Assets/AppList.targetsize-24_altform-lightunplated.png": {
+      "bytes": 528,
+      "sha256": "8a633cc4a554cc5283625ddd65147d0874c7619bdceff4efadc318f0a0e13cf0"
+    },
+    "icons/windows/Assets/AppList.targetsize-24_altform-unplated.png": {
+      "bytes": 480,
+      "sha256": "40917ea944ee539e9ce8dcbaf6c670b1eb050767942c4dbf06227d56f1c4a094"
+    },
+    "icons/windows/Assets/AppList.targetsize-256.png": {
+      "bytes": 5479,
+      "sha256": "a309bab1afaea0fd5b1725a7030961aa5237843018014eff3a9a3af426b33b56"
+    },
+    "icons/windows/Assets/AppList.targetsize-256_altform-lightunplated.png": {
+      "bytes": 4638,
+      "sha256": "e172ef30160722b3548f8cc84fc73cf1644d0a0aafc0d1c821476cea629ef62c"
+    },
+    "icons/windows/Assets/AppList.targetsize-256_altform-unplated.png": {
+      "bytes": 4539,
+      "sha256": "e3316bb3779a861297f7e89eb1072dcd0c4788d0589f6440ca168e3efdb154da"
+    },
+    "icons/windows/Assets/AppList.targetsize-30.png": {
+      "bytes": 770,
+      "sha256": "dff87e5723e859698ab722577a1b09b05d27f1f46b7d8e3dc1ad112dd1e6bb5d"
+    },
+    "icons/windows/Assets/AppList.targetsize-30_altform-lightunplated.png": {
+      "bytes": 633,
+      "sha256": "5e933414794f18f10cd7feb45718efd44cfc666ea73f261e2307ea6ce1c93a9b"
+    },
+    "icons/windows/Assets/AppList.targetsize-30_altform-unplated.png": {
+      "bytes": 558,
+      "sha256": "8977f682d7df0eeff9f018cfd49f1587f8822a0cf29d2fd8a9430ad8cf9dd633"
+    },
+    "icons/windows/Assets/AppList.targetsize-32.png": {
+      "bytes": 768,
+      "sha256": "5d3e87a36bc9ddc9f56614d6a64ad8924f6d1047e3ef6fdeda6aee45c3e66f45"
+    },
+    "icons/windows/Assets/AppList.targetsize-32_altform-lightunplated.png": {
+      "bytes": 664,
+      "sha256": "3d0d837e1b7eb18ce297e60d194d9b2a987652a84c854906b69b4c4b09d14b0c"
+    },
+    "icons/windows/Assets/AppList.targetsize-32_altform-unplated.png": {
+      "bytes": 614,
+      "sha256": "d18e0d627e2f3c6b5f256ceaefa183e4f1af94fee5d5ad895cf1b69d503fa5b5"
+    },
+    "icons/windows/Assets/AppList.targetsize-36.png": {
+      "bytes": 863,
+      "sha256": "dcf09c0f2d4be9e1867a154af86b945de2838b3830d0cb5f4bf52486d50fe365"
+    },
+    "icons/windows/Assets/AppList.targetsize-36_altform-lightunplated.png": {
+      "bytes": 732,
+      "sha256": "2c884daea4ca2487b6b609637b6b37e288e10a7ef4154fef947c96244ecae1c6"
+    },
+    "icons/windows/Assets/AppList.targetsize-36_altform-unplated.png": {
+      "bytes": 679,
+      "sha256": "937db94fb65515748b823485c47b3f990254047f9312c03b03b933c985f5abd3"
+    },
+    "icons/windows/Assets/AppList.targetsize-40.png": {
+      "bytes": 966,
+      "sha256": "49400bb088dc491552ec4bb64095885f2f7a297336e3a3fa7b3daca40e0e474b"
+    },
+    "icons/windows/Assets/AppList.targetsize-40_altform-lightunplated.png": {
+      "bytes": 791,
+      "sha256": "969ebde562c8bea144555bd1ecdf20a31730ddb84e4ed55b4c25b54905c0ab4d"
+    },
+    "icons/windows/Assets/AppList.targetsize-40_altform-unplated.png": {
+      "bytes": 725,
+      "sha256": "d354103d815b6bb0f0615377cce2441f6224ec9f2f0920f21261875cc70d6b81"
+    },
+    "icons/windows/Assets/AppList.targetsize-48.png": {
+      "bytes": 1100,
+      "sha256": "77f5a1ab52a36ca1e96951e9429fe8b95f01b7ddf7d0fb9510222360da165af7"
+    },
+    "icons/windows/Assets/AppList.targetsize-48_altform-lightunplated.png": {
+      "bytes": 946,
+      "sha256": "18b52049f0144a211f45a9890619061ef2d4a3a229ac7ea6a04b2a6b60c7f1ae"
+    },
+    "icons/windows/Assets/AppList.targetsize-48_altform-unplated.png": {
+      "bytes": 865,
+      "sha256": "82986a10650be102f9cc4805a6199e75a4afa1b4e66268ce55780932ffe80bc5"
+    },
+    "icons/windows/Assets/AppList.targetsize-60.png": {
+      "bytes": 1410,
+      "sha256": "0fb50ec3e5c8098b0e207d90050a7b49706f238165316c13f03b959392ca73d9"
+    },
+    "icons/windows/Assets/AppList.targetsize-60_altform-lightunplated.png": {
+      "bytes": 1110,
+      "sha256": "625b0567657054037bbb3f0dd1f271098e0a3f7657dc501a3e23ee11f81f9f69"
+    },
+    "icons/windows/Assets/AppList.targetsize-60_altform-unplated.png": {
+      "bytes": 1033,
+      "sha256": "2071de1a0cb5cd622f4294eec3e89ad1f0b64b72cdb9f7f634ea97741fe307e1"
+    },
+    "icons/windows/Assets/AppList.targetsize-64.png": {
+      "bytes": 1456,
+      "sha256": "27effa1fd56f3d1adbe8fca222d7c6e941e96f8d893f30d889c6358f0c727761"
+    },
+    "icons/windows/Assets/AppList.targetsize-64_altform-lightunplated.png": {
+      "bytes": 1247,
+      "sha256": "03cfefb282219db872811b0f1cf703c439bc5f4c7d36409589d661cf4144e357"
+    },
+    "icons/windows/Assets/AppList.targetsize-64_altform-unplated.png": {
+      "bytes": 1154,
+      "sha256": "43884371e901480d9d343e4b7c319c79197b504ecad4fbf2bcba2892c8055978"
+    },
+    "icons/windows/Assets/AppList.targetsize-72.png": {
+      "bytes": 1642,
+      "sha256": "728b25faf75399c89a057e4853982e773de616e98109863e2d84fd1831a1380b"
+    },
+    "icons/windows/Assets/AppList.targetsize-72_altform-lightunplated.png": {
+      "bytes": 1365,
+      "sha256": "c110cdede5be2dc5335d27ff090258b06d58e8ec1a7fa2c245478f5d05d63f9b"
+    },
+    "icons/windows/Assets/AppList.targetsize-72_altform-unplated.png": {
+      "bytes": 1265,
+      "sha256": "7b0ecb85fdd728bf0d6de4d85de29ed93b26f7b63c6dc901099cd971e95e7893"
+    },
+    "icons/windows/Assets/AppList.targetsize-80.png": {
+      "bytes": 1786,
+      "sha256": "c397a5487a40c8cd4f2e967e3ad879c2449d7d976d658cc772a785b9ba192cef"
+    },
+    "icons/windows/Assets/AppList.targetsize-80_altform-lightunplated.png": {
+      "bytes": 1488,
+      "sha256": "a2c09823638bdb012e731afd0c9eb033e1c14d360a023f1cb76a75e880b68ed2"
+    },
+    "icons/windows/Assets/AppList.targetsize-80_altform-unplated.png": {
+      "bytes": 1433,
+      "sha256": "0295b749602a128761893c0be6bbb945da6ba4ff50e929b7d021fc28fc272133"
+    },
+    "icons/windows/Assets/AppList.targetsize-96.png": {
+      "bytes": 2028,
+      "sha256": "ccc9452771e056e8cbd1d098807322efa4cd9f65278ed2248087ff969fd75094"
+    },
+    "icons/windows/Assets/AppList.targetsize-96_altform-lightunplated.png": {
+      "bytes": 1799,
+      "sha256": "a5e2a378b2b68f3cdad52c72ca41e0254a0ffc1bacc86236fcc334b00ea2b126"
+    },
+    "icons/windows/Assets/AppList.targetsize-96_altform-unplated.png": {
+      "bytes": 1726,
+      "sha256": "f96ce41ae6a1c97c0f5a07b63c73063daff3f477e7d0f66a77541598acab27ac"
+    },
+    "icons/windows/Assets/Square150x150Logo.scale-100.png": {
+      "bytes": 3275,
+      "sha256": "01c4b290109329fbd72e1f8fe36a59614292bfd9796ee2c4691382d906e9fecb"
+    },
+    "icons/windows/Assets/Square150x150Logo.scale-125.png": {
+      "bytes": 3960,
+      "sha256": "929b78ead9b69dafb2a24fcc2d8bf0e8cf9d6641f22b8cb0ed7b24619ddf3339"
+    },
+    "icons/windows/Assets/Square150x150Logo.scale-150.png": {
+      "bytes": 4746,
+      "sha256": "1e605f2e9c0ad4eb9764698407d834d58fcb7df5dfd48b04ea541f3e9c03434f"
+    },
+    "icons/windows/Assets/Square150x150Logo.scale-200.png": {
+      "bytes": 6424,
+      "sha256": "1d86ddcd94c36fc138231f7151ab0273b222d0bfc1ca8baf6c16067f85a9b749"
+    },
+    "icons/windows/Assets/Square150x150Logo.scale-400.png": {
+      "bytes": 13575,
+      "sha256": "812e0c8fcb0102e960d5bf4de6df4c3d909b0c464db2c7fa42fb3467cb561ddb"
+    },
+    "icons/windows/Assets/StoreLogo.scale-100.png": {
+      "bytes": 1131,
+      "sha256": "f772336dfaf338896195bac5a25e90a82926df21f90121f08d163e29a1fe26c8"
+    },
+    "icons/windows/Assets/StoreLogo.scale-125.png": {
+      "bytes": 1373,
+      "sha256": "3c5d2138a8c8862e485ad84ad5a7dabb9397babc95423feb59918f6263efccc5"
+    },
+    "icons/windows/Assets/StoreLogo.scale-150.png": {
+      "bytes": 1698,
+      "sha256": "a1aa97906da541dc8c522cddbc87f277430a541e03334f9045d403cf2e155f49"
+    },
+    "icons/windows/Assets/StoreLogo.scale-200.png": {
+      "bytes": 2197,
+      "sha256": "d851d36af1622a513f9aafccee086e4805627a72748a21cb166942e5b675a042"
+    },
+    "icons/windows/Assets/StoreLogo.scale-400.png": {
+      "bytes": 4231,
+      "sha256": "33c61d7fb1e143b968f3cda47c3a2c22dfc03dc46c6ec99d7c820a8aa2a482a6"
+    },
+    "icons/windows/installer.ico": {
+      "bytes": 22966,
+      "sha256": "554c21c82fe808a9a20ff099bca89ac9995085031823163dd0ac37156290b785"
+    },
+    "icons/windows/png/vianes-1024.png": {
+      "bytes": 28798,
+      "sha256": "e40d8f90000a82a3224274e3aa8293973033277e9639f8fb6387aa12e174fc4c"
+    },
+    "icons/windows/png/vianes-128.png": {
+      "bytes": 2829,
+      "sha256": "86e00df85ac8ff34f812fb9ae93a59e13d69d4583a81a6e7b649146dfc4bb867"
+    },
+    "icons/windows/png/vianes-16.png": {
+      "bytes": 442,
+      "sha256": "66f2e5a5fbc58b577683ed56c4b76e59d5fceb6d9321f7346f4b7feb601f05be"
+    },
+    "icons/windows/png/vianes-20.png": {
+      "bytes": 547,
+      "sha256": "0729650a384b19c986c9fbafb42e30383c4ae7f4b5352bcc2ba33d2e3101ee37"
+    },
+    "icons/windows/png/vianes-24.png": {
+      "bytes": 634,
+      "sha256": "efb380b6f00cb3456076a7ec7e0889f0d96dc641a95d4e74c2663c9994db33de"
+    },
+    "icons/windows/png/vianes-256.png": {
+      "bytes": 5479,
+      "sha256": "a309bab1afaea0fd5b1725a7030961aa5237843018014eff3a9a3af426b33b56"
+    },
+    "icons/windows/png/vianes-30.png": {
+      "bytes": 770,
+      "sha256": "dff87e5723e859698ab722577a1b09b05d27f1f46b7d8e3dc1ad112dd1e6bb5d"
+    },
+    "icons/windows/png/vianes-32.png": {
+      "bytes": 768,
+      "sha256": "5d3e87a36bc9ddc9f56614d6a64ad8924f6d1047e3ef6fdeda6aee45c3e66f45"
+    },
+    "icons/windows/png/vianes-36.png": {
+      "bytes": 863,
+      "sha256": "dcf09c0f2d4be9e1867a154af86b945de2838b3830d0cb5f4bf52486d50fe365"
+    },
+    "icons/windows/png/vianes-40.png": {
+      "bytes": 966,
+      "sha256": "49400bb088dc491552ec4bb64095885f2f7a297336e3a3fa7b3daca40e0e474b"
+    },
+    "icons/windows/png/vianes-48.png": {
+      "bytes": 1100,
+      "sha256": "77f5a1ab52a36ca1e96951e9429fe8b95f01b7ddf7d0fb9510222360da165af7"
+    },
+    "icons/windows/png/vianes-512.png": {
+      "bytes": 11378,
+      "sha256": "f35812789fa0cbf3715d88a6d52ae1173d56a52158b77b01466fe3f987020ade"
+    },
+    "icons/windows/png/vianes-60.png": {
+      "bytes": 1410,
+      "sha256": "0fb50ec3e5c8098b0e207d90050a7b49706f238165316c13f03b959392ca73d9"
+    },
+    "icons/windows/png/vianes-64.png": {
+      "bytes": 1456,
+      "sha256": "27effa1fd56f3d1adbe8fca222d7c6e941e96f8d893f30d889c6358f0c727761"
+    },
+    "icons/windows/png/vianes-72.png": {
+      "bytes": 1642,
+      "sha256": "728b25faf75399c89a057e4853982e773de616e98109863e2d84fd1831a1380b"
+    },
+    "icons/windows/png/vianes-80.png": {
+      "bytes": 1786,
+      "sha256": "c397a5487a40c8cd4f2e967e3ad879c2449d7d976d658cc772a785b9ba192cef"
+    },
+    "icons/windows/png/vianes-96.png": {
+      "bytes": 2028,
+      "sha256": "ccc9452771e056e8cbd1d098807322efa4cd9f65278ed2248087ff969fd75094"
+    },
+    "icons/windows/taskbar.ico": {
+      "bytes": 22966,
+      "sha256": "554c21c82fe808a9a20ff099bca89ac9995085031823163dd0ac37156290b785"
+    },
+    "icons/windows/tray/black-128.png": {
+      "bytes": 2105,
+      "sha256": "63c839be9b8a240fdabe1aab9f948cf586c479d4ace07e95a724f5f5d44d3618"
+    },
+    "icons/windows/tray/black-16.png": {
+      "bytes": 296,
+      "sha256": "07118841d864efceb9f69dfee280ef7a2c77aa6dd563439f1d9e21b0bb13673b"
+    },
+    "icons/windows/tray/black-20.png": {
+      "bytes": 358,
+      "sha256": "bec20f280783a7d028c6242e65c827828799de39ccc4e08d33542c5f1cdc1cdc"
+    },
+    "icons/windows/tray/black-22.png": {
+      "bytes": 380,
+      "sha256": "6f69f6965e41668b0adf29faf130cbc122cd55fd65e61d479432d295ecfa2dcd"
+    },
+    "icons/windows/tray/black-24.png": {
+      "bytes": 405,
+      "sha256": "0a20fb18f42b8f6f6ba77ae669d28454020b95fe587676865f487f9f6a091a62"
+    },
+    "icons/windows/tray/black-256.png": {
+      "bytes": 4361,
+      "sha256": "b03b588d4e1f8cb27752b6688aecbafff3e9dc829772078fc1af13015993d009"
+    },
+    "icons/windows/tray/black-32.png": {
+      "bytes": 507,
+      "sha256": "fc4bc989d1d74f5e9909be753fd041da38952bb3f03c30014365757fc475eb44"
+    },
+    "icons/windows/tray/black-40.png": {
+      "bytes": 652,
+      "sha256": "135c826cf4233046c006995f1c690a5afe6e204b2ce456e43799fd43582af72f"
+    },
+    "icons/windows/tray/black-48.png": {
+      "bytes": 761,
+      "sha256": "8015c3fcb95a5fdeb052d9ee5300b111e1014317ca9c4156eb57fa87d9ff0d4a"
+    },
+    "icons/windows/tray/black-64.png": {
+      "bytes": 1030,
+      "sha256": "86b98dcbfebb61575be8cfc9f124a908168de7d91a2ac3a18cf13b80491b5cdf"
+    },
+    "icons/windows/tray/black-96.png": {
+      "bytes": 1565,
+      "sha256": "e4f40d94ccc7827a481744cf2169cfd84593cf192c56cb30f7954c6a63c2e770"
+    },
+    "icons/windows/tray/black.ico": {
+      "bytes": 12206,
+      "sha256": "babc7a1bc148b0b7bfe70d6381a444e014b12e7cab0f735d31ee09ea691ec820"
+    },
+    "icons/windows/tray/white-128.png": {
+      "bytes": 2544,
+      "sha256": "5a37b384590f29c92232e02e8c20fa18c0003938e81f5f7031cd7e306cd8a5c1"
+    },
+    "icons/windows/tray/white-16.png": {
+      "bytes": 323,
+      "sha256": "0b260a90778a3abadbec31508a140100545d176fec27b6568f3f135df1786824"
+    },
+    "icons/windows/tray/white-20.png": {
+      "bytes": 400,
+      "sha256": "aa3482cddd4e622a7acbbd043c51498234121ce41d88cc2c0ebbcdbcfec52ce1"
+    },
+    "icons/windows/tray/white-22.png": {
+      "bytes": 433,
+      "sha256": "f94338b690a06ae6a98ed0136307204651b016c8a6ff5388aca3f8334655bcef"
+    },
+    "icons/windows/tray/white-24.png": {
+      "bytes": 465,
+      "sha256": "2a6dad5487b2cd5cc1291d8e91378152216f5bd170d1c7f123b97b88f8b87e06"
+    },
+    "icons/windows/tray/white-256.png": {
+      "bytes": 5351,
+      "sha256": "11318726db8cba93447cc6a11c6f51f16a623d8939593402be6da5f45bdd37aa"
+    },
+    "icons/windows/tray/white-32.png": {
+      "bytes": 591,
+      "sha256": "41bc06e1699a6a8ee1a4f47c9b4f2c69c0dd77b6de971dc9faeb94c445c2f7dc"
+    },
+    "icons/windows/tray/white-40.png": {
+      "bytes": 765,
+      "sha256": "20e4505f38b445422454b899011ed6e4782fba48251d4558bff74881ee67d1bd"
+    },
+    "icons/windows/tray/white-48.png": {
+      "bytes": 906,
+      "sha256": "b4b2a846f3e8516a34b8347085b274913d2e16c9381d313fa78a40b3355fa687"
+    },
+    "icons/windows/tray/white-64.png": {
+      "bytes": 1234,
+      "sha256": "a402d29065b0356dc303acc6050c2c0ea14ebedad6d1109f12a42fcf6a20b3d9"
+    },
+    "icons/windows/tray/white-96.png": {
+      "bytes": 1912,
+      "sha256": "903e4808b7e35d7d6094d7902a58af81fb7c18794bb056a6edd8081f2d3fee72"
+    },
+    "icons/windows/tray/white.ico": {
+      "bytes": 14657,
+      "sha256": "7d1394b077c9693ed0f907085d7e352e510d29e35d35886a54763d54c760d4a8"
+    },
+    "icons/windows/vianes.ico": {
+      "bytes": 22966,
+      "sha256": "554c21c82fe808a9a20ff099bca89ac9995085031823163dd0ac37156290b785"
+    },
+    "licenses/Geist-OFL.txt": {
+      "bytes": 4387,
+      "sha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f"
+    },
+    "licenses/GeistMono-OFL.txt": {
+      "bytes": 4387,
+      "sha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f"
+    },
+    "licenses/Inter-OFL.txt": {
+      "bytes": 4377,
+      "sha256": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"
+    },
+    "licenses/Lucide-LICENSE.txt": {
+      "bytes": 3208,
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+    },
+    "licenses/NotoSansCJK-OFL.txt": {
+      "bytes": 4301,
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+    },
+    "licenses/README.md": {
+      "bytes": 1944,
+      "sha256": "e407dc3d53072837484275cd8fba776b4e4e330d0f92075c5358fc77aaa019dc"
+    },
+    "licenses/fonts.json": {
+      "bytes": 916,
+      "sha256": "27518cbcdb3d3d5f2ade009b3eaf8eb8f11ab9ae1d118acbf84d7126abbcde80"
+    },
+    "marketing/app-stores/editor.html": {
+      "bytes": 128146,
+      "sha256": "ea0373fc7a9ef0408b5caf2a4e2ca58de269aa2f7635f49af12a6a5b18da52bb"
+    },
+    "marketing/app-stores/google-play/feature.png": {
+      "bytes": 34438,
+      "sha256": "4c586c466faca215c2649f4b367c9ce02cfed5b13abb341e7dacf27d29e9fd9a"
+    },
+    "marketing/app-stores/google-play/feature.svg": {
+      "bytes": 24581,
+      "sha256": "a5bd9512cd8d12ba710f6a21341e53bbbf0272da9259a83a8c86c7ddd725bb58"
+    },
+    "marketing/app-stores/google-play/icon.png": {
+      "bytes": 8322,
+      "sha256": "7ce14907c20b20df70ffd41d7a21e431e29266e09abd4ef8fa0a60e19b8bac2a"
+    },
+    "marketing/app-stores/google-play/phone-template.svg": {
+      "bytes": 24729,
+      "sha256": "051dd70969e8ba9a10d4ee15efdee88477d7a29f8433755d12bd0261e9bf26d6"
+    },
+    "marketing/app-stores/ios/icon.png": {
+      "bytes": 19730,
+      "sha256": "df2e0eb3417acd02b16c8e53d1eccc512a9349e4bca098554b11b28474a66962"
+    },
+    "marketing/app-stores/ios/ipad-template.svg": {
+      "bytes": 24741,
+      "sha256": "b971430528cf7e74f4a696df4527dbf9f2dac615e63d4bc56718a89d8b902c99"
+    },
+    "marketing/app-stores/ios/iphone-template.svg": {
+      "bytes": 24734,
+      "sha256": "787059585a3a01a2451bb95e7aff24aa5929c7dc78d22ff2467c3eb1de477000"
+    },
+    "marketing/app-stores/macos/icon.png": {
+      "bytes": 19730,
+      "sha256": "df2e0eb3417acd02b16c8e53d1eccc512a9349e4bca098554b11b28474a66962"
+    },
+    "marketing/app-stores/macos/mac-template.svg": {
+      "bytes": 24727,
+      "sha256": "b5bf57c2f76e92e510874d8b16cc4285ed6ed6f011dba8d354b5b6b50672eb37"
+    },
+    "marketing/app-stores/microsoft/desktop-template.svg": {
+      "bytes": 24726,
+      "sha256": "3cae0fb44bc932ad67eabda9b5065c1004526c2b6d1b83cef472a5c48fb774e1"
+    },
+    "marketing/app-stores/microsoft/icon.png": {
+      "bytes": 4691,
+      "sha256": "dba0eb96319da3e35f630bc224d457f2831ee282b291f409494b84295a9da6f4"
+    },
+    "marketing/app-stores/slots.json": {
+      "bytes": 680,
+      "sha256": "144a594be0bab3b279489585e56d688c236932e2d04c741b1d140ea0cc992b61"
+    },
+    "marketing/github/embed.md": {
+      "bytes": 287,
+      "sha256": "eb0d898519b099965678b3d620891d47a53cfc1673458fe725b3b978f7bd07e4"
+    },
+    "marketing/github/organization.png": {
+      "bytes": 22015,
+      "sha256": "ecbf3b07c41f4670232a2d51f99a6dd89b15726364f0b5b77e72a23bfb183cb9"
+    },
+    "marketing/github/readme-dark.png": {
+      "bytes": 51074,
+      "sha256": "a132bd7b0f3d78651060be1102e22775dc285e705412163f5de0653ebccc2617"
+    },
+    "marketing/github/readme-dark.svg": {
+      "bytes": 24572,
+      "sha256": "6a3216f61b07418e86d59ce16e243e82419efb976c53698158a8c2e6d7a1ec0d"
+    },
+    "marketing/github/readme-light.png": {
+      "bytes": 50895,
+      "sha256": "53bb1bc7829e4810de653707e8173c7cc52d4f778d2c95282b79dbde87ee2b68"
+    },
+    "marketing/github/readme-light.svg": {
+      "bytes": 24572,
+      "sha256": "0673f1716ff78b81bcaacc6488bad319f1cb74bed47a1c61e889d19addffc9a7"
+    },
+    "marketing/github/social-preview.png": {
+      "bytes": 45456,
+      "sha256": "9a223b2e03017d5e0a3078d02f8304b721070b7f3e14f5ba6c42ceeb28b34a6f"
+    },
+    "marketing/github/social-preview.svg": {
+      "bytes": 24578,
+      "sha256": "141c629c0e59b5c45324c498fadee30720177d13f1082ee5efb6eb261565d6da"
+    },
+    "marketing/social/avatar.png": {
+      "bytes": 22015,
+      "sha256": "ecbf3b07c41f4670232a2d51f99a6dd89b15726364f0b5b77e72a23bfb183cb9"
+    },
+    "marketing/social/banner.png": {
+      "bytes": 48299,
+      "sha256": "d26a5b50ebe4627f88acd11d3935820130cc1c12fd616065597dd16d35046ff3"
+    },
+    "marketing/social/banner.svg": {
+      "bytes": 24570,
+      "sha256": "142a94c3387aeed7439994acf32022fcfad337c37f1fd0b48ba92975ac904389"
+    },
+    "marketing/social/discord.png": {
+      "bytes": 8322,
+      "sha256": "7ce14907c20b20df70ffd41d7a21e431e29266e09abd4ef8fa0a60e19b8bac2a"
+    },
+    "marketing/social/product-hunt.png": {
+      "bytes": 3725,
+      "sha256": "78114b1c6afb2f9fe45ed2d78702a11d478f593926723756d76626404f3eb44d"
+    },
+    "marketing/website/footer-dark.svg": {
+      "bytes": 2494,
+      "sha256": "13e052dea6408f0015f45fade3a3a92044c91532e5dcbc361fcbd789eda320d6"
+    },
+    "marketing/website/footer-light.svg": {
+      "bytes": 2494,
+      "sha256": "4af3a36b4232b0451338a187bd48c4390e0b3c2914f8385d0cc5b03fc73b0c7c"
+    },
+    "marketing/website/header-dark.svg": {
+      "bytes": 2494,
+      "sha256": "13e052dea6408f0015f45fade3a3a92044c91532e5dcbc361fcbd789eda320d6"
+    },
+    "marketing/website/header-light.svg": {
+      "bytes": 2494,
+      "sha256": "4af3a36b4232b0451338a187bd48c4390e0b3c2914f8385d0cc5b03fc73b0c7c"
+    },
+    "marketing/website/open-graph.png": {
+      "bytes": 41407,
+      "sha256": "60406879a6bdf0eba76feecf253ca74c7baf5542b74d3c56d5f0b5b071950410"
+    },
+    "marketing/website/open-graph.svg": {
+      "bytes": 24576,
+      "sha256": "02f7395c893b37c8cc9a7df878476bca7a4d02672a8b9833b44b6a2a8f46c3a2"
+    },
+    "marketing/website/social-share.png": {
+      "bytes": 42389,
+      "sha256": "0a7c34e9b28b617147c7efc81bd42ec7e5d1848523a4adf93cd2b4762ce4e442"
+    },
+    "marketing/website/social-share.svg": {
+      "bytes": 24575,
+      "sha256": "816a539cd1498791b1a3808e9464cddb9d4ff7995aa215da3ca45df217442e52"
+    },
+    "marketing/website/tagline-dark.svg": {
+      "bytes": 20702,
+      "sha256": "8344f96ec7654c5ab0520a07751f59a03f3c49b1584a116dd8d0e0580403cc3b"
+    },
+    "marketing/website/tagline-light.svg": {
+      "bytes": 20702,
+      "sha256": "ee8c2e82a5e28fe6b926bb45a79b1681862ef4d3aa88190f2df5e6923590993b"
+    },
+    "package-lock.json": {
+      "bytes": 8425,
+      "sha256": "50d17f0ae463d5cbfbb997f950420a396fb403b39f27644805993a6e4ce7bd01"
+    },
+    "package.json": {
+      "bytes": 200,
+      "sha256": "0c8a922df1c7ecd06b25f4e7679b21d106b487144063d2ac115b87e67e831ad8"
+    },
+    "preview/boards/board-01-brand-identity.png": {
+      "bytes": 207479,
+      "sha256": "6c58c8155932d0378ae552336aeb776e3a6ea6d62ef36232553de14bc5a30bf5"
+    },
+    "preview/boards/board-02-color-typography.png": {
+      "bytes": 457394,
+      "sha256": "d4a079cec39a34fb3ed4d946d828419124e06188f9078c73750112d775ee2925"
+    },
+    "preview/boards/board-03-platform-icons.png": {
+      "bytes": 247340,
+      "sha256": "f33c01050e04165fa9533e43e2a9c812f0deef7035b1df1f5d97d23eb40b1828"
+    },
+    "preview/boards/board-04-brand-applications.png": {
+      "bytes": 473744,
+      "sha256": "9da96a0a6aad0a31af67abfc6fc21c7d49846bd1c8289c663eb091a085fd041a"
+    },
+    "preview/boards/board-05-engineering-assets.png": {
+      "bytes": 324938,
+      "sha256": "b1918577c8fd73a6cb0b21e11101da76b01352ed5ef0d80c6b0926925f9cd279"
+    },
+    "preview/boards/index.json": {
+      "bytes": 537,
+      "sha256": "229355a563b2245523c193db8f352182dbcc4f7e8c970ae042caae898c9d23f3"
+    },
+    "preview/catalog.js": {
+      "bytes": 34416,
+      "sha256": "0f3d12fcde059f39faffd8017e04b3a0a06ab0180740c51191192889185da3e6"
+    },
+    "preview/index.html": {
+      "bytes": 7691,
+      "sha256": "5855f21b67cf80baaa2ad009d3ddde4f020e661e21cf834b4ea20db51f893c39"
+    },
+    "requirements.txt": {
+      "bytes": 105,
+      "sha256": "7a1ca1081980618a41c60eabfa93f6305493a7db5ce4dcb5ec1273e0ce73aee0"
+    },
+    "scripts/audit.mjs": {
+      "bytes": 5153,
+      "sha256": "ee7ecaff856b09f6744d491d2d7c888c213e6c7ff31e5f155d808851e6f6aef3"
+    },
+    "scripts/check.py": {
+      "bytes": 9790,
+      "sha256": "a680e3fa32fc83af84c74c87cd046ecea18c0af790801f8f8cfe32551c538cde"
+    },
+    "scripts/color.mjs": {
+      "bytes": 1750,
+      "sha256": "ac4982f640c72560bfad80018e95580f8019a07bbf17111a027c9c2b7cd8418d"
+    },
+    "scripts/export.py": {
+      "bytes": 10863,
+      "sha256": "e3db3115914026d9c037bd0a211ff52153bd16ee766c9ecc233d1ead419d9074"
+    },
+    "scripts/identity.py": {
+      "bytes": 6451,
+      "sha256": "97a973b5daf66a7d838a6474f4fee811f37716f7a001ce222c09c024c9d07924"
+    },
+    "scripts/manual.py": {
+      "bytes": 18793,
+      "sha256": "9e317ba80420928a906a6102a28bb5a09c7a8857fb35b20af384c00432693940"
+    },
+    "scripts/package.py": {
+      "bytes": 2201,
+      "sha256": "e1fe733efe668944bc6a0c107a2b87c466520c3abf7057b7c46a2d83332ad3fa"
+    },
+    "scripts/print.mjs": {
+      "bytes": 2522,
+      "sha256": "b17d9ee46c05b6bc40820e6de9dafd66a4fd64b8f91293636323f5bd7e62adfc"
+    },
+    "scripts/render.mjs": {
+      "bytes": 615,
+      "sha256": "28f9029ddd64e45f029c2d09a5fa9148c9d1e9ee5139923ebc73c0ab1bc635db"
+    },
+    "scripts/tokens.mjs": {
+      "bytes": 5818,
+      "sha256": "2374dc13aa7eff7d6756037aed3d0fd64f5722159f8e5a58e6dfe962fa05b41e"
+    },
+    "source/baseline.sha256": {
+      "bytes": 852,
+      "sha256": "b8588346922f1c8acea89c90d944059dd21112dfb163fe3cce7f0c8b76a7fe89"
+    },
+    "source/fonts/Geist.ttf": {
+      "bytes": 169056,
+      "sha256": "73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659"
+    },
+    "source/fonts/GeistMono.ttf": {
+      "bytes": 171948,
+      "sha256": "d00e590b8eb3a59acc329b2d044fd143ae935090b7da33199ebee27cc7de8196"
+    },
+    "source/fonts/Inter.ttf": {
+      "bytes": 876576,
+      "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+    },
+    "source/geometry/icon-android-foreground.svg": {
+      "bytes": 959,
+      "sha256": "1fc61d9492b28f713a60b3bf884e8ed984dd19a1c9916a27b17b029806d73589"
+    },
+    "source/geometry/icon-base.svg": {
+      "bytes": 1011,
+      "sha256": "9a849ef250e062243edf6ff76f58ba29d922b2f109c2de0b09256c8cd8f585c7"
+    },
+    "source/geometry/icon-dark.svg": {
+      "bytes": 1011,
+      "sha256": "2cdf5087bd05a6c427289f3403c0aa93e0a703ba5bd0237d61f7487847803f71"
+    },
+    "source/geometry/icon-desktop.svg": {
+      "bytes": 1012,
+      "sha256": "df2202e6448814849c34b974efa57c1d44be4a7fd73626d403adc76908cbe502"
+    },
+    "source/geometry/icon-maskable.svg": {
+      "bytes": 1008,
+      "sha256": "ca5946b92a19622ee0f5ecc500b470b9af55a5bcb6f3c78f6862f2c4add07a33"
+    },
+    "source/geometry/metrics.json": {
+      "bytes": 1321,
+      "sha256": "8255b3f40fac1de04230e875356c22bd6278e3bb58c454cc198dedac6b8bea30"
+    },
+    "source/mark/vianes-c3-refined.svg": {
+      "bytes": 949,
+      "sha256": "319526d0b0859e861cbbdf3cc0a4275e4385e2a00ea464be0cec69aa7a9335a1"
+    },
+    "source/templates/editor.html": {
+      "bytes": 1980,
+      "sha256": "32e06941319546665c582f9c278d7cf940eb12dbedd35c5aa4e4742c5bf613a9"
+    },
+    "source/templates/index.html": {
+      "bytes": 7691,
+      "sha256": "5855f21b67cf80baaa2ad009d3ddde4f020e661e21cf834b4ea20db51f893c39"
+    },
+    "source/templates/manual.css": {
+      "bytes": 3867,
+      "sha256": "766d6634a1d56abe2e5331e39503696f1e79dc182e3eacff0b1c4f3b268c8975"
+    },
+    "source/templates/product.css": {
+      "bytes": 10062,
+      "sha256": "3e72fa590d71d6d6b3e199554d2b49bad5edb2c8b2ef98b4c1a9f6d9bf1b7edb"
+    },
+    "source/templates/product.js": {
+      "bytes": 16022,
+      "sha256": "a8692475649423f0e9fc87de0e7b9f1693212b38599fdb43dbac53c41cd7ef2b"
+    },
+    "source/tokens/components.json": {
+      "bytes": 8002,
+      "sha256": "3d50851e3229d121ba81401fb6b26d12d30b6f1c83a813515a83c5d28e68cea6"
+    },
+    "source/tokens/foundations.json": {
+      "bytes": 1086,
+      "sha256": "979e6ddec634f51e6c13ff457e301ef063a3daaa3e6bdcdffe21be8914606489"
+    },
+    "source/tokens/primitives.json": {
+      "bytes": 6896,
+      "sha256": "e0abffbd2cec8ea49db8ae885fa0670a4df35cc1312375bf445af05dba9474bc"
+    },
+    "source/tokens/semantic-dark.json": {
+      "bytes": 5594,
+      "sha256": "49309753b3bb6657b99dfc8ecaa1c3e1f77887ae95b92db746505307064577f7"
+    },
+    "source/tokens/semantic-light.json": {
+      "bytes": 5571,
+      "sha256": "42c374d2461ee18bbd4abd9cb3db4db1d376c10ec1ae2438a68fbdca688b42e5"
+    },
+    "source/wordmark/b2.json": {
+      "bytes": 505,
+      "sha256": "ddcc19a4a0d346ec506e7d444ddc468416497abf03b55d9ee9a835233432a8ce"
+    },
+    "source/wordmark/editable.html": {
+      "bytes": 573,
+      "sha256": "c9521f9273cfe88376e71c9c1d778831e83f59375979bcc5322b50f64082584b"
+    },
+    "validation/REPORT.md": {
+      "bytes": 3282,
+      "sha256": "ee2482ba01f3001719c59f9309d1935c8536570e5ee898b4f75a43a0923e74d8"
+    },
+    "validation/checks.json": {
+      "bytes": 870,
+      "sha256": "35b0c0972c059d3fb6e9c7008356facbe9ced918a0ec74f9c1815622ceb792c0"
+    },
+    "validation/contrast-report.json": {
+      "bytes": 92185,
+      "sha256": "5a7ab5813520522d184f71f6f473d550380f1a9a85212f91037e72925c6087eb"
+    },
+    "validation/rasters.json": {
+      "bytes": 60477,
+      "sha256": "d4d3fe372fb001ca5d85a95342a63e5441ef86df195455f54ca6723fe114ca71"
+    },
+    "validation/sizes.json": {
+      "bytes": 3232,
+      "sha256": "71f5676fa7d5c02e40b3d57cdc04730c9aa3c54f1fd7bbfa54aaaa88a519102e"
+    }
+  }
+}

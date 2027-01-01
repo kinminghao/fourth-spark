@@ -1,0 +1,7 @@
+fonttools==4.69.1
+uharfbuzz==0.57.0
+pillow==13.0.0
+numpy==2.6.0
+scipy==1.18.1
+brotli==1.2.1
+pypdf==7.4.2

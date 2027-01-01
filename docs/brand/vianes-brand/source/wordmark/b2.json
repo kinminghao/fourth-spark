@@ -1,0 +1,33 @@
+{
+  "id": "B2",
+  "parent": "B2",
+  "name": "Geist",
+  "w": 600,
+  "t": -12,
+  "pairs": [
+    0,
+    -6,
+    0,
+    0,
+    -3
+  ],
+  "em": 1000,
+  "cap": 710,
+  "word": "VIANES",
+  "width": 3522.4,
+  "spacing": [
+    62.2,
+    71.2,
+    63,
+    132.2,
+    87
+  ],
+  "inkReference": 0.4656,
+  "trackingEm": -0.012,
+  "units": "pairs in 1/1000 em, after native kerning",
+  "family": "Geist",
+  "tagline": "Where paths converge.",
+  "taglineFont": "Inter",
+  "taglineWeight": 450,
+  "taglineEmRatio": 0.29
+}

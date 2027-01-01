@@ -1,0 +1,236 @@
+[
+  {
+    "id": "A1",
+    "family": "Manrope",
+    "folder": "manrope",
+    "filename": "Manrope[wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": null,
+    "version": "Version 4.505",
+    "copyrightEmbedded": "Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)",
+    "notice": "Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope)",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/manrope/Manrope%5Bwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/manrope/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/manrope/METADATA.pb",
+    "upstream": "https://github.com/googlefonts/manrope",
+    "axes": {
+      "wght": [
+        200.0,
+        200.0,
+        800.0
+      ]
+    },
+    "sha256": {
+      "Manrope[wght].ttf": "3ae11c49db0455a3cc33e37d380f20fdb8c7f8b41dc07625c177e3d87a9d6ae6",
+      "METADATA.pb": "fb204147a7c16d009d4fa53248b6075bc941d7adfa450a825bc5d4cef2f9ded9",
+      "OFL.txt": "58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b"
+    }
+  },
+  {
+    "id": "A2",
+    "family": "Space Grotesk",
+    "folder": "spacegrotesk",
+    "filename": "SpaceGrotesk[wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": null,
+    "version": "Version 2.000",
+    "copyrightEmbedded": "Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)",
+    "notice": "Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/spacegrotesk/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/spacegrotesk/METADATA.pb",
+    "upstream": "https://github.com/floriankarsten/space-grotesk",
+    "axes": {
+      "wght": [
+        300.0,
+        300.0,
+        700.0
+      ]
+    },
+    "sha256": {
+      "METADATA.pb": "3713adf5c1a21affdbede103b6bb23f551d4195771fa8bc1b91ce813bd1623ee",
+      "OFL.txt": "564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72",
+      "SpaceGrotesk[wght].ttf": "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72"
+    }
+  },
+  {
+    "id": "B1",
+    "family": "Inter",
+    "folder": "inter",
+    "filename": "Inter[opsz,wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": null,
+    "version": "Version 4.001;git-66647c0bb",
+    "copyrightEmbedded": "Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)",
+    "notice": "Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/inter/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/inter/METADATA.pb",
+    "upstream": "https://github.com/googlefonts/inter",
+    "axes": {
+      "opsz": [
+        14.0,
+        14.0,
+        32.0
+      ],
+      "wght": [
+        100.0,
+        400.0,
+        900.0
+      ]
+    },
+    "sha256": {
+      "Inter[opsz,wght].ttf": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+      "METADATA.pb": "4779e99019ec27729ee584a0ff8ba16586a363bc98fee88316d3726adaabf0a4",
+      "OFL.txt": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"
+    }
+  },
+  {
+    "id": "B2",
+    "family": "Geist",
+    "folder": "geist",
+    "filename": "Geist[wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": null,
+    "version": "Version 1.800",
+    "copyrightEmbedded": "Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)",
+    "notice": "Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/geist/Geist%5Bwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/geist/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/geist/METADATA.pb",
+    "upstream": "https://github.com/googlefonts/geist-font",
+    "axes": {
+      "wght": [
+        100.0,
+        400.0,
+        900.0
+      ]
+    },
+    "sha256": {
+      "Geist[wght].ttf": "73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659",
+      "METADATA.pb": "330445d108658b0d998777086cf95e89ba0c666ffc39221528d3eaa79cd9c735",
+      "OFL.txt": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f"
+    }
+  },
+  {
+    "id": "C1",
+    "family": "Source Sans 3",
+    "folder": "sourcesans3",
+    "filename": "SourceSans3[wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": "Source",
+    "version": "Version 3.052;hotconv 1.1.0;makeotfexe 2.6.0",
+    "copyrightEmbedded": "© 2023 Adobe (http://www.adobe.com/), with Reserved Font Name ‘Source’",
+    "notice": "Copyright 2010-2020 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. All Rights Reserved. Source is a trademark of Adobe in the United States and/or other countries.",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: http://scripts.sil.org/OFL. This Font Software is distributed on an ‘AS IS’ BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/sourcesans3/SourceSans3%5Bwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/sourcesans3/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/sourcesans3/METADATA.pb",
+    "upstream": "https://github.com/adobe-fonts/source-sans",
+    "axes": {
+      "wght": [
+        200.0,
+        200.0,
+        900.0
+      ]
+    },
+    "sha256": {
+      "METADATA.pb": "f855c7833e0c780c90e5a797a003f86e1201990c0af65b9c75d0a04c9be05ed7",
+      "SourceSans3[wght].ttf": "042fe2cc0b933e328410d7acbd0aa6a1873dca5aef81875f4bc214b08825c7b9",
+      "OFL.txt": "09746787287a289323b0ec3cff4d1a4a801331b82b7207c1e186f5d26619a392"
+    }
+  },
+  {
+    "id": "C2",
+    "family": "IBM Plex Sans",
+    "folder": "ibmplexsans",
+    "filename": "IBMPlexSans[wdth,wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": "Plex",
+    "version": "Version 3.201",
+    "copyrightEmbedded": "Copyright 2019 IBM Corp. All rights reserved.",
+    "notice": "Copyright © 2017 IBM Corp. with Reserved Font Name \"Plex\"",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: http://scripts.sil.org/OFL",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/ibmplexsans/IBMPlexSans%5Bwdth%2Cwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/ibmplexsans/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/ibmplexsans/METADATA.pb",
+    "upstream": "https://github.com/googlefonts/plex",
+    "axes": {
+      "wght": [
+        100.0,
+        400.0,
+        700.0
+      ],
+      "wdth": [
+        75.0,
+        100.0,
+        100.0
+      ]
+    },
+    "sha256": {
+      "METADATA.pb": "85f7e73668461cfacc4d9ecf94a7b67dd14dc24a71c0ae2cecd36215f0ca856c",
+      "IBMPlexSans[wdth,wght].ttf": "3b031aa4216174205bd8471f88a49b91f093169e9e87bd5262242bc5967fe2e3",
+      "OFL.txt": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+    }
+  },
+  {
+    "id": "D1",
+    "family": "Sora",
+    "folder": "sora",
+    "filename": "Sora[wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": null,
+    "version": "Version 2.000",
+    "copyrightEmbedded": "Copyright 2019 The Sora Project Authors (https://github.com/sora-xor/sora-font)",
+    "notice": "Copyright 2019 The Sora Project Authors (https://github.com/sora-xor/sora-font)",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/sora/Sora%5Bwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/sora/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/sora/METADATA.pb",
+    "upstream": "https://github.com/sora-xor/sora-font",
+    "axes": {
+      "wght": [
+        100.0,
+        400.0,
+        800.0
+      ]
+    },
+    "sha256": {
+      "METADATA.pb": "02662b9eb0e843a22cd88d3574b76a209b152ab90ec6945f406ee36d893401ab",
+      "OFL.txt": "ba0b9729c9428ba79a0459ab8ec575791b51509dbec213e383d0316d37fec299",
+      "Sora[wght].ttf": "84ff7096ae3ec6c8be47d906d1a0ba4de7f2ce78c615275c77301964a316e16c"
+    }
+  },
+  {
+    "id": "D2",
+    "family": "Outfit",
+    "folder": "outfit",
+    "filename": "Outfit[wght].ttf",
+    "license": "SIL OFL 1.1",
+    "rfn": null,
+    "version": "Version 1.100;gftools[0.9.27]",
+    "copyrightEmbedded": "Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)",
+    "notice": "Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)",
+    "licenseEmbedded": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+    "source": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/outfit/Outfit%5Bwght%5D.ttf",
+    "ofl": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/outfit/OFL.txt",
+    "metadata": "https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/outfit/METADATA.pb",
+    "upstream": "https://github.com/googlefonts/Outfit-Fonts",
+    "axes": {
+      "wght": [
+        100.0,
+        100.0,
+        900.0
+      ]
+    },
+    "sha256": {
+      "Outfit[wght].ttf": "fc7287273e66929776e2ba54f144fe699080bec29f61bf649d70d871468aeade",
+      "METADATA.pb": "af6086e3842d95c9ea0bc6f19d2ec40cdddf0b4e2eab34310a155f96abe61a41",
+      "OFL.txt": "c676351bf8576b9aba743cd5eaa8c0e7ee0d51f805d720447b4df4ddb6a2e416"
+    }
+  }
+]

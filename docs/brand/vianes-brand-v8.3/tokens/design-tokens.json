@@ -1,0 +1,2751 @@
+{
+  "version": "8.3",
+  "primitives": {
+    "color": {
+      "ember": {
+        "50": {
+          "$type": "color",
+          "$value": "#FFF1E7"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#FFDDC3"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#FFC79A"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#FFAD69"
+        },
+        "400": {
+          "$type": "color",
+          "$value": "#F7883E"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#E55F0D"
+        },
+        "600": {
+          "$type": "color",
+          "$value": "#C34718"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#9F3817"
+        },
+        "800": {
+          "$type": "color",
+          "$value": "#7A2C16"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#562114"
+        },
+        "950": {
+          "$type": "color",
+          "$value": "#2E140D"
+        }
+      },
+      "neutral": {
+        "0": {
+          "$type": "color",
+          "$value": "#FFFFFF"
+        },
+        "25": {
+          "$type": "color",
+          "$value": "#FAFAFB"
+        },
+        "50": {
+          "$type": "color",
+          "$value": "#F7F7F9"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#EDEEF1"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#DDDFE4"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#C2C5CD"
+        },
+        "400": {
+          "$type": "color",
+          "$value": "#A1A5B0"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#747885"
+        },
+        "600": {
+          "$type": "color",
+          "$value": "#565B68"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#393E49"
+        },
+        "800": {
+          "$type": "color",
+          "$value": "#282A32"
+        },
+        "850": {
+          "$type": "color",
+          "$value": "#1E2025"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#17181C"
+        },
+        "950": {
+          "$type": "color",
+          "$value": "#101115"
+        },
+        "1000": {
+          "$type": "color",
+          "$value": "#000000"
+        }
+      },
+      "warmGray": {
+        "50": {
+          "$type": "color",
+          "$value": "#FAF9F7"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#F1F0ED"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#E3E2DF"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#767472"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#242323"
+        }
+      },
+      "success": {
+        "50": {
+          "$type": "color",
+          "$value": "#ECF9F1"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#D9F5E4"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#9FE6BF"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#61D69D"
+        },
+        "400": {
+          "$type": "color",
+          "$value": "#3FBB81"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#2CA16B"
+        },
+        "600": {
+          "$type": "color",
+          "$value": "#158856"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#146C43"
+        },
+        "800": {
+          "$type": "color",
+          "$value": "#125032"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#113723"
+        },
+        "950": {
+          "$type": "color",
+          "$value": "#102318"
+        }
+      },
+      "warning": {
+        "50": {
+          "$type": "color",
+          "$value": "#F8F5E9"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#F4EDD2"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#F4E094"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#F2D253"
+        },
+        "400": {
+          "$type": "color",
+          "$value": "#D4B22A"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#B79611"
+        },
+        "600": {
+          "$type": "color",
+          "$value": "#997B00"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#796000"
+        },
+        "800": {
+          "$type": "color",
+          "$value": "#534100"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#392D06"
+        },
+        "950": {
+          "$type": "color",
+          "$value": "#241E0B"
+        }
+      },
+      "error": {
+        "50": {
+          "$type": "color",
+          "$value": "#FFF1F3"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#FFE5E9"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#FFB8C5"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#FF87A1"
+        },
+        "400": {
+          "$type": "color",
+          "$value": "#F16A88"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#DF5373"
+        },
+        "600": {
+          "$type": "color",
+          "$value": "#CC3A5D"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#B42449"
+        },
+        "800": {
+          "$type": "color",
+          "$value": "#7C122F"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#551121"
+        },
+        "950": {
+          "$type": "color",
+          "$value": "#341117"
+        }
+      },
+      "info": {
+        "50": {
+          "$type": "color",
+          "$value": "#EFF6FF"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#E1EEFF"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#B3D6FF"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#86BDFF"
+        },
+        "400": {
+          "$type": "color",
+          "$value": "#64A3EE"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#4A8BD8"
+        },
+        "600": {
+          "$type": "color",
+          "$value": "#2F73C2"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#195BA4"
+        },
+        "800": {
+          "$type": "color",
+          "$value": "#14447A"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#112F53"
+        },
+        "950": {
+          "$type": "color",
+          "$value": "#0F1F32"
+        }
+      },
+      "running": {
+        "50": {
+          "$type": "color",
+          "$value": "#F5F3FF"
+        },
+        "100": {
+          "$type": "color",
+          "$value": "#EDEAFF"
+        },
+        "200": {
+          "$type": "color",
+          "$value": "#D3C8FF"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#BBA6FF"
+        },
+        "400": {
+          "$type": "color",
+          "$value": "#A18AF2"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#8973E0"
+        },
+        "600": {
+          "$type": "color",
+          "$value": "#715BCE"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#5944B5"
+        },
+        "800": {
+          "$type": "color",
+          "$value": "#413386"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#2D245B"
+        },
+        "950": {
+          "$type": "color",
+          "$value": "#1D1A37"
+        }
+      }
+    }
+  },
+  "semantic": {
+    "light": {
+      "brand": {
+        "primary": {
+          "$type": "color",
+          "$value": "{color.ember.600}"
+        },
+        "accent": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        },
+        "onPrimary": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "surface": {
+          "$type": "color",
+          "$value": "{color.ember.50}"
+        },
+        "graphite": {
+          "$type": "color",
+          "$value": "{color.neutral.900}"
+        },
+        "white": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "black": {
+          "$type": "color",
+          "$value": "{color.neutral.1000}"
+        },
+        "warmLight": {
+          "$type": "color",
+          "$value": "{color.ember.50}"
+        },
+        "warmGray": {
+          "$type": "color",
+          "$value": "{color.warmGray.50}"
+        },
+        "mark": {
+          "$type": "color",
+          "$value": "{color.ember.600}"
+        },
+        "gradientStart": {
+          "$type": "color",
+          "$value": "{color.ember.700}"
+        },
+        "gradientEnd": {
+          "$type": "color",
+          "$value": "{color.ember.500}"
+        }
+      },
+      "surface": {
+        "canvas": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "panel": {
+          "$type": "color",
+          "$value": "{color.neutral.50}"
+        },
+        "elevated": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "overlay": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{color.ember.50}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{color.neutral.100}"
+        },
+        "pressed": {
+          "$type": "color",
+          "$value": "{color.neutral.200}"
+        },
+        "code": {
+          "$type": "color",
+          "$value": "{color.neutral.25}"
+        },
+        "tooltip": {
+          "$type": "color",
+          "$value": "{color.neutral.900}"
+        },
+        "scrim": {
+          "$type": "color",
+          "$value": "{color.neutral.1000}"
+        }
+      },
+      "text": {
+        "primary": {
+          "$type": "color",
+          "$value": "{color.neutral.950}"
+        },
+        "secondary": {
+          "$type": "color",
+          "$value": "{color.neutral.700}"
+        },
+        "muted": {
+          "$type": "color",
+          "$value": "{color.neutral.600}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{color.neutral.500}"
+        },
+        "inverse": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "onTooltip": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{color.ember.800}"
+        },
+        "link": {
+          "$type": "color",
+          "$value": "{color.ember.700}"
+        }
+      },
+      "border": {
+        "default": {
+          "$type": "color",
+          "$value": "{color.neutral.200}"
+        },
+        "subtle": {
+          "$type": "color",
+          "$value": "{color.neutral.100}"
+        },
+        "strong": {
+          "$type": "color",
+          "$value": "{color.neutral.500}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{color.ember.600}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{color.ember.600}"
+        }
+      },
+      "action": {
+        "primary": {
+          "$type": "color",
+          "$value": "{color.ember.600}"
+        },
+        "primaryHover": {
+          "$type": "color",
+          "$value": "{color.ember.700}"
+        },
+        "primaryPressed": {
+          "$type": "color",
+          "$value": "{color.ember.800}"
+        },
+        "onPrimary": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "secondary": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "secondaryHover": {
+          "$type": "color",
+          "$value": "{color.neutral.50}"
+        },
+        "secondaryPressed": {
+          "$type": "color",
+          "$value": "{color.neutral.100}"
+        },
+        "onSecondary": {
+          "$type": "color",
+          "$value": "{color.neutral.900}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{color.neutral.100}"
+        },
+        "focusRing": {
+          "$type": "color",
+          "$value": "{color.ember.600}"
+        },
+        "track": {
+          "$type": "color",
+          "$value": "{color.neutral.200}"
+        }
+      },
+      "status": {
+        "success": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.success.700}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.success.50}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.success.600}"
+          }
+        },
+        "warning": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.warning.700}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.warning.50}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.warning.600}"
+          }
+        },
+        "error": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.error.700}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.error.50}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.error.600}"
+          }
+        },
+        "info": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.info.700}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.info.50}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.info.600}"
+          }
+        },
+        "running": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.running.700}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.running.50}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.running.600}"
+          }
+        }
+      }
+    },
+    "dark": {
+      "brand": {
+        "primary": {
+          "$type": "color",
+          "$value": "{color.ember.600}"
+        },
+        "accent": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        },
+        "onPrimary": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "surface": {
+          "$type": "color",
+          "$value": "{color.ember.950}"
+        },
+        "graphite": {
+          "$type": "color",
+          "$value": "{color.neutral.900}"
+        },
+        "white": {
+          "$type": "color",
+          "$value": "{color.neutral.0}"
+        },
+        "black": {
+          "$type": "color",
+          "$value": "{color.neutral.1000}"
+        },
+        "warmLight": {
+          "$type": "color",
+          "$value": "{color.ember.50}"
+        },
+        "warmGray": {
+          "$type": "color",
+          "$value": "{color.warmGray.50}"
+        },
+        "mark": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        },
+        "gradientStart": {
+          "$type": "color",
+          "$value": "{color.ember.700}"
+        },
+        "gradientEnd": {
+          "$type": "color",
+          "$value": "{color.ember.500}"
+        }
+      },
+      "surface": {
+        "canvas": {
+          "$type": "color",
+          "$value": "{color.neutral.900}"
+        },
+        "panel": {
+          "$type": "color",
+          "$value": "{color.neutral.950}"
+        },
+        "elevated": {
+          "$type": "color",
+          "$value": "{color.neutral.850}"
+        },
+        "overlay": {
+          "$type": "color",
+          "$value": "{color.neutral.800}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{color.neutral.800}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{color.neutral.800}"
+        },
+        "pressed": {
+          "$type": "color",
+          "$value": "{color.neutral.700}"
+        },
+        "code": {
+          "$type": "color",
+          "$value": "{color.neutral.950}"
+        },
+        "tooltip": {
+          "$type": "color",
+          "$value": "{color.neutral.50}"
+        },
+        "scrim": {
+          "$type": "color",
+          "$value": "{color.neutral.1000}"
+        }
+      },
+      "text": {
+        "primary": {
+          "$type": "color",
+          "$value": "{color.neutral.50}"
+        },
+        "secondary": {
+          "$type": "color",
+          "$value": "{color.neutral.200}"
+        },
+        "muted": {
+          "$type": "color",
+          "$value": "{color.neutral.400}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{color.neutral.500}"
+        },
+        "inverse": {
+          "$type": "color",
+          "$value": "{color.neutral.950}"
+        },
+        "onTooltip": {
+          "$type": "color",
+          "$value": "{color.neutral.900}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{color.ember.200}"
+        },
+        "link": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        }
+      },
+      "border": {
+        "default": {
+          "$type": "color",
+          "$value": "{color.neutral.700}"
+        },
+        "subtle": {
+          "$type": "color",
+          "$value": "{color.neutral.800}"
+        },
+        "strong": {
+          "$type": "color",
+          "$value": "{color.neutral.400}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        }
+      },
+      "action": {
+        "primary": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        },
+        "primaryHover": {
+          "$type": "color",
+          "$value": "{color.ember.200}"
+        },
+        "primaryPressed": {
+          "$type": "color",
+          "$value": "{color.ember.400}"
+        },
+        "onPrimary": {
+          "$type": "color",
+          "$value": "{color.neutral.950}"
+        },
+        "secondary": {
+          "$type": "color",
+          "$value": "{color.neutral.850}"
+        },
+        "secondaryHover": {
+          "$type": "color",
+          "$value": "{color.neutral.800}"
+        },
+        "secondaryPressed": {
+          "$type": "color",
+          "$value": "{color.neutral.700}"
+        },
+        "onSecondary": {
+          "$type": "color",
+          "$value": "{color.neutral.50}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{color.neutral.800}"
+        },
+        "focusRing": {
+          "$type": "color",
+          "$value": "{color.ember.300}"
+        },
+        "track": {
+          "$type": "color",
+          "$value": "{color.neutral.700}"
+        }
+      },
+      "status": {
+        "success": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.success.300}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.success.950}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.success.400}"
+          }
+        },
+        "warning": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.warning.300}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.warning.950}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.warning.400}"
+          }
+        },
+        "error": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.error.300}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.error.950}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.error.400}"
+          }
+        },
+        "info": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.info.300}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.info.950}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.info.400}"
+          }
+        },
+        "running": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{color.running.300}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{color.running.950}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{color.running.400}"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "component": {
+      "primaryButton": {
+        "background": {
+          "$type": "color",
+          "$value": "{action.primary}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{action.primaryHover}"
+        },
+        "pressed": {
+          "$type": "color",
+          "$value": "{action.primaryPressed}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{action.onPrimary}"
+        },
+        "disabledBackground": {
+          "$type": "color",
+          "$value": "{action.disabled}"
+        },
+        "disabledText": {
+          "$type": "color",
+          "$value": "{text.disabled}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{action.focusRing}"
+        }
+      },
+      "secondaryButton": {
+        "background": {
+          "$type": "color",
+          "$value": "{action.secondary}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{action.secondaryHover}"
+        },
+        "pressed": {
+          "$type": "color",
+          "$value": "{action.secondaryPressed}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{action.onSecondary}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{border.strong}"
+        },
+        "disabledBackground": {
+          "$type": "color",
+          "$value": "{action.disabled}"
+        },
+        "disabledText": {
+          "$type": "color",
+          "$value": "{text.disabled}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{action.focusRing}"
+        }
+      },
+      "input": {
+        "background": {
+          "$type": "color",
+          "$value": "{surface.elevated}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{text.primary}"
+        },
+        "placeholder": {
+          "$type": "color",
+          "$value": "{text.muted}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{border.strong}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{text.secondary}"
+        },
+        "error": {
+          "$type": "color",
+          "$value": "{status.error.foreground}"
+        },
+        "disabledBackground": {
+          "$type": "color",
+          "$value": "{action.disabled}"
+        },
+        "disabledText": {
+          "$type": "color",
+          "$value": "{text.disabled}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{action.focusRing}"
+        }
+      },
+      "navigationItem": {
+        "background": {
+          "$type": "color",
+          "$value": "{surface.panel}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{text.secondary}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{surface.hover}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{surface.selected}"
+        },
+        "selectedText": {
+          "$type": "color",
+          "$value": "{text.selected}"
+        },
+        "indicator": {
+          "$type": "color",
+          "$value": "{border.selected}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{action.focusRing}"
+        }
+      },
+      "tab": {
+        "text": {
+          "$type": "color",
+          "$value": "{text.muted}"
+        },
+        "active": {
+          "$type": "color",
+          "$value": "{text.link}"
+        },
+        "indicator": {
+          "$type": "color",
+          "$value": "{border.selected}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{surface.hover}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{action.focusRing}"
+        }
+      },
+      "agentCard": {
+        "background": {
+          "$type": "color",
+          "$value": "{surface.elevated}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{border.default}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{surface.selected}"
+        },
+        "indicator": {
+          "$type": "color",
+          "$value": "{border.selected}"
+        },
+        "title": {
+          "$type": "color",
+          "$value": "{text.primary}"
+        },
+        "detail": {
+          "$type": "color",
+          "$value": "{text.muted}"
+        },
+        "running": {
+          "$type": "color",
+          "$value": "{status.running.foreground}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{border.focus}"
+        }
+      },
+      "taskCard": {
+        "background": {
+          "$type": "color",
+          "$value": "{surface.canvas}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{border.default}"
+        },
+        "title": {
+          "$type": "color",
+          "$value": "{text.primary}"
+        },
+        "detail": {
+          "$type": "color",
+          "$value": "{text.secondary}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{surface.selected}"
+        },
+        "indicator": {
+          "$type": "color",
+          "$value": "{border.selected}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{border.focus}"
+        }
+      },
+      "statusBadge": {
+        "success": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{status.success.foreground}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{status.success.background}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{status.success.border}"
+          }
+        },
+        "warning": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{status.warning.foreground}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{status.warning.background}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{status.warning.border}"
+          }
+        },
+        "error": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{status.error.foreground}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{status.error.background}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{status.error.border}"
+          }
+        },
+        "info": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{status.info.foreground}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{status.info.background}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{status.info.border}"
+          }
+        },
+        "running": {
+          "foreground": {
+            "$type": "color",
+            "$value": "{status.running.foreground}"
+          },
+          "background": {
+            "$type": "color",
+            "$value": "{status.running.background}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{status.running.border}"
+          }
+        }
+      },
+      "tooltip": {
+        "background": {
+          "$type": "color",
+          "$value": "{surface.tooltip}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{text.onTooltip}"
+        }
+      },
+      "dialog": {
+        "background": {
+          "$type": "color",
+          "$value": "{surface.overlay}"
+        },
+        "title": {
+          "$type": "color",
+          "$value": "{text.primary}"
+        },
+        "body": {
+          "$type": "color",
+          "$value": "{text.secondary}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{border.default}"
+        },
+        "scrim": {
+          "$type": "color",
+          "$value": "{surface.scrim}"
+        }
+      },
+      "progressIndicator": {
+        "track": {
+          "$type": "color",
+          "$value": "{action.track}"
+        },
+        "value": {
+          "$type": "color",
+          "$value": "{action.primary}"
+        },
+        "label": {
+          "$type": "color",
+          "$value": "{text.secondary}"
+        }
+      },
+      "selectionHighlight": {
+        "background": {
+          "$type": "color",
+          "$value": "{surface.selected}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{text.selected}"
+        },
+        "edge": {
+          "$type": "color",
+          "$value": "{border.selected}"
+        }
+      }
+    }
+  },
+  "notation": {
+    "color.ember.50": {
+      "hex": "#FFF1E7",
+      "rgb": [
+        255,
+        241,
+        231
+      ],
+      "oklch": [
+        0.966452,
+        0.020194,
+        58.072
+      ],
+      "inSRGB": true
+    },
+    "color.ember.100": {
+      "hex": "#FFDDC3",
+      "rgb": [
+        255,
+        221,
+        195
+      ],
+      "oklch": [
+        0.919223,
+        0.05124,
+        59.49
+      ],
+      "inSRGB": true
+    },
+    "color.ember.200": {
+      "hex": "#FFC79A",
+      "rgb": [
+        255,
+        199,
+        154
+      ],
+      "oklch": [
+        0.869081,
+        0.086939,
+        60.084
+      ],
+      "inSRGB": true
+    },
+    "color.ember.300": {
+      "hex": "#FFAD69",
+      "rgb": [
+        255,
+        173,
+        105
+      ],
+      "oklch": [
+        0.813693,
+        0.128054,
+        59.248
+      ],
+      "inSRGB": true
+    },
+    "color.ember.400": {
+      "hex": "#F7883E",
+      "rgb": [
+        247,
+        136,
+        62
+      ],
+      "oklch": [
+        0.736373,
+        0.160031,
+        51.1
+      ],
+      "inSRGB": true
+    },
+    "color.ember.500": {
+      "hex": "#E55F0D",
+      "rgb": [
+        229,
+        95,
+        13
+      ],
+      "oklch": [
+        0.647291,
+        0.183823,
+        44.12
+      ],
+      "inSRGB": true
+    },
+    "color.ember.600": {
+      "hex": "#C34718",
+      "rgb": [
+        195,
+        71,
+        24
+      ],
+      "oklch": [
+        0.562901,
+        0.168168,
+        38.677
+      ],
+      "inSRGB": true
+    },
+    "color.ember.700": {
+      "hex": "#9F3817",
+      "rgb": [
+        159,
+        56,
+        23
+      ],
+      "oklch": [
+        0.483821,
+        0.143847,
+        37.189
+      ],
+      "inSRGB": true
+    },
+    "color.ember.800": {
+      "hex": "#7A2C16",
+      "rgb": [
+        122,
+        44,
+        22
+      ],
+      "oklch": [
+        0.403869,
+        0.114156,
+        36.272
+      ],
+      "inSRGB": true
+    },
+    "color.ember.900": {
+      "hex": "#562114",
+      "rgb": [
+        86,
+        33,
+        20
+      ],
+      "oklch": [
+        0.323669,
+        0.082287,
+        35.01
+      ],
+      "inSRGB": true
+    },
+    "color.ember.950": {
+      "hex": "#2E140D",
+      "rgb": [
+        46,
+        20,
+        13
+      ],
+      "oklch": [
+        0.227791,
+        0.044777,
+        36.011
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.0": {
+      "hex": "#FFFFFF",
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "oklch": [
+        1,
+        0,
+        0
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.25": {
+      "hex": "#FAFAFB",
+      "rgb": [
+        250,
+        250,
+        251
+      ],
+      "oklch": [
+        0.985383,
+        0.00132,
+        286.376
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.50": {
+      "hex": "#F7F7F9",
+      "rgb": [
+        247,
+        247,
+        249
+      ],
+      "oklch": [
+        0.976701,
+        0.002646,
+        286.351
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.100": {
+      "hex": "#EDEEF1",
+      "rgb": [
+        237,
+        238,
+        241
+      ],
+      "oklch": [
+        0.949206,
+        0.004157,
+        271.368
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.200": {
+      "hex": "#DDDFE4",
+      "rgb": [
+        221,
+        223,
+        228
+      ],
+      "oklch": [
+        0.903555,
+        0.007128,
+        268.543
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.300": {
+      "hex": "#C2C5CD",
+      "rgb": [
+        194,
+        197,
+        205
+      ],
+      "oklch": [
+        0.823478,
+        0.011624,
+        269.528
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.400": {
+      "hex": "#A1A5B0",
+      "rgb": [
+        161,
+        165,
+        176
+      ],
+      "oklch": [
+        0.722158,
+        0.016513,
+        269.92
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.500": {
+      "hex": "#747885",
+      "rgb": [
+        116,
+        120,
+        133
+      ],
+      "oklch": [
+        0.57371,
+        0.020492,
+        272.115
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.600": {
+      "hex": "#565B68",
+      "rgb": [
+        86,
+        91,
+        104
+      ],
+      "oklch": [
+        0.471516,
+        0.021924,
+        268.832
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.700": {
+      "hex": "#393E49",
+      "rgb": [
+        57,
+        62,
+        73
+      ],
+      "oklch": [
+        0.363539,
+        0.020164,
+        266.005
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.800": {
+      "hex": "#282A32",
+      "rgb": [
+        40,
+        42,
+        50
+      ],
+      "oklch": [
+        0.286342,
+        0.014893,
+        274.335
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.850": {
+      "hex": "#1E2025",
+      "rgb": [
+        30,
+        32,
+        37
+      ],
+      "oklch": [
+        0.243573,
+        0.009972,
+        268.269
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.900": {
+      "hex": "#17181C",
+      "rgb": [
+        23,
+        24,
+        28
+      ],
+      "oklch": [
+        0.209702,
+        0.008029,
+        274.533
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.950": {
+      "hex": "#101115",
+      "rgb": [
+        16,
+        17,
+        21
+      ],
+      "oklch": [
+        0.178364,
+        0.008374,
+        274.409
+      ],
+      "inSRGB": true
+    },
+    "color.neutral.1000": {
+      "hex": "#000000",
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "oklch": [
+        0,
+        0,
+        0
+      ],
+      "inSRGB": true
+    },
+    "color.warmGray.50": {
+      "hex": "#FAF9F7",
+      "rgb": [
+        250,
+        249,
+        247
+      ],
+      "oklch": [
+        0.982324,
+        0.002858,
+        84.559
+      ],
+      "inSRGB": true
+    },
+    "color.warmGray.100": {
+      "hex": "#F1F0ED",
+      "rgb": [
+        241,
+        240,
+        237
+      ],
+      "oklch": [
+        0.955071,
+        0.004138,
+        91.447
+      ],
+      "inSRGB": true
+    },
+    "color.warmGray.200": {
+      "hex": "#E3E2DF",
+      "rgb": [
+        227,
+        226,
+        223
+      ],
+      "oklch": [
+        0.912721,
+        0.004185,
+        91.449
+      ],
+      "inSRGB": true
+    },
+    "color.warmGray.500": {
+      "hex": "#767472",
+      "rgb": [
+        118,
+        116,
+        114
+      ],
+      "oklch": [
+        0.560099,
+        0.003928,
+        67.745
+      ],
+      "inSRGB": true
+    },
+    "color.warmGray.900": {
+      "hex": "#242323",
+      "rgb": [
+        36,
+        35,
+        35
+      ],
+      "oklch": [
+        0.257228,
+        0.001495,
+        17.254
+      ],
+      "inSRGB": true
+    },
+    "color.success.50": {
+      "hex": "#ECF9F1",
+      "rgb": [
+        236,
+        249,
+        241
+      ],
+      "oklch": [
+        0.970235,
+        0.017277,
+        159.124
+      ],
+      "inSRGB": true
+    },
+    "color.success.100": {
+      "hex": "#D9F5E4",
+      "rgb": [
+        217,
+        245,
+        228
+      ],
+      "oklch": [
+        0.945173,
+        0.037029,
+        158.986
+      ],
+      "inSRGB": true
+    },
+    "color.success.200": {
+      "hex": "#9FE6BF",
+      "rgb": [
+        159,
+        230,
+        191
+      ],
+      "oklch": [
+        0.867294,
+        0.08958,
+        159.762
+      ],
+      "inSRGB": true
+    },
+    "color.success.300": {
+      "hex": "#61D69D",
+      "rgb": [
+        97,
+        214,
+        157
+      ],
+      "oklch": [
+        0.793367,
+        0.135172,
+        159.767
+      ],
+      "inSRGB": true
+    },
+    "color.success.400": {
+      "hex": "#3FBB81",
+      "rgb": [
+        63,
+        187,
+        129
+      ],
+      "oklch": [
+        0.708904,
+        0.139053,
+        159.044
+      ],
+      "inSRGB": true
+    },
+    "color.success.500": {
+      "hex": "#2CA16B",
+      "rgb": [
+        44,
+        161,
+        107
+      ],
+      "oklch": [
+        0.631487,
+        0.131182,
+        158.437
+      ],
+      "inSRGB": true
+    },
+    "color.success.600": {
+      "hex": "#158856",
+      "rgb": [
+        21,
+        136,
+        86
+      ],
+      "oklch": [
+        0.554609,
+        0.123839,
+        157.942
+      ],
+      "inSRGB": true
+    },
+    "color.success.700": {
+      "hex": "#146C43",
+      "rgb": [
+        20,
+        108,
+        67
+      ],
+      "oklch": [
+        0.471005,
+        0.103807,
+        157.226
+      ],
+      "inSRGB": true
+    },
+    "color.success.800": {
+      "hex": "#125032",
+      "rgb": [
+        18,
+        80,
+        50
+      ],
+      "oklch": [
+        0.384106,
+        0.080486,
+        157.485
+      ],
+      "inSRGB": true
+    },
+    "color.success.900": {
+      "hex": "#113723",
+      "rgb": [
+        17,
+        55,
+        35
+      ],
+      "oklch": [
+        0.303104,
+        0.056661,
+        157.306
+      ],
+      "inSRGB": true
+    },
+    "color.success.950": {
+      "hex": "#102318",
+      "rgb": [
+        16,
+        35,
+        24
+      ],
+      "oklch": [
+        0.235824,
+        0.033058,
+        157.245
+      ],
+      "inSRGB": true
+    },
+    "color.warning.50": {
+      "hex": "#F8F5E9",
+      "rgb": [
+        248,
+        245,
+        233
+      ],
+      "oklch": [
+        0.969203,
+        0.016159,
+        95.224
+      ],
+      "inSRGB": true
+    },
+    "color.warning.100": {
+      "hex": "#F4EDD2",
+      "rgb": [
+        244,
+        237,
+        210
+      ],
+      "oklch": [
+        0.944531,
+        0.036285,
+        95.02
+      ],
+      "inSRGB": true
+    },
+    "color.warning.200": {
+      "hex": "#F4E094",
+      "rgb": [
+        244,
+        224,
+        148
+      ],
+      "oklch": [
+        0.906078,
+        0.097824,
+        95.141
+      ],
+      "inSRGB": true
+    },
+    "color.warning.300": {
+      "hex": "#F2D253",
+      "rgb": [
+        242,
+        210,
+        83
+      ],
+      "oklch": [
+        0.86806,
+        0.147015,
+        94.921
+      ],
+      "inSRGB": true
+    },
+    "color.warning.400": {
+      "hex": "#D4B22A",
+      "rgb": [
+        212,
+        178,
+        42
+      ],
+      "oklch": [
+        0.771837,
+        0.147226,
+        93.803
+      ],
+      "inSRGB": true
+    },
+    "color.warning.500": {
+      "hex": "#B79611",
+      "rgb": [
+        183,
+        150,
+        17
+      ],
+      "oklch": [
+        0.683787,
+        0.136513,
+        92.601
+      ],
+      "inSRGB": true
+    },
+    "color.warning.600": {
+      "hex": "#997B00",
+      "rgb": [
+        153,
+        123,
+        0
+      ],
+      "oklch": [
+        0.594459,
+        0.121567,
+        91.623
+      ],
+      "inSRGB": true
+    },
+    "color.warning.700": {
+      "hex": "#796000",
+      "rgb": [
+        121,
+        96,
+        0
+      ],
+      "oklch": [
+        0.499778,
+        0.102165,
+        90.935
+      ],
+      "inSRGB": true
+    },
+    "color.warning.800": {
+      "hex": "#534100",
+      "rgb": [
+        83,
+        65,
+        0
+      ],
+      "oklch": [
+        0.38358,
+        0.07841,
+        90.89
+      ],
+      "inSRGB": true
+    },
+    "color.warning.900": {
+      "hex": "#392D06",
+      "rgb": [
+        57,
+        45,
+        6
+      ],
+      "oklch": [
+        0.302483,
+        0.056265,
+        90.953
+      ],
+      "inSRGB": true
+    },
+    "color.warning.950": {
+      "hex": "#241E0B",
+      "rgb": [
+        36,
+        30,
+        11
+      ],
+      "oklch": [
+        0.236716,
+        0.033036,
+        92.222
+      ],
+      "inSRGB": true
+    },
+    "color.error.50": {
+      "hex": "#FFF1F3",
+      "rgb": [
+        255,
+        241,
+        243
+      ],
+      "oklch": [
+        0.969687,
+        0.015314,
+        7.481
+      ],
+      "inSRGB": true
+    },
+    "color.error.100": {
+      "hex": "#FFE5E9",
+      "rgb": [
+        255,
+        229,
+        233
+      ],
+      "oklch": [
+        0.944084,
+        0.028943,
+        7.101
+      ],
+      "inSRGB": true
+    },
+    "color.error.200": {
+      "hex": "#FFB8C5",
+      "rgb": [
+        255,
+        184,
+        197
+      ],
+      "oklch": [
+        0.851972,
+        0.083692,
+        6.88
+      ],
+      "inSRGB": true
+    },
+    "color.error.300": {
+      "hex": "#FF87A1",
+      "rgb": [
+        255,
+        135,
+        161
+      ],
+      "oklch": [
+        0.762578,
+        0.147134,
+        7.414
+      ],
+      "inSRGB": true
+    },
+    "color.error.400": {
+      "hex": "#F16A88",
+      "rgb": [
+        241,
+        106,
+        136
+      ],
+      "oklch": [
+        0.696594,
+        0.16769,
+        8.697
+      ],
+      "inSRGB": true
+    },
+    "color.error.500": {
+      "hex": "#DF5373",
+      "rgb": [
+        223,
+        83,
+        115
+      ],
+      "oklch": [
+        0.636066,
+        0.175421,
+        9.708
+      ],
+      "inSRGB": true
+    },
+    "color.error.600": {
+      "hex": "#CC3A5D",
+      "rgb": [
+        204,
+        58,
+        93
+      ],
+      "oklch": [
+        0.573492,
+        0.182469,
+        11.132
+      ],
+      "inSRGB": true
+    },
+    "color.error.700": {
+      "hex": "#B42449",
+      "rgb": [
+        180,
+        36,
+        73
+      ],
+      "oklch": [
+        0.508393,
+        0.178678,
+        12.324
+      ],
+      "inSRGB": true
+    },
+    "color.error.800": {
+      "hex": "#7C122F",
+      "rgb": [
+        124,
+        18,
+        47
+      ],
+      "oklch": [
+        0.384312,
+        0.138927,
+        12.133
+      ],
+      "inSRGB": true
+    },
+    "color.error.900": {
+      "hex": "#551121",
+      "rgb": [
+        85,
+        17,
+        33
+      ],
+      "oklch": [
+        0.302737,
+        0.098856,
+        11.931
+      ],
+      "inSRGB": true
+    },
+    "color.error.950": {
+      "hex": "#341117",
+      "rgb": [
+        52,
+        17,
+        23
+      ],
+      "oklch": [
+        0.235624,
+        0.056674,
+        11.949
+      ],
+      "inSRGB": true
+    },
+    "color.info.50": {
+      "hex": "#EFF6FF",
+      "rgb": [
+        239,
+        246,
+        255
+      ],
+      "oklch": [
+        0.97048,
+        0.014182,
+        254.604
+      ],
+      "inSRGB": true
+    },
+    "color.info.100": {
+      "hex": "#E1EEFF",
+      "rgb": [
+        225,
+        238,
+        255
+      ],
+      "oklch": [
+        0.944485,
+        0.026886,
+        255.09
+      ],
+      "inSRGB": true
+    },
+    "color.info.200": {
+      "hex": "#B3D6FF",
+      "rgb": [
+        179,
+        214,
+        255
+      ],
+      "oklch": [
+        0.864625,
+        0.068341,
+        252.616
+      ],
+      "inSRGB": true
+    },
+    "color.info.300": {
+      "hex": "#86BDFF",
+      "rgb": [
+        134,
+        189,
+        255
+      ],
+      "oklch": [
+        0.785865,
+        0.110972,
+        253.575
+      ],
+      "inSRGB": true
+    },
+    "color.info.400": {
+      "hex": "#64A3EE",
+      "rgb": [
+        100,
+        163,
+        238
+      ],
+      "oklch": [
+        0.705024,
+        0.128519,
+        253.757
+      ],
+      "inSRGB": true
+    },
+    "color.info.500": {
+      "hex": "#4A8BD8",
+      "rgb": [
+        74,
+        139,
+        216
+      ],
+      "oklch": [
+        0.629346,
+        0.134512,
+        254.034
+      ],
+      "inSRGB": true
+    },
+    "color.info.600": {
+      "hex": "#2F73C2",
+      "rgb": [
+        47,
+        115,
+        194
+      ],
+      "oklch": [
+        0.552665,
+        0.140678,
+        254.386
+      ],
+      "inSRGB": true
+    },
+    "color.info.700": {
+      "hex": "#195BA4",
+      "rgb": [
+        25,
+        91,
+        164
+      ],
+      "oklch": [
+        0.471614,
+        0.134101,
+        254.434
+      ],
+      "inSRGB": true
+    },
+    "color.info.800": {
+      "hex": "#14447A",
+      "rgb": [
+        20,
+        68,
+        122
+      ],
+      "oklch": [
+        0.385781,
+        0.104818,
+        254.302
+      ],
+      "inSRGB": true
+    },
+    "color.info.900": {
+      "hex": "#112F53",
+      "rgb": [
+        17,
+        47,
+        83
+      ],
+      "oklch": [
+        0.303477,
+        0.074378,
+        254.737
+      ],
+      "inSRGB": true
+    },
+    "color.info.950": {
+      "hex": "#0F1F32",
+      "rgb": [
+        15,
+        31,
+        50
+      ],
+      "oklch": [
+        0.235762,
+        0.042845,
+        253.7
+      ],
+      "inSRGB": true
+    },
+    "color.running.50": {
+      "hex": "#F5F3FF",
+      "rgb": [
+        245,
+        243,
+        255
+      ],
+      "oklch": [
+        0.969143,
+        0.016059,
+        293.756
+      ],
+      "inSRGB": true
+    },
+    "color.running.100": {
+      "hex": "#EDEAFF",
+      "rgb": [
+        237,
+        234,
+        255
+      ],
+      "oklch": [
+        0.945592,
+        0.028276,
+        292.413
+      ],
+      "inSRGB": true
+    },
+    "color.running.200": {
+      "hex": "#D3C8FF",
+      "rgb": [
+        211,
+        200,
+        255
+      ],
+      "oklch": [
+        0.859949,
+        0.076367,
+        293.903
+      ],
+      "inSRGB": true
+    },
+    "color.running.300": {
+      "hex": "#BBA6FF",
+      "rgb": [
+        187,
+        166,
+        255
+      ],
+      "oklch": [
+        0.776831,
+        0.126226,
+        294.104
+      ],
+      "inSRGB": true
+    },
+    "color.running.400": {
+      "hex": "#A18AF2",
+      "rgb": [
+        161,
+        138,
+        242
+      ],
+      "oklch": [
+        0.697731,
+        0.149799,
+        292.238
+      ],
+      "inSRGB": true
+    },
+    "color.running.500": {
+      "hex": "#8973E0",
+      "rgb": [
+        137,
+        115,
+        224
+      ],
+      "oklch": [
+        0.626054,
+        0.159524,
+        290.309
+      ],
+      "inSRGB": true
+    },
+    "color.running.600": {
+      "hex": "#715BCE",
+      "rgb": [
+        113,
+        91,
+        206
+      ],
+      "oklch": [
+        0.551969,
+        0.170694,
+        288.305
+      ],
+      "inSRGB": true
+    },
+    "color.running.700": {
+      "hex": "#5944B5",
+      "rgb": [
+        89,
+        68,
+        181
+      ],
+      "oklch": [
+        0.473995,
+        0.170848,
+        286.454
+      ],
+      "inSRGB": true
+    },
+    "color.running.800": {
+      "hex": "#413386",
+      "rgb": [
+        65,
+        51,
+        134
+      ],
+      "oklch": [
+        0.385772,
+        0.133044,
+        286.086
+      ],
+      "inSRGB": true
+    },
+    "color.running.900": {
+      "hex": "#2D245B",
+      "rgb": [
+        45,
+        36,
+        91
+      ],
+      "oklch": [
+        0.303648,
+        0.094741,
+        286.839
+      ],
+      "inSRGB": true
+    },
+    "color.running.950": {
+      "hex": "#1D1A37",
+      "rgb": [
+        29,
+        26,
+        55
+      ],
+      "oklch": [
+        0.237769,
+        0.054411,
+        286.211
+      ],
+      "inSRGB": true
+    }
+  },
+  "resolved": {
+    "light": {
+      "brand.primary": "#C34718",
+      "brand.accent": "#FFAD69",
+      "brand.onPrimary": "#FFFFFF",
+      "brand.surface": "#FFF1E7",
+      "brand.graphite": "#17181C",
+      "brand.white": "#FFFFFF",
+      "brand.black": "#000000",
+      "brand.warmLight": "#FFF1E7",
+      "brand.warmGray": "#FAF9F7",
+      "brand.mark": "#C34718",
+      "brand.gradientStart": "#9F3817",
+      "brand.gradientEnd": "#E55F0D",
+      "surface.canvas": "#FFFFFF",
+      "surface.panel": "#F7F7F9",
+      "surface.elevated": "#FFFFFF",
+      "surface.overlay": "#FFFFFF",
+      "surface.selected": "#FFF1E7",
+      "surface.hover": "#EDEEF1",
+      "surface.pressed": "#DDDFE4",
+      "surface.code": "#FAFAFB",
+      "surface.tooltip": "#17181C",
+      "surface.scrim": "#000000",
+      "text.primary": "#101115",
+      "text.secondary": "#393E49",
+      "text.muted": "#565B68",
+      "text.disabled": "#747885",
+      "text.inverse": "#FFFFFF",
+      "text.onTooltip": "#FFFFFF",
+      "text.selected": "#7A2C16",
+      "text.link": "#9F3817",
+      "border.default": "#DDDFE4",
+      "border.subtle": "#EDEEF1",
+      "border.strong": "#747885",
+      "border.focus": "#C34718",
+      "border.selected": "#C34718",
+      "action.primary": "#C34718",
+      "action.primaryHover": "#9F3817",
+      "action.primaryPressed": "#7A2C16",
+      "action.onPrimary": "#FFFFFF",
+      "action.secondary": "#FFFFFF",
+      "action.secondaryHover": "#F7F7F9",
+      "action.secondaryPressed": "#EDEEF1",
+      "action.onSecondary": "#17181C",
+      "action.disabled": "#EDEEF1",
+      "action.focusRing": "#C34718",
+      "action.track": "#DDDFE4",
+      "status.success.foreground": "#146C43",
+      "status.success.background": "#ECF9F1",
+      "status.success.border": "#158856",
+      "status.warning.foreground": "#796000",
+      "status.warning.background": "#F8F5E9",
+      "status.warning.border": "#997B00",
+      "status.error.foreground": "#B42449",
+      "status.error.background": "#FFF1F3",
+      "status.error.border": "#CC3A5D",
+      "status.info.foreground": "#195BA4",
+      "status.info.background": "#EFF6FF",
+      "status.info.border": "#2F73C2",
+      "status.running.foreground": "#5944B5",
+      "status.running.background": "#F5F3FF",
+      "status.running.border": "#715BCE",
+      "component.primaryButton.background": "#C34718",
+      "component.primaryButton.hover": "#9F3817",
+      "component.primaryButton.pressed": "#7A2C16",
+      "component.primaryButton.text": "#FFFFFF",
+      "component.primaryButton.disabledBackground": "#EDEEF1",
+      "component.primaryButton.disabledText": "#747885",
+      "component.primaryButton.focus": "#C34718",
+      "component.secondaryButton.background": "#FFFFFF",
+      "component.secondaryButton.hover": "#F7F7F9",
+      "component.secondaryButton.pressed": "#EDEEF1",
+      "component.secondaryButton.text": "#17181C",
+      "component.secondaryButton.border": "#747885",
+      "component.secondaryButton.disabledBackground": "#EDEEF1",
+      "component.secondaryButton.disabledText": "#747885",
+      "component.secondaryButton.focus": "#C34718",
+      "component.input.background": "#FFFFFF",
+      "component.input.text": "#101115",
+      "component.input.placeholder": "#565B68",
+      "component.input.border": "#747885",
+      "component.input.hover": "#393E49",
+      "component.input.error": "#B42449",
+      "component.input.disabledBackground": "#EDEEF1",
+      "component.input.disabledText": "#747885",
+      "component.input.focus": "#C34718",
+      "component.navigationItem.background": "#F7F7F9",
+      "component.navigationItem.text": "#393E49",
+      "component.navigationItem.hover": "#EDEEF1",
+      "component.navigationItem.selected": "#FFF1E7",
+      "component.navigationItem.selectedText": "#7A2C16",
+      "component.navigationItem.indicator": "#C34718",
+      "component.navigationItem.focus": "#C34718",
+      "component.tab.text": "#565B68",
+      "component.tab.active": "#9F3817",
+      "component.tab.indicator": "#C34718",
+      "component.tab.hover": "#EDEEF1",
+      "component.tab.focus": "#C34718",
+      "component.agentCard.background": "#FFFFFF",
+      "component.agentCard.border": "#DDDFE4",
+      "component.agentCard.selected": "#FFF1E7",
+      "component.agentCard.indicator": "#C34718",
+      "component.agentCard.title": "#101115",
+      "component.agentCard.detail": "#565B68",
+      "component.agentCard.running": "#5944B5",
+      "component.agentCard.focus": "#C34718",
+      "component.taskCard.background": "#FFFFFF",
+      "component.taskCard.border": "#DDDFE4",
+      "component.taskCard.title": "#101115",
+      "component.taskCard.detail": "#393E49",
+      "component.taskCard.selected": "#FFF1E7",
+      "component.taskCard.indicator": "#C34718",
+      "component.taskCard.focus": "#C34718",
+      "component.statusBadge.success.foreground": "#146C43",
+      "component.statusBadge.success.background": "#ECF9F1",
+      "component.statusBadge.success.border": "#158856",
+      "component.statusBadge.warning.foreground": "#796000",
+      "component.statusBadge.warning.background": "#F8F5E9",
+      "component.statusBadge.warning.border": "#997B00",
+      "component.statusBadge.error.foreground": "#B42449",
+      "component.statusBadge.error.background": "#FFF1F3",
+      "component.statusBadge.error.border": "#CC3A5D",
+      "component.statusBadge.info.foreground": "#195BA4",
+      "component.statusBadge.info.background": "#EFF6FF",
+      "component.statusBadge.info.border": "#2F73C2",
+      "component.statusBadge.running.foreground": "#5944B5",
+      "component.statusBadge.running.background": "#F5F3FF",
+      "component.statusBadge.running.border": "#715BCE",
+      "component.tooltip.background": "#17181C",
+      "component.tooltip.text": "#FFFFFF",
+      "component.dialog.background": "#FFFFFF",
+      "component.dialog.title": "#101115",
+      "component.dialog.body": "#393E49",
+      "component.dialog.border": "#DDDFE4",
+      "component.dialog.scrim": "#000000",
+      "component.progressIndicator.track": "#DDDFE4",
+      "component.progressIndicator.value": "#C34718",
+      "component.progressIndicator.label": "#393E49",
+      "component.selectionHighlight.background": "#FFF1E7",
+      "component.selectionHighlight.text": "#7A2C16",
+      "component.selectionHighlight.edge": "#C34718"
+    },
+    "dark": {
+      "brand.primary": "#C34718",
+      "brand.accent": "#FFAD69",
+      "brand.onPrimary": "#FFFFFF",
+      "brand.surface": "#2E140D",
+      "brand.graphite": "#17181C",
+      "brand.white": "#FFFFFF",
+      "brand.black": "#000000",
+      "brand.warmLight": "#FFF1E7",
+      "brand.warmGray": "#FAF9F7",
+      "brand.mark": "#FFAD69",
+      "brand.gradientStart": "#9F3817",
+      "brand.gradientEnd": "#E55F0D",
+      "surface.canvas": "#17181C",
+      "surface.panel": "#101115",
+      "surface.elevated": "#1E2025",
+      "surface.overlay": "#282A32",
+      "surface.selected": "#282A32",
+      "surface.hover": "#282A32",
+      "surface.pressed": "#393E49",
+      "surface.code": "#101115",
+      "surface.tooltip": "#F7F7F9",
+      "surface.scrim": "#000000",
+      "text.primary": "#F7F7F9",
+      "text.secondary": "#DDDFE4",
+      "text.muted": "#A1A5B0",
+      "text.disabled": "#747885",
+      "text.inverse": "#101115",
+      "text.onTooltip": "#17181C",
+      "text.selected": "#FFC79A",
+      "text.link": "#FFAD69",
+      "border.default": "#393E49",
+      "border.subtle": "#282A32",
+      "border.strong": "#A1A5B0",
+      "border.focus": "#FFAD69",
+      "border.selected": "#FFAD69",
+      "action.primary": "#FFAD69",
+      "action.primaryHover": "#FFC79A",
+      "action.primaryPressed": "#F7883E",
+      "action.onPrimary": "#101115",
+      "action.secondary": "#1E2025",
+      "action.secondaryHover": "#282A32",
+      "action.secondaryPressed": "#393E49",
+      "action.onSecondary": "#F7F7F9",
+      "action.disabled": "#282A32",
+      "action.focusRing": "#FFAD69",
+      "action.track": "#393E49",
+      "status.success.foreground": "#61D69D",
+      "status.success.background": "#102318",
+      "status.success.border": "#3FBB81",
+      "status.warning.foreground": "#F2D253",
+      "status.warning.background": "#241E0B",
+      "status.warning.border": "#D4B22A",
+      "status.error.foreground": "#FF87A1",
+      "status.error.background": "#341117",
+      "status.error.border": "#F16A88",
+      "status.info.foreground": "#86BDFF",
+      "status.info.background": "#0F1F32",
+      "status.info.border": "#64A3EE",
+      "status.running.foreground": "#BBA6FF",
+      "status.running.background": "#1D1A37",
+      "status.running.border": "#A18AF2",
+      "component.primaryButton.background": "#FFAD69",
+      "component.primaryButton.hover": "#FFC79A",
+      "component.primaryButton.pressed": "#F7883E",
+      "component.primaryButton.text": "#101115",
+      "component.primaryButton.disabledBackground": "#282A32",
+      "component.primaryButton.disabledText": "#747885",
+      "component.primaryButton.focus": "#FFAD69",
+      "component.secondaryButton.background": "#1E2025",
+      "component.secondaryButton.hover": "#282A32",
+      "component.secondaryButton.pressed": "#393E49",
+      "component.secondaryButton.text": "#F7F7F9",
+      "component.secondaryButton.border": "#A1A5B0",
+      "component.secondaryButton.disabledBackground": "#282A32",
+      "component.secondaryButton.disabledText": "#747885",
+      "component.secondaryButton.focus": "#FFAD69",
+      "component.input.background": "#1E2025",
+      "component.input.text": "#F7F7F9",
+      "component.input.placeholder": "#A1A5B0",
+      "component.input.border": "#A1A5B0",
+      "component.input.hover": "#DDDFE4",
+      "component.input.error": "#FF87A1",
+      "component.input.disabledBackground": "#282A32",
+      "component.input.disabledText": "#747885",
+      "component.input.focus": "#FFAD69",
+      "component.navigationItem.background": "#101115",
+      "component.navigationItem.text": "#DDDFE4",
+      "component.navigationItem.hover": "#282A32",
+      "component.navigationItem.selected": "#282A32",
+      "component.navigationItem.selectedText": "#FFC79A",
+      "component.navigationItem.indicator": "#FFAD69",
+      "component.navigationItem.focus": "#FFAD69",
+      "component.tab.text": "#A1A5B0",
+      "component.tab.active": "#FFAD69",
+      "component.tab.indicator": "#FFAD69",
+      "component.tab.hover": "#282A32",
+      "component.tab.focus": "#FFAD69",
+      "component.agentCard.background": "#1E2025",
+      "component.agentCard.border": "#393E49",
+      "component.agentCard.selected": "#282A32",
+      "component.agentCard.indicator": "#FFAD69",
+      "component.agentCard.title": "#F7F7F9",
+      "component.agentCard.detail": "#A1A5B0",
+      "component.agentCard.running": "#BBA6FF",
+      "component.agentCard.focus": "#FFAD69",
+      "component.taskCard.background": "#17181C",
+      "component.taskCard.border": "#393E49",
+      "component.taskCard.title": "#F7F7F9",
+      "component.taskCard.detail": "#DDDFE4",
+      "component.taskCard.selected": "#282A32",
+      "component.taskCard.indicator": "#FFAD69",
+      "component.taskCard.focus": "#FFAD69",
+      "component.statusBadge.success.foreground": "#61D69D",
+      "component.statusBadge.success.background": "#102318",
+      "component.statusBadge.success.border": "#3FBB81",
+      "component.statusBadge.warning.foreground": "#F2D253",
+      "component.statusBadge.warning.background": "#241E0B",
+      "component.statusBadge.warning.border": "#D4B22A",
+      "component.statusBadge.error.foreground": "#FF87A1",
+      "component.statusBadge.error.background": "#341117",
+      "component.statusBadge.error.border": "#F16A88",
+      "component.statusBadge.info.foreground": "#86BDFF",
+      "component.statusBadge.info.background": "#0F1F32",
+      "component.statusBadge.info.border": "#64A3EE",
+      "component.statusBadge.running.foreground": "#BBA6FF",
+      "component.statusBadge.running.background": "#1D1A37",
+      "component.statusBadge.running.border": "#A18AF2",
+      "component.tooltip.background": "#F7F7F9",
+      "component.tooltip.text": "#17181C",
+      "component.dialog.background": "#282A32",
+      "component.dialog.title": "#F7F7F9",
+      "component.dialog.body": "#DDDFE4",
+      "component.dialog.border": "#393E49",
+      "component.dialog.scrim": "#000000",
+      "component.progressIndicator.track": "#393E49",
+      "component.progressIndicator.value": "#FFAD69",
+      "component.progressIndicator.label": "#DDDFE4",
+      "component.selectionHighlight.background": "#282A32",
+      "component.selectionHighlight.text": "#FFC79A",
+      "component.selectionHighlight.edge": "#FFAD69"
+    }
+  }
+}

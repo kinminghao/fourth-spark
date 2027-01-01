@@ -1,0 +1,421 @@
+candidate,theme,element,foreground,background,minimum,ratio,pass
+G0,light,New task,#FFFFFF,#C34718,4.5,4.9588,true
+G0,light,New task perimeter,#C34718,#FFFFFF,3,4.9588,true
+G0,light,Download,#FFFFFF,#C34718,4.5,4.9588,true
+G0,light,Hero title,#C34718,#FFFFFF,3,4.9588,true
+G0,light,Headline body,#32333A,#FFFFFF,4.5,12.5730,true
+G0,light,Body,#141418,#FFFFFF,4.5,18.3728,true
+G0,light,Secondary text,#595C66,#FFFFFF,4.5,6.6720,true
+G0,light,Search text,#595C66,#F7F7F9,4.5,6.2358,true
+G0,light,Search border interior,#81838C,#F7F7F9,3,3.5309,true
+G0,light,Search border exterior,#81838C,#FFFFFF,3,3.7779,true
+G0,light,Message prompt,#595C66,#FFFFFF,4.5,6.6720,true
+G0,light,Message field border,#81838C,#FFFFFF,3,3.7779,true
+G0,light,Send icon,#FFFFFF,#C34718,3,4.9588,true
+G0,light,Selected project,#843629,#F8E9E3,4.5,6.9884,true
+G0,light,Selected project edge,#C34718,#F8E9E3,3,4.1928,true
+G0,light,Active tab,#843629,#FFFFFF,4.5,8.2651,true
+G0,light,Tab rule,#C34718,#FFFFFF,3,4.9588,true
+G0,light,Task focus outside,#C34718,#FFFFFF,3,4.9588,true
+G0,light,Task focus inside,#C34718,#FDF8F6,3,4.7071,true
+G0,light,Progress fill,#C34718,#E4E4E8,3,3.9107,true
+G0,light,Task completed,#146C43,#FFFFFF,4.5,6.4500,true
+G0,light,Task running,#5944B5,#FDF8F6,4.5,6.8295,true
+G0,light,Runtime,#595C66,#FDF8F6,4.5,6.3334,true
+G0,light,Changed lines +,#146C43,#FFFFFF,4.5,6.4500,true
+G0,light,Changed lines -,#B42449,#FFFFFF,4.5,6.3845,true
+G0,light,Review border,#81838C,#FFFFFF,3,3.7779,true
+G0,light,Status bar text,#595C66,#F7F7F9,4.5,6.2358,true
+G0,light,Status bar warning,#796000,#F7F7F9,3,5.6300,true
+G0,light,Status bar error,#B42449,#F7F7F9,3,5.9671,true
+G0,light,Success,#146C43,#FFFFFF,4.5,6.4500,true
+G0,light,Warning,#796000,#FFFFFF,4.5,6.0239,true
+G0,light,Error,#B42449,#FFFFFF,4.5,6.3845,true
+G0,light,Info,#195BA4,#FFFFFF,4.5,6.8319,true
+G0,light,Running,#5944B5,#FFFFFF,4.5,7.1946,true
+G0,light,Warning near CTA,#796000,#FFFFFF,4.5,6.0239,true
+G0,dark,New task,#111216,#FFAD69,4.5,10.1907,true
+G0,dark,New task perimeter,#FFAD69,#17181C,3,9.6578,true
+G0,dark,Download,#111216,#FFAD69,4.5,10.1907,true
+G0,dark,Hero title,#FFAD69,#17181C,3,9.6578,true
+G0,dark,Headline body,#D4D6DC,#17181C,4.5,12.2072,true
+G0,dark,Body,#F1F2F5,#17181C,4.5,15.8462,true
+G0,dark,Secondary text,#ADB0BB,#17181C,4.5,8.1974,true
+G0,dark,Search text,#ADB0BB,#111216,4.5,8.6498,true
+G0,dark,Search border interior,#82858F,#111216,3,5.0812,true
+G0,dark,Search border exterior,#82858F,#17181C,3,4.8155,true
+G0,dark,Message prompt,#ADB0BB,#1E2025,4.5,7.5315,true
+G0,dark,Message field border,#82858F,#1E2025,3,4.4243,true
+G0,dark,Send icon,#111216,#FFAD69,3,10.1907,true
+G0,dark,Selected project,#FFAD69,#332A25,4.5,7.6291,true
+G0,dark,Selected project edge,#FFAD69,#332A25,3,7.6291,true
+G0,dark,Active tab,#FFAD69,#17181C,4.5,9.6578,true
+G0,dark,Tab rule,#FFAD69,#17181C,3,9.6578,true
+G0,dark,Task focus outside,#FFAD69,#17181C,3,9.6578,true
+G0,dark,Task focus inside,#FFAD69,#272628,3,8.2010,true
+G0,dark,Progress fill,#FFAD69,#32343B,3,6.7654,true
+G0,dark,Task completed,#61D69D,#1E2025,4.5,9.0132,true
+G0,dark,Task running,#BBA6FF,#272628,4.5,7.1810,true
+G0,dark,Runtime,#ADB0BB,#272628,4.5,6.9609,true
+G0,dark,Changed lines +,#61D69D,#17181C,4.5,9.8101,true
+G0,dark,Changed lines -,#FF87A1,#17181C,4.5,7.7985,true
+G0,dark,Review border,#82858F,#17181C,3,4.8155,true
+G0,dark,Status bar text,#ADB0BB,#111216,4.5,8.6498,true
+G0,dark,Status bar warning,#F2D253,#111216,3,12.5844,true
+G0,dark,Status bar error,#FF87A1,#111216,3,8.2288,true
+G0,dark,Success,#61D69D,#17181C,4.5,9.8101,true
+G0,dark,Warning,#F2D253,#17181C,4.5,11.9263,true
+G0,dark,Error,#FF87A1,#17181C,4.5,7.7985,true
+G0,dark,Info,#86BDFF,#17181C,4.5,9.0693,true
+G0,dark,Running,#BBA6FF,#17181C,4.5,8.4567,true
+G0,dark,Warning near CTA,#F2D253,#17181C,4.5,11.9263,true
+G1,light,New task,#0B0C0E,#D94E20,4.5,4.7159,true
+G1,light,New task perimeter,#D94E20,#FFFFFF,3,4.1494,true
+G1,light,Download,#0B0C0E,#D94E20,4.5,4.7159,true
+G1,light,Hero title,#D94E20,#FFFFFF,3,4.1494,true
+G1,light,Headline body,#32333A,#FFFFFF,4.5,12.5730,true
+G1,light,Body,#141418,#FFFFFF,4.5,18.3728,true
+G1,light,Secondary text,#595C66,#FFFFFF,4.5,6.6720,true
+G1,light,Search text,#595C66,#F7F7F9,4.5,6.2358,true
+G1,light,Search border interior,#81838C,#F7F7F9,3,3.5309,true
+G1,light,Search border exterior,#81838C,#FFFFFF,3,3.7779,true
+G1,light,Message prompt,#595C66,#FFFFFF,4.5,6.6720,true
+G1,light,Message field border,#81838C,#FFFFFF,3,3.7779,true
+G1,light,Send icon,#0B0C0E,#D94E20,3,4.7159,true
+G1,light,Selected project,#923516,#FAEAE4,4.5,6.5454,true
+G1,light,Selected project edge,#D94E20,#FAEAE4,3,3.5476,true
+G1,light,Active tab,#923516,#FFFFFF,4.5,7.6558,true
+G1,light,Tab rule,#D94E20,#FFFFFF,3,4.1494,true
+G1,light,Task focus outside,#D94E20,#FFFFFF,3,4.1494,true
+G1,light,Task focus inside,#D94E20,#FDF8F6,3,3.9388,true
+G1,light,Progress fill,#D94E20,#E4E4E8,3,3.2724,true
+G1,light,Task completed,#146C43,#FFFFFF,4.5,6.4500,true
+G1,light,Task running,#5944B5,#FDF8F6,4.5,6.8295,true
+G1,light,Runtime,#595C66,#FDF8F6,4.5,6.3334,true
+G1,light,Changed lines +,#146C43,#FFFFFF,4.5,6.4500,true
+G1,light,Changed lines -,#B42449,#FFFFFF,4.5,6.3845,true
+G1,light,Review border,#81838C,#FFFFFF,3,3.7779,true
+G1,light,Status bar text,#595C66,#F7F7F9,4.5,6.2358,true
+G1,light,Status bar warning,#796000,#F7F7F9,3,5.6300,true
+G1,light,Status bar error,#B42449,#F7F7F9,3,5.9671,true
+G1,light,Success,#146C43,#FFFFFF,4.5,6.4500,true
+G1,light,Warning,#796000,#FFFFFF,4.5,6.0239,true
+G1,light,Error,#B42449,#FFFFFF,4.5,6.3845,true
+G1,light,Info,#195BA4,#FFFFFF,4.5,6.8319,true
+G1,light,Running,#5944B5,#FFFFFF,4.5,7.1946,true
+G1,light,Warning near CTA,#796000,#FFFFFF,4.5,6.0239,true
+G1,dark,New task,#111216,#FF9368,4.5,8.5792,true
+G1,dark,New task perimeter,#FF9368,#17181C,3,8.1306,true
+G1,dark,Download,#111216,#FF9368,4.5,8.5792,true
+G1,dark,Hero title,#FF9368,#17181C,3,8.1306,true
+G1,dark,Headline body,#D4D6DC,#17181C,4.5,12.2072,true
+G1,dark,Body,#F1F2F5,#17181C,4.5,15.8462,true
+G1,dark,Secondary text,#ADB0BB,#17181C,4.5,8.1974,true
+G1,dark,Search text,#ADB0BB,#111216,4.5,8.6498,true
+G1,dark,Search border interior,#82858F,#111216,3,5.0812,true
+G1,dark,Search border exterior,#82858F,#17181C,3,4.8155,true
+G1,dark,Message prompt,#ADB0BB,#1E2025,4.5,7.5315,true
+G1,dark,Message field border,#82858F,#1E2025,3,4.4243,true
+G1,dark,Send icon,#111216,#FF9368,3,8.5792,true
+G1,dark,Selected project,#FF9368,#332725,4.5,6.6032,true
+G1,dark,Selected project edge,#FF9368,#332725,3,6.6032,true
+G1,dark,Active tab,#FF9368,#17181C,4.5,8.1306,true
+G1,dark,Tab rule,#FF9368,#17181C,3,8.1306,true
+G1,dark,Task focus outside,#FF9368,#17181C,3,8.1306,true
+G1,dark,Task focus inside,#FF9368,#272528,3,6.9672,true
+G1,dark,Progress fill,#FF9368,#32343B,3,5.6956,true
+G1,dark,Task completed,#61D69D,#1E2025,4.5,9.0132,true
+G1,dark,Task running,#BBA6FF,#272528,4.5,7.2466,true
+G1,dark,Runtime,#ADB0BB,#272528,4.5,7.0245,true
+G1,dark,Changed lines +,#61D69D,#17181C,4.5,9.8101,true
+G1,dark,Changed lines -,#FF87A1,#17181C,4.5,7.7985,true
+G1,dark,Review border,#82858F,#17181C,3,4.8155,true
+G1,dark,Status bar text,#ADB0BB,#111216,4.5,8.6498,true
+G1,dark,Status bar warning,#F2D253,#111216,3,12.5844,true
+G1,dark,Status bar error,#FF87A1,#111216,3,8.2288,true
+G1,dark,Success,#61D69D,#17181C,4.5,9.8101,true
+G1,dark,Warning,#F2D253,#17181C,4.5,11.9263,true
+G1,dark,Error,#FF87A1,#17181C,4.5,7.7985,true
+G1,dark,Info,#86BDFF,#17181C,4.5,9.0693,true
+G1,dark,Running,#BBA6FF,#17181C,4.5,8.4567,true
+G1,dark,Warning near CTA,#F2D253,#17181C,4.5,11.9263,true
+G2,light,New task,#0B0C0E,#E66A24,4.5,6.0119,true
+G2,light,New task perimeter,#E66A24,#FFFFFF,3,3.2550,true
+G2,light,Download,#0B0C0E,#E66A24,4.5,6.0119,true
+G2,light,Hero title,#E66A24,#FFFFFF,3,3.2550,true
+G2,light,Headline body,#32333A,#FFFFFF,4.5,12.5730,true
+G2,light,Body,#141418,#FFFFFF,4.5,18.3728,true
+G2,light,Secondary text,#595C66,#FFFFFF,4.5,6.6720,true
+G2,light,Search text,#595C66,#F7F7F9,4.5,6.2358,true
+G2,light,Search border interior,#81838C,#F7F7F9,3,3.5309,true
+G2,light,Search border exterior,#81838C,#FFFFFF,3,3.7779,true
+G2,light,Message prompt,#595C66,#FFFFFF,4.5,6.6720,true
+G2,light,Message field border,#81838C,#FFFFFF,3,3.7779,true
+G2,light,Send icon,#0B0C0E,#E66A24,3,6.0119,true
+G2,light,Selected project,#8C4014,#FCEDE5,4.5,6.4313,true
+G2,light,Selected project edge,#C85B1C,#FCEDE5,3,3.6997,true
+G2,light,Active tab,#8C4014,#FFFFFF,4.5,7.3464,true
+G2,light,Tab rule,#E66A24,#FFFFFF,3,3.2550,true
+G2,light,Task focus outside,#E66A24,#FFFFFF,3,3.2550,true
+G2,light,Task focus inside,#E66A24,#FEF9F6,3,3.1147,true
+G2,light,Progress fill,#C85B1C,#E4E4E8,3,3.3329,true
+G2,light,Task completed,#146C43,#FFFFFF,4.5,6.4500,true
+G2,light,Task running,#5944B5,#FEF9F6,4.5,6.8846,true
+G2,light,Runtime,#595C66,#FEF9F6,4.5,6.3845,true
+G2,light,Changed lines +,#146C43,#FFFFFF,4.5,6.4500,true
+G2,light,Changed lines -,#B42449,#FFFFFF,4.5,6.3845,true
+G2,light,Review border,#81838C,#FFFFFF,3,3.7779,true
+G2,light,Status bar text,#595C66,#F7F7F9,4.5,6.2358,true
+G2,light,Status bar warning,#796000,#F7F7F9,3,5.6300,true
+G2,light,Status bar error,#B42449,#F7F7F9,3,5.9671,true
+G2,light,Success,#146C43,#FFFFFF,4.5,6.4500,true
+G2,light,Warning,#796000,#FFFFFF,4.5,6.0239,true
+G2,light,Error,#B42449,#FFFFFF,4.5,6.3845,true
+G2,light,Info,#195BA4,#FFFFFF,4.5,6.8319,true
+G2,light,Running,#5944B5,#FFFFFF,4.5,7.1946,true
+G2,light,Warning near CTA,#796000,#FFFFFF,4.5,6.0239,true
+G2,dark,New task,#111216,#FFAD68,4.5,10.1871,true
+G2,dark,New task perimeter,#FFAD68,#17181C,3,9.6543,true
+G2,dark,Download,#111216,#FFAD68,4.5,10.1871,true
+G2,dark,Hero title,#FFAD68,#17181C,3,9.6543,true
+G2,dark,Headline body,#D4D6DC,#17181C,4.5,12.2072,true
+G2,dark,Body,#F1F2F5,#17181C,4.5,15.8462,true
+G2,dark,Secondary text,#ADB0BB,#17181C,4.5,8.1974,true
+G2,dark,Search text,#ADB0BB,#111216,4.5,8.6498,true
+G2,dark,Search border interior,#82858F,#111216,3,5.0812,true
+G2,dark,Search border exterior,#82858F,#17181C,3,4.8155,true
+G2,dark,Message prompt,#ADB0BB,#1E2025,4.5,7.5315,true
+G2,dark,Message field border,#82858F,#1E2025,3,4.4243,true
+G2,dark,Send icon,#111216,#FFAD68,3,10.1871,true
+G2,dark,Selected project,#FFAD68,#332A25,4.5,7.6264,true
+G2,dark,Selected project edge,#FFAD68,#332A25,3,7.6264,true
+G2,dark,Active tab,#FFAD68,#17181C,4.5,9.6543,true
+G2,dark,Tab rule,#FFAD68,#17181C,3,9.6543,true
+G2,dark,Task focus outside,#FFAD68,#17181C,3,9.6543,true
+G2,dark,Task focus inside,#FFAD68,#272628,3,8.1980,true
+G2,dark,Progress fill,#FFAD68,#32343B,3,6.7630,true
+G2,dark,Task completed,#61D69D,#1E2025,4.5,9.0132,true
+G2,dark,Task running,#BBA6FF,#272628,4.5,7.1810,true
+G2,dark,Runtime,#ADB0BB,#272628,4.5,6.9609,true
+G2,dark,Changed lines +,#61D69D,#17181C,4.5,9.8101,true
+G2,dark,Changed lines -,#FF87A1,#17181C,4.5,7.7985,true
+G2,dark,Review border,#82858F,#17181C,3,4.8155,true
+G2,dark,Status bar text,#ADB0BB,#111216,4.5,8.6498,true
+G2,dark,Status bar warning,#F2D253,#111216,3,12.5844,true
+G2,dark,Status bar error,#FF87A1,#111216,3,8.2288,true
+G2,dark,Success,#61D69D,#17181C,4.5,9.8101,true
+G2,dark,Warning,#F2D253,#17181C,4.5,11.9263,true
+G2,dark,Error,#FF87A1,#17181C,4.5,7.7985,true
+G2,dark,Info,#86BDFF,#17181C,4.5,9.0693,true
+G2,dark,Running,#BBA6FF,#17181C,4.5,8.4567,true
+G2,dark,Warning near CTA,#F2D253,#17181C,4.5,11.9263,true
+G3,light,New task,#FFFFFF,#B85C38,4.5,4.5395,true
+G3,light,New task perimeter,#B85C38,#FFFFFF,3,4.5395,true
+G3,light,Download,#FFFFFF,#B85C38,4.5,4.5395,true
+G3,light,Hero title,#B85C38,#FFFFFF,3,4.5395,true
+G3,light,Headline body,#32333A,#FFFFFF,4.5,12.5730,true
+G3,light,Body,#141418,#FFFFFF,4.5,18.3728,true
+G3,light,Secondary text,#595C66,#FFFFFF,4.5,6.6720,true
+G3,light,Search text,#595C66,#F7F7F9,4.5,6.2358,true
+G3,light,Search border interior,#81838C,#F7F7F9,3,3.5309,true
+G3,light,Search border exterior,#81838C,#FFFFFF,3,3.7779,true
+G3,light,Message prompt,#595C66,#FFFFFF,4.5,6.6720,true
+G3,light,Message field border,#81838C,#FFFFFF,3,3.7779,true
+G3,light,Send icon,#FFFFFF,#B85C38,3,4.5395,true
+G3,light,Selected project,#7D402A,#F6EBE7,4.5,6.8046,true
+G3,light,Selected project edge,#B85C38,#F6EBE7,3,3.8815,true
+G3,light,Active tab,#7D402A,#FFFFFF,4.5,7.9582,true
+G3,light,Tab rule,#B85C38,#FFFFFF,3,4.5395,true
+G3,light,Task focus outside,#B85C38,#FFFFFF,3,4.5395,true
+G3,light,Task focus inside,#B85C38,#FCF8F7,3,4.3037,true
+G3,light,Progress fill,#B85C38,#E4E4E8,3,3.5800,true
+G3,light,Task completed,#146C43,#FFFFFF,4.5,6.4500,true
+G3,light,Task running,#5944B5,#FCF8F7,4.5,6.8209,true
+G3,light,Runtime,#595C66,#FCF8F7,4.5,6.3254,true
+G3,light,Changed lines +,#146C43,#FFFFFF,4.5,6.4500,true
+G3,light,Changed lines -,#B42449,#FFFFFF,4.5,6.3845,true
+G3,light,Review border,#81838C,#FFFFFF,3,3.7779,true
+G3,light,Status bar text,#595C66,#F7F7F9,4.5,6.2358,true
+G3,light,Status bar warning,#796000,#F7F7F9,3,5.6300,true
+G3,light,Status bar error,#B42449,#F7F7F9,3,5.9671,true
+G3,light,Success,#146C43,#FFFFFF,4.5,6.4500,true
+G3,light,Warning,#796000,#FFFFFF,4.5,6.0239,true
+G3,light,Error,#B42449,#FFFFFF,4.5,6.3845,true
+G3,light,Info,#195BA4,#FFFFFF,4.5,6.8319,true
+G3,light,Running,#5944B5,#FFFFFF,4.5,7.1946,true
+G3,light,Warning near CTA,#796000,#FFFFFF,4.5,6.0239,true
+G3,dark,New task,#111216,#E7A184,4.5,8.7606,true
+G3,dark,New task perimeter,#E7A184,#17181C,3,8.3025,true
+G3,dark,Download,#111216,#E7A184,4.5,8.7606,true
+G3,dark,Hero title,#E7A184,#17181C,3,8.3025,true
+G3,dark,Headline body,#D4D6DC,#17181C,4.5,12.2072,true
+G3,dark,Body,#F1F2F5,#17181C,4.5,15.8462,true
+G3,dark,Secondary text,#ADB0BB,#17181C,4.5,8.1974,true
+G3,dark,Search text,#ADB0BB,#111216,4.5,8.6498,true
+G3,dark,Search border interior,#82858F,#111216,3,5.0812,true
+G3,dark,Search border exterior,#82858F,#17181C,3,4.8155,true
+G3,dark,Message prompt,#ADB0BB,#1E2025,4.5,7.5315,true
+G3,dark,Message field border,#82858F,#1E2025,3,4.4243,true
+G3,dark,Send icon,#111216,#E7A184,3,8.7606,true
+G3,dark,Selected project,#E7A184,#302828,4.5,6.7329,true
+G3,dark,Selected project edge,#E7A184,#302828,3,6.7329,true
+G3,dark,Active tab,#E7A184,#17181C,4.5,8.3025,true
+G3,dark,Tab rule,#E7A184,#17181C,3,8.3025,true
+G3,dark,Task focus outside,#E7A184,#17181C,3,8.3025,true
+G3,dark,Task focus inside,#E7A184,#262529,3,7.1273,true
+G3,dark,Progress fill,#E7A184,#32343B,3,5.8160,true
+G3,dark,Task completed,#61D69D,#1E2025,4.5,9.0132,true
+G3,dark,Task running,#BBA6FF,#262529,4.5,7.2596,true
+G3,dark,Runtime,#ADB0BB,#262529,4.5,7.0371,true
+G3,dark,Changed lines +,#61D69D,#17181C,4.5,9.8101,true
+G3,dark,Changed lines -,#FF87A1,#17181C,4.5,7.7985,true
+G3,dark,Review border,#82858F,#17181C,3,4.8155,true
+G3,dark,Status bar text,#ADB0BB,#111216,4.5,8.6498,true
+G3,dark,Status bar warning,#F2D253,#111216,3,12.5844,true
+G3,dark,Status bar error,#FF87A1,#111216,3,8.2288,true
+G3,dark,Success,#61D69D,#17181C,4.5,9.8101,true
+G3,dark,Warning,#F2D253,#17181C,4.5,11.9263,true
+G3,dark,Error,#FF87A1,#17181C,4.5,7.7985,true
+G3,dark,Info,#86BDFF,#17181C,4.5,9.0693,true
+G3,dark,Running,#BBA6FF,#17181C,4.5,8.4567,true
+G3,dark,Warning near CTA,#F2D253,#17181C,4.5,11.9263,true
+G4,light,New task,#0B0C0E,#C97916,4.5,5.8053,true
+G4,light,New task perimeter,#C97916,#FFFFFF,3,3.3708,true
+G4,light,Download,#0B0C0E,#C97916,4.5,5.8053,true
+G4,light,Hero title,#C97916,#FFFFFF,3,3.3708,true
+G4,light,Headline body,#32333A,#FFFFFF,4.5,12.5730,true
+G4,light,Body,#141418,#FFFFFF,4.5,18.3728,true
+G4,light,Secondary text,#595C66,#FFFFFF,4.5,6.6720,true
+G4,light,Search text,#595C66,#F7F7F9,4.5,6.2358,true
+G4,light,Search border interior,#81838C,#F7F7F9,3,3.5309,true
+G4,light,Search border exterior,#81838C,#FFFFFF,3,3.7779,true
+G4,light,Message prompt,#595C66,#FFFFFF,4.5,6.6720,true
+G4,light,Message field border,#81838C,#FFFFFF,3,3.7779,true
+G4,light,Send icon,#0B0C0E,#C97916,3,5.8053,true
+G4,light,Selected project,#794305,#F9EFE3,4.5,7.0601,true
+G4,light,Selected project edge,#B2690C,#F9EFE3,3,3.7577,true
+G4,light,Active tab,#794305,#FFFFFF,4.5,8.0213,true
+G4,light,Tab rule,#C97916,#FFFFFF,3,3.3708,true
+G4,light,Task focus outside,#C97916,#FFFFFF,3,3.3708,true
+G4,light,Task focus inside,#C97916,#FDFAF6,3,3.2394,true
+G4,light,Progress fill,#B2690C,#E4E4E8,3,3.3669,true
+G4,light,Task completed,#146C43,#FFFFFF,4.5,6.4500,true
+G4,light,Task running,#5944B5,#FDFAF6,4.5,6.9142,true
+G4,light,Runtime,#595C66,#FDFAF6,4.5,6.4119,true
+G4,light,Changed lines +,#146C43,#FFFFFF,4.5,6.4500,true
+G4,light,Changed lines -,#B42449,#FFFFFF,4.5,6.3845,true
+G4,light,Review border,#81838C,#FFFFFF,3,3.7779,true
+G4,light,Status bar text,#595C66,#F7F7F9,4.5,6.2358,true
+G4,light,Status bar warning,#796000,#F7F7F9,3,5.6300,true
+G4,light,Status bar error,#B42449,#F7F7F9,3,5.9671,true
+G4,light,Success,#146C43,#FFFFFF,4.5,6.4500,true
+G4,light,Warning,#796000,#FFFFFF,4.5,6.0239,true
+G4,light,Error,#B42449,#FFFFFF,4.5,6.3845,true
+G4,light,Info,#195BA4,#FFFFFF,4.5,6.8319,true
+G4,light,Running,#5944B5,#FFFFFF,4.5,7.1946,true
+G4,light,Warning near CTA,#796000,#FFFFFF,4.5,6.0239,true
+G4,dark,New task,#111216,#F4BC61,4.5,10.8852,true
+G4,dark,New task perimeter,#F4BC61,#17181C,3,10.3159,true
+G4,dark,Download,#111216,#F4BC61,4.5,10.8852,true
+G4,dark,Hero title,#F4BC61,#17181C,3,10.3159,true
+G4,dark,Headline body,#D4D6DC,#17181C,4.5,12.2072,true
+G4,dark,Body,#F1F2F5,#17181C,4.5,15.8462,true
+G4,dark,Secondary text,#ADB0BB,#17181C,4.5,8.1974,true
+G4,dark,Search text,#ADB0BB,#111216,4.5,8.6498,true
+G4,dark,Search border interior,#82858F,#111216,3,5.0812,true
+G4,dark,Search border exterior,#82858F,#17181C,3,4.8155,true
+G4,dark,Message prompt,#ADB0BB,#1E2025,4.5,7.5315,true
+G4,dark,Message field border,#82858F,#1E2025,3,4.4243,true
+G4,dark,Send icon,#111216,#F4BC61,3,10.8852,true
+G4,dark,Selected project,#F4BC61,#322C24,4.5,8.0273,true
+G4,dark,Selected project edge,#F4BC61,#322C24,3,8.0273,true
+G4,dark,Active tab,#F4BC61,#17181C,4.5,10.3159,true
+G4,dark,Tab rule,#F4BC61,#17181C,3,10.3159,true
+G4,dark,Task focus outside,#F4BC61,#17181C,3,10.3159,true
+G4,dark,Task focus inside,#F4BC61,#272627,3,8.7683,true
+G4,dark,Progress fill,#F4BC61,#32343B,3,7.2265,true
+G4,dark,Task completed,#61D69D,#1E2025,4.5,9.0132,true
+G4,dark,Task running,#BBA6FF,#272627,4.5,7.1880,true
+G4,dark,Runtime,#ADB0BB,#272627,4.5,6.9676,true
+G4,dark,Changed lines +,#61D69D,#17181C,4.5,9.8101,true
+G4,dark,Changed lines -,#FF87A1,#17181C,4.5,7.7985,true
+G4,dark,Review border,#82858F,#17181C,3,4.8155,true
+G4,dark,Status bar text,#ADB0BB,#111216,4.5,8.6498,true
+G4,dark,Status bar warning,#F2D253,#111216,3,12.5844,true
+G4,dark,Status bar error,#FF87A1,#111216,3,8.2288,true
+G4,dark,Success,#61D69D,#17181C,4.5,9.8101,true
+G4,dark,Warning,#F2D253,#17181C,4.5,11.9263,true
+G4,dark,Error,#FF87A1,#17181C,4.5,7.7985,true
+G4,dark,Info,#86BDFF,#17181C,4.5,9.0693,true
+G4,dark,Running,#BBA6FF,#17181C,4.5,8.4567,true
+G4,dark,Warning near CTA,#F2D253,#17181C,4.5,11.9263,true
+G5,light,New task,#0B0C0E,#E05B43,4.5,5.3552,true
+G5,light,New task perimeter,#E05B43,#FFFFFF,3,3.6541,true
+G5,light,Download,#0B0C0E,#E05B43,4.5,5.3552,true
+G5,light,Hero title,#E05B43,#FFFFFF,3,3.6541,true
+G5,light,Headline body,#32333A,#FFFFFF,4.5,12.5730,true
+G5,light,Body,#141418,#FFFFFF,4.5,18.3728,true
+G5,light,Secondary text,#595C66,#FFFFFF,4.5,6.6720,true
+G5,light,Search text,#595C66,#F7F7F9,4.5,6.2358,true
+G5,light,Search border interior,#81838C,#F7F7F9,3,3.5309,true
+G5,light,Search border exterior,#81838C,#FFFFFF,3,3.7779,true
+G5,light,Message prompt,#595C66,#FFFFFF,4.5,6.6720,true
+G5,light,Message field border,#81838C,#FFFFFF,3,3.7779,true
+G5,light,Send icon,#0B0C0E,#E05B43,3,5.3552,true
+G5,light,Selected project,#963729,#FBEBE8,4.5,6.3125,true
+G5,light,Selected project edge,#CE4E35,#FBEBE8,3,3.8087,true
+G5,light,Active tab,#963729,#FFFFFF,4.5,7.3036,true
+G5,light,Tab rule,#E05B43,#FFFFFF,3,3.6541,true
+G5,light,Task focus outside,#E05B43,#FFFFFF,3,3.6541,true
+G5,light,Task focus inside,#E05B43,#FEF8F7,3,3.4774,true
+G5,light,Progress fill,#CE4E35,#E4E4E8,3,3.4753,true
+G5,light,Task completed,#146C43,#FFFFFF,4.5,6.4500,true
+G5,light,Task running,#5944B5,#FEF8F7,4.5,6.8466,true
+G5,light,Runtime,#595C66,#FEF8F7,4.5,6.3493,true
+G5,light,Changed lines +,#146C43,#FFFFFF,4.5,6.4500,true
+G5,light,Changed lines -,#B42449,#FFFFFF,4.5,6.3845,true
+G5,light,Review border,#81838C,#FFFFFF,3,3.7779,true
+G5,light,Status bar text,#595C66,#F7F7F9,4.5,6.2358,true
+G5,light,Status bar warning,#796000,#F7F7F9,3,5.6300,true
+G5,light,Status bar error,#B42449,#F7F7F9,3,5.9671,true
+G5,light,Success,#146C43,#FFFFFF,4.5,6.4500,true
+G5,light,Warning,#796000,#FFFFFF,4.5,6.0239,true
+G5,light,Error,#B42449,#FFFFFF,4.5,6.3845,true
+G5,light,Info,#195BA4,#FFFFFF,4.5,6.8319,true
+G5,light,Running,#5944B5,#FFFFFF,4.5,7.1946,true
+G5,light,Warning near CTA,#796000,#FFFFFF,4.5,6.0239,true
+G5,dark,New task,#111216,#F69986,4.5,8.7521,true
+G5,dark,New task perimeter,#F69986,#17181C,3,8.2944,true
+G5,dark,Download,#111216,#F69986,4.5,8.7521,true
+G5,dark,Hero title,#F69986,#17181C,3,8.2944,true
+G5,dark,Headline body,#D4D6DC,#17181C,4.5,12.2072,true
+G5,dark,Body,#F1F2F5,#17181C,4.5,15.8462,true
+G5,dark,Secondary text,#ADB0BB,#17181C,4.5,8.1974,true
+G5,dark,Search text,#ADB0BB,#111216,4.5,8.6498,true
+G5,dark,Search border interior,#82858F,#111216,3,5.0812,true
+G5,dark,Search border exterior,#82858F,#17181C,3,4.8155,true
+G5,dark,Message prompt,#ADB0BB,#1E2025,4.5,7.5315,true
+G5,dark,Message field border,#82858F,#1E2025,3,4.4243,true
+G5,dark,Send icon,#111216,#F69986,3,8.7521,true
+G5,dark,Selected project,#F69986,#322729,4.5,6.7355,true
+G5,dark,Selected project edge,#F69986,#322729,3,6.7355,true
+G5,dark,Active tab,#F69986,#17181C,4.5,8.2944,true
+G5,dark,Tab rule,#F69986,#17181C,3,8.2944,true
+G5,dark,Task focus outside,#F69986,#17181C,3,8.2944,true
+G5,dark,Task focus inside,#F69986,#272529,3,7.1004,true
+G5,dark,Progress fill,#F69986,#32343B,3,5.8103,true
+G5,dark,Task completed,#61D69D,#1E2025,4.5,9.0132,true
+G5,dark,Task running,#BBA6FF,#272529,4.5,7.2394,true
+G5,dark,Runtime,#ADB0BB,#272529,4.5,7.0175,true
+G5,dark,Changed lines +,#61D69D,#17181C,4.5,9.8101,true
+G5,dark,Changed lines -,#FF87A1,#17181C,4.5,7.7985,true
+G5,dark,Review border,#82858F,#17181C,3,4.8155,true
+G5,dark,Status bar text,#ADB0BB,#111216,4.5,8.6498,true
+G5,dark,Status bar warning,#F2D253,#111216,3,12.5844,true
+G5,dark,Status bar error,#FF87A1,#111216,3,8.2288,true
+G5,dark,Success,#61D69D,#17181C,4.5,9.8101,true
+G5,dark,Warning,#F2D253,#17181C,4.5,11.9263,true
+G5,dark,Error,#FF87A1,#17181C,4.5,7.7985,true
+G5,dark,Info,#86BDFF,#17181C,4.5,9.0693,true
+G5,dark,Running,#BBA6FF,#17181C,4.5,8.4567,true
+G5,dark,Warning near CTA,#F2D253,#17181C,4.5,11.9263,true

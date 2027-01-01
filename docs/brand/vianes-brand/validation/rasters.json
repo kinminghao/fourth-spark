@@ -1,0 +1,3026 @@
+[
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-12.png",
+    "w": 12,
+    "h": 2,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-24.png",
+    "w": 24,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-32.png",
+    "w": 32,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-48.png",
+    "w": 48,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-64.png",
+    "w": 64,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-96.png",
+    "w": 96,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-128.png",
+    "w": 128,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-256.png",
+    "w": 256,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-512.png",
+    "w": 512,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-black-1024.png",
+    "w": 1024,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-12.png",
+    "w": 12,
+    "h": 2,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-24.png",
+    "w": 24,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-32.png",
+    "w": 32,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-48.png",
+    "w": 48,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-64.png",
+    "w": 64,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-96.png",
+    "w": 96,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-128.png",
+    "w": 128,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-256.png",
+    "w": 256,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-512.png",
+    "w": 512,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dark-1024.png",
+    "w": 1024,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-12.png",
+    "w": 12,
+    "h": 2,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-24.png",
+    "w": 24,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-32.png",
+    "w": 32,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-48.png",
+    "w": 48,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-64.png",
+    "w": 64,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-96.png",
+    "w": 96,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-128.png",
+    "w": 128,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-256.png",
+    "w": 256,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-512.png",
+    "w": 512,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-dark-1024.png",
+    "w": 1024,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-12.png",
+    "w": 12,
+    "h": 2,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-24.png",
+    "w": 24,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-32.png",
+    "w": 32,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-48.png",
+    "w": 48,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-64.png",
+    "w": 64,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-96.png",
+    "w": 96,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-128.png",
+    "w": 128,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-256.png",
+    "w": 256,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-512.png",
+    "w": 512,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-dual-light-1024.png",
+    "w": 1024,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-12.png",
+    "w": 12,
+    "h": 2,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-24.png",
+    "w": 24,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-32.png",
+    "w": 32,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-48.png",
+    "w": 48,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-64.png",
+    "w": 64,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-96.png",
+    "w": 96,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-128.png",
+    "w": 128,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-256.png",
+    "w": 256,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-512.png",
+    "w": 512,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-light-1024.png",
+    "w": 1024,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-12.png",
+    "w": 12,
+    "h": 2,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-24.png",
+    "w": 24,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-32.png",
+    "w": 32,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-48.png",
+    "w": 48,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-64.png",
+    "w": 64,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-96.png",
+    "w": 96,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-128.png",
+    "w": 128,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-256.png",
+    "w": 256,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-512.png",
+    "w": 512,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/horizontal/vianes-horizontal-white-1024.png",
+    "w": 1024,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-12.png",
+    "w": 12,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-accent-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-12.png",
+    "w": 12,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-black-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-12.png",
+    "w": 12,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-dark-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-12.png",
+    "w": 12,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-dual-light-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-12.png",
+    "w": 12,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-gradient-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-12.png",
+    "w": 12,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-primary-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-12.png",
+    "w": 12,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/mark/vianes-mark-white-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-12.png",
+    "w": 12,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-16.png",
+    "w": 16,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-20.png",
+    "w": 20,
+    "h": 5,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-24.png",
+    "w": 24,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-32.png",
+    "w": 32,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-48.png",
+    "w": 48,
+    "h": 13,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-64.png",
+    "w": 64,
+    "h": 17,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-96.png",
+    "w": 96,
+    "h": 26,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-128.png",
+    "w": 128,
+    "h": 34,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-256.png",
+    "w": 256,
+    "h": 68,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-512.png",
+    "w": 512,
+    "h": 137,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-dark-1024.png",
+    "w": 1024,
+    "h": 273,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-12.png",
+    "w": 12,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-16.png",
+    "w": 16,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-20.png",
+    "w": 20,
+    "h": 5,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-24.png",
+    "w": 24,
+    "h": 6,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-32.png",
+    "w": 32,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-48.png",
+    "w": 48,
+    "h": 13,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-64.png",
+    "w": 64,
+    "h": 17,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-96.png",
+    "w": 96,
+    "h": 26,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-128.png",
+    "w": 128,
+    "h": 34,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-256.png",
+    "w": 256,
+    "h": 68,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-512.png",
+    "w": 512,
+    "h": 137,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-horizontal-light-1024.png",
+    "w": 1024,
+    "h": 273,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-12.png",
+    "w": 12,
+    "h": 11,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-16.png",
+    "w": 16,
+    "h": 14,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-20.png",
+    "w": 20,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-24.png",
+    "w": 24,
+    "h": 21,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-32.png",
+    "w": 32,
+    "h": 29,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-48.png",
+    "w": 48,
+    "h": 43,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-64.png",
+    "w": 64,
+    "h": 57,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-96.png",
+    "w": 96,
+    "h": 86,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-128.png",
+    "w": 128,
+    "h": 114,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-256.png",
+    "w": 256,
+    "h": 228,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-512.png",
+    "w": 512,
+    "h": 456,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-dark-1024.png",
+    "w": 1024,
+    "h": 913,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-12.png",
+    "w": 12,
+    "h": 11,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-16.png",
+    "w": 16,
+    "h": 14,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-20.png",
+    "w": 20,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-24.png",
+    "w": 24,
+    "h": 21,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-32.png",
+    "w": 32,
+    "h": 29,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-48.png",
+    "w": 48,
+    "h": 43,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-64.png",
+    "w": 64,
+    "h": 57,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-96.png",
+    "w": 96,
+    "h": 86,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-128.png",
+    "w": 128,
+    "h": 114,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-256.png",
+    "w": 256,
+    "h": 228,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-512.png",
+    "w": 512,
+    "h": 456,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/tagline/vianes-tagline-vertical-light-1024.png",
+    "w": 1024,
+    "h": 913,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-12.png",
+    "w": 12,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-16.png",
+    "w": 16,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-20.png",
+    "w": 20,
+    "h": 15,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-24.png",
+    "w": 24,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-32.png",
+    "w": 32,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-48.png",
+    "w": 48,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-64.png",
+    "w": 64,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-96.png",
+    "w": 96,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-128.png",
+    "w": 128,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-256.png",
+    "w": 256,
+    "h": 191,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-512.png",
+    "w": 512,
+    "h": 383,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-black-1024.png",
+    "w": 1024,
+    "h": 766,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-12.png",
+    "w": 12,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-16.png",
+    "w": 16,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-20.png",
+    "w": 20,
+    "h": 15,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-24.png",
+    "w": 24,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-32.png",
+    "w": 32,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-48.png",
+    "w": 48,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-64.png",
+    "w": 64,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-96.png",
+    "w": 96,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-128.png",
+    "w": 128,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-256.png",
+    "w": 256,
+    "h": 191,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-512.png",
+    "w": 512,
+    "h": 383,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dark-1024.png",
+    "w": 1024,
+    "h": 766,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-12.png",
+    "w": 12,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-16.png",
+    "w": 16,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-20.png",
+    "w": 20,
+    "h": 15,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-24.png",
+    "w": 24,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-32.png",
+    "w": 32,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-48.png",
+    "w": 48,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-64.png",
+    "w": 64,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-96.png",
+    "w": 96,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-128.png",
+    "w": 128,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-256.png",
+    "w": 256,
+    "h": 191,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-512.png",
+    "w": 512,
+    "h": 383,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-dark-1024.png",
+    "w": 1024,
+    "h": 766,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-12.png",
+    "w": 12,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-16.png",
+    "w": 16,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-20.png",
+    "w": 20,
+    "h": 15,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-24.png",
+    "w": 24,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-32.png",
+    "w": 32,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-48.png",
+    "w": 48,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-64.png",
+    "w": 64,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-96.png",
+    "w": 96,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-128.png",
+    "w": 128,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-256.png",
+    "w": 256,
+    "h": 191,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-512.png",
+    "w": 512,
+    "h": 383,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-dual-light-1024.png",
+    "w": 1024,
+    "h": 766,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-12.png",
+    "w": 12,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-16.png",
+    "w": 16,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-20.png",
+    "w": 20,
+    "h": 15,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-24.png",
+    "w": 24,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-32.png",
+    "w": 32,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-48.png",
+    "w": 48,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-64.png",
+    "w": 64,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-96.png",
+    "w": 96,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-128.png",
+    "w": 128,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-256.png",
+    "w": 256,
+    "h": 191,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-512.png",
+    "w": 512,
+    "h": 383,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-light-1024.png",
+    "w": 1024,
+    "h": 766,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-12.png",
+    "w": 12,
+    "h": 9,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-16.png",
+    "w": 16,
+    "h": 12,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-20.png",
+    "w": 20,
+    "h": 15,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-24.png",
+    "w": 24,
+    "h": 18,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-32.png",
+    "w": 32,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-48.png",
+    "w": 48,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-64.png",
+    "w": 64,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-96.png",
+    "w": 96,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-128.png",
+    "w": 128,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-256.png",
+    "w": 256,
+    "h": 191,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-512.png",
+    "w": 512,
+    "h": 383,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/vertical/vianes-vertical-white-1024.png",
+    "w": 1024,
+    "h": 766,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-12.png",
+    "w": 12,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-24.png",
+    "w": 24,
+    "h": 5,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-32.png",
+    "w": 32,
+    "h": 7,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-48.png",
+    "w": 48,
+    "h": 10,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-64.png",
+    "w": 64,
+    "h": 14,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-96.png",
+    "w": 96,
+    "h": 21,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-128.png",
+    "w": 128,
+    "h": 27,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-256.png",
+    "w": 256,
+    "h": 55,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-512.png",
+    "w": 512,
+    "h": 110,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-black-1024.png",
+    "w": 1024,
+    "h": 220,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-12.png",
+    "w": 12,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-24.png",
+    "w": 24,
+    "h": 5,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-32.png",
+    "w": 32,
+    "h": 7,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-48.png",
+    "w": 48,
+    "h": 10,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-64.png",
+    "w": 64,
+    "h": 14,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-96.png",
+    "w": 96,
+    "h": 21,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-128.png",
+    "w": 128,
+    "h": 27,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-256.png",
+    "w": 256,
+    "h": 55,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-512.png",
+    "w": 512,
+    "h": 110,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-graphite-1024.png",
+    "w": 1024,
+    "h": 220,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-12.png",
+    "w": 12,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-24.png",
+    "w": 24,
+    "h": 5,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-32.png",
+    "w": 32,
+    "h": 7,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-48.png",
+    "w": 48,
+    "h": 10,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-64.png",
+    "w": 64,
+    "h": 14,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-96.png",
+    "w": 96,
+    "h": 21,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-128.png",
+    "w": 128,
+    "h": 27,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-256.png",
+    "w": 256,
+    "h": 55,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-512.png",
+    "w": 512,
+    "h": 110,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-primary-1024.png",
+    "w": 1024,
+    "h": 220,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-12.png",
+    "w": 12,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-16.png",
+    "w": 16,
+    "h": 3,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-20.png",
+    "w": 20,
+    "h": 4,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-24.png",
+    "w": 24,
+    "h": 5,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-32.png",
+    "w": 32,
+    "h": 7,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-48.png",
+    "w": 48,
+    "h": 10,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-64.png",
+    "w": 64,
+    "h": 14,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-96.png",
+    "w": 96,
+    "h": 21,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-128.png",
+    "w": 128,
+    "h": 27,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-256.png",
+    "w": 256,
+    "h": 55,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-512.png",
+    "w": 512,
+    "h": 110,
+    "mode": "RGBA"
+  },
+  {
+    "name": "assets/raster/wordmark/vianes-wordmark-white-1024.png",
+    "w": 1024,
+    "h": 220,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_16x16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_16x16@2x.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_32x32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_32x32@2x.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_128x128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_256x256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_512x512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/macos/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/ios/Assets.xcassets/AppIcon.appiconset/any.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/ios/Assets.xcassets/AppIcon.appiconset/dark.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/ios/Assets.xcassets/AppIcon.appiconset/tinted.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "L"
+  },
+  {
+    "name": "icons/ios/app-store.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/windows/png/vianes-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-16_altform-unplated.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-16_altform-lightunplated.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-20_altform-unplated.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-20_altform-lightunplated.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-24_altform-unplated.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-24_altform-lightunplated.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-30.png",
+    "w": 30,
+    "h": 30,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-30.png",
+    "w": 30,
+    "h": 30,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-30_altform-unplated.png",
+    "w": 30,
+    "h": 30,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-30_altform-lightunplated.png",
+    "w": 30,
+    "h": 30,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-32_altform-unplated.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-32_altform-lightunplated.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-36.png",
+    "w": 36,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-36.png",
+    "w": 36,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-36_altform-unplated.png",
+    "w": 36,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-36_altform-lightunplated.png",
+    "w": 36,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-40.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-40.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-40_altform-unplated.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-40_altform-lightunplated.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-48_altform-unplated.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-48_altform-lightunplated.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-60.png",
+    "w": 60,
+    "h": 60,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-60.png",
+    "w": 60,
+    "h": 60,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-60_altform-unplated.png",
+    "w": 60,
+    "h": 60,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-60_altform-lightunplated.png",
+    "w": 60,
+    "h": 60,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-64_altform-unplated.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-64_altform-lightunplated.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-72.png",
+    "w": 72,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-72.png",
+    "w": 72,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-72_altform-unplated.png",
+    "w": 72,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-72_altform-lightunplated.png",
+    "w": 72,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-80.png",
+    "w": 80,
+    "h": 80,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-80.png",
+    "w": 80,
+    "h": 80,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-80_altform-unplated.png",
+    "w": 80,
+    "h": 80,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-80_altform-lightunplated.png",
+    "w": 80,
+    "h": 80,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-96_altform-unplated.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-96_altform-lightunplated.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-256_altform-unplated.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.targetsize-256_altform-lightunplated.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/png/vianes-1024.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.scale-100.png",
+    "w": 44,
+    "h": 44,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/Square150x150Logo.scale-100.png",
+    "w": 150,
+    "h": 150,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/StoreLogo.scale-100.png",
+    "w": 50,
+    "h": 50,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.scale-125.png",
+    "w": 55,
+    "h": 55,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/Square150x150Logo.scale-125.png",
+    "w": 188,
+    "h": 188,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/StoreLogo.scale-125.png",
+    "w": 62,
+    "h": 62,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.scale-150.png",
+    "w": 66,
+    "h": 66,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/Square150x150Logo.scale-150.png",
+    "w": 225,
+    "h": 225,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/StoreLogo.scale-150.png",
+    "w": 75,
+    "h": 75,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.scale-200.png",
+    "w": 88,
+    "h": 88,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/Square150x150Logo.scale-200.png",
+    "w": 300,
+    "h": 300,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/StoreLogo.scale-200.png",
+    "w": 100,
+    "h": 100,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/AppList.scale-400.png",
+    "w": 176,
+    "h": 176,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/Square150x150Logo.scale-400.png",
+    "w": 600,
+    "h": 600,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/Assets/StoreLogo.scale-400.png",
+    "w": 200,
+    "h": 200,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/16x16/apps/vianes.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/22x22/apps/vianes.png",
+    "w": 22,
+    "h": 22,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/24x24/apps/vianes.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/32x32/apps/vianes.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/36x36/apps/vianes.png",
+    "w": 36,
+    "h": 36,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/48x48/apps/vianes.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/64x64/apps/vianes.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/72x72/apps/vianes.png",
+    "w": 72,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/96x96/apps/vianes.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/128x128/apps/vianes.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/192x192/apps/vianes.png",
+    "w": 192,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/256x256/apps/vianes.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/512x512/apps/vianes.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/share/icons/hicolor/1024x1024/apps/vianes.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-22.png",
+    "w": 22,
+    "h": 22,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-40.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/black-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-22.png",
+    "w": 22,
+    "h": 22,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-40.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/windows/tray/white-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-22.png",
+    "w": 22,
+    "h": 22,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-40.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/black-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-20.png",
+    "w": 20,
+    "h": 20,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-22.png",
+    "w": 22,
+    "h": 22,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-24.png",
+    "w": 24,
+    "h": 24,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-40.png",
+    "w": 40,
+    "h": 40,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-64.png",
+    "w": 64,
+    "h": 64,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-96.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-128.png",
+    "w": 128,
+    "h": 128,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/linux/tray/white-256.png",
+    "w": 256,
+    "h": 256,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-mdpi/ic_launcher.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-mdpi/ic_launcher_round.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-hdpi/ic_launcher.png",
+    "w": 72,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-hdpi/ic_launcher_round.png",
+    "w": 72,
+    "h": 72,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-xhdpi/ic_launcher.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-xhdpi/ic_launcher_round.png",
+    "w": 96,
+    "h": 96,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-xxhdpi/ic_launcher.png",
+    "w": 144,
+    "h": 144,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-xxhdpi/ic_launcher_round.png",
+    "w": 144,
+    "h": 144,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-xxxhdpi/ic_launcher.png",
+    "w": 192,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/res/mipmap-xxxhdpi/ic_launcher_round.png",
+    "w": 192,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/android/google-play.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/web/favicon-16.png",
+    "w": 16,
+    "h": 16,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/web/favicon-32.png",
+    "w": 32,
+    "h": 32,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/web/favicon-48.png",
+    "w": 48,
+    "h": 48,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/web/apple-touch-icon.png",
+    "w": 180,
+    "h": 180,
+    "mode": "RGB"
+  },
+  {
+    "name": "icons/web/vianes-any-192.png",
+    "w": 192,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/web/vianes-maskable-192.png",
+    "w": 192,
+    "h": 192,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/web/vianes-any-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "icons/web/vianes-maskable-512.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "marketing/github/readme-light.png",
+    "w": 1600,
+    "h": 440,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/github/readme-dark.png",
+    "w": 1600,
+    "h": 440,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/github/social-preview.png",
+    "w": 1280,
+    "h": 640,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/website/open-graph.png",
+    "w": 1200,
+    "h": 630,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/website/social-share.png",
+    "w": 1200,
+    "h": 675,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/social/banner.png",
+    "w": 1500,
+    "h": 500,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/app-stores/google-play/feature.png",
+    "w": 1024,
+    "h": 500,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/github/organization.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "marketing/social/avatar.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGBA"
+  },
+  {
+    "name": "marketing/social/discord.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  },
+  {
+    "name": "marketing/social/product-hunt.png",
+    "w": 240,
+    "h": 240,
+    "mode": "RGBA"
+  },
+  {
+    "name": "marketing/app-stores/ios/icon.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/app-stores/macos/icon.png",
+    "w": 1024,
+    "h": 1024,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/app-stores/microsoft/icon.png",
+    "w": 300,
+    "h": 300,
+    "mode": "RGB"
+  },
+  {
+    "name": "marketing/app-stores/google-play/icon.png",
+    "w": 512,
+    "h": 512,
+    "mode": "RGBA"
+  }
+]

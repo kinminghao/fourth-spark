@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vianes · 品牌资产 1.0.0</title><link rel="icon" href="../icons/web/favicon.svg"><link rel="stylesheet" href="../design-tokens/css/colors.css">
+<style>
+@font-face{font-family:Inter;src:url(../source/fonts/Inter.ttf);font-weight:100 900}@font-face{font-family:M;src:url(../source/fonts/GeistMono.ttf)}
+*{box-sizing:border-box}body{margin:0;background:var(--surface-canvas);color:var(--text-primary);font:15px/1.55 var(--type-body)}
+a{color:inherit;text-decoration:none}button,input,select{color:inherit;background:none;font:inherit;border:1px solid var(--border-default);padding:8px 14px;border-radius:7px}button,select{cursor:pointer}button:hover,a:hover{color:var(--text-link)}
+main,header{width:min(1250px,92%);margin:auto}header,nav,.inline{display:flex;align-items:center;gap:18px;flex-wrap:wrap}header{padding:23px 0}header a:first-child{margin-right:auto;display:flex}header img{width:152px}
+.hero{padding:clamp(27px,5vw,65px);background:#17181c url(../graphics/backgrounds/dark.svg) center/cover;color:white;display:flex;justify-content:space-between;align-items:center}
+.hero img{width:27%;margin-right:6%}h1{font-size:clamp(30px,5vw,63px);letter-spacing:-.055em;line-height:1.05;margin:22px 0 26px;font-weight:550}.hero a{display:inline-block;background:#ffad69;color:#17181c;font-weight:550;padding:10px 14px;border-radius:6px;font-size:14px}
+small,code{font:13px M,monospace;color:var(--text-secondary);overflow-wrap:anywhere}small{color:#ffad69}
+nav{gap:25px;border-bottom:1px solid var(--border-default);margin:12px 0 24px}nav button{border:0;border-radius:0;padding:16px 0}button[aria-pressed=true]{box-shadow:inset 0 -3px var(--brand-mark);color:var(--text-link)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr));gap:19px;margin:18px 0}
+.cell,.sheet,.file{border:1px solid var(--border-default);border-radius:7px;overflow:hidden;display:block}
+.cell div{height:190px;display:grid;place-items:center;padding:24px}.cell img{max-height:135px;max-width:100%;width:235px;object-fit:contain}.cell code,.sheet code,.file{display:block;padding:13px 14px}.cell:hover,.sheet:hover,.file:hover{border-color:var(--brand-mark)}
+.sheet img{display:block;width:100%}.sheet code{border-top:1px solid var(--border-default)}
+#items{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(342px,100%),1fr));gap:8px;margin-top:20px}
+#search{flex:1;min-width:0}h2{letter-spacing:-.035em;font-size:26px;font-weight:550;margin:32px 0 12px}
+.strip{padding:18px;background:white;display:flex;align-items:end;gap:20px;overflow:auto;color:black;font:12px M}.strip div{display:grid;justify-items:center;gap:8px}
+.ramp{display:flex;flex-wrap:wrap;gap:4px}.ramp div{width:89px;padding:12px;font:13px M;border-radius:5px}.ramp b{display:block;font-weight:450;margin-bottom:12px}
+footer{padding:34px 0;border-top:1px solid var(--border-default);margin:45px 0;display:flex;gap:20px;flex-wrap:wrap}footer a{text-decoration:underline}
+@media(max-width:660px){nav{gap:8px 18px}nav button{padding:8px 0}header{gap:12px}.hero img{margin:0;width:24%}.hero small{font-size:10px}header img{width:132px}.hero a{padding:7px 11px}header a{font-size:13px}}
+</style></head>
+<body><header><a href="./index.html"><img id="brand" src="../assets/logo/horizontal/vianes-horizontal-light.svg" alt="Vianes"></a><a href="../guidelines/manual.html">手册</a><button id="theme">深色</button></header>
+<main><div class="hero"><div><small>BRAND ASSETS　/　1.0.0</small><h1>Where paths<br>converge.</h1><a href="../guidelines/Vianes-Brand-Guidelines-v1.0.pdf">品牌手册　↗</a></div><img alt="" src="../assets/logo/mark/vianes-mark-accent.svg"></div>
+<nav><button data-tab="logo">标准标识</button><button data-tab="icons">平台图标</button><button data-tab="color">颜色</button><button data-tab="media">传播素材</button><button data-tab="boards">验收板</button><button data-tab="assets">文件索引</button></nav>
+<div id="content"></div>
+<footer><a href="../guidelines/brand-guidelines.md">Markdown</a><a href="../design-tokens/tokens.json">Tokens JSON</a><a href="../validation/REPORT.md">质量报告</a><a href="../licenses/README.md">字体许可</a><a href="../manifest.json">Manifest</a></footer></main>
+<script src="catalog.js"></script><script>
+const $=s=>document.querySelector(s),panel=$('#content')
+$('#theme').onclick=()=>{const m=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=m;$('#brand').src='../assets/logo/horizontal/vianes-horizontal-'+m+'.svg';$('#theme').textContent=m==='dark'?'浅色':'深色'}
+function gallery(list){return '<div class="grid">'+list.map(f=>'<a class="cell" download href="../'+f+'"><div style="background:'+(/-(dark|accent|white)\.svg|tinted|dark\.png|white-|fine.svg/.test(f)?'#17181c':'#fafafb')+'"><img alt="" src="../'+f+'"></div><code>↓　'+f.split('/').pop()+'</code></a>').join('')+'</div>'}
+function show(id){
+ document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===id))
+ if(id==='logo')panel.innerHTML='<p>点击卡片下载透明 SVG。按尺寸查找 PNG 请使用文件索引。</p>'+['mark','wordmark','horizontal','vertical','tagline'].map((k,i)=>'<h2>'+['独立图形','字标','横向组合','纵向组合','含标语组合'][i]+'</h2>'+gallery(DATA.files.filter(f=>f.startsWith('assets/logo/'+k+'/')))).join('')
+ if(id==='boards')panel.innerHTML='<p>点击查看 2400 × 1700 原图。</p><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(465px,100%),1fr))">'+Object.values(DATA.boards).map(b=>'<a class="sheet" href="boards/'+b.file+'"><img alt="" src="boards/'+b.file+'"><code>'+b.title+'　↗</code></a>').join('')+'</div>'
+ if(id==='color')panel.innerHTML='<p>完整映射请查看 <a href="../design-tokens/tokens.json"><u>tokens.json</u></a>。</p>'+Object.entries(DATA.ramps).map(([k,v])=>'<h2>'+k+'</h2><div class="ramp">'+Object.entries(v).map(([n,c])=>'<div style="background:'+c[0]+';color:'+c[1]+'"><b>'+n+'</b>'+c[0]+'</div>').join('')+'</div>').join('')
+ if(id==='icons')panel.innerHTML='<h2>原始像素</h2><p>每个源像素占 1 CSS px。12–32 px 仅测试轮廓，完整细节从 48 px 起。</p><div class="strip">'+[12,16,20,24,32,48,64,96,128,256,512,1024].map(n=>'<div><img src="../assets/raster/mark/vianes-mark-primary-'+n+'.png">'+n+'</div>').join('')+'</div><h2>六个平台</h2>'+gallery(DATA.icons)+'<a class="file" href="boards/'+DATA.boards[3].file+'">查看系统遮罩与尺寸预览 ↗</a>'
+ if(id==='media')panel.innerHTML='<h2>传播与辅助图形</h2><p>商店截图模板的虚线框用于替换真实画面。<a href="../marketing/app-stores/editor.html"><u>打开截图排版工具 ↗</u></a></p>'+gallery(DATA.files.filter(f=>/^(marketing|graphics)\//.test(f)&&(/svg$/.test(f)||f.endsWith('.png')&&!DATA.files.includes(f.replace('.png','.svg')))))
+ if(id==='assets'){
+ panel.innerHTML='<div class="inline"><input aria-label="搜索文件" type="search" placeholder="文件名、平台或格式" id="search"><code id="count"></code></div><div id="items"></div>'
+ $('#search').oninput=()=>{let files=DATA.files.filter(f=>f.toLowerCase().includes($('#search').value.trim().toLowerCase()));$('#count').textContent=files.length+' files';$('#items').innerHTML=files.map(f=>'<a download class="file" href="../'+f+'"><code>'+f+'</code></a>').join('')}
+ $('#search').oninput()
+ }}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));show('logo')
+</script></body></html>

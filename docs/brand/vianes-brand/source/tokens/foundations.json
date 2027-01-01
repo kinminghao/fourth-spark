@@ -1,0 +1,5 @@
+{
+ "primitive":{"font.ui":"Inter, system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif","font.code":"'Geist Mono', monospace","font.brand":"Geist, sans-serif","size.12":"12px","size.14":"14px","size.16":"16px","size.20":"20px","size.32":"32px","weight.medium":500,"weight.semibold":600,"space.1":"4px","space.2":"8px","space.3":"12px","space.4":"16px","space.6":"24px","space.8":"32px"},
+ "semantic":{"type.body":"font.ui","type.mono":"font.code","type.identity":"font.brand","type.titleSize":"size.20","type.bodySize":"size.14","type.caption":"size.12","type.labelWeight":"weight.medium","layout.dense":"space.1","layout.gap":"space.2","layout.inset":"space.3","layout.panel":"space.4"},
+ "component":{"component.primaryButton.paddingX":"layout.inset","component.primaryButton.fontWeight":"type.labelWeight","component.input.fontSize":"type.bodySize","component.statusBadge.gap":"layout.dense","component.agentCard.padding":"layout.panel","component.tab.gap":"layout.gap","component.sidebar.padding":"layout.inset","component.tooltip.fontSize":"type.caption"}
+}
