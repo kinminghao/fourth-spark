@@ -171,8 +171,44 @@ export function createApp(): Hono {
     "/api/doc",
     apiReference({
       spec: { url: "/api/doc.json" },
-      pageTitle: "Fourth Spark API",
+      pageTitle: "Vianes API",
+      favicon: "/favicon.svg",
       theme: "kepler",
+      customCss: `
+.light-mode {
+  --scalar-color-1: #101115;
+  --scalar-color-2: #393e49;
+  --scalar-color-3: #565b68;
+  --scalar-color-accent: #c34718;
+  --scalar-background-1: #ffffff;
+  --scalar-background-2: #f7f7f9;
+  --scalar-background-3: #edeef1;
+  --scalar-background-accent: #fff1e7;
+  --scalar-border-color: #dddfe4;
+  --scalar-button-1: #c34718;
+  --scalar-button-1-color: #ffffff;
+  --scalar-button-1-hover: #9f3817;
+}
+.dark-mode {
+  --scalar-color-1: #f7f7f9;
+  --scalar-color-2: #dddfe4;
+  --scalar-color-3: #a1a5b0;
+  --scalar-color-accent: #ffad69;
+  --scalar-background-1: #17181c;
+  --scalar-background-2: #101115;
+  --scalar-background-3: #1e2025;
+  --scalar-background-accent: #282a32;
+  --scalar-border-color: #393e49;
+  --scalar-button-1: #ffad69;
+  --scalar-button-1-color: #101115;
+  --scalar-button-1-hover: #ffc79a;
+  --scalar-color-green: #61d69d;
+  --scalar-color-red: #ff87a1;
+  --scalar-color-yellow: #f2d253;
+  --scalar-color-blue: #86bdff;
+  --scalar-color-purple: #bba6ff;
+}
+`,
     }),
   )
 

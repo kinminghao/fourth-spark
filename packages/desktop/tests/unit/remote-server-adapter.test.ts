@@ -53,7 +53,7 @@ describe("RemoteServerAdapter", () => {
     expect(await adapter.getLogLocation()).toBeNull()
   })
 
-  test("fails with REMOTE_UNREACHABLE when target is not Fourth Spark", async () => {
+  test("fails with REMOTE_UNREACHABLE when target is not Vianes", async () => {
     const adapter = new RemoteServerAdapter({
       heartbeatIntervalMs: 0,
       initialRetries: 0,

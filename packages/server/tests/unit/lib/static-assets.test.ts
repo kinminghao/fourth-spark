@@ -243,4 +243,83 @@ describe("serveStaticRequest", () => {
       }
     }
   })
+
+  test("serves Vianes self-hosted woff2 fonts, icons, and site.webmanifest with expected Content-Type in disk and embedded modes", async () => {
+    const dir = makeTempDir("fs-vianes-public-")
+    mkdirSync(join(dir, "fonts", "licenses"), { recursive: true })
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Vianes</title>")
+
+    const fixtures: Array<{ route: string; relPath: string; body: Uint8Array | string; expectedMime: string }> = [
+      {
+        route: "/fonts/Geist.woff2",
+        relPath: "fonts/Geist.woff2",
+        body: Buffer.from("wOF2"),
+        expectedMime: "font/woff2",
+      },
+      {
+        route: "/fonts/GeistMono.woff2",
+        relPath: "fonts/GeistMono.woff2",
+        body: Buffer.from("wOF2"),
+        expectedMime: "font/woff2",
+      },
+      {
+        route: "/fonts/Inter.woff2",
+        relPath: "fonts/Inter.woff2",
+        body: Buffer.from("wOF2"),
+        expectedMime: "font/woff2",
+      },
+      {
+        route: "/fonts/licenses/Inter-OFL.txt",
+        relPath: "fonts/licenses/Inter-OFL.txt",
+        body: "SIL Open Font License 1.1",
+        expectedMime: "text/plain",
+      },
+      { route: "/favicon.svg", relPath: "favicon.svg", body: "<svg></svg>", expectedMime: "image/svg+xml" },
+      { route: "/favicon.ico", relPath: "favicon.ico", body: Buffer.from([0, 0, 1, 0]), expectedMime: "image/x-icon" },
+      {
+        route: "/favicon-32.png",
+        relPath: "favicon-32.png",
+        body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        expectedMime: "image/png",
+      },
+      {
+        route: "/apple-touch-icon.png",
+        relPath: "apple-touch-icon.png",
+        body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        expectedMime: "image/png",
+      },
+      {
+        route: "/vianes-any-192.png",
+        relPath: "vianes-any-192.png",
+        body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        expectedMime: "image/png",
+      },
+      {
+        route: "/site.webmanifest",
+        relPath: "site.webmanifest",
+        body: '{"name":"Vianes","theme_color":"#C34718"}',
+        expectedMime: "application/manifest+json",
+      },
+    ]
+
+    const embeddedMap: Record<string, string> = { "/index.html": join(dir, "index.html") }
+    for (const f of fixtures) {
+      const fullPath = join(dir, f.relPath)
+      writeFileSync(fullPath, f.body)
+      embeddedMap[f.route] = fullPath
+    }
+
+    const sources = [
+      { mode: "disk" as const, dir, reason: "env" as const },
+      { mode: "embedded" as const, assets: embeddedMap },
+    ]
+
+    for (const source of sources) {
+      for (const f of fixtures) {
+        const res = await serveStaticRequest(source, f.route)
+        expect(res?.status).toBe(200)
+        expect(res?.headers.get("Content-Type") ?? "").toContain(f.expectedMime)
+      }
+    }
+  })
 })

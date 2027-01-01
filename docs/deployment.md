@@ -2,7 +2,7 @@
 
 ## 依赖总览
 
-Fourth Spark 提供**零 Node.js / npm、零 Docker** 的独立单二进制分发（前端资源与 SQL 迁移已全部内嵌），并内置托管 **嵌入式 PostgreSQL 16**。
+Vianes 提供**零 Node.js / npm、零 Docker** 的独立单二进制分发（前端资源与 SQL 迁移已全部内嵌），并内置托管 **嵌入式 PostgreSQL 16**。
 
 | 依赖 | 用途 | 必须？ |
 |------|------|--------|
@@ -35,9 +35,10 @@ GitHub Releases 提供开箱即用的 Electron 桌面客户端（内置 `fourth-
   - 托盘与「引擎」菜单支持**切换 WSL 发行版**、直接打开 `\\wsl.localhost\...` 日志目录以及在 WSL 内**安装 CLI 到 PATH**（创建 `~/.local/bin/fourth-spark` 软链）；仍完全保留下方的纯 WSL 命令行 `install.sh` 独立用法。
 - **macOS 未签名首次打开**：当前阶段安装包尚未进行 Apple Developer ID 签名与公证，从浏览器下载后若被 Gatekeeper 拦截，可运行：
   ```bash
-  xattr -dr com.apple.quarantine "/Applications/Fourth Spark.app"
+  xattr -dr com.apple.quarantine "/Applications/Vianes.app"
   ```
   或在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+- **旧版桌面端平滑升级**：从旧版 `Fourth Spark.app` 升级至 `Vianes.app` 时，业务数据目录 `~/.fourth-spark` 保持不变，桌面端首次启动还会自动从旧 `Fourth Spark` `userData` 目录无损继承界面偏好与本地存储，无需重新配置。
 - **Linux AppImage 说明**：在启用严格 AppArmor 的 Ubuntu 24.04+ 上推荐优先安装 `.deb`；若使用 `.AppImage` 遇到 SUID sandbox 提示，可附带 `--no-sandbox` 启动。
 - **系统托盘与多模式**：关闭窗口默认驻留托盘继续运行后端（Linux 缺失托盘扩展时退化为正常退出）；可随时通过托盘菜单**切换到远程服务器**、**查看日志**或一键**安装 CLI 到 PATH**（安全复制至 `~/.fourth-spark/bin/fourth-spark` 并建立软链，不破坏应用包）。
 
@@ -46,7 +47,7 @@ GitHub Releases 提供开箱即用的 Electron 桌面客户端（内置 `fourth-
 无需 Apple Developer 账号或从 GitHub Releases 下载安装包，可直接在本机源码编译打包（通常不带 `com.apple.quarantine` 属性）：
 
 ```bash
-# 仅构建 .app（最快）并安全备份替换 /Applications/Fourth Spark.app（需先退出正在运行的应用）
+# 仅构建 .app（最快）并安全备份替换 /Applications/Vianes.app（需先退出正在运行的应用）
 bun run desktop:install:mac -- --install
 
 # 构建 .dmg 安装包并复制到桌面（不改动 /Applications）
@@ -56,11 +57,11 @@ bun run desktop:install:mac -- --dmg --output-dir "$HOME/Desktop"
 bash scripts/install-desktop-mac.sh --dir --arch arm64
 ```
 
-脚本会自动串联 `scripts/build.sh bun-darwin-<arch>` → `stage-sidecar.ts --binary` → `packages/desktop` 构建 → `electron-builder` 打包，并校验内置 sidecar 架构、可执行权限以及无 `com.apple.quarantine`。替换 `/Applications/Fourth Spark.app` 前请确认源码提交不低于已安装版本，避免触发数据库降级拦截。
+脚本会自动串联 `scripts/build.sh bun-darwin-<arch>` → `stage-sidecar.ts --binary` → `packages/desktop` 构建 → `electron-builder` 打包，并校验内置 sidecar 架构、可执行权限以及无 `com.apple.quarantine`。替换 `/Applications/Vianes.app` 前请确认源码提交不低于已安装版本，避免触发数据库降级拦截。
 
 ### 边开发边用（日常版 + 开发版双开隔离）
 
-保持日常 `/Applications/Fourth Spark.app`（`127.0.0.1:3000`、`~/.fourth-spark`）持续运行的同时，使用隔离脚本拉起开发版：
+保持日常 `/Applications/Vianes.app`（`127.0.0.1:3000`、`~/.fourth-spark`）持续运行的同时，使用隔离脚本拉起开发版：
 
 ```bash
 # 1. 启动隔离开发后端 (:3100) + Vite 前端 (:5174)，Ctrl+C 一键干净退出
@@ -132,7 +133,7 @@ fourth-spark start
 
 ### 1. 默认：托管嵌入式 PostgreSQL 16
 
-未设置 `DATABASE_URL` 时，Fourth Spark 自动托管本地嵌入式 PostgreSQL 16（仅监听 `127.0.0.1` 动态空闲端口）：
+未设置 `DATABASE_URL` 时，Vianes 自动托管本地嵌入式 PostgreSQL 16（仅监听 `127.0.0.1` 动态空闲端口）：
 
 - **数据目录**：`~/.fourth-spark/pg/data/16`（权限 `0700`）
 - **运行时缓存**：`~/.fourth-spark/pg/runtime/16.16.0/`（下载后校验官方 SHA-256）
@@ -146,7 +147,7 @@ fourth-spark start
 
 ### 2. 从旧 Docker 容器无损迁移数据
 
-如果你之前使用 Docker 运行 Fourth Spark（默认容器名 `fourth-spark-db`），升级到嵌入式 PostgreSQL 16 后可执行：
+如果你之前使用 Docker 运行 Vianes（原 Fourth Spark，默认容器名 `fourth-spark-db`），升级到嵌入式 PostgreSQL 16 后可执行：
 
 ```bash
 # 先确保 fourth-spark 已停止，且旧 Docker 容器处于运行状态
@@ -161,7 +162,7 @@ fourth-spark db migrate-from-docker --container fourth-spark-db --data-dir ~/.fo
 
 ### 3. 外置 PostgreSQL（可选）
 
-设置 `DATABASE_URL` 后，Fourth Spark 自动切换为外置数据库模式，不再下载或启动嵌入式 PostgreSQL：
+设置 `DATABASE_URL` 后，Vianes 自动切换为外置数据库模式，不再下载或启动嵌入式 PostgreSQL：
 
 ```bash
 export DATABASE_URL="postgresql://fourth_spark:password@127.0.0.1:5432/fourth_spark"
@@ -195,7 +196,7 @@ npm 会通过平台专属 `optionalDependencies` 子包自动安装预编译单�
 
 ## 安装 Agent 运行时（按需）
 
-Fourth Spark 支持多款 Agent CLI，至少安装一个即可开展对话任务：
+Vianes 支持多款 Agent CLI，至少安装一个即可开展对话任务：
 
 - **OpenCode CLI**：`brew install opencode-ai/tap/opencode`（macOS）或 `curl -fsSL https://opencode.ai/install | bash`（Linux）
 - **Claude Code CLI**：`npm install -g @anthropic-ai/claude-code`

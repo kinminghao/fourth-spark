@@ -17,10 +17,10 @@ const LOCAL_PHASES: PhaseStepDef[] = [
   { id: "pg_init", label: "初始化本地数据库目录" },
   { id: "pg_start", label: "启动嵌入式 PostgreSQL 16" },
   { id: "migrate", label: "应用数据库迁移" },
-  { id: "http_start", label: "启动 Fourth Spark 本地服务" },
+  { id: "http_start", label: "启动 Vianes 本地服务" },
 ]
 
-const REMOTE_PHASES: PhaseStepDef[] = [{ id: "connecting", label: "连接并校验远程 Fourth Spark 服务" }]
+const REMOTE_PHASES: PhaseStepDef[] = [{ id: "connecting", label: "连接并校验远程 Vianes 服务" }]
 
 const WSL_PHASES: PhaseStepDef[] = [
   { id: "wsl_check", label: "检测 Windows WSL2 环境" },
@@ -31,7 +31,7 @@ const WSL_PHASES: PhaseStepDef[] = [
 const MIGRATION_PHASES: PhaseStepDef[] = [
   { id: "db_migrating", label: "从旧版 Docker 容器导出并升级数据" },
   { id: "pg_start", label: "重新启动嵌入式 PostgreSQL 16" },
-  { id: "http_start", label: "重启并恢复 Fourth Spark 工作台" },
+  { id: "http_start", label: "重启并恢复 Vianes 工作台" },
 ]
 
 interface DiagnosticHint {
@@ -47,8 +47,8 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
     guideUrl: "https://git-scm.com/downloads",
   },
   INSTANCE_LOCKED: {
-    title: "已有本地 Fourth Spark 实例正在运行",
-    advice: "检测到另一个本地 Fourth Spark 实例正在使用当前数据目录。您可以直接连接到该实例，或切换到远程服务器。",
+    title: "已有本地 Vianes 实例正在运行",
+    advice: "检测到另一个本地 Vianes 实例正在使用当前数据目录。您可以直接连接到该实例，或切换到远程服务器。",
   },
   DOWNLOAD_FAILED: {
     title: "嵌入式 PostgreSQL 下载失败",
@@ -70,7 +70,7 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
   },
   DATABASE_DOWNGRADE: {
     title: "检测到数据库版本高于当前应用",
-    advice: "为防止数据损坏，已阻止旧版本应用启动较新 Schema 的数据库。请升级 Fourth Spark 到最新版本后重试。",
+    advice: "为防止数据损坏，已阻止旧版本应用启动较新 Schema 的数据库。请升级 Vianes 到最新版本后重试。",
   },
   ROOT_NOT_ALLOWED: {
     title: "不能以 root 身份启动嵌入式 PostgreSQL",
@@ -98,7 +98,7 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
   },
   REMOTE_URL_INVALID: {
     title: "远程服务器地址格式无效",
-    advice: "请输入以 http:// 或 https:// 开头的完整 Fourth Spark 服务地址。",
+    advice: "请输入以 http:// 或 https:// 开头的完整 Vianes 服务地址。",
   },
   REMOTE_UNREACHABLE: {
     title: "无法连接到远程服务器",
@@ -106,7 +106,7 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
   },
   SIDECAR_NOT_FOUND: {
     title: "未找到内置引擎二进制",
-    advice: "应用包内缺少 fourth-spark 引擎可执行文件，请重新安装 Fourth Spark 桌面版。",
+    advice: "应用包内缺少 fourth-spark 引擎可执行文件，请重新安装 Vianes 桌面版。",
   },
   SIDECAR_EXITED_UNEXPECTEDLY: {
     title: "本地引擎异常退出",
@@ -115,7 +115,7 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
   WSL_NOT_INSTALLED: {
     title: "需要启用 Windows WSL2",
     advice:
-      "Fourth Spark Windows 版通过 WSL2 运行 Linux 内核与嵌入式 PostgreSQL 16。点击下方一键安装 WSL2 与 Ubuntu，或直接连接远程 Fourth Spark 服务器。",
+      "Vianes Windows 版通过 WSL2 运行 Linux 内核与嵌入式 PostgreSQL 16。点击下方一键安装 WSL2 与 Ubuntu，或直接连接远程 Vianes 服务器。",
     guideUrl: "https://learn.microsoft.com/windows/wsl/install",
   },
   WSL_NO_DISTRO: {
@@ -127,7 +127,7 @@ const ERROR_DIAGNOSTICS: Record<string, DiagnosticHint> = {
   WSL_VERSION_1_ONLY: {
     title: "检测到发行版仅运行在 WSL 1",
     advice:
-      "Fourth Spark 嵌入式 PostgreSQL 16 需要完整 Linux 内核（WSL 2）。请点击下方一键升级现有发行版到 WSL 2，或使用管理员终端运行升级命令后重新检测。",
+      "Vianes 嵌入式 PostgreSQL 16 需要完整 Linux 内核（WSL 2）。请点击下方一键升级现有发行版到 WSL 2，或使用管理员终端运行升级命令后重新检测。",
     guideUrl: "https://learn.microsoft.com/windows/wsl/basic-commands#set-wsl-version-to-1-or-2",
   },
   WSL_ARCH_UNSUPPORTED: {
@@ -464,9 +464,9 @@ function initBootPage(): void {
     } else if (snapshot.state === "ready") {
       bootHeadline.textContent = "服务已就绪，正在进入工作台..."
     } else if (snapshot.mode === "wsl") {
-      bootHeadline.textContent = "正在启动 Fourth Spark (WSL2)..."
+      bootHeadline.textContent = "正在启动 Vianes (WSL2)..."
     } else {
-      bootHeadline.textContent = "正在启动 Fourth Spark..."
+      bootHeadline.textContent = "正在启动 Vianes..."
     }
 
     bootMessage.textContent = snapshot.message || "正在初始化运行环境..."
