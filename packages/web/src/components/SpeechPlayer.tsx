@@ -34,7 +34,7 @@ export function SpeechPlayer() {
         )}
 
         <div className="flex items-center gap-2 px-3 py-2.5">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-accent">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-tint text-selected">
             <Volume2 className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1">
@@ -59,7 +59,7 @@ export function SpeechPlayer() {
             aria-label="朗读设置"
             aria-pressed={settingsOpen}
             onClick={() => setSettingsOpen((value) => !value)}
-            className={clsx(ICON_BUTTON_CLASS, settingsOpen && "bg-blue-500/12 text-accent hover:text-accent")}
+            className={clsx(ICON_BUTTON_CLASS, settingsOpen && "bg-brand-tint text-selected hover:text-selected")}
           >
             <Settings2 className="h-4 w-4" />
           </button>

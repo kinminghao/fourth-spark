@@ -581,7 +581,7 @@ export function InputBar({
           "mx-auto flex max-w-4xl items-start gap-2 rounded-xl border bg-surface/90 px-3.5 py-2.5 shadow-xs transition-all duration-150",
           disabled
             ? "border-line opacity-70"
-            : "border-line hover:border-line-hard focus-within:border-blue-500/65 focus-within:bg-base focus-within:ring-2 focus-within:ring-blue-500/15",
+            : "border-strong hover:border-fg-3 focus-within:border-focus focus-within:bg-base focus-within:ring-2 focus-within:ring-focus/20",
         )}
       >
         <span className={clsx("select-none pt-px font-mono text-sm leading-6", promptColor)}>❯</span>
@@ -617,7 +617,7 @@ export function InputBar({
               !hasPendingReviewComments)
           }
           aria-label="Send message"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-fg-5 disabled:shadow-none"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-action-primary text-action-on-primary shadow-xs transition-all duration-150 hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-95 disabled:cursor-not-allowed disabled:bg-action-disabled disabled:text-text-disabled disabled:shadow-none"
         >
           <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
         </button>
@@ -662,7 +662,7 @@ export function InputBar({
             )
           })}
           {Object.keys(queuedConfig).length > 0 && (
-            <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-warn">
+            <span className="rounded-full bg-status-warning-bg px-2 py-0.5 text-[10px] font-medium text-status-warning-fg">
               本轮结束后自动生效
             </span>
           )}

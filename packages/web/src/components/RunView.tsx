@@ -472,7 +472,7 @@ function NewSessionInput({
           data-guide="run-new-input"
           className={clsx(
             "fs-card relative rounded-2xl transition-all duration-150",
-            "focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/15",
+            "focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/20",
           )}
         >
           {visibleAgents.length > 0 && (
@@ -491,7 +491,7 @@ function NewSessionInput({
                       className={clsx(
                         "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
                         customAgentId === a.id
-                          ? "bg-blue-500/12 text-accent ring-1 ring-inset ring-blue-500/30 shadow-2xs"
+                          ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/40 shadow-2xs"
                           : "text-fg-4 hover:bg-elevated hover:text-fg-2",
                       )}
                     >
@@ -510,12 +510,12 @@ function NewSessionInput({
                           className={clsx(
                             "rounded px-1 py-px font-mono text-[9px] leading-tight",
                             a.runtimeType === "antigravity"
-                              ? "bg-emerald-500/12 text-success"
+                              ? "bg-status-success-bg text-status-success-fg"
                               : a.runtimeType === "codex"
-                                ? "bg-amber-500/12 text-warn"
+                                ? "bg-status-warning-bg text-status-warning-fg"
                                 : a.runtimeType === "claude-code"
-                                  ? "bg-purple-500/12 text-purple"
-                                  : "bg-blue-500/12 text-accent",
+                                  ? "bg-status-running-bg text-status-running-fg"
+                                  : "bg-status-info-bg text-status-info-fg",
                           )}
                         >
                           {tag}
@@ -565,7 +565,7 @@ function NewSessionInput({
                 (!draft.trim() && !hasContext && attachments.length === 0 && foldedTexts.length === 0)
               }
               aria-label="Start run"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-elevated disabled:text-fg-5 disabled:shadow-none"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-action-primary text-action-on-primary shadow-xs transition-all duration-150 hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-95 disabled:cursor-not-allowed disabled:bg-action-disabled disabled:text-text-disabled disabled:shadow-none"
             >
               <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
             </button>
@@ -604,12 +604,12 @@ function NewSessionInput({
                         "rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-all duration-150",
                         active
                           ? rt.id === "antigravity"
-                            ? "bg-base text-success shadow-xs ring-1 ring-line/60"
+                            ? "bg-base text-status-success-fg shadow-xs ring-1 ring-line/60"
                             : rt.id === "codex"
-                              ? "bg-base text-warn shadow-xs ring-1 ring-line/60"
+                              ? "bg-base text-status-warning-fg shadow-xs ring-1 ring-line/60"
                               : rt.id === "claude-code"
-                                ? "bg-base text-purple shadow-xs ring-1 ring-line/60"
-                                : "bg-base text-accent shadow-xs ring-1 ring-line/60"
+                                ? "bg-base text-status-running-fg shadow-xs ring-1 ring-line/60"
+                                : "bg-base text-link shadow-xs ring-1 ring-line/60"
                           : "text-fg-4 hover:text-fg-2",
                       )}
                     >
@@ -622,7 +622,7 @@ function NewSessionInput({
             {linkedIssueLabel && (
               <>
                 <span className="shrink-0 font-mono text-[11px] text-fg-4">关联</span>
-                <span className="min-w-0 truncate rounded-md bg-blue-500/12 px-1.5 py-0.5 font-mono text-[11px] text-accent">
+                <span className="min-w-0 truncate rounded-md bg-brand-tint px-1.5 py-0.5 font-mono text-[11px] text-selected">
                   {linkedIssueLabel}
                 </span>
                 <button
@@ -693,7 +693,7 @@ function NewSessionInput({
         </div>
 
         {sendError && (
-          <div className="mt-3 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2 font-mono text-xs text-red-400">
+          <div className="mt-3 rounded-lg border border-status-error-border/40 bg-status-error-bg px-4 py-2 font-mono text-xs text-status-error-fg">
             {sendError}
           </div>
         )}
@@ -722,7 +722,9 @@ function IssueHeader({
         <span
           className={clsx(
             "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-            issue.state === "open" ? "bg-emerald-500/15 text-emerald-400" : "bg-purple-500/15 text-purple-400",
+            issue.state === "open"
+              ? "bg-status-success-bg text-status-success-fg"
+              : "bg-status-running-bg text-status-running-fg",
           )}
         >
           #{issue.number} {issue.state}
@@ -821,7 +823,7 @@ function IssueMatchView({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
             aria-label={linking ? "关联中" : `确认将 #${candidate.number} 设为 #${parent.number} 的子任务`}
             onClick={() => void handleConfirm()}
             disabled={linking}
-            className="flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-md bg-action-primary px-4 py-2 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
             {linking ? "关联中…" : `确认: 将 #${candidate.number} 设为 #${parent.number} 的子任务`}
@@ -1058,7 +1060,7 @@ export function RunView({
                   e.stopPropagation()
                   if (activeRepoId) void useSessionStore.getState().setActiveSession(activeRepoId, session.parentID!)
                 }}
-                className="mb-0.5 flex items-center gap-1 text-[11px] text-fg-4 transition-colors hover:text-blue-400"
+                className="mb-0.5 flex items-center gap-1 text-[11px] text-fg-4 transition-colors hover:text-link"
               >
                 <ArrowLeft className="h-3 w-3" />
                 返回父会话
@@ -1070,11 +1072,11 @@ export function RunView({
             <span
               className={clsx(
                 "h-2 w-2 shrink-0 rounded-full",
-                retrying ? "bg-amber-400 animate-pulse" : "bg-amber-400 animate-pulse",
+                retrying ? "bg-status-warning-solid animate-pulse" : "bg-status-running-solid animate-pulse",
               )}
             />
           )}
-          {!stoppable && status === "error" && <span className="h-2 w-2 shrink-0 rounded-full bg-red-400" />}
+          {!stoppable && status === "error" && <span className="h-2 w-2 shrink-0 rounded-full bg-status-error-solid" />}
           <ChevronDown
             className={clsx(
               "h-4 w-4 shrink-0 text-fg-5 transition-transform duration-200",
@@ -1125,14 +1127,14 @@ export function RunView({
                     type="button"
                     aria-label={`查看 Issue #${linkedIssue.number}: ${linkedIssue.title}`}
                     onClick={() => navigate(`/${encodeURIComponent(repoName!)}/dev/issues?id=${linkedIssue.id}`)}
-                    className="flex items-center gap-1.5 truncate font-mono text-xs text-fg-3 transition-colors hover:text-blue-400"
+                    className="flex items-center gap-1.5 truncate font-mono text-xs text-fg-3 transition-colors hover:text-link"
                   >
                     <span
                       className={clsx(
                         "shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold",
                         linkedIssue.state === "open"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : "bg-purple-500/15 text-purple-400",
+                          ? "bg-status-success-bg text-status-success-fg"
+                          : "bg-status-running-bg text-status-running-fg",
                       )}
                     >
                       #{linkedIssue.number}
@@ -1148,12 +1150,12 @@ export function RunView({
                     setHeaderExpanded(false)
                     setDelegateModalOpen(true)
                   }}
-                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-violet-500/35 bg-violet-500/8 px-2.5 py-1.5 text-xs text-violet-300 transition-colors hover:bg-violet-500/15"
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-status-running-border/40 bg-status-running-bg px-2.5 py-1.5 text-xs text-status-running-fg transition-colors hover:bg-status-running-bg/80"
                 >
                   <GitFork className="h-3.5 w-3.5" />
                   委派子任务（跨仓库 / 跨设备）
                   {delegationCount > 0 && (
-                    <span className="rounded-full bg-violet-500/20 px-1.5 font-mono text-[10px]">
+                    <span className="rounded-full bg-status-running-border/20 px-1.5 font-mono text-[10px]">
                       {delegationCount}
                     </span>
                   )}
@@ -1166,7 +1168,7 @@ export function RunView({
                     setHeaderExpanded(false)
                     handleOpenHandoff()
                   }}
-                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-fg-2 transition-colors hover:border-blue-500/40 hover:text-blue-400"
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-strong bg-action-secondary px-2.5 py-1.5 text-xs text-action-on-secondary transition-colors hover:border-focus hover:text-link"
                 >
                   <ArrowRightLeft className="h-3.5 w-3.5" />
                   转交给其他协作者
@@ -1178,7 +1180,7 @@ export function RunView({
                   disabled={stopping}
                   aria-label={stopping ? "正在停止" : retrying ? "停止重试" : "停止运行"}
                   onClick={() => activeRepoId && void abortSession(activeRepoId)}
-                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 font-mono text-xs text-fg-2 transition-colors hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
+                  className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-strong bg-action-secondary px-2.5 py-1.5 font-mono text-xs text-action-on-secondary transition-colors hover:border-status-error-border hover:text-status-error-fg disabled:opacity-50"
                 >
                   <Square className="h-3 w-3 fill-current" />
                   {stopping ? "stopping…" : retrying ? "stop retry" : "stop"}
@@ -1237,7 +1239,9 @@ export function RunView({
             <span
               className={clsx(
                 "rounded px-1 py-0.5 text-[10px] font-semibold",
-                linkedIssue.state === "open" ? "bg-emerald-500/12 text-success" : "bg-purple-500/12 text-purple",
+                linkedIssue.state === "open"
+                  ? "bg-status-success-bg text-status-success-fg"
+                  : "bg-status-running-bg text-status-running-fg",
               )}
             >
               #{linkedIssue.number}
@@ -1250,12 +1254,12 @@ export function RunView({
             type="button"
             onClick={() => setDelegateModalOpen(true)}
             title="向本机其他仓库或互联设备派发并行子任务"
-            className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 transition-colors hover:border-violet-500/45 hover:bg-violet-500/10 hover:text-violet-300"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 transition-colors hover:border-status-running-border/60 hover:bg-status-running-bg hover:text-status-running-fg"
           >
-            <GitFork className="h-3.5 w-3.5 text-violet-400" />
+            <GitFork className="h-3.5 w-3.5 text-status-running-fg" />
             委派
             {delegationCount > 0 && (
-              <span className="ml-0.5 rounded-full bg-violet-500/18 px-1.5 font-mono text-[10px] text-violet-300">
+              <span className="ml-0.5 rounded-full bg-status-running-bg px-1.5 font-mono text-[10px] text-status-running-fg">
                 {delegationCount}
               </span>
             )}
@@ -1266,7 +1270,7 @@ export function RunView({
             type="button"
             onClick={handleOpenHandoff}
             title="将当前结论与变更打包转交给另一位协作者"
-            className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 transition-colors hover:border-blue-500/40 hover:bg-blue-500/8 hover:text-accent"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-fg-3 transition-colors hover:border-focus hover:bg-brand-tint hover:text-selected"
           >
             <ArrowRightLeft className="h-3.5 w-3.5" />
             转交
@@ -1300,7 +1304,7 @@ export function RunView({
                   "flex shrink-0 items-center justify-center gap-1.5 rounded-lg border transition-colors",
                   showCapsule ? "px-2 py-1" : "p-1.5",
                   rightPanelOpen
-                    ? "border-blue-500/30 bg-blue-500/12 text-accent hover:bg-blue-500/18"
+                    ? "border-selected/40 bg-brand-tint text-selected hover:bg-brand-tint/80"
                     : "border-line bg-surface text-fg-4 hover:border-line-hard hover:bg-elevated hover:text-fg",
                 )}
               >
@@ -1315,7 +1319,7 @@ export function RunView({
             disabled={stopping}
             aria-label={stopping ? "正在停止" : retrying ? "停止重试" : "停止运行"}
             onClick={() => activeRepoId && void abortSession(activeRepoId)}
-            className="flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/8 px-2.5 py-1 text-xs font-medium text-danger transition-colors hover:border-red-500/50 hover:bg-red-500/15 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg border border-status-error-border/40 bg-status-error-bg px-2.5 py-1 text-xs font-medium text-status-error-fg transition-colors hover:border-status-error-border hover:bg-status-error-bg/80 disabled:opacity-50"
           >
             <Square className="h-3 w-3 fill-current" />
             {stopping ? "停止中…" : retrying ? "停止重试" : "停止"}

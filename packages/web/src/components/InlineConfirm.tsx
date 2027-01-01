@@ -9,7 +9,7 @@ interface InlineConfirmProps {
   size?: "sm" | "md"
   /** "ghost" = no border (default), "outlined" = with border */
   variant?: "ghost" | "outlined"
-  /** Color/opacity classes for the trigger button. Default: "text-fg-5 hover:text-red-400" */
+  /** Color/opacity classes for the trigger button. Default: "text-fg-5 hover:text-status-error-fg" */
   triggerClassName?: string
   /** Prevent click event propagation (for use inside clickable containers) */
   stopPropagation?: boolean
@@ -69,8 +69,8 @@ export function InlineConfirm({
           className={clsx(
             roundClass,
             padClass,
-            "text-danger transition-colors hover:bg-red-500/12",
-            variant === "outlined" && "border border-red-500/30",
+            "text-status-error-fg transition-colors hover:bg-status-error-bg",
+            variant === "outlined" && "border border-status-error-border/40",
           )}
         >
           <Check className={iconClass} />
@@ -107,8 +107,8 @@ export function InlineConfirm({
           roundClass,
           padClass,
           "transition-colors",
-          triggerClassName ?? "text-fg-5 hover:bg-red-500/10 hover:text-danger",
-          variant === "outlined" && "border border-line hover:border-red-500/30",
+          triggerClassName ?? "text-fg-5 hover:bg-status-error-bg hover:text-status-error-fg",
+          variant === "outlined" && "border border-line hover:border-status-error-border/40",
         )}
       >
         <Trash2 className={iconClass} />

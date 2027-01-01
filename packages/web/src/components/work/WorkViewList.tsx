@@ -42,13 +42,13 @@ function shortRepo(name: string): string {
 function ViewIcon({ viewId }: { viewId: WorkViewId }) {
   switch (viewId) {
     case "running":
-      return <Activity className="h-4 w-4 text-blue-400" />
+      return <Activity className="h-4 w-4 text-status-running-fg" />
     case "attention":
-      return <AlertTriangle className="h-4 w-4 text-amber-400" />
+      return <AlertTriangle className="h-4 w-4 text-status-warning-fg" />
     case "issues":
-      return <CircleDot className="h-4 w-4 text-emerald-400" />
+      return <CircleDot className="h-4 w-4 text-status-success-fg" />
     case "pulls":
-      return <GitPullRequest className="h-4 w-4 text-purple-400" />
+      return <GitPullRequest className="h-4 w-4 text-status-running-fg" />
     default:
       return <Layers className="h-4 w-4 text-fg-3" />
   }
@@ -75,7 +75,7 @@ export function SessionListRow({
       >
         <div className="flex items-center gap-2">
           {isBusy ? (
-            <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
+            <StatusPill tone="running" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
               运行中
             </StatusPill>
           ) : item.eventType === "needs_input" ? (
@@ -158,7 +158,9 @@ export function IssueListRow({
           <span
             className={clsx(
               "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-              item.state === "open" ? "bg-emerald-500/15 text-emerald-400" : "bg-purple-500/15 text-purple-400",
+              item.state === "open"
+                ? "bg-status-success-bg text-status-success-fg"
+                : "bg-status-running-bg text-status-running-fg",
             )}
           >
             #{item.number}
@@ -172,7 +174,7 @@ export function IssueListRow({
                 e.stopPropagation()
                 onQuickAssign()
               }}
-              className="hidden shrink-0 items-center gap-1 rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-400 transition-colors hover:bg-blue-500/20 group-hover:inline-flex"
+              className="hidden shrink-0 items-center gap-1 rounded-md border border-selected/40 bg-brand-tint px-2 py-0.5 text-[11px] font-medium text-selected transition-colors hover:border-selected/70 group-hover:inline-flex"
             >
               <Send className="h-3 w-3" />
               派活
@@ -195,7 +197,7 @@ export function IssueListRow({
             <AgentBadge name={item.activeAgentName} size="xs" running={item.activeAgentRunning} clickable={false} />
           )}
           {item.milestoneTitle && (
-            <span className="inline-flex items-center gap-1 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-400">
+            <span className="inline-flex items-center gap-1 rounded bg-status-info-bg px-1.5 py-0.5 text-[10px] text-status-info-fg">
               <Flag className="h-2.5 w-2.5" />
               {item.milestoneTitle}
             </span>
@@ -246,10 +248,10 @@ export function PrListRow({
             className={clsx(
               "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
               item.state === "open"
-                ? "bg-emerald-500/15 text-emerald-400"
+                ? "bg-status-success-bg text-status-success-fg"
                 : item.state === "merged"
-                  ? "bg-purple-500/15 text-purple-400"
-                  : "bg-red-500/15 text-red-400",
+                  ? "bg-status-running-bg text-status-running-fg"
+                  : "bg-status-error-bg text-status-error-fg",
             )}
           >
             PR #{item.number}
@@ -281,9 +283,9 @@ export function PrListRow({
           </span>
           {(item.additions != null || item.deletions != null) && (
             <span className="font-mono text-[10px]">
-              <span className="text-emerald-400">+{item.additions ?? 0}</span>
+              <span className="text-status-success-fg">+{item.additions ?? 0}</span>
               {" / "}
-              <span className="text-red-400">-{item.deletions ?? 0}</span>
+              <span className="text-status-error-fg">-{item.deletions ?? 0}</span>
             </span>
           )}
           <span className="ml-auto flex items-center gap-2 font-mono text-[10px] text-fg-5">

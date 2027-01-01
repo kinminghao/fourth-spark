@@ -80,7 +80,7 @@ function TodoTab({ todos }: { todos: readonly Todo[] }) {
       <div className="mb-3 flex items-center gap-2">
         <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-elevated">
           <span
-            className="block h-full rounded-full bg-emerald-500 transition-[width] duration-300"
+            className="block h-full rounded-full bg-status-success-solid transition-[width] duration-300"
             style={{ width: `${pct}%` }}
           />
         </span>
@@ -174,13 +174,13 @@ function LinkMatchRow({
 }) {
   const badgeColor = isPr
     ? state === "open"
-      ? "bg-emerald-500/15 text-emerald-400"
+      ? "bg-status-success-bg text-status-success-fg"
       : mergedAt
-        ? "bg-purple-500/15 text-purple-400"
-        : "bg-red-500/15 text-red-400"
+        ? "bg-status-running-bg text-status-running-fg"
+        : "bg-status-error-bg text-status-error-fg"
     : state === "open"
-      ? "bg-emerald-500/15 text-emerald-400"
-      : "bg-purple-500/15 text-purple-400"
+      ? "bg-status-success-bg text-status-success-fg"
+      : "bg-status-running-bg text-status-running-fg"
 
   return (
     <li>
@@ -190,7 +190,7 @@ function LinkMatchRow({
         className={clsx(
           "flex w-full items-start gap-2 rounded-md px-2 py-2 text-left transition-colors",
           linked
-            ? "border-l-2 border-emerald-500 bg-emerald-500/5"
+            ? "border-l-2 border-status-success-border bg-status-success-bg/60"
             : "border-l-2 border-transparent hover:bg-elevated/50",
         )}
       >
@@ -199,7 +199,7 @@ function LinkMatchRow({
             #{number}
           </span>
           <span className="min-w-0 truncate text-xs text-fg-2">{title}</span>
-          {linked && <Link2 className="ml-auto h-3 w-3 shrink-0 text-emerald-400" />}
+          {linked && <Link2 className="ml-auto h-3 w-3 shrink-0 text-status-success-fg" />}
         </div>
       </button>
     </li>
@@ -277,7 +277,7 @@ function LinksTab({
     return (
       <div className="flex flex-1 flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-line px-3 py-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-blue-400">
+          <span className="text-xs font-semibold uppercase tracking-wider text-link">
             {isIssueMode ? "关联 Issue" : "关联 PR"}
           </span>
           <button
@@ -348,7 +348,7 @@ function LinksTab({
             <button
               type="button"
               onClick={() => setMatchMode("issue")}
-              className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-emerald-500/50 hover:text-emerald-400"
+              className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-status-success-border hover:text-status-success-fg"
             >
               <Plus className="h-3 w-3" />
               <span className="text-[10px] font-medium">Issue</span>
@@ -356,7 +356,7 @@ function LinksTab({
             <button
               type="button"
               onClick={() => setMatchMode("pr")}
-              className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+              className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-fg-4 transition-colors hover:border-status-running-border hover:text-status-running-fg"
             >
               <Plus className="h-3 w-3" />
               <span className="text-[10px] font-medium">PR</span>
@@ -387,8 +387,8 @@ function LinksTab({
                       className={clsx(
                         "mt-0.5 shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold",
                         issue.state === "open"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : "bg-purple-500/15 text-purple-400",
+                          ? "bg-status-success-bg text-status-success-fg"
+                          : "bg-status-running-bg text-status-running-fg",
                       )}
                     >
                       #{issue.number}
@@ -401,7 +401,7 @@ function LinksTab({
                     <button
                       type="button"
                       onClick={() => void handleToggle("issue", issue.id, true)}
-                      className="mt-1.5 hidden shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-red-500/15 hover:text-red-400 group-hover:block"
+                      className="mt-1.5 hidden shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-status-error-bg hover:text-status-error-fg group-hover:block"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -432,10 +432,10 @@ function LinksTab({
                       className={clsx(
                         "mt-0.5 shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold",
                         pr.state === "open"
-                          ? "bg-emerald-500/15 text-emerald-400"
+                          ? "bg-status-success-bg text-status-success-fg"
                           : pr.mergedAt
-                            ? "bg-purple-500/15 text-purple-400"
-                            : "bg-red-500/15 text-red-400",
+                            ? "bg-status-running-bg text-status-running-fg"
+                            : "bg-status-error-bg text-status-error-fg",
                       )}
                     >
                       #{pr.number}
@@ -445,7 +445,7 @@ function LinksTab({
                   <button
                     type="button"
                     onClick={() => void handleToggle("pr", pr.id, true)}
-                    className="mt-1.5 hidden shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-red-500/15 hover:text-red-400 group-hover:block"
+                    className="mt-1.5 hidden shrink-0 rounded p-0.5 text-fg-5 transition-colors hover:bg-status-error-bg hover:text-status-error-fg group-hover:block"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -465,28 +465,29 @@ function LinksTab({
 }
 
 const AGENT_COLORS: Record<string, string> = {
-  "visual-engineering": "bg-purple-500/15 text-purple-400",
-  quick: "bg-emerald-500/15 text-emerald-400",
-  deep: "bg-blue-500/15 text-blue-400",
-  ultrabrain: "bg-amber-500/15 text-amber-400",
-  artistry: "bg-pink-500/15 text-pink-400",
-  writing: "bg-cyan-500/15 text-cyan-400",
-  explore: "bg-teal-500/15 text-teal-400",
-  librarian: "bg-indigo-500/15 text-indigo-400",
-  oracle: "bg-amber-500/15 text-amber-400",
-  metis: "bg-rose-500/15 text-rose-400",
-  momus: "bg-orange-500/15 text-orange-400",
+  "visual-engineering": "bg-status-running-bg text-status-running-fg",
+  quick: "bg-status-success-bg text-status-success-fg",
+  deep: "bg-status-info-bg text-status-info-fg",
+  ultrabrain: "bg-status-warning-bg text-status-warning-fg",
+  artistry: "bg-brand-tint text-selected",
+  writing: "bg-status-info-bg text-status-info-fg",
+  explore: "bg-status-success-bg text-status-success-fg",
+  librarian: "bg-status-running-bg text-status-running-fg",
+  oracle: "bg-status-warning-bg text-status-warning-fg",
+  metis: "bg-status-error-bg text-status-error-fg",
+  momus: "bg-brand-tint text-selected",
 }
 
 function subtaskStatusDot(status: string | undefined): string {
   switch (status) {
     case "idle":
-      return "bg-emerald-500"
+      return "bg-status-success-solid"
     case "busy":
+      return "bg-status-running-solid animate-pulse"
     case "retry":
-      return "bg-amber-500 animate-pulse"
+      return "bg-status-warning-solid animate-pulse"
     case "error":
-      return "bg-red-500"
+      return "bg-status-error-solid"
     default:
       return "bg-fg-5"
   }
@@ -557,7 +558,7 @@ function SubtasksTab() {
                 }}
                 className={clsx(
                   "group relative flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors",
-                  isCurrent ? "bg-blue-500/10" : "hover:bg-elevated/60",
+                  isCurrent ? "bg-brand-tint" : "hover:bg-elevated/60",
                 )}
               >
                 <ActiveIndicator active={isCurrent} />
@@ -775,7 +776,7 @@ function FilesPanel({
         onMouseDown={handleDragStart}
         role="separator"
         aria-orientation="horizontal"
-        className="flex h-1 shrink-0 cursor-row-resize items-center justify-center bg-line transition-colors hover:bg-blue-500/60"
+        className="flex h-1 shrink-0 cursor-row-resize items-center justify-center bg-line transition-colors hover:bg-action-primary/70"
       >
         <GripHorizontal className="h-2 w-8 text-fg-6" aria-hidden />
       </div>
@@ -863,7 +864,7 @@ export function SidePanel({
               onClick={() => setActiveTab("todo")}
               className={clsx(
                 "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
-                activeTab === "todo" ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+                activeTab === "todo" ? "bg-brand-tint text-selected" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
               )}
             >
               待办
@@ -877,7 +878,9 @@ export function SidePanel({
             onClick={() => setActiveTab("prompts")}
             className={clsx(
               "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
-              activeTab === "prompts" ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+              activeTab === "prompts"
+                ? "bg-brand-tint text-selected"
+                : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
             )}
           >
             输入
@@ -888,7 +891,7 @@ export function SidePanel({
             onClick={() => setActiveTab("links")}
             className={clsx(
               "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
-              activeTab === "links" ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
+              activeTab === "links" ? "bg-brand-tint text-selected" : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
             )}
           >
             关联
@@ -901,7 +904,7 @@ export function SidePanel({
               className={clsx(
                 "flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
                 activeTab === "subtasks"
-                  ? "bg-blue-500/12 text-accent"
+                  ? "bg-brand-tint text-selected"
                   : "text-fg-4 hover:bg-elevated/60 hover:text-fg-2",
               )}
             >

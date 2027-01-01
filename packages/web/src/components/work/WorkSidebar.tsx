@@ -126,7 +126,7 @@ function InboxEventBadge({ item }: { item: InboxItem }) {
   }
   if (item.liveStatus === "busy" || item.liveStatus === "retry" || item.eventType === "running") {
     return (
-      <StatusPill tone="accent" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
+      <StatusPill tone="running" icon={<Loader2 className="h-2.5 w-2.5 animate-spin" />}>
         运行中
       </StatusPill>
     )
@@ -179,13 +179,13 @@ function SidebarInboxRow({
         className={clsx(
           "group relative flex w-full flex-col gap-1 rounded-lg px-2 py-1.5 text-left transition-all duration-150",
           onToggleBookmark && "pr-7",
-          selected ? "bg-blue-500/12 shadow-2xs" : "hover:bg-elevated/70",
+          selected ? "bg-brand-tint shadow-2xs" : "hover:bg-elevated/70",
         )}
       >
         <ActiveIndicator active={selected} />
         <div className="flex items-center gap-1.5">
           <span
-            className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", unread ? "bg-blue-500" : "bg-transparent")}
+            className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", unread ? "bg-action-primary" : "bg-transparent")}
             aria-hidden="true"
           />
           <span
@@ -206,7 +206,7 @@ function SidebarInboxRow({
           {item.source === "scheduled" && (
             <span
               title={item.scheduledTaskName ? `定时任务：${item.scheduledTaskName}` : "定时任务触发"}
-              className="inline-flex items-center gap-0.5 rounded bg-amber-500/12 px-1 py-0.5 text-[10px] text-amber-500"
+              className="inline-flex items-center gap-0.5 rounded bg-status-warning-bg px-1 py-0.5 text-[10px] text-status-warning-fg"
             >
               <CalendarClock className="h-2.5 w-2.5 shrink-0" />
               <span>定时</span>
@@ -229,7 +229,7 @@ function SidebarInboxRow({
           {linkedIssue && (
             <span
               title={linkedIssue.title}
-              className="inline-flex items-center gap-0.5 rounded bg-emerald-500/12 px-1 py-0.5 font-mono text-[10px] text-emerald-400"
+              className="inline-flex items-center gap-0.5 rounded bg-status-success-bg px-1 py-0.5 font-mono text-[10px] text-status-success-fg"
             >
               #{linkedIssue.number}
             </span>
@@ -237,7 +237,7 @@ function SidebarInboxRow({
           {linkedPr && (
             <span
               title={linkedPr.title}
-              className="inline-flex items-center gap-0.5 rounded bg-purple-500/12 px-1 py-0.5 font-mono text-[10px] text-purple-400"
+              className="inline-flex items-center gap-0.5 rounded bg-status-running-bg px-1 py-0.5 font-mono text-[10px] text-status-running-fg"
             >
               PR#{linkedPr.number}
             </span>
@@ -264,11 +264,11 @@ function SidebarInboxRow({
           className={clsx(
             "absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded transition-opacity",
             isBookmarked
-              ? "text-amber-400 opacity-70 hover:bg-elevated hover:opacity-100"
-              : "text-fg-4 opacity-0 hover:bg-elevated hover:text-amber-400 focus:opacity-100 group-hover/row:opacity-100",
+              ? "text-status-warning-fg opacity-80 hover:bg-elevated hover:opacity-100"
+              : "text-fg-4 opacity-0 hover:bg-elevated hover:text-status-warning-fg focus:opacity-100 group-hover/row:opacity-100",
           )}
         >
-          <Star className={clsx("h-3 w-3", isBookmarked && "fill-amber-400")} />
+          <Star className={clsx("h-3 w-3", isBookmarked && "fill-status-warning-fg")} />
         </button>
       )}
     </li>
@@ -303,12 +303,12 @@ function SortableProjectItem({
     <li
       ref={setNodeRef}
       style={style}
-      className={clsx(isDragging && "relative z-20 rounded-lg bg-surface/95 shadow-md ring-1 ring-blue-500/40")}
+      className={clsx(isDragging && "relative z-20 rounded-lg bg-surface/95 shadow-md ring-1 ring-focus/50")}
     >
       <div
         className={clsx(
           "group relative flex items-center gap-0.5 rounded-lg pr-1 transition-colors",
-          selected ? "bg-blue-500/12" : "hover:bg-elevated/70",
+          selected ? "bg-brand-tint" : "hover:bg-elevated/70",
         )}
       >
         <ActiveIndicator active={selected} />
@@ -334,21 +334,21 @@ function SortableProjectItem({
           <FolderGit2
             className={clsx(
               "h-3.5 w-3.5 shrink-0",
-              isRemote ? "text-violet-400" : selected ? "text-accent" : "text-fg-4",
+              isRemote ? "text-status-running-fg" : selected ? "text-selected" : "text-fg-4",
             )}
           />
           <span className="min-w-0 flex-1 truncate font-medium">{shortRepo(proj.repoName)}</span>
           {isRemote && (
-            <span title={`远端设备：${proj.peerName ?? "远端节点"}`} className="shrink-0 text-violet-400/80">
+            <span title={`远端设备：${proj.peerName ?? "远端节点"}`} className="shrink-0 text-status-running-fg/80">
               <Monitor className="h-3 w-3" aria-hidden="true" />
             </span>
           )}
           {proj.runningCount > 0 && (
             <span
               title={`${proj.runningCount} 个任务运行中`}
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-blue-500/15 px-1 py-0.5 font-mono text-[10px] text-blue-400"
+              className="inline-flex shrink-0 items-center gap-1 rounded bg-status-running-bg px-1 py-0.5 font-mono text-[10px] text-status-running-fg"
             >
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-status-running-solid" />
               {proj.runningCount}
             </span>
           )}
@@ -365,7 +365,7 @@ function SortableProjectItem({
             }}
             title={`给 ${shortRepo(proj.repoName)} 派发新任务`}
             aria-label={`给 ${shortRepo(proj.repoName)} 派发新任务`}
-            className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-fg-4 transition-colors hover:bg-blue-500/15 hover:text-accent group-hover:flex"
+            className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-fg-4 transition-colors hover:bg-brand-tint hover:text-selected group-hover:flex"
           >
             <Plus className="h-3 w-3" />
           </button>
@@ -504,7 +504,7 @@ export function WorkSidebar({
     id: WorkViewId
     icon: React.ReactNode
     count: number
-    highlight?: "accent" | "warn"
+    highlight?: "running" | "warn"
   }> = [
     {
       id: "running",
@@ -512,18 +512,21 @@ export function WorkSidebar({
         <Activity
           className={clsx(
             "h-3.5 w-3.5",
-            (overview?.viewCounts.running ?? inboxCounts.running) > 0 ? "text-blue-400" : "text-fg-4",
+            (overview?.viewCounts.running ?? inboxCounts.running) > 0 ? "text-status-running-fg" : "text-fg-4",
           )}
         />
       ),
       count: overview?.viewCounts.running ?? inboxCounts.running,
-      highlight: (overview?.viewCounts.running ?? inboxCounts.running) > 0 ? "accent" : undefined,
+      highlight: (overview?.viewCounts.running ?? inboxCounts.running) > 0 ? "running" : undefined,
     },
     {
       id: "attention",
       icon: (
         <AlertTriangle
-          className={clsx("h-3.5 w-3.5", (overview?.viewCounts.attention ?? 0) > 0 ? "text-amber-400" : "text-fg-4")}
+          className={clsx(
+            "h-3.5 w-3.5",
+            (overview?.viewCounts.attention ?? 0) > 0 ? "text-status-warning-fg" : "text-fg-4",
+          )}
         />
       ),
       count: overview?.viewCounts.attention ?? 0,
@@ -531,12 +534,12 @@ export function WorkSidebar({
     },
     {
       id: "issues",
-      icon: <CircleDot className="h-3.5 w-3.5 text-emerald-400" />,
+      icon: <CircleDot className="h-3.5 w-3.5 text-status-success-fg" />,
       count: overview?.viewCounts.issues ?? 0,
     },
     {
       id: "pulls",
-      icon: <GitPullRequest className="h-3.5 w-3.5 text-purple-400" />,
+      icon: <GitPullRequest className="h-3.5 w-3.5 text-status-running-fg" />,
       count: overview?.viewCounts.pulls ?? 0,
     },
     {
@@ -616,7 +619,7 @@ export function WorkSidebar({
                   ) : (
                     <ChevronRight className="h-3 w-3 shrink-0 text-fg-5" />
                   )}
-                  <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
+                  <Star className="h-3 w-3 shrink-0 fill-status-warning-fg text-status-warning-fg" />
                   <span>收藏</span>
                   <span className="font-mono text-[10px] tabular-nums text-fg-5">{bookmarkedItems.length}</span>
                 </button>
@@ -685,13 +688,13 @@ export function WorkSidebar({
                   className={clsx(
                     "relative rounded p-1 transition-colors",
                     hasActiveFilter || filterOpen
-                      ? "bg-blue-500/12 text-accent"
+                      ? "bg-brand-tint text-selected"
                       : "text-fg-4 hover:bg-elevated hover:text-fg",
                   )}
                 >
                   <SlidersHorizontal className="h-3 w-3" />
                   {hasActiveFilter && (
-                    <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-blue-500" />
+                    <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-action-primary" />
                   )}
                 </button>
 
@@ -722,7 +725,7 @@ export function WorkSidebar({
                             }}
                             className={clsx(
                               "flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors",
-                              active ? "bg-blue-500/12 font-medium text-accent" : "text-fg-2 hover:bg-elevated",
+                              active ? "bg-brand-tint font-medium text-selected" : "text-fg-2 hover:bg-elevated",
                             )}
                           >
                             <span>{b.label}</span>
@@ -754,7 +757,7 @@ export function WorkSidebar({
                         className={clsx(
                           "rounded-md px-1.5 py-1 text-[11px] transition-colors",
                           sourceFilter === null
-                            ? "bg-blue-500/12 font-medium text-accent"
+                            ? "bg-brand-tint font-medium text-selected"
                             : "bg-base text-fg-3 hover:bg-elevated hover:text-fg",
                         )}
                       >
@@ -766,7 +769,7 @@ export function WorkSidebar({
                         className={clsx(
                           "rounded-md px-1.5 py-1 text-[11px] transition-colors",
                           isSameSources(sourceFilter, HIDE_SCHEDULED_SOURCES)
-                            ? "bg-blue-500/12 font-medium text-accent"
+                            ? "bg-brand-tint font-medium text-selected"
                             : "bg-base text-fg-3 hover:bg-elevated hover:text-fg",
                         )}
                       >
@@ -778,7 +781,7 @@ export function WorkSidebar({
                         className={clsx(
                           "rounded-md px-1.5 py-1 text-[11px] transition-colors",
                           isSameSources(sourceFilter, ONLY_SCHEDULED_SOURCES)
-                            ? "bg-blue-500/12 font-medium text-accent"
+                            ? "bg-brand-tint font-medium text-selected"
                             : "bg-base text-fg-3 hover:bg-elevated hover:text-fg",
                         )}
                       >
@@ -802,14 +805,14 @@ export function WorkSidebar({
                             className={clsx(
                               "flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-[11px] transition-colors",
                               checked
-                                ? "border-blue-500/35 bg-blue-500/10 font-medium text-fg"
+                                ? "border-selected/40 bg-brand-tint font-medium text-selected"
                                 : "border-transparent bg-base text-fg-4 hover:border-line hover:text-fg-2",
                               isLastChecked && "cursor-not-allowed opacity-80",
                             )}
                           >
-                            <Icon className={clsx("h-3 w-3 shrink-0", checked ? "text-accent" : "text-fg-5")} />
+                            <Icon className={clsx("h-3 w-3 shrink-0", checked ? "text-selected" : "text-fg-5")} />
                             <span className="min-w-0 flex-1 truncate">{opt.label}</span>
-                            {checked && <Check className="h-3 w-3 shrink-0 text-accent" />}
+                            {checked && <Check className="h-3 w-3 shrink-0 text-selected" />}
                           </button>
                         )
                       })}
@@ -834,7 +837,7 @@ export function WorkSidebar({
                             className={clsx(
                               "rounded-md px-2 py-0.5 text-[11px] transition-colors",
                               agentFilter === null
-                                ? "bg-blue-500/12 font-medium text-accent"
+                                ? "bg-brand-tint font-medium text-selected"
                                 : "text-fg-3 hover:bg-elevated",
                             )}
                           >
@@ -854,7 +857,7 @@ export function WorkSidebar({
                                 className={clsx(
                                   "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors",
                                   active
-                                    ? "border-blue-500/40 bg-blue-500/12 text-accent"
+                                    ? "border-selected/40 bg-brand-tint text-selected"
                                     : "border-transparent bg-base text-fg-3 hover:border-line",
                                 )}
                               >
@@ -885,7 +888,7 @@ export function WorkSidebar({
               {(sourceFilterLabel || activeAgentLabel) && (
                 <div className="mb-1.5 flex flex-wrap items-center gap-1 px-1.5">
                   {sourceFilterLabel && (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-blue-500/25 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-selected/35 bg-brand-tint px-1.5 py-0.5 text-[10px] font-medium text-selected">
                       <button
                         type="button"
                         onClick={() => setFilterOpen(true)}
@@ -899,7 +902,7 @@ export function WorkSidebar({
                         onClick={() => onChangeSourceFilter(null)}
                         aria-label="清除来源筛选"
                         title="恢复显示全部来源"
-                        className="rounded hover:bg-blue-500/20"
+                        className="rounded hover:bg-surface-hover"
                       >
                         <X className="h-2.5 w-2.5" />
                       </button>
@@ -1020,7 +1023,9 @@ export function WorkSidebar({
                       onClick={() => onSelectView(v.id)}
                       className={clsx(
                         "relative flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
-                        active ? "bg-blue-500/12 font-medium text-fg" : "text-fg-2 hover:bg-elevated/70 hover:text-fg",
+                        active
+                          ? "bg-brand-tint font-medium text-selected"
+                          : "text-fg-2 hover:bg-elevated/70 hover:text-fg",
                       )}
                     >
                       <ActiveIndicator active={active} />
@@ -1030,10 +1035,10 @@ export function WorkSidebar({
                         <span
                           className={clsx(
                             "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums",
-                            v.highlight === "accent"
-                              ? "bg-blue-500/15 font-semibold text-blue-400"
+                            v.highlight === "running"
+                              ? "bg-status-running-bg font-semibold text-status-running-fg"
                               : v.highlight === "warn"
-                                ? "bg-amber-500/15 font-semibold text-amber-400"
+                                ? "bg-status-warning-bg font-semibold text-status-warning-fg"
                                 : "text-fg-4",
                           )}
                         >

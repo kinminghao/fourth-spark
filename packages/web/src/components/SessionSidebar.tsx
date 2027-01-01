@@ -83,8 +83,8 @@ export function SidebarSessionList({
                       className={clsx(
                         "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
                         issue.state === "open"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : "bg-purple-500/15 text-purple-400",
+                          ? "bg-status-success-bg text-status-success-fg"
+                          : "bg-status-running-bg text-status-running-fg",
                       )}
                     >
                       #{issue.number}

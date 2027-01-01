@@ -85,7 +85,7 @@ function DeliverySpeechButton({ messageId, text, disabled }: { messageId: string
           type="button"
           aria-label={paused ? "继续朗读" : "暂停朗读"}
           onClick={paused ? resume : pause}
-          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-success transition-colors hover:bg-emerald-500/10"
+          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-status-success-fg transition-colors hover:bg-status-success-bg"
         >
           {paused ? <Play className="h-3 w-3 fill-current" /> : <Pause className="h-3 w-3 fill-current" />}
           <span>{paused ? "继续" : "暂停"}</span>
@@ -94,7 +94,7 @@ function DeliverySpeechButton({ messageId, text, disabled }: { messageId: string
           type="button"
           aria-label="停止朗读"
           onClick={stop}
-          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-success transition-colors hover:bg-emerald-500/10"
+          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-status-success-fg transition-colors hover:bg-status-success-bg"
         >
           <Square className="h-3 w-3 fill-current" />
           <span>停止</span>
@@ -154,17 +154,21 @@ function InlineDiffBlock({
     <div className="mt-2 overflow-hidden rounded-lg border border-line bg-term">
       <div className="flex items-center justify-between gap-2 border-b border-line bg-surface/80 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-status-info-fg" />
           <span className="truncate font-mono text-[11px] font-medium text-fg-2">{filePath}</span>
           {diff && !diff.empty && (
             <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums">
-              {diff.additions > 0 && <span className="text-emerald-400">+{diff.additions}</span>}
-              {diff.deletions > 0 && <span className="text-red-400">-{diff.deletions}</span>}
+              {diff.additions > 0 && <span className="text-status-success-fg">+{diff.additions}</span>}
+              {diff.deletions > 0 && <span className="text-status-error-fg">-{diff.deletions}</span>}
               {diff.untracked && (
-                <span className="rounded bg-emerald-500/15 px-1 py-px text-[9px] text-emerald-400">新文件</span>
+                <span className="rounded bg-status-success-bg px-1 py-px text-[9px] text-status-success-fg">
+                  新文件
+                </span>
               )}
               {diff.truncated && (
-                <span className="rounded bg-amber-500/15 px-1 py-px text-[9px] text-amber-400">已截断</span>
+                <span className="rounded bg-status-warning-bg px-1 py-px text-[9px] text-status-warning-fg">
+                  已截断
+                </span>
               )}
             </span>
           )}
@@ -198,7 +202,7 @@ function InlineDiffBlock({
           <span>正在加载 Diff…</span>
         </div>
       ) : error ? (
-        <div className="px-3 py-4 font-mono text-xs text-red-400">{error}</div>
+        <div className="px-3 py-4 font-mono text-xs text-status-error-fg">{error}</div>
       ) : !diff || diff.empty || lines.length === 0 ? (
         <div className="px-3 py-4 font-mono text-xs text-fg-5">
           当前工作区暂无该文件的未提交差异（可能已提交、合入或被清理）。
@@ -219,9 +223,9 @@ function InlineDiffBlock({
                 key={`${idx}-${line.slice(0, 12)}`}
                 className={clsx(
                   "whitespace-pre px-3",
-                  isAdd && "bg-emerald-500/12 text-emerald-300",
-                  isDel && "bg-red-500/12 text-red-300",
-                  isHunk && "bg-blue-500/10 text-blue-300",
+                  isAdd && "bg-status-success-bg text-status-success-fg",
+                  isDel && "bg-status-error-bg text-status-error-fg",
+                  isHunk && "bg-status-info-bg text-status-info-fg",
                   isMeta && "text-fg-5",
                   !isAdd && !isDel && !isHunk && !isMeta && "text-fg-3",
                 )}
@@ -320,7 +324,7 @@ function ChangedFilesSection({
           <button
             type="button"
             onClick={() => setShowAll((v) => !v)}
-            className="font-mono text-[10px] text-blue-400 hover:underline"
+            className="font-mono text-[10px] text-link hover:underline"
           >
             {showAll ? "收起" : `展开全部 ${files.length} 个`}
           </button>
@@ -340,20 +344,20 @@ function ChangedFilesSection({
               className={clsx(
                 "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[11px] transition-colors",
                 isOpen
-                  ? "border-blue-500/60 bg-blue-500/12 text-fg"
-                  : "border-line bg-base/80 text-fg-2 hover:border-blue-500/40 hover:text-fg",
+                  ? "border-selected/60 bg-brand-tint text-selected"
+                  : "border-line bg-base/80 text-fg-2 hover:border-focus/60 hover:text-fg",
               )}
             >
               {isOpen ? (
-                <ChevronDown className="h-3 w-3 shrink-0 text-blue-400" />
+                <ChevronDown className="h-3 w-3 shrink-0 text-selected" />
               ) : (
                 <ChevronRight className="h-3 w-3 shrink-0 text-fg-5" />
               )}
               <span className="truncate">{f.displayPath}</span>
               {cached && !cached.empty ? (
                 <span className="flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums">
-                  {cached.additions > 0 && <span className="text-emerald-400">+{cached.additions}</span>}
-                  {cached.deletions > 0 && <span className="text-red-400">-{cached.deletions}</span>}
+                  {cached.additions > 0 && <span className="text-status-success-fg">+{cached.additions}</span>}
+                  {cached.deletions > 0 && <span className="text-status-error-fg">-{cached.deletions}</span>}
                 </span>
               ) : (
                 <span className="shrink-0 text-[10px] text-fg-5">
@@ -361,7 +365,11 @@ function ChangedFilesSection({
                 </span>
               )}
               {f.touchedInLatestTurn && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" title="本轮修改" aria-hidden="true" />
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-action-primary"
+                  title="本轮修改"
+                  aria-hidden="true"
+                />
               )}
             </button>
           ) : (
@@ -375,7 +383,11 @@ function ChangedFilesSection({
                 {f.lastAction === "write" && f.edits === 1 ? "新建" : f.edits > 1 ? `×${f.edits}` : "编辑"}
               </span>
               {f.touchedInLatestTurn && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" title="本轮修改" aria-hidden="true" />
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-action-primary"
+                  title="本轮修改"
+                  aria-hidden="true"
+                />
               )}
             </span>
           )
@@ -439,18 +451,18 @@ function ArtifactsCard({
           {prs.map((pr) => {
             const isMerged = Boolean(pr.mergedAt)
             const stateBadge = isMerged
-              ? "bg-purple-500/15 text-purple-400"
+              ? "bg-status-running-bg text-status-running-fg"
               : pr.state === "open"
-                ? "bg-emerald-500/15 text-emerald-400"
-                : "bg-red-500/15 text-red-400"
+                ? "bg-status-success-bg text-status-success-fg"
+                : "bg-status-error-bg text-status-error-fg"
             return (
               <button
                 key={`pr-${pr.id}`}
                 type="button"
                 onClick={() => onNavigatePr?.(pr.id)}
-                className="flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-base px-2.5 py-1.5 text-left text-xs transition-colors hover:border-blue-500/50"
+                className="flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-base px-2.5 py-1.5 text-left text-xs transition-colors hover:border-focus"
               >
-                <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-status-success-fg" />
                 <span className={clsx("shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold", stateBadge)}>
                   PR #{pr.number}
                 </span>
@@ -463,13 +475,15 @@ function ArtifactsCard({
               key={`issue-${issue.id}`}
               type="button"
               onClick={() => onNavigateIssue?.(issue.id)}
-              className="flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-base px-2.5 py-1.5 text-left text-xs transition-colors hover:border-blue-500/50"
+              className="flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-base px-2.5 py-1.5 text-left text-xs transition-colors hover:border-focus"
             >
-              <CircleDot className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+              <CircleDot className="h-3.5 w-3.5 shrink-0 text-status-info-fg" />
               <span
                 className={clsx(
                   "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold",
-                  issue.state === "open" ? "bg-emerald-500/15 text-emerald-400" : "bg-purple-500/15 text-purple-400",
+                  issue.state === "open"
+                    ? "bg-status-success-bg text-status-success-fg"
+                    : "bg-status-running-bg text-status-running-fg",
                 )}
               >
                 #{issue.number}
@@ -493,13 +507,13 @@ function ArtifactsCard({
                 命令 <span className="font-mono text-[11px] text-fg-5">({commands.total})</span>
               </span>
               {commands.succeeded > 0 && (
-                <span className="flex items-center gap-1 font-mono text-[11px] text-emerald-400">
+                <span className="flex items-center gap-1 font-mono text-[11px] text-status-success-fg">
                   <CheckCircle2 className="h-3 w-3" />
                   {commands.succeeded} 成功
                 </span>
               )}
               {commands.running > 0 && (
-                <span className="flex items-center gap-1 font-mono text-[11px] text-amber-400">
+                <span className="flex items-center gap-1 font-mono text-[11px] text-status-running-fg">
                   <Loader2 className="h-3 w-3 animate-spin" />
                   {commands.running} 运行中
                 </span>
@@ -508,7 +522,7 @@ function ArtifactsCard({
                 <button
                   type="button"
                   onClick={() => setShowFailedCommands((v) => !v)}
-                  className="flex items-center gap-1 rounded bg-red-500/10 px-1.5 py-0.5 font-mono text-[11px] text-red-400 transition-colors hover:bg-red-500/20"
+                  className="flex items-center gap-1 rounded bg-status-error-bg px-1.5 py-0.5 font-mono text-[11px] text-status-error-fg transition-colors hover:bg-status-error-bg/80"
                 >
                   <XCircle className="h-3 w-3" />
                   {commands.failed} 失败
@@ -526,7 +540,7 @@ function ArtifactsCard({
             >
               <span className="h-1.5 w-16 overflow-hidden rounded-full bg-elevated">
                 <span
-                  className="block h-full rounded-full bg-emerald-500 transition-[width] duration-300"
+                  className="block h-full rounded-full bg-status-success-solid transition-[width] duration-300"
                   style={{ width: `${Math.round((todoSummary.done / todoSummary.total) * 100)}%` }}
                 />
               </span>
@@ -595,7 +609,7 @@ function TurnAccordionRow({
             {badges.join(" · ")}
           </span>
           {turn.errorCount > 0 && (
-            <span className="shrink-0 rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] text-red-400">
+            <span className="shrink-0 rounded bg-status-error-bg px-1.5 py-0.5 font-mono text-[10px] text-status-error-fg">
               {turn.errorCount} 错
             </span>
           )}
@@ -607,7 +621,7 @@ function TurnAccordionRow({
           onClick={() => onJumpToTranscript(turn.anchorMessageId)}
           title="在完整对话中定位此轮"
           aria-label={`在完整对话中定位第 ${turn.index} 轮`}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-5 transition-colors hover:bg-elevated hover:text-blue-400"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-5 transition-colors hover:bg-elevated hover:text-link"
         >
           <ArrowUpRight className="h-3.5 w-3.5" />
         </button>
@@ -617,7 +631,7 @@ function TurnAccordionRow({
         <div className="space-y-2 border-t border-line/60 px-3 py-2.5">
           {turn.userPrompt && (
             <div className="rounded-md bg-elevated/40 px-2.5 py-1.5 text-xs text-fg-3">
-              <span className="mr-1.5 font-mono text-[10px] text-emerald-400">❯</span>
+              <span className="mr-1.5 font-mono text-[10px] text-status-success-fg">❯</span>
               <span className="whitespace-pre-wrap break-words">{turn.userPrompt}</span>
             </div>
           )}
@@ -645,7 +659,7 @@ function TurnAccordionRow({
                       <button
                         type="button"
                         onClick={() => setReplyExpanded((v) => !v)}
-                        className="font-mono text-[10px] text-blue-400 hover:underline"
+                        className="font-mono text-[10px] text-link hover:underline"
                       >
                         {replyExpanded ? "收起" : "展开全文"}
                       </button>
@@ -710,7 +724,7 @@ function ExecutionTrailAccordion({
         <button
           type="button"
           onClick={() => onOpenTranscript()}
-          className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg-3 transition-colors hover:border-blue-500/50 hover:text-blue-400"
+          className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg-3 transition-colors hover:border-focus hover:text-link"
         >
           完整对话
           <ArrowUpRight className="h-3 w-3" />
@@ -830,7 +844,7 @@ export function SessionDecisionView({
       onClick={() => setAnnotationMode(!annotationMode)}
       className={clsx(
         "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors",
-        annotationMode ? "bg-blue-500/12 text-accent" : "text-fg-4 hover:bg-elevated hover:text-fg",
+        annotationMode ? "bg-brand-tint text-selected" : "text-fg-4 hover:bg-elevated hover:text-fg",
         isStreaming && "cursor-not-allowed opacity-40 hover:bg-transparent",
       )}
     >
@@ -847,9 +861,9 @@ export function SessionDecisionView({
       {pendingQuestions.length > 0 && (
         <section
           aria-label="待处理确认"
-          className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-500/8 p-4 shadow-xs"
+          className="space-y-2.5 rounded-xl border border-status-warning-border/40 bg-status-warning-bg p-4 shadow-xs"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-warn">
+          <div className="flex items-center gap-2 text-xs font-semibold text-status-warning-fg">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>需要你的确认（{pendingQuestions.length}）</span>
           </div>
@@ -871,10 +885,10 @@ export function SessionDecisionView({
       {isAbnormal && !isStreaming && (
         <section
           aria-label="执行异常提示"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/8 px-4 py-3 shadow-xs"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-error-border/40 bg-status-error-bg px-4 py-3 shadow-xs"
         >
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-danger">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-status-error-fg">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span>{abnormalTitle}</span>
             </div>
@@ -885,7 +899,7 @@ export function SessionDecisionView({
               <button
                 type="button"
                 onClick={onContinue}
-                className="flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2.5 py-1 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-500/20"
+                className="flex items-center gap-1 rounded-md border border-selected/45 bg-brand-tint px-2.5 py-1 text-xs font-medium text-selected transition-colors hover:border-selected/75"
               >
                 <RotateCcw className="h-3 w-3" />
                 继续执行
@@ -894,7 +908,7 @@ export function SessionDecisionView({
             <button
               type="button"
               onClick={() => onOpenTranscript()}
-              className="rounded-md border border-line bg-base px-2.5 py-1 text-xs text-fg-3 transition-colors hover:text-fg"
+              className="rounded-md border border-strong bg-action-secondary px-2.5 py-1 text-xs text-action-on-secondary transition-colors hover:bg-action-secondary-hover"
             >
               查看日志
             </button>
@@ -906,9 +920,9 @@ export function SessionDecisionView({
       {isStreaming && pendingQuestions.length === 0 && (
         <section
           aria-label="实时运行状态"
-          className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/8 px-4 py-2.5 shadow-xs"
+          className="flex items-center justify-between gap-3 rounded-xl border border-status-running-border/40 bg-status-running-bg px-4 py-2.5 shadow-xs"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-warn">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-status-running-fg">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             {activeTool ? (
               <span className="truncate font-mono">
@@ -923,7 +937,7 @@ export function SessionDecisionView({
           <button
             type="button"
             onClick={() => onOpenTranscript()}
-            className="shrink-0 font-mono text-[11px] text-fg-4 transition-colors hover:text-blue-400"
+            className="shrink-0 font-mono text-[11px] text-fg-4 transition-colors hover:text-link"
           >
             实时日志 →
           </button>
@@ -941,7 +955,7 @@ export function SessionDecisionView({
               className="flex min-w-0 flex-1 items-start gap-2 text-left"
               title={promptExpanded ? "收起指令" : "展开完整指令"}
             >
-              <span className="mt-0.5 shrink-0 font-mono text-[11px] text-emerald-400">❯</span>
+              <span className="mt-0.5 shrink-0 font-mono text-[11px] text-status-success-fg">❯</span>
               <span
                 className={clsx(
                   "min-w-0 flex-1 text-xs text-fg-3",

@@ -55,18 +55,18 @@ const TOOL_LABELS: Record<string, string> = {
 const STATUS_META: Record<ToolStatus, { label: string; color: string; accent: string }> = {
   running: {
     label: "running",
-    color: "text-warn",
-    accent: "border-amber-500/40",
+    color: "text-status-running-fg",
+    accent: "border-status-running-border/50",
   },
   completed: {
     label: "done",
-    color: "text-success",
-    accent: "border-emerald-500/40",
+    color: "text-status-success-fg",
+    accent: "border-status-success-border/50",
   },
   error: {
     label: "error",
-    color: "text-danger",
-    accent: "border-red-500/40",
+    color: "text-status-error-fg",
+    accent: "border-status-error-border/50",
   },
   pending: {
     label: "queued",
@@ -149,16 +149,16 @@ function DiffView({ oldStr, newStr }: { oldStr: string; newStr: string }) {
       <pre className="min-w-0 whitespace-pre-wrap break-words p-1.5 fs-diff-del">
         {oldLines.map((line, i) => (
           <div key={i}>
-            <span className="select-none text-red-400/70">− </span>
-            <span className="text-red-400">{line}</span>
+            <span className="select-none text-status-error-fg/70">− </span>
+            <span className="text-status-error-fg">{line}</span>
           </div>
         ))}
       </pre>
       <pre className="min-w-0 whitespace-pre-wrap break-words p-1.5 fs-diff-add">
         {newLines.map((line, i) => (
           <div key={i}>
-            <span className="select-none text-emerald-400/70">+ </span>
-            <span className="text-emerald-400">{line}</span>
+            <span className="select-none text-status-success-fg/70">+ </span>
+            <span className="text-status-success-fg">{line}</span>
           </div>
         ))}
       </pre>
@@ -167,8 +167,8 @@ function DiffView({ oldStr, newStr }: { oldStr: string; newStr: string }) {
 }
 
 const TODO_GLYPHS: Record<string, { glyph: string; color: string }> = {
-  completed: { glyph: "✓", color: "text-emerald-400" },
-  in_progress: { glyph: "◌", color: "text-amber-400" },
+  completed: { glyph: "✓", color: "text-status-success-fg" },
+  in_progress: { glyph: "◌", color: "text-status-running-fg" },
   cancelled: { glyph: "✗", color: "text-fg-5" },
   pending: { glyph: "○", color: "text-fg-4" },
 }
@@ -203,22 +203,22 @@ function TodoView({ todos }: { todos: Array<{ content: string; status: string; p
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  "visual-engineering": "bg-purple-500/15 text-purple-400",
-  quick: "bg-emerald-500/15 text-emerald-400",
-  deep: "bg-blue-500/15 text-blue-400",
-  ultrabrain: "bg-amber-500/15 text-amber-400",
-  artistry: "bg-pink-500/15 text-pink-400",
-  writing: "bg-cyan-500/15 text-cyan-400",
+  "visual-engineering": "bg-status-running-bg text-status-running-fg",
+  quick: "bg-status-success-bg text-status-success-fg",
+  deep: "bg-status-info-bg text-status-info-fg",
+  ultrabrain: "bg-status-warning-bg text-status-warning-fg",
+  artistry: "bg-brand-tint text-selected",
+  writing: "bg-status-info-bg text-status-info-fg",
   "unspecified-low": "bg-elevated text-fg-4",
   "unspecified-high": "bg-elevated text-fg-3",
 }
 
 const SUBAGENT_COLORS: Record<string, string> = {
-  explore: "bg-teal-500/15 text-teal-400",
-  librarian: "bg-indigo-500/15 text-indigo-400",
-  oracle: "bg-amber-500/15 text-amber-400",
-  metis: "bg-rose-500/15 text-rose-400",
-  momus: "bg-orange-500/15 text-orange-400",
+  explore: "bg-status-success-bg text-status-success-fg",
+  librarian: "bg-status-running-bg text-status-running-fg",
+  oracle: "bg-status-warning-bg text-status-warning-fg",
+  metis: "bg-status-error-bg text-status-error-fg",
+  momus: "bg-brand-tint text-selected",
 }
 
 function TaskInputView({ record }: { record: Record<string, unknown> }) {
@@ -322,7 +322,7 @@ function TaskSessionLink({ part }: { part: MessagePart }) {
         e.stopPropagation()
         if (activeRepoId) void setActiveSession(activeRepoId, resolvedId)
       }}
-      className="mt-2 flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 font-mono text-xs text-blue-400 transition-colors hover:border-blue-500/50 hover:bg-blue-500/10"
+      className="mt-2 flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 font-mono text-xs text-link transition-colors hover:border-focus hover:bg-brand-tint hover:text-selected"
     >
       <span className="truncate text-fg-5">{resolvedId.slice(0, 20)}…</span>
       <ArrowRight className="h-3 w-3 shrink-0" />
@@ -358,7 +358,7 @@ function renderToolInput(name: string, raw: unknown): React.ReactNode | null {
     if (cmd) {
       return (
         <pre className="overflow-x-auto whitespace-pre-wrap break-words text-fg-2">
-          <span className="select-none text-emerald-400/70">❯ </span>
+          <span className="select-none text-status-success-fg/70">❯ </span>
           {cmd}
         </pre>
       )

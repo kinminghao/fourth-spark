@@ -80,10 +80,10 @@ function SortableRepoTab({
         onClick={onSelect}
         className={clsx(
           "group relative flex h-8 cursor-grab items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors select-none active:cursor-grabbing",
-          isDragging && "border-blue-500/50 bg-elevated shadow-md",
+          isDragging && "border-focus bg-elevated shadow-md",
           !isDragging &&
             (active
-              ? "border-blue-500/35 bg-blue-500/12 font-medium text-accent shadow-2xs"
+              ? "border-selected/40 bg-brand-tint font-medium text-selected shadow-2xs"
               : "border-transparent bg-transparent font-medium text-fg-3 hover:border-line/70 hover:bg-elevated/70 hover:text-fg"),
         )}
       >
@@ -101,17 +101,17 @@ function SortableRepoTab({
 
         {badges.runningCount > 0 && (
           <span
-            className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-amber-500"
+            className="inline-flex items-center gap-1 rounded-full bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-status-running-fg"
             title={`${badges.runningCount} 个运行中`}
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+            <span className="h-1.5 w-1.5 rounded-full bg-status-running-solid animate-pulse" aria-hidden="true" />
             {badges.runningCount}
           </span>
         )}
 
         {badges.attentionCount > 0 && (
           <span
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-error-solid"
             title={`${badges.attentionCount} 个待确认或报错`}
           />
         )}
@@ -119,7 +119,7 @@ function SortableRepoTab({
         {active && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-2 -bottom-[7px] h-[2px] rounded-full bg-blue-500"
+            className="pointer-events-none absolute inset-x-2 -bottom-[7px] h-[2px] rounded-full bg-action-primary"
           />
         )}
       </button>
@@ -382,25 +382,25 @@ export function RunRepoTabBar({
         className={clsx(
           "relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
           scopeRepoId === null
-            ? "border-blue-500/35 bg-blue-500/12 text-accent shadow-2xs"
+            ? "border-selected/40 bg-brand-tint text-selected shadow-2xs"
             : "border-transparent text-fg-3 hover:border-line/70 hover:bg-elevated/70 hover:text-fg",
         )}
       >
         <Layers className="h-3.5 w-3.5 shrink-0" />
         <span>全部</span>
         {totalRunning > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-amber-500">
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1 rounded-full bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-status-running-fg">
+            <span className="h-1.5 w-1.5 rounded-full bg-status-running-solid animate-pulse" aria-hidden="true" />
             {totalRunning}
           </span>
         )}
         {totalAttention > 0 && scopeRepoId !== null && (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" aria-hidden="true" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-error-solid" aria-hidden="true" />
         )}
         {scopeRepoId === null && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-2 -bottom-[7px] h-[2px] rounded-full bg-blue-500"
+            className="pointer-events-none absolute inset-x-2 -bottom-[7px] h-[2px] rounded-full bg-action-primary"
           />
         )}
       </button>
@@ -473,7 +473,7 @@ export function RunRepoTabBar({
             className={clsx(
               "flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors",
               expandOpen
-                ? "border-blue-500/40 bg-blue-500/12 text-accent"
+                ? "border-selected/40 bg-brand-tint text-selected"
                 : hasOverflow
                   ? "border-line bg-base text-fg-2 hover:border-line-hard hover:bg-elevated/80 hover:text-fg"
                   : "border-transparent text-fg-4 hover:border-line hover:bg-elevated/70 hover:text-fg-2",
@@ -520,7 +520,7 @@ export function RunRepoTabBar({
                 className={clsx(
                   "mb-2 flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
                   scopeRepoId === null
-                    ? "border-blue-500/35 bg-blue-500/12 font-medium text-accent"
+                    ? "border-selected/40 bg-brand-tint font-medium text-selected"
                     : "border-line/70 bg-base/60 text-fg-2 hover:border-line-hard hover:bg-elevated/80 hover:text-fg",
                 )}
               >
@@ -550,24 +550,27 @@ export function RunRepoTabBar({
                       className={clsx(
                         "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
                         active
-                          ? "border-blue-500/35 bg-blue-500/12 font-medium text-accent"
+                          ? "border-selected/40 bg-brand-tint font-medium text-selected"
                           : "border-transparent bg-base/40 text-fg-2 hover:border-line hover:bg-elevated/80 hover:text-fg",
                       )}
                     >
-                      <Box className={clsx("h-3.5 w-3.5 shrink-0", active ? "text-accent" : "text-fg-4")} />
+                      <Box className={clsx("h-3.5 w-3.5 shrink-0", active ? "text-selected" : "text-fg-4")} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-mono text-[11.5px]">{shortRepoName(repo.name)}</div>
                         {repo.branch && <div className="truncate font-mono text-[10px] text-fg-5">{repo.branch}</div>}
                       </div>
                       {badges.attentionCount > 0 && (
                         <AlertTriangle
-                          className="h-3 w-3 shrink-0 text-amber-500"
+                          className="h-3 w-3 shrink-0 text-status-warning-fg"
                           aria-label={`${badges.attentionCount} 个待处理`}
                         />
                       )}
                       {badges.runningCount > 0 && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-amber-500">
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-status-running-fg">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-status-running-solid animate-pulse"
+                            aria-hidden="true"
+                          />
                           {badges.runningCount}
                         </span>
                       )}

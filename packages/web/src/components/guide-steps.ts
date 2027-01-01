@@ -162,7 +162,7 @@ export const GUIDE_STEPS: GuideStep[] = [
   {
     target: '[data-guide="agent-detail-actions"]',
     title: "Agent 导出与共享",
-    description: "下载或复制 Agent 的 JSON 配置，可在不同 Fourth Spark 实例间导入共享。包含提示词片段和所有配置。",
+    description: "下载或复制 Agent 的 JSON 配置，可在不同 Vianes 实例间导入共享。包含提示词片段和所有配置。",
     position: "bottom-right",
     section: "agents",
     padding: 4,

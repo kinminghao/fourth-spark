@@ -9,7 +9,7 @@ function TodoStatusIcon({ status }: { status: TodoStatus }) {
     case "completed":
       return <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
     case "in_progress":
-      return <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-warn" />
+      return <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-status-running-fg" />
     case "cancelled":
       return <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-4" />
     default:
@@ -31,7 +31,7 @@ function ProgressPill({ completed, total }: { completed: number; total: number }
     <span className="flex shrink-0 items-center gap-2">
       <span className="h-1.5 w-16 overflow-hidden rounded-full bg-elevated">
         <span
-          className="block h-full rounded-full bg-emerald-500 transition-[width] duration-300"
+          className="block h-full rounded-full bg-status-success-solid transition-[width] duration-300"
           style={{ width: `${pct}%` }}
         />
       </span>

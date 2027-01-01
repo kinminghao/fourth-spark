@@ -434,7 +434,7 @@ export function RunPage() {
                 className={clsx(
                   "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
                   preview.activeIdx === null
-                    ? "bg-blue-500/12 text-accent shadow-2xs"
+                    ? "bg-brand-tint text-selected shadow-2xs"
                     : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
                 )}
               >
@@ -446,7 +446,7 @@ export function RunPage() {
                   className={clsx(
                     "group flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors",
                     preview.activeIdx === i
-                      ? "bg-blue-500/12 text-accent shadow-2xs"
+                      ? "bg-brand-tint text-selected shadow-2xs"
                       : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
                   )}
                 >

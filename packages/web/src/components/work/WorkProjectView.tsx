@@ -197,10 +197,10 @@ export function WorkProjectView({
                 className={clsx(
                   active
                     ? t.id === "sessions"
-                      ? "text-blue-400"
+                      ? "text-status-info-fg"
                       : t.id === "issues"
-                        ? "text-emerald-400"
-                        : "text-purple-400"
+                        ? "text-status-success-fg"
+                        : "text-status-running-fg"
                     : "text-fg-5",
                 )}
               >
@@ -220,13 +220,13 @@ export function WorkProjectView({
               {t.runningCount != null && t.runningCount > 0 && (
                 <span
                   title={`${t.runningCount} 个任务运行中`}
-                  className="inline-flex items-center gap-1 rounded-full bg-blue-500/15 px-1.5 py-0.25 font-mono text-[10px] text-blue-400"
+                  className="inline-flex items-center gap-1 rounded-full bg-status-running-bg px-1.5 py-0.25 font-mono text-[10px] text-status-running-fg"
                 >
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-status-running-solid" />
                   {t.runningCount}
                 </span>
               )}
-              {active && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-blue-500" />}
+              {active && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-action-primary" />}
             </button>
           )
         })}
@@ -302,11 +302,11 @@ export function WorkProjectView({
             className="py-16"
             icon={
               tab === "sessions" ? (
-                <MessageSquare className="h-5 w-5 text-blue-400" />
+                <MessageSquare className="h-5 w-5 text-status-info-fg" />
               ) : tab === "issues" ? (
-                <CircleDot className="h-5 w-5 text-emerald-400" />
+                <CircleDot className="h-5 w-5 text-status-success-fg" />
               ) : (
-                <GitPullRequest className="h-5 w-5 text-purple-400" />
+                <GitPullRequest className="h-5 w-5 text-status-running-fg" />
               )
             }
             title={tab === "sessions" ? "暂无匹配会话" : tab === "issues" ? "暂无匹配 Issue" : "暂无匹配 PR"}

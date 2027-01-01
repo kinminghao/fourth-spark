@@ -96,7 +96,7 @@ function SnoozeMenu({
         title="延后提醒 (H)"
         className={clsx(
           "flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors",
-          open ? "bg-blue-500/12 text-accent" : "text-fg-3 hover:bg-elevated hover:text-fg",
+          open ? "bg-brand-tint text-selected" : "text-fg-3 hover:bg-elevated hover:text-fg",
         )}
       >
         <Clock className="h-3.5 w-3.5" />
@@ -739,14 +739,15 @@ export function InboxPage() {
                     title={activeEntityInboxItem?.triageStatus === "bookmarked" ? "取消收藏 (S)" : "加入收藏 (S)"}
                     className={clsx(
                       activeEntityInboxItem?.triageStatus === "bookmarked"
-                        ? "bg-amber-500/10 text-amber-400 hover:bg-amber-500/15"
-                        : "hover:text-amber-400",
+                        ? "bg-status-warning-bg text-status-warning-fg hover:bg-status-warning-bg/80"
+                        : "hover:text-status-warning-fg",
                     )}
                   >
                     <Star
                       className={clsx(
                         "h-3.5 w-3.5",
-                        activeEntityInboxItem?.triageStatus === "bookmarked" && "fill-amber-400 text-amber-400",
+                        activeEntityInboxItem?.triageStatus === "bookmarked" &&
+                          "fill-status-warning-fg text-status-warning-fg",
                       )}
                     />
                     <span className="hidden sm:inline">
@@ -867,14 +868,15 @@ export function InboxPage() {
                     title={activeEntityInboxItem?.triageStatus === "bookmarked" ? "取消收藏 (S)" : "加入收藏 (S)"}
                     className={clsx(
                       activeEntityInboxItem?.triageStatus === "bookmarked"
-                        ? "bg-amber-500/10 text-amber-400 hover:bg-amber-500/15"
-                        : "hover:text-amber-400",
+                        ? "bg-status-warning-bg text-status-warning-fg hover:bg-status-warning-bg/80"
+                        : "hover:text-status-warning-fg",
                     )}
                   >
                     <Star
                       className={clsx(
                         "h-3.5 w-3.5",
-                        activeEntityInboxItem?.triageStatus === "bookmarked" && "fill-amber-400 text-amber-400",
+                        activeEntityInboxItem?.triageStatus === "bookmarked" &&
+                          "fill-status-warning-fg text-status-warning-fg",
                       )}
                     />
                     <span className="hidden sm:inline">
@@ -1017,7 +1019,7 @@ export function InboxPage() {
                         }
                       }}
                       title="前往定时任务页面查看执行记录与通知策略"
-                      className="hidden shrink-0 items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500 transition-colors hover:bg-amber-500/20 sm:inline-flex"
+                      className="hidden shrink-0 items-center gap-1 rounded-md border border-status-warning-border/40 bg-status-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-status-warning-fg transition-colors hover:bg-status-warning-bg/80 sm:inline-flex"
                     >
                       <CalendarClock className="h-3 w-3" />
                       <span>定时任务</span>
@@ -1067,14 +1069,14 @@ export function InboxPage() {
                   title={selectedItem.triageStatus === "bookmarked" ? "取消收藏 (S)" : "收进「收藏」栏目 (S)"}
                   className={clsx(
                     selectedItem.triageStatus === "bookmarked"
-                      ? "bg-amber-500/10 text-amber-400 hover:bg-amber-500/15"
-                      : "hover:text-amber-400",
+                      ? "bg-status-warning-bg text-status-warning-fg hover:bg-status-warning-bg/80"
+                      : "hover:text-status-warning-fg",
                   )}
                 >
                   <Star
                     className={clsx(
                       "h-3.5 w-3.5",
-                      selectedItem.triageStatus === "bookmarked" && "fill-amber-400 text-amber-400",
+                      selectedItem.triageStatus === "bookmarked" && "fill-status-warning-fg text-status-warning-fg",
                     )}
                   />
                   <span className="hidden sm:inline">
@@ -1105,7 +1107,7 @@ export function InboxPage() {
                     size="sm"
                     onClick={() => void performAction(selectedItem.sessionId, "archive")}
                     title="标记完成，同步更新工作区状态 (E)"
-                    className="hover:bg-emerald-500/10 hover:text-success"
+                    className="hover:bg-status-success-bg hover:text-status-success-fg"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">完成</span>
@@ -1155,7 +1157,7 @@ export function InboxPage() {
                         "flex shrink-0 items-center justify-center gap-1.5 rounded-lg border transition-colors",
                         showCapsule ? "px-2 py-1" : "p-1.5",
                         sidePanelOpen
-                          ? "border-blue-500/30 bg-blue-500/12 text-accent hover:bg-blue-500/18"
+                          ? "border-selected/40 bg-brand-tint text-selected hover:bg-brand-tint/80"
                           : "border-line bg-surface text-fg-4 hover:border-line-hard hover:bg-elevated hover:text-fg",
                       )}
                     >

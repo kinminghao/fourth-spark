@@ -121,12 +121,13 @@ export function copySessionJson(id: string, title?: string | null): void {
 export function statusDotClass(status: string | undefined): string {
   switch (status) {
     case "idle":
-      return "bg-emerald-500"
+      return "bg-status-success-solid"
     case "busy":
+      return "bg-status-running-solid animate-pulse"
     case "retry":
-      return "bg-amber-500 animate-pulse"
+      return "bg-status-warning-solid animate-pulse"
     case "error":
-      return "bg-red-500"
+      return "bg-status-error-solid"
     default:
       return "bg-fg-5"
   }
@@ -336,8 +337,10 @@ function SessionListItemInner({
               closeSwipe()
             }}
             className={clsx(
-              "flex w-12 flex-col items-center justify-center gap-0.5 text-white",
-              isPinned ? "bg-amber-500 active:bg-amber-600" : "bg-blue-500 active:bg-blue-600",
+              "flex w-12 flex-col items-center justify-center gap-0.5",
+              isPinned
+                ? "bg-status-warning-solid text-status-on-solid active:opacity-85"
+                : "bg-action-primary text-action-on-primary active:bg-action-primary-pressed",
             )}
           >
             <Pin className="h-3.5 w-3.5" />
@@ -350,8 +353,10 @@ function SessionListItemInner({
               closeSwipe()
             }}
             className={clsx(
-              "flex w-12 flex-col items-center justify-center gap-0.5 text-white",
-              isCompleted ? "bg-neutral-500 active:bg-neutral-600" : "bg-emerald-500 active:bg-emerald-600",
+              "flex w-12 flex-col items-center justify-center gap-0.5",
+              isCompleted
+                ? "bg-surface-tooltip text-text-on-tooltip active:opacity-85"
+                : "bg-status-success-solid text-status-on-solid active:opacity-85",
             )}
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
@@ -363,7 +368,7 @@ function SessionListItemInner({
               startEditing()
               closeSwipe()
             }}
-            className="flex w-12 flex-col items-center justify-center gap-0.5 bg-amber-500 text-white active:bg-amber-600"
+            className="flex w-12 flex-col items-center justify-center gap-0.5 bg-status-info-solid text-status-on-solid active:opacity-85"
           >
             <Pencil className="h-3.5 w-3.5" />
             <span className="text-[9px] leading-none">重命名</span>
@@ -376,7 +381,7 @@ function SessionListItemInner({
         ref={contentRef}
         className={clsx(
           "group relative rounded-lg will-change-transform transition-colors duration-150",
-          isActive ? "bg-blue-500/10 shadow-2xs" : "bg-surface hover:bg-elevated/70",
+          isActive ? "bg-brand-tint shadow-2xs" : "bg-surface hover:bg-elevated/70",
         )}
         onTouchStart={onTS}
         onTouchMove={onTM}
@@ -408,7 +413,7 @@ function SessionListItemInner({
             {pendingBadgeCount != null && pendingBadgeCount > 0 && (
               <span
                 title={pendingBadgeTitle ?? `${pendingBadgeCount} 项待审批`}
-                className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-amber-400"
+                className="shrink-0 rounded-full bg-status-warning-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-status-warning-fg"
               >
                 {pendingBadgeCount}
               </span>
@@ -427,7 +432,7 @@ function SessionListItemInner({
                 if (e.key === "Escape") setEditing(false)
               }}
               onClick={(e) => e.stopPropagation()}
-              className="mt-0.5 w-full rounded border border-blue-500 bg-base pl-3.5 text-sm text-fg-2 outline-none"
+              className="mt-0.5 w-full rounded border border-focus bg-base pl-3.5 text-sm text-fg-2 outline-none"
             />
           ) : (
             <div
@@ -455,7 +460,7 @@ function SessionListItemInner({
                           onSelectRepo?.()
                         }
                       }}
-                      className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded border border-line/80 bg-base/80 px-1 py-0.5 font-mono text-[10px] leading-none text-fg-3 transition-colors hover:border-blue-500/40 hover:text-accent"
+                      className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded border border-line/80 bg-base/80 px-1 py-0.5 font-mono text-[10px] leading-none text-fg-3 transition-colors hover:border-focus hover:text-link"
                     >
                       <Box className="h-2.5 w-2.5 shrink-0" />
                       <span className="truncate">{repoBadge}</span>
@@ -467,8 +472,8 @@ function SessionListItemInner({
                       className={clsx(
                         "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium leading-none",
                         issue.state === "open"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : "bg-purple-500/15 text-purple-400",
+                          ? "bg-status-success-bg text-status-success-fg"
+                          : "bg-status-running-bg text-status-running-fg",
                       )}
                     >
                       #{issue.number}
@@ -481,13 +486,13 @@ function SessionListItemInner({
                         "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium leading-none",
                         item.type === "pr"
                           ? item.state === "open"
-                            ? "bg-blue-500/15 text-blue-400"
+                            ? "bg-status-info-bg text-status-info-fg"
                             : item.mergedAt
-                              ? "bg-purple-500/15 text-purple-400"
-                              : "bg-red-500/15 text-red-400"
+                              ? "bg-status-running-bg text-status-running-fg"
+                              : "bg-status-error-bg text-status-error-fg"
                           : item.state === "open"
-                            ? "bg-emerald-500/15 text-emerald-400"
-                            : "bg-purple-500/15 text-purple-400",
+                            ? "bg-status-success-bg text-status-success-fg"
+                            : "bg-status-running-bg text-status-running-fg",
                       )}
                     >
                       {item.type === "pr" ? `PR#${item.number}` : `#${item.number}`}
@@ -496,7 +501,7 @@ function SessionListItemInner({
                 </div>
               )}
               <span className="block truncate text-sm text-fg-2">{session.title?.trim() || defaultTitle}</span>
-              {draft && <span className="mt-0.5 block truncate text-xs text-amber-400/80">✏️ {draft}</span>}
+              {draft && <span className="mt-0.5 block truncate text-xs text-status-warning-fg">✏️ {draft}</span>}
               {todos &&
                 todos.length > 0 &&
                 (() => {
@@ -512,9 +517,9 @@ function SessionListItemInner({
                               key={todo.id}
                               className={
                                 s === "completed"
-                                  ? "text-emerald-400"
+                                  ? "text-status-success-fg"
                                   : s === "in_progress"
-                                    ? "text-amber-400"
+                                    ? "text-status-running-fg"
                                     : s === "cancelled"
                                       ? "text-fg-6"
                                       : "text-fg-5"
