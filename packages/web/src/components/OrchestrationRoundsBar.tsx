@@ -10,13 +10,17 @@ function waveStatusStyle(status: DelegationStatus): {
 } {
   switch (status) {
     case "running":
-      return { pill: "border-blue-500/35 bg-blue-500/12 text-blue-300", icon: Loader2, spin: true }
+      return {
+        pill: "border-status-running-border/40 bg-status-running-bg text-status-running-fg",
+        icon: Loader2,
+        spin: true,
+      }
     case "needs_input":
-      return { pill: "border-amber-500/35 bg-amber-500/12 text-amber-300", icon: HelpCircle }
+      return { pill: "border-status-warning-border/40 bg-status-warning-bg text-status-warning-fg", icon: HelpCircle }
     case "failed":
-      return { pill: "border-red-500/35 bg-red-500/12 text-danger", icon: XCircle }
+      return { pill: "border-status-error-border/40 bg-status-error-bg text-status-error-fg", icon: XCircle }
     case "completed":
-      return { pill: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300", icon: CheckCircle2 }
+      return { pill: "border-status-success-border/35 bg-status-success-bg text-status-success-fg", icon: CheckCircle2 }
     case "cancelled":
       return { pill: "border-line bg-elevated text-fg-4", icon: Square }
   }
@@ -43,16 +47,12 @@ export function OrchestrationRoundsBar({
     <div className={clsx("border-b border-line/70 bg-base/45", compact ? "px-2.5 py-2" : "px-3 py-2")}>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-fg-4">
         <span className="inline-flex items-center gap-1 font-medium text-fg-3">
-          <Layers className="h-3 w-3 text-violet-400" />
+          <Layers className="h-3 w-3 text-status-running-fg" />
           整体编排轮次（共 {waves.length} 轮 · {totalSessions} 个会话
           {reusedSessionCount > 0 ? `，含 ${reusedSessionCount} 个复用会话` : ""}）
         </span>
         {selectedWave != null && onSelectWave && (
-          <button
-            type="button"
-            onClick={() => onSelectWave(null)}
-            className="text-[10px] text-violet-300 hover:underline"
-          >
+          <button type="button" onClick={() => onSelectWave(null)} className="text-[10px] text-link hover:underline">
             显示全部轮次
           </button>
         )}
@@ -79,7 +79,7 @@ export function OrchestrationRoundsBar({
                   style.pill,
                   onSelectWave && "cursor-pointer hover:brightness-110",
                   !onSelectWave && "cursor-default",
-                  isSelected && "ring-2 ring-violet-400/70",
+                  isSelected && "ring-2 ring-selected/70",
                 )}
               >
                 <Icon className={clsx("h-2.5 w-2.5 shrink-0", style.spin && "animate-spin")} />

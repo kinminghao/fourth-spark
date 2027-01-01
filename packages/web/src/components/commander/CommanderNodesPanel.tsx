@@ -271,7 +271,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
         <section className="rounded-xl border border-line bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/12 text-blue-400">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-tint text-selected">
                 <Server className="h-4 w-4" />
               </div>
               <div>
@@ -349,8 +349,8 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                             className={clsx(
                               "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold ring-1 ring-inset",
                               node.isLocal
-                                ? "bg-blue-500/15 text-blue-400 ring-blue-500/30"
-                                : "bg-violet-500/15 text-violet-400 ring-violet-500/30",
+                                ? "bg-status-info-bg text-status-info-fg ring-status-info-border/35"
+                                : "bg-status-running-bg text-status-running-fg ring-status-running-border/35",
                             )}
                           >
                             {node.isLocal ? <Laptop className="h-3 w-3" /> : <Monitor className="h-3 w-3" />}
@@ -408,7 +408,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
 
                     {/* Tags & Description (Display or Local Inline Editor) */}
                     {isEditingThis ? (
-                      <div className="mt-3 rounded-lg border border-blue-500/30 bg-base p-3">
+                      <div className="mt-3 rounded-lg border border-selected/45 bg-base p-3">
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div>
                             <label htmlFor={`node-tags-${node.peerId}`} className="text-[11px] font-medium text-fg-3">
@@ -426,7 +426,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                 {parsedPreviewTags.map((t) => (
                                   <span
                                     key={t}
-                                    className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400"
+                                    className="rounded bg-brand-tint px-1.5 py-0.5 font-mono text-[10px] text-selected"
                                   >
                                     {t}
                                   </span>
@@ -516,10 +516,10 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                             className={clsx(
                               "flex flex-col rounded-xl border p-3 transition-colors",
                               entry.health === "healthy"
-                                ? "border-emerald-500/25 bg-emerald-500/[0.03]"
+                                ? "border-status-success-border/35 bg-status-success-bg/50"
                                 : entry.health === "degraded"
-                                  ? "border-amber-500/35 bg-amber-500/[0.05]"
-                                  : "border-red-500/30 bg-red-500/[0.04]",
+                                  ? "border-status-warning-border/40 bg-status-warning-bg/60"
+                                  : "border-status-error-border/40 bg-status-error-bg/60",
                             )}
                           >
                             {/* Runtime title + health pill */}
@@ -542,7 +542,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                 <dd
                                   className={clsx(
                                     "mt-0.5 font-medium",
-                                    entry.installed ? "text-emerald-400" : "text-fg-5",
+                                    entry.installed ? "text-status-success-fg" : "text-fg-5",
                                   )}
                                 >
                                   {entry.installed ? "已安装" : "未安装"}
@@ -553,7 +553,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                 <dd
                                   className={clsx(
                                     "mt-0.5 font-medium",
-                                    entry.enabled ? "text-emerald-400" : "text-fg-5",
+                                    entry.enabled ? "text-status-success-fg" : "text-fg-5",
                                   )}
                                 >
                                   {entry.enabled ? "已启用" : "已停用"}
@@ -565,10 +565,10 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                   className={clsx(
                                     "mt-0.5 font-medium",
                                     entry.health === "healthy"
-                                      ? "text-emerald-400"
+                                      ? "text-status-success-fg"
                                       : entry.health === "degraded"
-                                        ? "text-amber-400"
-                                        : "text-danger",
+                                        ? "text-status-warning-fg"
+                                        : "text-status-error-fg",
                                   )}
                                 >
                                   {healthMeta.label}
@@ -616,10 +616,10 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                           className={clsx(
                                             "h-full rounded-full transition-all",
                                             quotaPercent <= 0
-                                              ? "bg-red-500"
+                                              ? "bg-status-error-solid"
                                               : quotaPercent <= 10
-                                                ? "bg-amber-500"
-                                                : "bg-emerald-500",
+                                                ? "bg-status-warning-solid"
+                                                : "bg-status-success-solid",
                                           )}
                                           style={{ width: `${quotaPercent}%` }}
                                         />
@@ -647,7 +647,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                 <AlertTriangle
                                   className={clsx(
                                     "mt-0.5 h-3 w-3 shrink-0",
-                                    entry.health === "degraded" ? "text-amber-400" : "text-danger",
+                                    entry.health === "degraded" ? "text-status-warning-fg" : "text-status-error-fg",
                                   )}
                                 />
                                 <span className="break-words">{entry.reason}</span>
@@ -656,7 +656,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
 
                             {/* Cooldown countdown */}
                             {cooldownText && (
-                              <div className="mt-2 inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 font-mono text-[10px] font-medium text-amber-400">
+                              <div className="mt-2 inline-flex items-center gap-1 rounded-md border border-status-warning-border/35 bg-status-warning-bg px-2 py-1 font-mono text-[10px] font-medium text-status-warning-fg">
                                 <Clock className="h-3 w-3 shrink-0" />
                                 熔断冷却倒计时：{cooldownText}
                               </div>
@@ -669,7 +669,7 @@ export function CommanderNodesPanel({ onSummaryChange }: CommanderNodesPanelProp
                                   type="button"
                                   disabled={probingKey !== null}
                                   onClick={() => void handleProbe(node, rtId)}
-                                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-line bg-base px-2 py-1 text-[11px] font-medium text-fg-2 transition-colors hover:border-blue-500/40 hover:text-blue-400 disabled:opacity-50"
+                                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-strong bg-base px-2 py-1 text-[11px] font-medium text-fg-2 transition-colors hover:border-focus hover:text-link disabled:opacity-50"
                                 >
                                   <RefreshCw className={clsx("h-3 w-3", isProbingRt && "animate-spin")} />
                                   {isProbingRt ? "探测中…" : cooldownText ? "解除熔断并重探" : "重探该引擎"}

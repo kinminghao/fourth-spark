@@ -44,7 +44,7 @@ export function AgentBadge({
         {running && (
           <span
             aria-hidden="true"
-            className="absolute -bottom-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-blue-500 ring-1 ring-surface"
+            className="absolute -bottom-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-status-running-solid ring-1 ring-surface"
           />
         )}
       </span>

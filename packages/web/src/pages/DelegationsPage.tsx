@@ -67,26 +67,26 @@ function statusMeta(status: DelegationStatus): {
     case "running":
       return {
         label: "运行中",
-        className: "bg-blue-500/12 text-blue-400 ring-blue-500/25",
+        className: "bg-status-running-bg text-status-running-fg ring-status-running-border/35",
         icon: Loader2,
         spin: true,
       }
     case "needs_input":
       return {
         label: "需确认",
-        className: "bg-amber-500/15 text-amber-400 ring-amber-500/30",
+        className: "bg-status-warning-bg text-status-warning-fg ring-status-warning-border/35",
         icon: HelpCircle,
       }
     case "completed":
       return {
         label: "已完成",
-        className: "bg-emerald-500/12 text-emerald-400 ring-emerald-500/25",
+        className: "bg-status-success-bg text-status-success-fg ring-status-success-border/35",
         icon: CheckCircle2,
       }
     case "failed":
       return {
         label: "失败",
-        className: "bg-red-500/12 text-danger ring-red-500/25",
+        className: "bg-status-error-bg text-status-error-fg ring-status-error-border/35",
         icon: XCircle,
       }
     case "cancelled":
@@ -254,9 +254,9 @@ export function DelegationsPage() {
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface/80 px-5 py-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <GitFork className="h-4 w-4 text-violet-400" />
+            <GitFork className="h-4 w-4 text-link" />
             <h1 className="text-base font-semibold tracking-tight text-fg">集群委派</h1>
-            <span className="rounded-full bg-violet-500/12 px-2 py-0.5 font-mono text-[11px] font-medium text-violet-300">
+            <span className="rounded-full bg-status-running-bg px-2 py-0.5 font-mono text-[11px] font-medium text-status-running-fg">
               {nodes.length} 节点在线
             </span>
           </div>
@@ -316,7 +316,7 @@ export function DelegationsPage() {
                             <Icon
                               className={clsx(
                                 "h-4 w-4 shrink-0",
-                                node.isLocal ? "text-emerald-400" : "text-violet-400",
+                                node.isLocal ? "text-status-success-fg" : "text-status-running-fg",
                               )}
                             />
                             <span className="truncate text-sm font-semibold text-fg">{node.peerName}</span>
@@ -324,8 +324,8 @@ export function DelegationsPage() {
                               className={clsx(
                                 "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
                                 node.isLocal
-                                  ? "bg-emerald-500/12 text-emerald-400"
-                                  : "bg-violet-500/12 text-violet-300",
+                                  ? "bg-status-success-bg text-status-success-fg"
+                                  : "bg-status-running-bg text-status-running-fg",
                               )}
                             >
                               {node.isLocal ? "本机" : node.latencyMs != null ? `${node.latencyMs}ms` : "远端"}
@@ -334,7 +334,9 @@ export function DelegationsPage() {
                           <span
                             className={clsx(
                               "shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px]",
-                              node.runningCount > 0 ? "bg-blue-500/12 text-blue-400" : "bg-elevated text-fg-4",
+                              node.runningCount > 0
+                                ? "bg-status-running-bg text-status-running-fg"
+                                : "bg-elevated text-fg-4",
                             )}
                           >
                             {node.runningCount > 0 ? `${node.runningCount} 运行中` : "空闲"}
@@ -350,7 +352,7 @@ export function DelegationsPage() {
                           {node.tags.map((tag) => (
                             <span
                               key={tag}
-                              className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 ring-1 ring-inset ring-violet-500/20"
+                              className="rounded bg-status-info-bg px-1.5 py-0.5 font-mono text-[10px] text-status-info-fg ring-1 ring-inset ring-status-info-border/30"
                             >
                               #{tag}
                             </span>
@@ -397,7 +399,7 @@ export function DelegationsPage() {
                       className={clsx(
                         "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
                         active
-                          ? "bg-violet-500/15 text-violet-300 ring-1 ring-inset ring-violet-500/30"
+                          ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/35"
                           : "text-fg-3 hover:bg-elevated hover:text-fg",
                       )}
                     >
@@ -415,7 +417,7 @@ export function DelegationsPage() {
                     onClick={() => setViewMode("clustered")}
                     className={clsx(
                       "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
-                      viewMode === "clustered" ? "bg-violet-500/18 text-violet-300" : "text-fg-4 hover:text-fg",
+                      viewMode === "clustered" ? "bg-brand-tint text-selected" : "text-fg-4 hover:text-fg",
                     )}
                   >
                     <Layers className="h-3 w-3" />
@@ -429,7 +431,7 @@ export function DelegationsPage() {
                     }}
                     className={clsx(
                       "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
-                      viewMode === "flat" ? "bg-violet-500/18 text-violet-300" : "text-fg-4 hover:text-fg",
+                      viewMode === "flat" ? "bg-brand-tint text-selected" : "text-fg-4 hover:text-fg",
                     )}
                   >
                     <List className="h-3 w-3" />
@@ -444,7 +446,7 @@ export function DelegationsPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="搜索任务、阶段名、仓库或 Agent…"
-                    className="h-8 w-full rounded-lg border border-line bg-surface pl-8 pr-3 text-xs text-fg outline-none focus:border-violet-500"
+                    className="h-8 w-full rounded-lg border border-strong bg-surface pl-8 pr-3 text-xs text-fg outline-none focus:border-focus"
                   />
                 </div>
               </div>
@@ -457,7 +459,7 @@ export function DelegationsPage() {
               </div>
             ) : filteredItems.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-line bg-surface/60 px-6 py-10 text-center">
-                <GitFork className="mx-auto mb-3 h-7 w-7 text-violet-400/80" />
+                <GitFork className="mx-auto mb-3 h-7 w-7 text-link/80" />
                 <h3 className="text-sm font-semibold text-fg">
                   {items.length === 0 ? "还没有委派子任务记录" : "当前筛选条件下没有匹配记录"}
                 </h3>
@@ -477,7 +479,11 @@ export function DelegationsPage() {
                           onClick={handleCopyPrompt}
                           className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[10px] text-fg-3 hover:text-fg"
                         >
-                          {copiedPrompt ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                          {copiedPrompt ? (
+                            <Check className="h-3 w-3 text-status-success-fg" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
                           {copiedPrompt ? "已复制" : "复制示例"}
                         </button>
                       </div>
@@ -488,7 +494,7 @@ export function DelegationsPage() {
                       <button
                         type="button"
                         onClick={() => navigate("/run")}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-violet-500"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-action-primary px-3.5 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover"
                       >
                         <Play className="h-3.5 w-3.5" />
                         前往运行面板
@@ -544,12 +550,12 @@ export function DelegationsPage() {
                               会话 #{cluster.sessionIndex}
                             </span>
 
-                            <span className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                            <span className="rounded bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] text-status-running-fg">
                               {formatRoundRange(cluster.roundRange)}
                             </span>
 
                             {cluster.isReused ? (
-                              <span className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300 ring-1 ring-inset ring-violet-500/25">
+                              <span className="inline-flex items-center gap-1 rounded bg-status-running-bg px-1.5 py-0.5 text-[10px] font-medium text-status-running-fg ring-1 ring-inset ring-status-running-border/35">
                                 <Repeat2 className="h-2.5 w-2.5" />
                                 复用 {cluster.steps.length} 阶段
                               </span>
@@ -557,7 +563,7 @@ export function DelegationsPage() {
                               <button
                                 type="button"
                                 onClick={() => setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
-                                className="min-w-0 truncate text-left text-sm font-semibold text-fg hover:text-violet-300"
+                                className="min-w-0 truncate text-left text-sm font-semibold text-fg hover:text-link"
                               >
                                 {item.title}
                               </button>
@@ -618,7 +624,7 @@ export function DelegationsPage() {
                               type="button"
                               disabled={cancellingId === item.id}
                               onClick={() => void handleCancel(item)}
-                              className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/8 px-2 py-1 text-[11px] text-danger transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 rounded-md border border-status-error-border/40 bg-status-error-bg px-2 py-1 text-[11px] text-status-error-fg transition-colors hover:border-status-error-border disabled:opacity-50"
                             >
                               {cancellingId === item.id ? (
                                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -640,7 +646,7 @@ export function DelegationsPage() {
                           <button
                             type="button"
                             onClick={() => navigate(childHref)}
-                            className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-[11px] font-medium text-violet-300 transition-colors hover:bg-violet-500/18"
+                            className="inline-flex items-center gap-1 rounded-md border border-selected/40 bg-brand-tint px-2.5 py-1 text-[11px] font-medium text-selected transition-colors hover:border-selected"
                           >
                             <ExternalLink className="h-3 w-3" />
                             查看子会话
@@ -649,7 +655,7 @@ export function DelegationsPage() {
                       </div>
 
                       {cluster.isReused && (
-                        <div className="mt-2.5 ml-2 space-y-1.5 border-l border-violet-500/30 pl-3">
+                        <div className="mt-2.5 ml-2 space-y-1.5 border-l border-status-running-border/40 pl-3">
                           {shownSteps.map((step) => {
                             const sMeta = statusMeta(step.status)
                             const StepIcon = sMeta.icon
@@ -663,21 +669,21 @@ export function DelegationsPage() {
                                     className={clsx(
                                       "h-3 w-3 shrink-0",
                                       step.status === "running"
-                                        ? "animate-spin text-blue-400"
+                                        ? "animate-spin text-status-running-fg"
                                         : step.status === "completed"
-                                          ? "text-emerald-400"
+                                          ? "text-status-success-fg"
                                           : step.status === "failed"
-                                            ? "text-danger"
+                                            ? "text-status-error-fg"
                                             : step.status === "needs_input"
-                                              ? "text-amber-400"
+                                              ? "text-status-warning-fg"
                                               : "text-fg-4",
                                     )}
                                   />
-                                  <span className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                  <span className="rounded bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] text-status-running-fg">
                                     第 {step.globalRound} 轮
                                   </span>
                                   <span className="font-mono text-[10px] text-fg-4">阶段 {step.phase}</span>
-                                  <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
+                                  <span className="rounded bg-status-info-bg px-1.5 py-0.5 font-mono text-[10px] text-status-info-fg">
                                     {step.riskLevel}
                                   </span>
                                   <span className="min-w-0 truncate font-medium text-fg" title={step.title}>
@@ -706,12 +712,12 @@ export function DelegationsPage() {
                             value={followupDraft}
                             onChange={(e) => setFollowupDraft(e.target.value)}
                             placeholder={`向「${item.title}」发送追加指令或 Review 意见…`}
-                            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-violet-500"
+                            className="h-8 min-w-0 flex-1 rounded-lg border border-strong bg-base px-3 text-xs text-fg outline-none focus:border-focus"
                           />
                           <button
                             type="submit"
                             disabled={sendingFollowup || !followupDraft.trim()}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-action-primary px-3 text-xs font-medium text-action-on-primary hover:bg-action-primary-hover disabled:opacity-50"
                           >
                             {sendingFollowup ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -733,7 +739,7 @@ export function DelegationsPage() {
                           </div>
 
                           {item.error && (
-                            <div className="flex items-start gap-1.5 rounded-lg border border-red-500/30 bg-red-500/8 p-2.5 text-[11px] text-danger">
+                            <div className="flex items-start gap-1.5 rounded-lg border border-status-error-border/35 bg-status-error-bg p-2.5 text-[11px] text-status-error-fg">
                               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               <span className="whitespace-pre-wrap break-words">{item.error}</span>
                             </div>
@@ -784,7 +790,7 @@ export function DelegationsPage() {
                             <button
                               type="button"
                               onClick={() => setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
-                              className="min-w-0 truncate text-left text-sm font-semibold text-fg hover:text-violet-300"
+                              className="min-w-0 truncate text-left text-sm font-semibold text-fg hover:text-link"
                             >
                               {item.title}
                             </button>
@@ -848,7 +854,7 @@ export function DelegationsPage() {
                               type="button"
                               disabled={cancellingId === item.id}
                               onClick={() => void handleCancel(item)}
-                              className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/8 px-2 py-1 text-[11px] text-danger transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 rounded-md border border-status-error-border/40 bg-status-error-bg px-2 py-1 text-[11px] text-status-error-fg transition-colors hover:border-status-error-border disabled:opacity-50"
                             >
                               {cancellingId === item.id ? (
                                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -870,7 +876,7 @@ export function DelegationsPage() {
                           <button
                             type="button"
                             onClick={() => navigate(childHref)}
-                            className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-[11px] font-medium text-violet-300 transition-colors hover:bg-violet-500/18"
+                            className="inline-flex items-center gap-1 rounded-md border border-selected/40 bg-brand-tint px-2.5 py-1 text-[11px] font-medium text-selected transition-colors hover:border-selected"
                           >
                             <ExternalLink className="h-3 w-3" />
                             查看子会话
@@ -891,12 +897,12 @@ export function DelegationsPage() {
                             value={followupDraft}
                             onChange={(e) => setFollowupDraft(e.target.value)}
                             placeholder={`向「${item.title}」发送追加指令或 Review 意见…`}
-                            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-base px-3 text-xs text-fg outline-none focus:border-violet-500"
+                            className="h-8 min-w-0 flex-1 rounded-lg border border-strong bg-base px-3 text-xs text-fg outline-none focus:border-focus"
                           />
                           <button
                             type="submit"
                             disabled={sendingFollowup || !followupDraft.trim()}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-action-primary px-3 text-xs font-medium text-action-on-primary hover:bg-action-primary-hover disabled:opacity-50"
                           >
                             {sendingFollowup ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -918,7 +924,7 @@ export function DelegationsPage() {
                           </div>
 
                           {item.error && (
-                            <div className="flex items-start gap-1.5 rounded-lg border border-red-500/30 bg-red-500/8 p-2.5 text-[11px] text-danger">
+                            <div className="flex items-start gap-1.5 rounded-lg border border-status-error-border/35 bg-status-error-bg p-2.5 text-[11px] text-status-error-fg">
                               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               <span className="whitespace-pre-wrap break-words">{item.error}</span>
                             </div>

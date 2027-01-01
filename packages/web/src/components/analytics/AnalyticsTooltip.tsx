@@ -17,14 +17,14 @@ export function AnalyticsTooltip({ active, label, payload }: AnalyticsTooltipPro
       <div className="mt-1.5 space-y-1 text-[11px]">
         <div className="flex items-center justify-between gap-4 text-fg-2">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-blue-500" />
+            <span className="h-2 w-2 rounded-full bg-action-primary" />
             用户
           </span>
           <span className="font-mono tabular-nums">{formatCost(userCost)}</span>
         </div>
         <div className="flex items-center justify-between gap-4 text-fg-2">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            <span className="h-2 w-2 rounded-full bg-status-info-solid" />
             系统
           </span>
           <span className="font-mono tabular-nums">{formatCost(systemCost)}</span>

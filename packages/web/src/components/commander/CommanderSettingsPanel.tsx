@@ -673,7 +673,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
         {/* Top Overview Header */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-blue-400 ring-1 ring-inset ring-blue-500/20">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-tint text-selected ring-1 ring-inset ring-selected/25">
               <Sliders className="h-4 w-4" />
             </div>
             <div>
@@ -703,12 +703,12 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
         {isConfigDirty && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-warning-border/40 bg-status-warning-bg px-4 py-2.5"
           >
-            <div className="flex flex-wrap items-center gap-2 text-xs text-amber-300">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <div className="flex flex-wrap items-center gap-2 text-xs text-status-warning-fg">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-status-warning-fg" />
               <span className="font-medium">策略配置有未保存更改</span>
-              <span className="text-amber-400/80">（涉及：{configDirtySections.join("、")}）</span>
+              <span className="text-status-warning-fg/80">（涉及：{configDirtySections.join("、")}）</span>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="sm" onClick={handleResetConfig} disabled={savingConfig}>
@@ -759,8 +759,8 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
           ) : (
             <div className="space-y-4">
               {isSystemAgent && (
-                <div className="flex items-start gap-2 rounded-lg border border-blue-500/20 bg-blue-500/6 px-3 py-2 text-xs text-fg-3">
-                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-400" />
+                <div className="flex items-start gap-2 rounded-lg border border-status-info-border/30 bg-status-info-bg/70 px-3 py-2 text-xs text-fg-3">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-info-fg" />
                   <span>
                     系统内置指挥官（<code className="font-mono text-fg">{boundAgent.id}</code>
                     ）的名称、描述与基础职责由系统维护，可自由调整运行时与模型。
@@ -1178,19 +1178,19 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                 className={clsx(
                   "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
                   configDraft.requirePlanApprovalForL3
-                    ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-400 hover:bg-emerald-500/20"
-                    : "border-line bg-base text-fg-4 hover:bg-elevated hover:text-fg",
+                    ? "border-status-success-border/45 bg-status-success-bg text-status-success-fg hover:border-status-success-border"
+                    : "border-strong bg-base text-fg-4 hover:bg-elevated hover:text-fg",
                 )}
               >
                 <span
                   className={clsx(
                     "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
-                    configDraft.requirePlanApprovalForL3 ? "bg-emerald-500" : "bg-fg-6",
+                    configDraft.requirePlanApprovalForL3 ? "bg-status-success-solid" : "bg-fg-6",
                   )}
                 >
                   <span
                     className={clsx(
-                      "inline-block h-3 w-3 transform rounded-full bg-white transition-transform",
+                      "inline-block h-3 w-3 transform rounded-full bg-surface-canvas transition-transform",
                       configDraft.requirePlanApprovalForL3 ? "translate-x-3.5" : "translate-x-0.5",
                     )}
                   />
@@ -1295,8 +1295,8 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
             {configDraft.repoScopeMode !== "all" && (
               <div className="space-y-4 border-t border-line/70 pt-4">
                 {configDraft.domains.length === 0 && configDraft.repoKeys.length === 0 && (
-                  <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3 py-2 text-xs text-amber-300">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <div className="flex items-center gap-2 rounded-lg border border-status-warning-border/35 bg-status-warning-bg px-3 py-2 text-xs text-status-warning-fg">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-status-warning-fg" />
                     <span>当前未选择任何业务域或仓库键，请至少添加一项以使过滤规则生效。</span>
                   </div>
                 )}
@@ -1325,7 +1325,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                             className={clsx(
                               "inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
                               checked
-                                ? "border-blue-500/40 bg-blue-500/12 text-fg"
+                                ? "border-selected/45 bg-brand-tint text-selected"
                                 : "border-line bg-surface text-fg-3 hover:bg-elevated",
                             )}
                           >
@@ -1333,7 +1333,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                               type="checkbox"
                               checked={checked}
                               onChange={() => toggleDomain(domain)}
-                              className="h-3.5 w-3.5 rounded accent-blue-500"
+                              className="h-3.5 w-3.5 rounded accent-action-primary"
                             />
                             <span>{formatDomainGroupLabel(domain)}</span>
                             <span className="font-mono text-[10px] text-fg-5">
@@ -1352,7 +1352,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                       {customDomains.map((domain) => (
                         <span
                           key={domain}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-xs text-blue-300"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-selected/35 bg-brand-tint px-2 py-0.5 text-xs text-selected"
                         >
                           <span className="font-mono">{domain}</span>
                           <button
@@ -1409,7 +1409,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                             className={clsx(
                               "flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
                               checked
-                                ? "border-blue-500/40 bg-blue-500/12 text-fg"
+                                ? "border-selected/45 bg-brand-tint text-selected"
                                 : "border-line bg-surface text-fg-3 hover:bg-elevated",
                             )}
                           >
@@ -1417,7 +1417,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                               type="checkbox"
                               checked={checked}
                               onChange={() => toggleRepoKey(repo.repoKey)}
-                              className="h-3.5 w-3.5 shrink-0 rounded accent-blue-500"
+                              className="h-3.5 w-3.5 shrink-0 rounded accent-action-primary"
                             />
                             <div className="min-w-0 flex-1">
                               <div className="truncate font-medium text-fg">{repo.displayName}</div>
@@ -1434,7 +1434,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
                       {customRepoKeys.map((repoKey) => (
                         <span
                           key={repoKey}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-xs text-blue-300"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-selected/35 bg-brand-tint px-2 py-0.5 text-xs text-selected"
                         >
                           <span className="font-mono">{repoKey}</span>
                           <button
@@ -1483,7 +1483,7 @@ export function CommanderSettingsPanel({ commanders = [], onSaved }: CommanderSe
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
           <div className="text-xs text-fg-4">
             {isConfigDirty ? (
-              <span className="font-medium text-amber-400">
+              <span className="font-medium text-status-warning-fg">
                 有未保存更改（{configDirtySections.join("、")}），点击右侧「保存配置」生效
               </span>
             ) : (

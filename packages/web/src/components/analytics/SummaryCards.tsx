@@ -58,11 +58,11 @@ function Card({ icon: Icon, tone, label, main, userValue, systemValue }: CardPro
       <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-fg">{main}</div>
       <div className="mt-2.5 flex items-center gap-3.5 border-t border-line/60 pt-2 text-[11px]">
         <span className="flex items-center gap-1.5 text-fg-4">
-          <span className="h-2 w-2 rounded-full bg-blue-500" />
+          <span className="h-2 w-2 rounded-full bg-action-primary" />
           用户 <span className="font-mono font-medium tabular-nums text-fg-2">{userValue}</span>
         </span>
         <span className="flex items-center gap-1.5 text-fg-4">
-          <span className="h-2 w-2 rounded-full bg-amber-500" />
+          <span className="h-2 w-2 rounded-full bg-status-info-solid" />
           系统 <span className="font-mono font-medium tabular-nums text-fg-2">{systemValue}</span>
         </span>
       </div>

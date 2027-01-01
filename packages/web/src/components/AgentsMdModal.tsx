@@ -92,7 +92,7 @@ export function AgentsMdModal({ repoId, repoName, runtimeType, onClose }: Props)
       }
     >
       {error && (
-        <div className="mb-3 flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2 text-xs text-danger">
+        <div className="mb-3 flex items-start gap-2 rounded-lg border border-status-error-border/35 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>

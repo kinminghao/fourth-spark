@@ -2,6 +2,7 @@ import clsx from "clsx"
 import { ArrowRight, ExternalLink, FolderGit2, GitFork, Network, Sparkles } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { CommanderRepoProfile } from "../../lib/api-client"
+import { useThemeStore } from "../../stores/theme-store"
 import { MermaidBlock } from "../MermaidBlock"
 import { Button, CountBadge, EmptyState, StatusPill } from "../ui"
 import { formatDomainGroupLabel, PROFILE_STATUS_META } from "./commander-helpers"
@@ -19,6 +20,7 @@ export function CommanderTopologyView({
   onTriggerRefreshMissing,
 }: CommanderTopologyViewProps) {
   const [includeExternal, setIncludeExternal] = useState(true)
+  const theme = useThemeStore((s) => s.resolved)
 
   const profileByRepoKey = useMemo(() => {
     const map = new Map<string, CommanderRepoProfile>()
@@ -52,7 +54,10 @@ export function CommanderTopologyView({
     [graph.edges, nodeById, includeExternal],
   )
 
-  const mermaidCode = useMemo(() => buildFleetTopologyMermaid(graph, { includeExternal }), [graph, includeExternal])
+  const mermaidCode = useMemo(
+    () => buildFleetTopologyMermaid(graph, { includeExternal, theme }),
+    [graph, includeExternal, theme],
+  )
 
   const repoNodes = useMemo(() => graph.nodes.filter((n) => n.kind === "repo"), [graph.nodes])
 
@@ -86,13 +91,13 @@ export function CommanderTopologyView({
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <div className="flex items-center gap-1.5 text-fg-2">
-            <FolderGit2 className="h-3.5 w-3.5 text-blue-400" />
+            <FolderGit2 className="h-3.5 w-3.5 text-link" />
             <span>内部仓节点</span>
             <CountBadge count={repoNodes.length} />
           </div>
           <div className="h-3.5 w-px bg-line" />
           <div className="flex items-center gap-1.5 text-fg-2">
-            <GitFork className="h-3.5 w-3.5 text-emerald-400" />
+            <GitFork className="h-3.5 w-3.5 text-status-success-fg" />
             <span>跨仓依赖边</span>
             <CountBadge count={graph.internalEdgeCount} />
           </div>
@@ -109,7 +114,7 @@ export function CommanderTopologyView({
             type="checkbox"
             checked={includeExternal}
             onChange={(e) => setIncludeExternal(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-line accent-blue-500"
+            className="h-3.5 w-3.5 rounded border-strong accent-action-primary"
           />
           <span>显示外部依赖</span>
         </label>
@@ -119,30 +124,30 @@ export function CommanderTopologyView({
       <section className="rounded-xl border border-line bg-surface p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Network className="h-4 w-4 text-blue-400" />
+            <Network className="h-4 w-4 text-link" />
             <h3 className="text-xs font-semibold text-fg">跨仓依赖拓扑图</h3>
             <span className="text-[11px] text-fg-4">流向约定：上游 → 下游</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[10px] text-fg-4">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <span className="h-2 w-2 rounded-full bg-status-success-solid" />
               Ready
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              <span className="h-2 w-2 rounded-full bg-status-warning-solid" />
               Stale
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-slate-500" />
+              <span className="h-2 w-2 rounded-full bg-text-muted" />
               Missing
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-red-500" />
+              <span className="h-2 w-2 rounded-full bg-status-error-solid" />
               Failed
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full border border-dashed border-slate-400" />
+              <span className="h-2 w-2 rounded-full border border-dashed border-selected" />
               外部依赖
             </span>
           </div>
@@ -206,7 +211,7 @@ export function CommanderTopologyView({
                         <button
                           type="button"
                           onClick={() => handleSelectNode(fromNode)}
-                          className="max-w-[180px] truncate rounded bg-blue-500/10 px-1.5 py-0.5 font-medium text-blue-400 transition-colors hover:bg-blue-500/20"
+                          className="max-w-[180px] truncate rounded bg-brand-tint px-1.5 py-0.5 font-medium text-selected transition-colors hover:ring-1 hover:ring-selected/45"
                           title={`查看 ${fromNode.displayName} 画像`}
                         >
                           {fromNode.displayName}
@@ -223,7 +228,7 @@ export function CommanderTopologyView({
                         <button
                           type="button"
                           onClick={() => handleSelectNode(toNode)}
-                          className="max-w-[180px] truncate rounded bg-blue-500/10 px-1.5 py-0.5 font-medium text-blue-400 transition-colors hover:bg-blue-500/20"
+                          className="max-w-[180px] truncate rounded bg-brand-tint px-1.5 py-0.5 font-medium text-selected transition-colors hover:ring-1 hover:ring-selected/45"
                           title={`查看 ${toNode.displayName} 画像`}
                         >
                           {toNode.displayName}
@@ -238,7 +243,7 @@ export function CommanderTopologyView({
                     <span
                       className={clsx(
                         "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium",
-                        isInternalEdge ? "bg-emerald-500/12 text-emerald-400" : "bg-elevated text-fg-4",
+                        isInternalEdge ? "bg-status-success-bg text-status-success-fg" : "bg-elevated text-fg-4",
                       )}
                     >
                       {isInternalEdge ? "跨仓" : "外部"}
@@ -274,7 +279,7 @@ export function CommanderTopologyView({
                     type="button"
                     data-topology-node={node.repoKey ?? node.id}
                     onClick={() => handleSelectNode(node)}
-                    className="flex flex-col items-start gap-1.5 rounded-lg border border-line bg-base p-2.5 text-left transition-colors hover:border-blue-500/45 hover:bg-elevated/40"
+                    className="flex flex-col items-start gap-1.5 rounded-lg border border-line bg-base p-2.5 text-left transition-colors hover:border-selected/50 hover:bg-elevated/40"
                   >
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="min-w-0 truncate text-xs font-semibold text-fg">{node.displayName}</span>
