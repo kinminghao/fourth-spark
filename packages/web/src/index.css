@@ -54,12 +54,13 @@
   --t-line: var(--border-default);
   --t-line-hard: var(--border-strong);
 
-  --t-fg: var(--text-primary);
-  --t-fg-2: var(--text-secondary);
-  --t-fg-3: var(--text-muted);
-  --t-fg-4: var(--text-muted);
-  --t-fg-5: var(--text-disabled);
-  --t-fg-6: var(--color-neutral-300);
+  /* Foreground scale restored to pre-Vianes values for conversation/input text readability */
+  --t-fg: #141418;
+  --t-fg-2: #36363e;
+  --t-fg-3: #52525b;
+  --t-fg-4: #6e6e78;
+  --t-fg-5: #8e8e98;
+  --t-fg-6: #b8b8c2;
 
   /* Semantic accents — auto-resolved from Vianes tokens */
   --t-accent: var(--text-link);
@@ -91,32 +92,36 @@
   --t-scrollbar: var(--color-neutral-300);
   --t-scrollbar-hover: var(--color-neutral-400);
 
-  /* Syntax highlighting & Markdown — WCAG-verified on Vianes canvas & code surfaces */
-  --t-hl-comment: var(--text-muted);
-  --t-hl-keyword: var(--status-running-foreground);
-  --t-hl-string: var(--status-success-foreground);
-  --t-hl-number: var(--text-link);
-  --t-hl-attr: var(--status-info-foreground);
-  --t-hl-meta: var(--status-error-foreground);
-  --t-link: var(--text-link);
+  /* Syntax highlighting & Markdown — restored to pre-Vianes palette */
+  --t-hl-comment: #8c8fa1;
+  --t-hl-keyword: #ea76cb;
+  --t-hl-string: #df8e1d;
+  --t-hl-number: #179299;
+  --t-hl-attr: #04a5e5;
+  --t-hl-meta: #d20f39;
+  --t-link: #04a5e5;
 
-  --t-heading: var(--text-primary);
-  --t-strong: var(--text-primary);
-  --t-emph: var(--text-secondary);
-  --t-marker: var(--text-link);
-  --t-th: var(--text-primary);
-  --t-blockquote: var(--text-secondary);
-  --t-blockquote-border: var(--border-selected);
-  --t-code-inline: var(--text-selected);
-  --t-hr: var(--border-default);
+  --t-heading: #8839ef;
+  --t-strong: #fe640b;
+  --t-emph: #df8e1d;
+  --t-marker: #1e66f5;
+  --t-th: #8839ef;
+  --t-blockquote: #df8e1d;
+  --t-code-inline: #40a02b;
+  --t-hr: #9ca0b0;
 }
 
 /* ── Dark elevation & subtle tone adjustments — system preference ───────── */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --t-elevated: var(--surface-elevated);
-    --t-fg-3: var(--color-neutral-300);
-    --t-fg-6: var(--color-neutral-600);
+
+    --t-fg: #f4f4f6;
+    --t-fg-2: #d4d4dc;
+    --t-fg-3: #a1a1ad;
+    --t-fg-4: #767683;
+    --t-fg-5: #5c5c68;
+    --t-fg-6: #45454f;
 
     --t-glass-bg: color-mix(in srgb, var(--surface-panel) 88%, transparent);
     --t-glass-base: color-mix(in srgb, var(--surface-canvas) 86%, transparent);
@@ -136,14 +141,36 @@
 
     --t-scrollbar: var(--color-neutral-700);
     --t-scrollbar-hover: var(--color-neutral-600);
+
+    --t-hl-comment: #7f849c;
+    --t-hl-keyword: #f5c2e7;
+    --t-hl-string: #f9e2af;
+    --t-hl-number: #94e2d5;
+    --t-hl-attr: #89dceb;
+    --t-hl-meta: #f38ba8;
+    --t-link: #89dceb;
+
+    --t-heading: #cba6f7;
+    --t-strong: #fab387;
+    --t-emph: #f9e2af;
+    --t-marker: #89b4fa;
+    --t-th: #cba6f7;
+    --t-blockquote: #f9e2af;
+    --t-code-inline: #a6e3a1;
+    --t-hr: #32323b;
   }
 }
 
 /* ── Dark elevation & subtle tone adjustments — explicit override ───────── */
 [data-theme="dark"] {
   --t-elevated: var(--surface-elevated);
-  --t-fg-3: var(--color-neutral-300);
-  --t-fg-6: var(--color-neutral-600);
+
+  --t-fg: #f4f4f6;
+  --t-fg-2: #d4d4dc;
+  --t-fg-3: #a1a1ad;
+  --t-fg-4: #767683;
+  --t-fg-5: #5c5c68;
+  --t-fg-6: #45454f;
 
   --t-glass-bg: color-mix(in srgb, var(--surface-panel) 88%, transparent);
   --t-glass-base: color-mix(in srgb, var(--surface-canvas) 86%, transparent);
@@ -163,6 +190,23 @@
 
   --t-scrollbar: var(--color-neutral-700);
   --t-scrollbar-hover: var(--color-neutral-600);
+
+  --t-hl-comment: #7f849c;
+  --t-hl-keyword: #f5c2e7;
+  --t-hl-string: #f9e2af;
+  --t-hl-number: #94e2d5;
+  --t-hl-attr: #89dceb;
+  --t-hl-meta: #f38ba8;
+  --t-link: #89dceb;
+
+  --t-heading: #cba6f7;
+  --t-strong: #fab387;
+  --t-emph: #f9e2af;
+  --t-marker: #89b4fa;
+  --t-th: #cba6f7;
+  --t-blockquote: #f9e2af;
+  --t-code-inline: #a6e3a1;
+  --t-hr: #32323b;
 }
 
 /* ── Base element styles ───────────────────────────────────────────────── */
@@ -182,7 +226,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   background-color: var(--surface-canvas);
-  color: var(--text-primary);
+  color: var(--color-fg);
 }
 
 ::selection {
@@ -263,7 +307,7 @@ body {
 .fs-input {
   border: 1px solid var(--component-input-border);
   background-color: var(--component-input-background);
-  color: var(--component-input-text);
+  color: var(--color-fg);
   border-radius: var(--vianes-radius-md);
   box-shadow: var(--vianes-shadow-input);
   transition:
@@ -388,10 +432,10 @@ body {
 
 .markdown-body blockquote {
   margin: 0 0 0.75rem;
-  padding: 0.45rem 0.85rem;
-  border-left: 3px solid var(--t-blockquote-border);
+  padding: 0.4rem 0.85rem;
+  border-left: 3px solid var(--t-blockquote);
   border-radius: 0 0.5rem 0.5rem 0;
-  background-color: var(--surface-panel);
+  background-color: color-mix(in srgb, var(--t-blockquote) 7%, transparent);
   color: var(--t-blockquote);
 }
 
@@ -405,8 +449,8 @@ body {
 }
 
 .markdown-body :not(pre) > code {
-  background-color: var(--surface-selected);
-  border: 1px solid var(--border-default);
+  background-color: var(--color-elevated);
+  border: 1px solid var(--color-line);
   padding: 0.1rem 0.35rem;
   border-radius: 0.375rem;
   color: var(--t-code-inline);
