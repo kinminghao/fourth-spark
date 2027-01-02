@@ -52,7 +52,7 @@ function CodexQuotaBucketBar({ bucket }: { bucket: CodexQuotaBucket }) {
           <span
             className={clsx(
               "text-sm font-bold leading-none tabular-nums",
-              danger ? "text-red-400" : warn ? "text-amber-400" : "text-fg",
+              danger ? "text-status-error-fg" : warn ? "text-status-warning-fg" : "text-fg",
             )}
           >
             剩余 {remaining}%
@@ -61,11 +61,7 @@ function CodexQuotaBucketBar({ bucket }: { bucket: CodexQuotaBucket }) {
       </div>
       <div className="h-2.5 overflow-hidden rounded-full bg-elevated ring-1 ring-inset ring-line/60">
         <div
-          className={clsx(
-            "h-full rounded-full transition-all duration-500 ease-out",
-            remainingBarColor(remaining),
-            danger ? "shadow-sm shadow-red-500/50" : warn ? "shadow-sm shadow-amber-500/40" : null,
-          )}
+          className={clsx("h-full rounded-full transition-all duration-500 ease-out", remainingBarColor(remaining))}
           style={{ width: `${remaining}%` }}
         />
       </div>
@@ -150,7 +146,7 @@ export function CodexUsageSection() {
             rateLimits
           </span>
           {data?.planType && (
-            <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 font-mono text-[10px] uppercase text-warn">
+            <span className="rounded-md bg-status-warning-bg px-1.5 py-0.5 font-mono text-[10px] uppercase text-status-warning-fg">
               {data.planType}
             </span>
           )}
@@ -183,7 +179,7 @@ export function CodexUsageSection() {
             <p className="text-xs">正在从 codex CLI 获取配额信息…</p>
           </div>
         ) : error && !data ? (
-          <div className="flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2.5 text-xs text-danger">
+          <div className="flex items-start gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2.5 text-xs text-status-error-fg">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">{error}</span>
           </div>
@@ -196,14 +192,14 @@ export function CodexUsageSection() {
               </span>
             </div>
           ) : data.errorCode === "not_authenticated" ? (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-2.5 text-xs text-warn">
+            <div className="flex items-start gap-2 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-3 py-2.5 text-xs text-status-warning-fg">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 break-words">
                 {data.error ?? "Codex CLI 尚未登录，请先在终端运行 `codex login` 后刷新。"}
               </span>
             </div>
           ) : (
-            <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2.5 text-xs text-red-400">
+            <div className="flex items-start gap-2 rounded-lg bg-status-error-bg px-3 py-2.5 text-xs text-status-error-fg">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 break-words">{data.error ?? "无法获取 Codex 额度。"}</span>
             </div>

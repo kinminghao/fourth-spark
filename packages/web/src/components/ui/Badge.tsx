@@ -1,15 +1,17 @@
 import clsx from "clsx"
 import type { ReactNode } from "react"
 
-export type PillTone = "neutral" | "accent" | "success" | "warn" | "danger" | "purple"
+export type PillTone = "neutral" | "accent" | "success" | "warn" | "danger" | "info" | "purple" | "running"
 
 const TONE_CLASSES: Record<PillTone, string> = {
-  neutral: "bg-elevated/85 text-fg-3 ring-line/60",
-  accent: "bg-blue-500/12 text-accent ring-blue-500/20",
-  success: "bg-emerald-500/12 text-success ring-emerald-500/20",
-  warn: "bg-amber-500/12 text-warn ring-amber-500/20",
-  danger: "bg-red-500/12 text-danger ring-red-500/20",
-  purple: "bg-purple-500/12 text-purple ring-purple-500/20",
+  neutral: "bg-elevated/90 text-fg-2 ring-default",
+  accent: "bg-brand-tint text-selected ring-selected/40",
+  success: "bg-status-success-bg text-status-success-fg ring-status-success-border/40",
+  warn: "bg-status-warning-bg text-status-warning-fg ring-status-warning-border/40",
+  danger: "bg-status-error-bg text-status-error-fg ring-status-error-border/40",
+  info: "bg-status-info-bg text-status-info-fg ring-status-info-border/40",
+  purple: "bg-status-running-bg text-status-running-fg ring-status-running-border/40",
+  running: "bg-status-running-bg text-status-running-fg ring-status-running-border/40",
 }
 
 export function StatusPill({
@@ -56,8 +58,8 @@ export function RuntimeBadge({
       : runtimeType === "codex"
         ? "warn"
         : runtimeType === "claude-code"
-          ? "purple"
-          : "accent"
+          ? "running"
+          : "info"
   const label = compact
     ? runtimeType === "antigravity"
       ? "AGY"
@@ -77,7 +79,7 @@ export function RuntimeBadge({
   return (
     <span
       className={clsx(
-        "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 font-mono font-medium leading-tight ring-1 ring-inset",
+        "inline-flex shrink-0 items-center rounded-[5px] px-1.5 py-0.5 font-mono font-medium leading-tight ring-1 ring-inset",
         compact ? "text-[9px]" : "text-[10px]",
         TONE_CLASSES[tone],
         className,
@@ -89,16 +91,16 @@ export function RuntimeBadge({
 }
 
 /**
- * Linear-style adaptive label pill: uses a crisp colored dot inside a neutral
- * theme-aware surface so arbitrary GitHub/Gitea hex colors stay readable in
- * both light and dark modes.
+ * Adaptive label pill: uses a crisp colored dot inside a neutral theme-aware
+ * surface so arbitrary GitHub/Gitea hex colors stay readable in both light and
+ * dark modes.
  */
 export function TagPill({ name, color, className }: { name: string; color?: string | null; className?: string }) {
   const hex = color ? (color.startsWith("#") ? color : `#${color}`) : null
   return (
     <span
       className={clsx(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/80 bg-surface px-2 py-0.5 text-[10px] font-medium text-fg-2",
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-default bg-surface-panel px-2 py-0.5 text-[10px] font-medium text-fg-2",
         className,
       )}
     >
@@ -122,8 +124,8 @@ export function CountBadge({
   return (
     <span
       className={clsx(
-        "inline-flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none tabular-nums",
-        highlight ? "bg-blue-500/15 text-accent" : "bg-elevated text-fg-4",
+        "inline-flex shrink-0 items-center justify-center rounded-[5px] px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none tabular-nums",
+        highlight ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/35" : "bg-elevated text-fg-3",
         className,
       )}
     >

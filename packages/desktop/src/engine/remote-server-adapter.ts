@@ -229,11 +229,11 @@ export class RemoteServerAdapter implements EngineAdapter {
       try {
         body = (await res.json()) as HealthResponse
       } catch {
-        throw new Error("目标地址未返回合法 JSON，可能不是 Fourth Spark 服务")
+        throw new Error("目标地址未返回合法 JSON，可能不是 Vianes 服务")
       }
 
       if (body?.status !== "ok") {
-        throw new Error("目标服务健康检查未返回 status=ok，可能不是 Fourth Spark 服务")
+        throw new Error("目标服务健康检查未返回 status=ok，可能不是 Vianes 服务")
       }
 
       return {

@@ -129,10 +129,10 @@ jobs:
         with:
           name: desktop-${{ matrix.os }}-${{ matrix.arch }}
           path: |
-            dist/desktop/Fourth-Spark-*.dmg
-            dist/desktop/Fourth-Spark-*.AppImage
-            dist/desktop/Fourth-Spark-*.deb
-            dist/desktop/Fourth-Spark-*.exe
+            dist/desktop/Vianes-*.dmg
+            dist/desktop/Vianes-*.AppImage
+            dist/desktop/Vianes-*.deb
+            dist/desktop/Vianes-*.exe
           if-no-files-found: error
 
   release:
@@ -150,7 +150,7 @@ jobs:
           shopt -s nullglob
           LC_ALL=C sha256sum \
             fourth-spark-*.tar.gz fourth-spark-*.zip \
-            Fourth-Spark-*.dmg Fourth-Spark-*.AppImage Fourth-Spark-*.deb Fourth-Spark-*.exe \
+            Vianes-*.dmg Vianes-*.AppImage Vianes-*.deb Vianes-*.exe \
             > SHA256SUMS.txt
           cat SHA256SUMS.txt
 

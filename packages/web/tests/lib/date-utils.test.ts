@@ -31,29 +31,29 @@ describe("relativeTime", () => {
 })
 
 describe("prStateColor", () => {
-  test("merged → purple", () => {
-    expect(prStateColor("merged")).toContain("purple")
+  test("merged → running status", () => {
+    expect(prStateColor("merged")).toContain("status-running")
   })
 
-  test("closed → red", () => {
-    expect(prStateColor("closed")).toContain("red")
+  test("closed → error status", () => {
+    expect(prStateColor("closed")).toContain("status-error")
   })
 
-  test("open → emerald (default)", () => {
-    expect(prStateColor("open")).toContain("emerald")
+  test("open → success status (default)", () => {
+    expect(prStateColor("open")).toContain("status-success")
   })
 
-  test("unknown state → emerald (default)", () => {
-    expect(prStateColor("draft")).toContain("emerald")
+  test("unknown state → success status (default)", () => {
+    expect(prStateColor("draft")).toContain("status-success")
   })
 })
 
 describe("issueStateColor", () => {
-  test("open → emerald", () => {
-    expect(issueStateColor("open")).toContain("emerald")
+  test("open → success status", () => {
+    expect(issueStateColor("open")).toContain("status-success")
   })
 
-  test("closed → purple", () => {
-    expect(issueStateColor("closed")).toContain("purple")
+  test("closed → running status", () => {
+    expect(issueStateColor("closed")).toContain("status-running")
   })
 })

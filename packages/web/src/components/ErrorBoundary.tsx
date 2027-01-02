@@ -53,7 +53,7 @@ export function AppCrashFallback(_props: { error: Error; reset: () => void }) {
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+        className="rounded-md bg-action-primary px-4 py-2 text-sm font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed"
       >
         刷新页面
       </button>
@@ -82,14 +82,14 @@ function PageCrashFallbackInner({ error, reset }: { error: Error; reset: () => v
         <button
           type="button"
           onClick={reset}
-          className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+          className="rounded-md bg-action-primary px-4 py-2 text-sm font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed"
         >
           重试
         </button>
         <button
           type="button"
           onClick={() => navigate("/repos")}
-          className="rounded-md border border-line px-4 py-2 text-sm font-medium text-fg-3 hover:bg-elevated"
+          className="rounded-md border border-strong bg-action-secondary px-4 py-2 text-sm font-medium text-action-on-secondary transition-colors hover:bg-action-secondary-hover"
         >
           返回首页
         </button>

@@ -379,7 +379,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
         <section className="rounded-xl border border-line bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/12 text-blue-400">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-tint text-selected">
                 <FolderGit2 className="h-4 w-4" />
               </div>
               <div>
@@ -395,7 +395,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                   statusFilter === ""
-                    ? "border-blue-500/40 bg-blue-500/12 text-blue-400"
+                    ? "border-selected/45 bg-brand-tint text-selected"
                     : "border-line bg-base text-fg-3 hover:text-fg",
                 )}
               >
@@ -407,11 +407,11 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                   statusFilter === "ready"
-                    ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-400"
+                    ? "border-status-success-border/45 bg-status-success-bg text-status-success-fg"
                     : "border-line bg-base text-fg-3 hover:text-fg",
                 )}
               >
-                Ready <span className="font-mono font-semibold text-emerald-400">{summary.ready}</span>
+                Ready <span className="font-mono font-semibold text-status-success-fg">{summary.ready}</span>
               </button>
               <button
                 type="button"
@@ -419,11 +419,11 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                   statusFilter === "stale"
-                    ? "border-amber-500/45 bg-amber-500/15 text-amber-400"
+                    ? "border-status-warning-border/45 bg-status-warning-bg text-status-warning-fg"
                     : "border-line bg-base text-fg-3 hover:text-fg",
                 )}
               >
-                Stale <span className="font-mono font-semibold text-amber-400">{summary.stale}</span>
+                Stale <span className="font-mono font-semibold text-status-warning-fg">{summary.stale}</span>
               </button>
               <button
                 type="button"
@@ -443,7 +443,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                   statusFilter === "failed"
-                    ? "border-red-500/45 bg-red-500/15 text-danger"
+                    ? "border-status-error-border/45 bg-status-error-bg text-status-error-fg"
                     : "border-line bg-base text-fg-3 hover:text-fg",
                 )}
               >
@@ -455,11 +455,11 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                   statusFilter === "refreshing"
-                    ? "border-blue-500/45 bg-blue-500/15 text-blue-400"
+                    ? "border-status-running-border/45 bg-status-running-bg text-status-running-fg"
                     : "border-line bg-base text-fg-3 hover:text-fg",
                 )}
               >
-                Refreshing <span className="font-mono font-semibold text-blue-400">{summary.refreshing}</span>
+                Refreshing <span className="font-mono font-semibold text-status-running-fg">{summary.refreshing}</span>
               </button>
             </div>
           </div>
@@ -471,20 +471,20 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
               className={clsx(
                 "mt-3.5 rounded-lg border px-3.5 py-2.5",
                 activeJob.status === "running"
-                  ? "border-blue-500/35 bg-blue-500/8"
+                  ? "border-status-running-border/40 bg-status-running-bg"
                   : activeJob.failed > 0
-                    ? "border-amber-500/35 bg-amber-500/8"
-                    : "border-emerald-500/35 bg-emerald-500/8",
+                    ? "border-status-warning-border/40 bg-status-warning-bg"
+                    : "border-status-success-border/40 bg-status-success-bg",
               )}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 font-medium text-fg">
                   {activeJob.status === "running" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-status-running-fg" />
                   ) : activeJob.failed > 0 ? (
-                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                    <AlertTriangle className="h-3.5 w-3.5 text-status-warning-fg" />
                   ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    <CheckCircle2 className="h-3.5 w-3.5 text-status-success-fg" />
                   )}
                   <span>
                     {REFRESH_MODE_LABELS[activeJob.mode]} ·{" "}
@@ -495,7 +495,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                   <span>
                     进度 {activeJob.completed}/{activeJob.total} ({jobPct}%)
                   </span>
-                  <span className="text-emerald-400">成功 {activeJob.succeeded}</span>
+                  <span className="text-status-success-fg">成功 {activeJob.succeeded}</span>
                   {activeJob.failed > 0 && <span className="text-danger">失败 {activeJob.failed}</span>}
                   {activeJob.skipped > 0 && <span className="text-fg-4">跳过 {activeJob.skipped}</span>}
                   {activeJob.status !== "running" && (
@@ -516,10 +516,10 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                   className={clsx(
                     "h-full transition-all duration-300",
                     activeJob.status === "running"
-                      ? "bg-blue-500"
+                      ? "bg-status-running-solid"
                       : activeJob.failed > 0
-                        ? "bg-amber-500"
-                        : "bg-emerald-500",
+                        ? "bg-status-warning-solid"
+                        : "bg-status-success-solid",
                   )}
                   style={{ width: `${activeJob.total === 0 ? 100 : Math.max(4, jobPct)}%` }}
                 />
@@ -745,14 +745,14 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                           <article
                             key={profile.repoKey}
                             data-repo-profile={profile.repoKey}
-                            className="flex flex-col rounded-xl border border-line bg-base p-3.5 transition-colors hover:border-blue-500/40"
+                            className="flex flex-col rounded-xl border border-line bg-base p-3.5 transition-colors hover:border-selected/50"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
                                 <button
                                   type="button"
                                   onClick={() => setSelectedRepoKey(profile.repoKey)}
-                                  className="block max-w-full truncate text-left text-sm font-semibold text-fg hover:text-blue-400"
+                                  className="block max-w-full truncate text-left text-sm font-semibold text-fg hover:text-link"
                                 >
                                   {profile.displayName}
                                 </button>
@@ -779,7 +779,9 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                                   key={inst.qualifiedRepoId}
                                   className={clsx(
                                     "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
-                                    inst.isLocal ? "bg-blue-500/12 text-blue-400" : "bg-violet-500/12 text-violet-400",
+                                    inst.isLocal
+                                      ? "bg-status-info-bg text-status-info-fg"
+                                      : "bg-status-running-bg text-status-running-fg",
                                   )}
                                 >
                                   {inst.isLocal ? (
@@ -791,7 +793,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                                 </span>
                               ))}
                               {profile.pinnedFields.length > 0 && (
-                                <span className="inline-flex items-center gap-1 rounded bg-purple-500/12 px-1.5 py-0.5 text-[10px] font-medium text-purple">
+                                <span className="inline-flex items-center gap-1 rounded bg-status-running-bg px-1.5 py-0.5 text-[10px] font-medium text-status-running-fg">
                                   <Lock className="h-2.5 w-2.5" />
                                   锁定 {profile.pinnedFields.length}
                                 </span>
@@ -820,7 +822,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                                 {techStack.slice(0, 5).map((tech) => (
                                   <span
                                     key={`tech-${tech}`}
-                                    className="rounded border border-blue-500/20 bg-blue-500/8 px-1.5 py-0.5 font-mono text-[10px] text-blue-400"
+                                    className="rounded border border-status-info-border/30 bg-status-info-bg px-1.5 py-0.5 font-mono text-[10px] text-status-info-fg"
                                   >
                                     {tech}
                                   </span>
@@ -828,7 +830,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
                                 {envConstraints.slice(0, 3).map((env) => (
                                   <span
                                     key={`env-${env}`}
-                                    className="rounded border border-amber-500/20 bg-amber-500/8 px-1.5 py-0.5 font-mono text-[10px] text-amber-400"
+                                    className="rounded border border-status-warning-border/30 bg-status-warning-bg px-1.5 py-0.5 font-mono text-[10px] text-status-warning-fg"
                                   >
                                     {env}
                                   </span>
@@ -838,7 +840,7 @@ export function CommanderFleetPanel({ onSummaryChange, pollIntervalMs = JOB_POLL
 
                             {/* Error hint */}
                             {profile.lastError && (
-                              <div className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-red-500/25 bg-red-500/8 px-2.5 py-1.5 text-[11px] text-danger">
+                              <div className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-status-error-border/35 bg-status-error-bg px-2.5 py-1.5 text-[11px] text-status-error-fg">
                                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                                 <span className="line-clamp-2 break-words">{profile.lastError}</span>
                               </div>

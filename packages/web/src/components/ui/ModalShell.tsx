@@ -3,6 +3,7 @@ import { AlertTriangle, X } from "lucide-react"
 import type { ReactNode } from "react"
 import { useEffect } from "react"
 import { Button, IconButton } from "./Button"
+import { IconTile, type TileTone } from "./Card"
 
 export interface ModalShellProps {
   open: boolean
@@ -10,6 +11,7 @@ export interface ModalShellProps {
   title?: ReactNode
   subtitle?: ReactNode
   icon?: ReactNode
+  iconTone?: TileTone
   footer?: ReactNode
   children: ReactNode
   size?: "sm" | "md" | "lg" | "xl"
@@ -32,6 +34,7 @@ export function ModalShell({
   title,
   subtitle,
   icon,
+  iconTone = "accent",
   footer,
   children,
   size = "md",
@@ -53,7 +56,7 @@ export function ModalShell({
 
   return (
     <div
-      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fs-backdrop fixed inset-0 z-50 flex items-end justify-center bg-surface-scrim/55 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={() => {
         if (!closeDisabled) onClose()
       }}
@@ -70,15 +73,11 @@ export function ModalShell({
         )}
       >
         {(title || icon) && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line/80 px-5 py-3.5">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-default px-5 py-3.5">
             <div className="flex min-w-0 items-center gap-2.5">
-              {icon && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-accent">
-                  {icon}
-                </div>
-              )}
+              {icon && <IconTile tone={iconTone}>{icon}</IconTile>}
               <div className="min-w-0">
-                {title && <h2 className="truncate text-sm font-semibold text-fg">{title}</h2>}
+                {title && <h2 className="truncate font-display text-sm font-semibold text-fg">{title}</h2>}
                 {subtitle && <p className="mt-0.5 truncate text-xs text-fg-4">{subtitle}</p>}
               </div>
             </div>
@@ -91,7 +90,7 @@ export function ModalShell({
         <div className={clsx("min-h-0 flex-1 overflow-y-auto px-5 py-4", bodyClassName)}>{children}</div>
 
         {footer && (
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line/80 bg-base/40 px-5 py-3">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-default bg-surface-canvas/50 px-5 py-3">
             {footer}
           </div>
         )}
@@ -130,7 +129,8 @@ export function ConfirmDialog({
       closeDisabled={loading}
       size="sm"
       title={title}
-      icon={<AlertTriangle className={clsx("h-4 w-4", danger ? "text-danger" : "text-warn")} />}
+      icon={<AlertTriangle className="h-4 w-4" />}
+      iconTone={danger ? "danger" : "warn"}
       footer={
         <>
           <Button variant="ghost" size="md" disabled={loading} onClick={onCancel}>

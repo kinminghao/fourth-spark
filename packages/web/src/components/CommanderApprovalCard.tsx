@@ -22,30 +22,30 @@ const GATE_META: Record<ApprovalGateType, { label: string; icon: typeof FileChec
   plan: {
     label: "方案签字",
     icon: FileCheck2,
-    badgeClass: "bg-blue-500/12 text-blue-400 ring-blue-500/25",
+    badgeClass: "bg-status-info-bg text-status-info-fg ring-status-info-border/35",
   },
   escalation: {
     label: "熔断升级",
     icon: ShieldAlert,
-    badgeClass: "bg-amber-500/15 text-amber-400 ring-amber-500/30",
+    badgeClass: "bg-status-warning-bg text-status-warning-fg ring-status-warning-border/35",
   },
   merge: {
     label: "合入验收",
     icon: GitMerge,
-    badgeClass: "bg-purple-500/12 text-purple-400 ring-purple-500/25",
+    badgeClass: "bg-status-running-bg text-status-running-fg ring-status-running-border/35",
   },
   external: {
     label: "外部发布",
     icon: Globe,
-    badgeClass: "bg-red-500/12 text-danger ring-red-500/25",
+    badgeClass: "bg-status-error-bg text-status-error-fg ring-status-error-border/35",
   },
 }
 
 const RISK_META: Record<RiskLevel, string> = {
   L0: "bg-elevated text-fg-4 ring-line",
-  L1: "bg-emerald-500/12 text-emerald-400 ring-emerald-500/25",
-  L2: "bg-amber-500/12 text-amber-400 ring-amber-500/25",
-  L3: "bg-red-500/12 text-danger ring-red-500/25",
+  L1: "bg-status-success-bg text-status-success-fg ring-status-success-border/35",
+  L2: "bg-status-warning-bg text-status-warning-fg ring-status-warning-border/35",
+  L3: "bg-status-error-bg text-status-error-fg ring-status-error-border/35",
 }
 
 function formatTime(ts: number): string {
@@ -111,7 +111,7 @@ export function CommanderApprovalCard({
     <div
       className={clsx(
         "rounded-xl border bg-surface transition-colors",
-        isPending ? "border-amber-500/40 ring-1 ring-amber-500/15" : "border-line",
+        isPending ? "border-status-warning-border/45 ring-1 ring-status-warning-border/20" : "border-line",
         compact ? "p-3" : "p-4",
       )}
     >
@@ -139,9 +139,9 @@ export function CommanderApprovalCard({
             className={clsx(
               "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium",
               approval.status === "approved"
-                ? "bg-emerald-500/12 text-emerald-400"
+                ? "bg-status-success-bg text-status-success-fg"
                 : approval.status === "rejected"
-                  ? "bg-red-500/12 text-danger"
+                  ? "bg-status-error-bg text-status-error-fg"
                   : "bg-elevated text-fg-4",
             )}
           >
@@ -174,7 +174,7 @@ export function CommanderApprovalCard({
           <ul className="mt-1 space-y-1">
             {approval.evidence.map((item, idx) => (
               <li key={idx} className="flex items-start gap-1.5 text-xs text-fg-2">
-                <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
+                <Check className="mt-0.5 h-3 w-3 shrink-0 text-status-success-fg" />
                 <span>{item}</span>
               </li>
             ))}
@@ -184,12 +184,14 @@ export function CommanderApprovalCard({
 
       {/* Risks */}
       {approval.risks.length > 0 && (
-        <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2.5">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">风险与注意事项</div>
+        <div className="mt-2 rounded-lg border border-status-warning-border/30 bg-status-warning-bg p-2.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-status-warning-fg">
+            风险与注意事项
+          </div>
           <ul className="mt-1 space-y-1">
             {approval.risks.map((item, idx) => (
               <li key={idx} className="flex items-start gap-1.5 text-xs text-fg-3">
-                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-status-warning-fg" />
                 <span>{item}</span>
               </li>
             ))}
@@ -205,7 +207,7 @@ export function CommanderApprovalCard({
               href={approval.relatedPrUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-md border border-line bg-base px-2 py-0.5 text-blue-400 hover:border-blue-500/50"
+              className="inline-flex items-center gap-1 rounded-md border border-strong bg-base px-2 py-0.5 text-link hover:border-focus"
             >
               <ExternalLink className="h-3 w-3" />
               查看 PR
@@ -223,7 +225,7 @@ export function CommanderApprovalCard({
             <button
               type="button"
               onClick={() => onOpenSession(approval.sessionId)}
-              className="ml-auto text-[11px] font-medium text-blue-400 hover:underline"
+              className="ml-auto text-[11px] font-medium text-link hover:underline"
             >
               定位对话
             </button>
@@ -244,8 +246,8 @@ export function CommanderApprovalCard({
                   className={clsx(
                     "rounded-md border px-2.5 py-1 text-xs transition-colors",
                     selectedOption === opt
-                      ? "border-blue-500 bg-blue-500/15 font-medium text-blue-400"
-                      : "border-line bg-base text-fg-3 hover:border-line-hard hover:text-fg",
+                      ? "border-selected bg-brand-tint font-medium text-selected"
+                      : "border-strong bg-base text-fg-3 hover:bg-surface-hover hover:text-fg",
                   )}
                 >
                   {opt}
@@ -259,7 +261,7 @@ export function CommanderApprovalCard({
             onChange={(e) => setNote(e.target.value)}
             rows={2}
             placeholder="补充审批意见或打回修改要求（可选，会回传给指挥官并沉淀为长期偏好）…"
-            className="w-full resize-none rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none"
+            className="w-full resize-none rounded-lg border border-strong bg-base px-2.5 py-1.5 text-xs text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
           />
 
           <div className="flex flex-wrap items-center gap-2">
@@ -267,7 +269,7 @@ export function CommanderApprovalCard({
               type="button"
               disabled={submitting !== null}
               onClick={() => void handleDecision("approved")}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-status-success-solid px-3 py-1.5 text-xs font-medium text-status-on-solid transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {submitting === "approved" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -280,7 +282,7 @@ export function CommanderApprovalCard({
               type="button"
               disabled={submitting !== null}
               onClick={() => void handleDecision("rejected")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-red-500/20 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-status-error-border/45 bg-status-error-bg px-3 py-1.5 text-xs font-medium text-status-error-fg transition-colors hover:border-status-error-border disabled:opacity-50"
             >
               {submitting === "rejected" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

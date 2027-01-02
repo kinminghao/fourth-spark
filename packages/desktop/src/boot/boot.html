@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
     />
-    <title>Fourth Spark</title>
+    <title>Vianes</title>
     <link rel="stylesheet" href="./boot.css" />
   </head>
   <body>
@@ -15,17 +15,22 @@
       <section class="card" aria-live="polite">
         <header class="brand-header">
           <div class="brand-badge" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <title>Fourth Spark</title>
-              <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+            <svg viewBox="0 0 512 512" width="28" height="28" fill="currentColor" aria-hidden="true">
+              <title>Vianes</title>
+              <path
+                d="M 29.833 94.813 H 90.667 C 118.907 94.813 155.813 106.893 181.96 139.027 C 191.807 151.127 199.533 165.28 215.413 198.333 L 251.98 274.44 C 241.213 287.88 221.187 303.553 194.333 303.553 C 159.88 303.553 130.84 282.787 112.667 248.967 Z"
+              />
+              <path
+                d="M 142.047 304.093 C 163.287 318.24 183.2 320.387 193.333 320.387 C 231.527 320.387 256.5 296.06 270.987 274.933 C 296 238.453 301.567 197.633 312.393 165.647 C 330.467 112.28 373.72 94.813 407.44 94.813 H 482.5 C 457.413 143.267 427.773 194.433 386.147 236.353 C 356.553 266.153 294.453 320.12 227.333 331.647 C 289.447 331.52 350.667 297.227 400.733 246.133 L 296.987 438.813 H 214.733 Z"
+              />
             </svg>
           </div>
           <div class="brand-copy">
             <div class="brand-title-row">
-              <h1>Fourth Spark</h1>
+              <h1>Vianes</h1>
               <span id="app-version" class="version-pill"></span>
             </div>
-            <p class="brand-subtitle">多运行时 AI Agent 工程工作台</p>
+            <p class="brand-subtitle"><span class="brand-tagline">Where paths converge.</span> · 多运行时 AI Agent 工程工作台</p>
           </div>
           <span id="mode-pill" class="mode-pill">本地托管引擎</span>
         </header>
@@ -35,7 +40,7 @@
           <div class="status-banner">
             <span class="spinner" aria-hidden="true"></span>
             <div class="status-copy">
-              <div id="boot-headline" class="status-headline">正在启动 Fourth Spark...</div>
+              <div id="boot-headline" class="status-headline">正在启动 Vianes...</div>
               <div id="boot-message" class="status-message">正在初始化本地服务与嵌入式 PostgreSQL 16</div>
             </div>
           </div>
@@ -108,8 +113,8 @@
         <!-- Remote Server Configuration View -->
         <section id="remote-view" class="view hidden">
           <div class="remote-header">
-            <h2>连接远程 Fourth Spark 服务器</h2>
-            <p>输入部署在远程开发机、内网或 Tailscale 上的 Fourth Spark 服务地址（支持 http:// 或 https://）。</p>
+            <h2>连接远程 Vianes 服务器</h2>
+            <p>输入部署在远程开发机、内网或 Tailscale 上的 Vianes 服务地址（支持 http:// 或 https://）。</p>
           </div>
 
           <form id="remote-form" class="remote-form">
@@ -118,7 +123,7 @@
               id="remote-url-input"
               type="url"
               class="text-input"
-              placeholder="https://spark.example.com 或 http://100.64.0.10:3000"
+              placeholder="https://vianes.example.com 或 http://100.64.0.10:3000"
               autocomplete="url"
               spellcheck="false"
               required

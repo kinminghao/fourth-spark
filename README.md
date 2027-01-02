@@ -1,4 +1,11 @@
-# Fourth Spark
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/vianes-brand/marketing/github/readme-dark.svg">
+  <img width="100%" src="docs/brand/vianes-brand/marketing/github/readme-light.svg" alt="Vianes — Where paths converge.">
+</picture>
+
+# Vianes
+
+> **Where paths converge.**
 
 自托管的多运行时 AI Agent 工程工作台 — 在一个浏览器界面中，跨仓库、跨运行时、跨设备调度你的 AI 编码团队。
 
@@ -6,7 +13,7 @@
 
 当你同时维护多个代码仓库、混用多款 AI Coding CLI（OpenCode、Claude Code、Antigravity、Codex），甚至在多台开发机上并行推进任务时，传统终端很容易变成“满屏标签页 + 上下文割裂 + 反复盯盘”的体力活。
 
-Fourth Spark 把所有仓库、会话、Issue、PR 与多台设备收拢到同一个工作台：
+Vianes 把所有仓库、会话、Issue、PR 与多台设备收拢到同一个工作台：
 - **先分诊，再决策**：统一收件箱汇集所有需要你拍板或出错的任务，决策视图直接展示结论与变更，像做 Code Review 一样对段落和表格批注反馈。
 - **跨仓库、跨设备协作**：按仓库或自定义 Agent 混用 4 大运行时，每个任务可用 Git Worktree 做到分支级隔离；支持定时调度、跨仓库/跨机器任务委派与多设备双向资产同步。
 - **少操心运维琐事**：自动处理高危命令拦截、截断续写、空响应重试与会话中断恢复，集中查看多供应商账号与额度，全量数据持久化在 PostgreSQL 中。
@@ -16,13 +23,13 @@ Fourth Spark 把所有仓库、会话、Issue、PR 与多台设备收拢到同�
 ### 方式一：桌面应用（macOS / Linux / Windows，推荐）
 
 前往 [GitHub Releases](https://github.com/kinminghao/fourth-spark/releases) 下载对应平台安装包（**零 Node.js / npm、零 Docker**，内置嵌入式 PostgreSQL 16）：
-- **macOS**：`Fourth-Spark-<version>-darwin-arm64.dmg`（Apple Silicon）或 `darwin-x64.dmg`（Intel）
-- **Linux**：`Fourth-Spark-<version>-linux-x64.deb` / `.AppImage`（支持 `x64` / `arm64`）
-- **Windows**：`Fourth-Spark-<version>-win-x64-setup.exe`（原生 Electron 桌面壳 + WSL2 自动桥接，内置 Linux x64 引擎；若暂未安装 WSL2，启动向导支持一键安装 WSL2 或直接切换至**远程服务器模式**）
+- **macOS**：`Vianes-<version>-darwin-arm64.dmg`（Apple Silicon）或 `Vianes-<version>-darwin-x64.dmg`（Intel）
+- **Linux**：`Vianes-<version>-linux-x64.deb` / `.AppImage`（支持 `x64` / `arm64`）
+- **Windows**：`Vianes-<version>-win-x64-setup.exe`（原生 Electron 桌面壳 + WSL2 自动桥接，内置 Linux x64 引擎；若暂未安装 WSL2，启动向导支持一键安装 WSL2 或直接切换至**远程服务器模式**）
 
 打开应用即自动拉起本地/WSL2 引擎与嵌入式 PostgreSQL 16（首次约 1–3 分钟，后续秒启）；也支持从托盘菜单一键**切换 WSL 发行版**、**切换到远程服务器**或**安装 CLI 到 PATH**。
 
-> **首次打开未签名提示**：当前阶段桌面安装包尚未签名公证——macOS 若 Gatekeeper 提示“无法验证开发者”，可执行 `xattr -dr com.apple.quarantine "/Applications/Fourth Spark.app"` 或在「系统设置 → 隐私与安全性」中点击「仍要打开」；Windows 若出现 Windows Defender SmartScreen 拦截提示，点击「更多信息 → 仍要运行」即可（详见 [部署运维](docs/deployment.md)）。
+> **首次打开未签名提示**：当前阶段桌面安装包尚未签名公证——macOS 若 Gatekeeper 提示“无法验证开发者”，可执行 `xattr -dr com.apple.quarantine "/Applications/Vianes.app"` 或在「系统设置 → 隐私与安全性」中点击「仍要打开」；Windows 若出现 Windows Defender SmartScreen 拦截提示，点击「更多信息 → 仍要运行」即可（详见 [部署运维](docs/deployment.md)）。
 
 ### 方式二：命令行一键安装（macOS / Linux / Windows WSL）
 
@@ -38,7 +45,7 @@ fourth-spark start
 
 - **全自包含单二进制**：前端页面与数据库迁移均已内嵌至单个 `fourth-spark` 二进制；首次启动自动下载校验并托管 **嵌入式 PostgreSQL 16**（数据目录 `~/.fourth-spark/pg/data/16`），无需安装 Docker。
 - **Linux / Windows WSL 命令行体验**：在 WSL 中执行 `fourth-spark start` 后，Windows 浏览器直接访问 `http://localhost:3000` 即可使用。
-- **老版本 Docker 数据迁移**：如果此前通过 Docker 运行过 Fourth Spark，执行 `fourth-spark db migrate-from-docker` 即可无损迁移旧数据到嵌入式 PostgreSQL 16。
+- **老版本 Docker 数据迁移**：如果此前通过 Docker 运行过 Vianes（原 Fourth Spark），执行 `fourth-spark db migrate-from-docker` 即可无损迁移旧数据到嵌入式 PostgreSQL 16。
 - **可选外置数据库 / npm 安装**：如需连接外部 PostgreSQL，设置 `DATABASE_URL` 即可自动切换外置模式；也可以通过 `npm install -g fourth-spark` 安装（详见 [部署运维](docs/deployment.md)）。
 
 > 唯一强依赖：`git`；以及按需安装至少一个 Agent CLI：[OpenCode](https://opencode.ai/)、[Claude Code](https://docs.anthropic.com/en/docs/claude-code)、Antigravity (`agy`) 或 [Codex](https://github.com/openai/codex) (`codex`)（未安装时服务仍可正常启动，可在「系统设置 → 执行引擎」中查看引导）。
@@ -75,7 +82,7 @@ fourth-spark start
 
 ### 5. 多设备联邦与集群委派
 
-- **多设备 Peer 联邦** — 将家里、公司或云主机上的多个 Fourth Spark 实例通过握手鉴权互联；支持心跳与延迟监控、跨机实时事件桥接、**远程仓库透明代理与远程执行**，以及基于 Tombstone 的 **双向资产同步**（同步自定义 Agent、Prompt 片段、Agent 记忆、指令文件、通用设置与 Git 源站，自动隔离本机账号凭证）。
+- **多设备 Peer 联邦** — 将家里、公司或云主机上的多个 Vianes 实例通过握手鉴权互联；支持心跳与延迟监控、跨机实时事件桥接、**远程仓库透明代理与远程执行**，以及基于 Tombstone 的 **双向资产同步**（同步自定义 Agent、Prompt 片段、Agent 记忆、指令文件、通用设置与 Git 源站，自动隔离本机账号凭证）。
 - **跨仓库与跨设备集群委派（`/delegations`）** — 支持由用户或主 Agent 向其他仓库或远程 Peer 节点派发子任务，完整覆盖派发、阻塞等待、多轮追问、取消、嵌套深度保护与子任务完成后自动唤醒父会话；在运行面板顶部弹窗、对话内联卡片与专属委派页均可实时追踪。
 
 ### 6. 账号额度、安全边界与自托管运维

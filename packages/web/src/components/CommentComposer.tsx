@@ -81,10 +81,10 @@ export function CommentComposer({
     return (
       <div className="mt-8 border-t border-line pt-6">
         <h3 className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-fg-4">
-          <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+          <Sparkles className="h-3.5 w-3.5 text-status-warning-fg" />
           AI 润色结果
         </h3>
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
+        <div className="rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-4 py-3">
           <textarea
             value={polishedBody ?? ""}
             onChange={(e) => setPolishedBody(e.target.value)}
@@ -97,7 +97,7 @@ export function CommentComposer({
             type="button"
             disabled={busy}
             onClick={() => void handlePublishPolished()}
-            className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-md bg-action-primary px-3 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" />
             发布评论
@@ -164,7 +164,7 @@ export function CommentComposer({
           type="button"
           disabled={!draft.trim() || busy || phase === "polishing"}
           onClick={() => void handleDirectSend()}
-          className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-lg bg-action-primary px-3.5 py-1.5 text-xs font-medium text-action-on-primary shadow-xs transition-all duration-150 hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98] disabled:opacity-40"
         >
           <Send className="h-3.5 w-3.5" />
           {busy ? "发送中..." : "直接发送"}
@@ -173,7 +173,7 @@ export function CommentComposer({
           type="button"
           disabled={!draft.trim() || phase === "polishing"}
           onClick={() => void polish()}
-          className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-warn transition-colors hover:bg-amber-500/18 disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-3 py-1.5 text-xs font-medium text-status-warning-fg transition-colors hover:bg-status-warning-bg/80 disabled:opacity-40"
         >
           <Sparkles className="h-3.5 w-3.5" />
           {phase === "polishing" ? "润色中..." : "AI 润色"}

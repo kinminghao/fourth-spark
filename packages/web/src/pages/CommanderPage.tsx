@@ -672,7 +672,7 @@ export function CommanderPage() {
       <header className="shrink-0 border-b border-line bg-surface">
         <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-tint text-selected">
               <Compass className="h-4 w-4" />
             </div>
             <div>
@@ -720,7 +720,7 @@ export function CommanderPage() {
                   setRightTab("approvals")
                   setApprovalFilter("pending")
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/12 px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/20"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-status-warning-border/45 bg-status-warning-bg px-2.5 py-1 text-xs font-medium text-status-warning-fg transition-colors hover:border-status-warning-border"
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
                 {pendingApprovals.length} 待审批
@@ -732,7 +732,7 @@ export function CommanderPage() {
                 <button
                   type="button"
                   onClick={() => selectSession(null)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+                  className="inline-flex items-center gap-1 rounded-lg bg-action-primary px-2.5 py-1.5 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   新指挥线程
@@ -756,8 +756,8 @@ export function CommanderPage() {
                   className={clsx(
                     "inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition-colors",
                     rightPanelOpen
-                      ? "border-blue-500/40 bg-blue-500/10 text-blue-400"
-                      : "border-line bg-base text-fg-3 hover:bg-elevated",
+                      ? "border-selected/45 bg-brand-tint text-selected"
+                      : "border-strong bg-base text-fg-3 hover:bg-elevated",
                   )}
                 >
                   <PanelRight className="h-3.5 w-3.5" />
@@ -780,14 +780,14 @@ export function CommanderPage() {
             className={clsx(
               "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
               activeTab === "console"
-                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/35"
                 : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
             )}
           >
             <Compass className="h-3.5 w-3.5" />
             <span>指挥台</span>
             {pendingApprovals.length > 0 && (
-              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-amber-400">
+              <span className="rounded-full bg-status-warning-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-status-warning-fg">
                 {pendingApprovals.length}
               </span>
             )}
@@ -800,7 +800,7 @@ export function CommanderPage() {
             className={clsx(
               "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
               activeTab === "fleet"
-                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/35"
                 : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
             )}
           >
@@ -810,7 +810,7 @@ export function CommanderPage() {
               <span
                 className={clsx(
                   "rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
-                  staleOrFailedProfiles > 0 ? "bg-amber-500/20 text-amber-400" : "bg-elevated text-fg-3",
+                  staleOrFailedProfiles > 0 ? "bg-status-warning-bg text-status-warning-fg" : "bg-elevated text-fg-3",
                 )}
                 title={
                   staleOrFailedProfiles > 0
@@ -830,7 +830,7 @@ export function CommanderPage() {
             className={clsx(
               "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
               activeTab === "nodes"
-                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/35"
                 : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
             )}
           >
@@ -841,7 +841,9 @@ export function CommanderPage() {
                 title={`不可用引擎 ${nodesSummary?.unavailableRuntimes ?? 0}，降级引擎 ${nodesSummary?.degradedRuntimes ?? 0}`}
                 className={clsx(
                   "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
-                  hasUnavailableRuntime ? "bg-red-500/20 text-danger" : "bg-amber-500/20 text-amber-400",
+                  hasUnavailableRuntime
+                    ? "bg-status-error-bg text-status-error-fg"
+                    : "bg-status-warning-bg text-status-warning-fg",
                 )}
               >
                 <AlertTriangle className="h-2.5 w-2.5" />
@@ -857,7 +859,7 @@ export function CommanderPage() {
             className={clsx(
               "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
               activeTab === "settings"
-                ? "bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/30"
+                ? "bg-brand-tint text-selected ring-1 ring-inset ring-selected/35"
                 : "text-fg-3 hover:bg-elevated/70 hover:text-fg",
             )}
           >
@@ -947,7 +949,7 @@ export function CommanderPage() {
               <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
                 <div className="w-full max-w-2xl space-y-5">
                   <div className="text-center">
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-400">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-tint text-selected">
                       <Compass className="h-6 w-6" />
                     </div>
                     <h2 className="mt-3 text-lg font-semibold text-fg">向总指挥官下达目标</h2>
@@ -968,7 +970,7 @@ export function CommanderPage() {
                             setSelectedCommanderId(e.target.value)
                             setSelectedRuntime("")
                           }}
-                          className="mt-1 w-full rounded-lg border border-line bg-base px-2.5 py-1.5 text-xs text-fg focus:border-blue-500 focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-strong bg-base px-2.5 py-1.5 text-xs text-fg focus:border-focus focus:outline-none"
                         >
                           {commanders.map((c) => (
                             <option key={c.id} value={c.id}>
@@ -981,7 +983,7 @@ export function CommanderPage() {
                       <div>
                         <span className="text-[11px] font-medium text-fg-4">执行引擎</span>
                         {noRuntimeAvailable ? (
-                          <div className="mt-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-1.5 text-xs text-warn">
+                          <div className="mt-1 flex items-center gap-2 rounded-lg border border-status-warning-border/35 bg-status-warning-bg px-2.5 py-1.5 text-xs text-status-warning-fg">
                             <span>暂无可用引擎</span>
                             <button
                               type="button"
@@ -1016,7 +1018,7 @@ export function CommanderPage() {
                                   className={clsx(
                                     "flex-1 rounded-md px-2 py-1 font-mono text-[11px] font-medium transition-colors",
                                     active
-                                      ? "bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30"
+                                      ? "bg-brand-tint text-selected ring-1 ring-selected/35"
                                       : "text-fg-4 hover:bg-elevated hover:text-fg-2",
                                   )}
                                 >
@@ -1046,7 +1048,7 @@ export function CommanderPage() {
                                       setConfigOverrides((prev) => ({ ...prev, [cid]: e.target.value }))
                                     }
                                   }}
-                                  className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                                  className="rounded-md border border-strong bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-focus focus:outline-none"
                                 >
                                   {control.options.map((opt) => (
                                     <option key={opt.value} value={opt.value}>
@@ -1074,7 +1076,7 @@ export function CommanderPage() {
                                 aria-label="权限模式"
                                 value={configOverrides.mode ?? "bypass"}
                                 onChange={(e) => setConfigOverrides((prev) => ({ ...prev, mode: e.target.value }))}
-                                className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                                className="rounded-md border border-strong bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-focus focus:outline-none"
                               >
                                 <option value="bypass">Bypass (免审)</option>
                                 {effectiveRuntime === "codex" ? (
@@ -1110,7 +1112,7 @@ export function CommanderPage() {
                               aria-label="OpenCode 模型"
                               value={openCodeModel}
                               onChange={(e) => setOpenCodeModel(e.target.value)}
-                              className="max-w-[240px] rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                              className="max-w-[240px] rounded-md border border-strong bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-focus focus:outline-none"
                             >
                               <option value="">默认模型</option>
                               {openCodeModel && !openCodeModels.some((m) => m.id === openCodeModel) && (
@@ -1129,7 +1131,7 @@ export function CommanderPage() {
                               aria-label="OpenCode Variant"
                               value={openCodeVariant}
                               onChange={(e) => setOpenCodeVariant(e.target.value)}
-                              className="rounded-md border border-line bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-blue-500 focus:outline-none"
+                              className="rounded-md border border-strong bg-base px-2 py-1 font-mono text-[11px] text-fg focus:border-focus focus:outline-none"
                             >
                               <option value="">默认 (high)</option>
                               <option value="high">high</option>
@@ -1142,7 +1144,7 @@ export function CommanderPage() {
 
                     {/* Runtime capability hint */}
                     <div className="flex items-center gap-1.5 rounded-lg bg-base/80 px-2.5 py-1.5 text-[11px] text-fg-4">
-                      <Info className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                      <Info className="h-3.5 w-3.5 shrink-0 text-status-info-fg" />
                       <span>{runtimeCapabilityHint(effectiveRuntime)}</span>
                     </div>
                   </div>
@@ -1154,10 +1156,10 @@ export function CommanderPage() {
                         key={sc.title}
                         type="button"
                         onClick={() => setDraft(sc.prompt)}
-                        className="flex flex-col rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-blue-500/40 hover:bg-elevated/50"
+                        className="flex flex-col rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-selected/45 hover:bg-elevated/50"
                       >
                         <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
-                          <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+                          <Sparkles className="h-3.5 w-3.5 text-link" />
                           <span>{sc.title}</span>
                         </div>
                         <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-4">{sc.prompt}</p>
@@ -1200,10 +1202,10 @@ export function CommanderPage() {
                               }
                             }}
                             className={clsx(
-                              "rounded-md border px-2 py-0.5 font-mono text-[11px] focus:border-blue-500 focus:outline-none disabled:opacity-50",
+                              "rounded-md border px-2 py-0.5 font-mono text-[11px] focus:border-focus focus:outline-none disabled:opacity-50",
                               control.configId === "mode" && control.value === "bypass"
-                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
-                                : "border-line bg-base text-fg-2",
+                                ? "border-status-success-border/40 bg-status-success-bg text-status-success-fg"
+                                : "border-strong bg-base text-fg-2",
                             )}
                           >
                             {control.options.map((opt) => (
@@ -1224,7 +1226,7 @@ export function CommanderPage() {
                         type="button"
                         onClick={() => void handleAbort()}
                         disabled={stopping}
-                        className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-medium text-danger hover:bg-red-500/20 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-status-error-border/45 bg-status-error-bg px-2 py-1 text-[11px] font-medium text-status-error-fg hover:border-status-error-border disabled:opacity-50"
                       >
                         <Square className="h-3 w-3 fill-current" />
                         停止
@@ -1255,7 +1257,7 @@ export function CommanderPage() {
 
                 {/* Inline pending approval callout for this session */}
                 {sessionPendingApprovals.length > 0 && (
-                  <div className="max-h-72 shrink-0 space-y-2 overflow-y-auto border-t border-amber-500/30 bg-amber-500/5 px-4 py-3">
+                  <div className="max-h-72 shrink-0 space-y-2 overflow-y-auto border-t border-status-warning-border/35 bg-status-warning-bg/45 px-4 py-3">
                     {sessionPendingApprovals.map((apr) => (
                       <CommanderApprovalCard
                         key={apr.id}
@@ -1292,13 +1294,13 @@ export function CommanderPage() {
                       ? "继续向指挥官下达指令或补充约束…（Enter 发送，Shift+Enter 换行）"
                       : "描述你的目标、涉及仓库或约束条件，启动新的指挥官线程…"
                   }
-                  className="min-h-[44px] flex-1 resize-none rounded-xl border border-line bg-base px-3 py-2 text-sm text-fg placeholder:text-fg-5 focus:border-blue-500 focus:outline-none"
+                  className="min-h-[44px] flex-1 resize-none rounded-xl border border-strong bg-base px-3 py-2 text-sm text-fg placeholder:text-fg-4 focus:border-focus focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={sending || noRuntimeAvailable || !draft.trim()}
                   onClick={() => void handleSend()}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-action-primary text-action-on-primary transition-colors hover:bg-action-primary-hover disabled:opacity-40"
                   title="发送指令"
                 >
                   {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
@@ -1322,7 +1324,7 @@ export function CommanderPage() {
                   <ShieldCheck className="h-3.5 w-3.5" />
                   人工闸门
                   {pendingApprovals.length > 0 && (
-                    <span className="rounded-full bg-amber-500/20 px-1.5 font-mono text-[10px] font-semibold text-amber-400">
+                    <span className="rounded-full bg-status-warning-bg px-1.5 font-mono text-[10px] font-semibold text-status-warning-fg">
                       {pendingApprovals.length}
                     </span>
                   )}
@@ -1348,7 +1350,9 @@ export function CommanderPage() {
                       onClick={() => setApprovalFilter("pending")}
                       className={clsx(
                         "rounded-md px-2 py-0.5 font-medium",
-                        approvalFilter === "pending" ? "bg-amber-500/15 text-amber-400" : "text-fg-4 hover:text-fg-2",
+                        approvalFilter === "pending"
+                          ? "bg-status-warning-bg text-status-warning-fg"
+                          : "text-fg-4 hover:text-fg-2",
                       )}
                     >
                       待审批 ({pendingApprovals.length})
@@ -1368,7 +1372,7 @@ export function CommanderPage() {
                   <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
                     {visibleApprovals.length === 0 ? (
                       <EmptyState
-                        icon={<CheckCircle2 className="h-6 w-6 text-emerald-400" />}
+                        icon={<CheckCircle2 className="h-6 w-6 text-status-success-fg" />}
                         title={approvalFilter === "pending" ? "暂无待审批闸门" : "还没有审批记录"}
                         description="指挥官在方案签字、熔断升级、合入验收或外部发布时，会把结构化决策卡推送到这里。"
                       />
@@ -1418,13 +1422,13 @@ export function CommanderPage() {
                                 className={clsx(
                                   "mt-1 h-2 w-2 shrink-0 rounded-full",
                                   cluster.overallStatus === "running"
-                                    ? "animate-pulse bg-blue-500"
+                                    ? "animate-pulse bg-status-running-solid"
                                     : cluster.overallStatus === "needs_input"
-                                      ? "bg-amber-500"
+                                      ? "bg-status-warning-solid"
                                       : cluster.overallStatus === "completed"
-                                        ? "bg-emerald-500"
+                                        ? "bg-status-success-solid"
                                         : cluster.overallStatus === "failed"
-                                          ? "bg-red-500"
+                                          ? "bg-status-error-solid"
                                           : "bg-fg-5",
                                 )}
                               />
@@ -1433,11 +1437,11 @@ export function CommanderPage() {
                                   <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fg-3">
                                     会话 #{cluster.sessionIndex}
                                   </span>
-                                  <span className="rounded bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                  <span className="rounded bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] text-status-running-fg">
                                     {formatRoundRange(cluster.roundRange)}
                                   </span>
                                   {cluster.isReused && (
-                                    <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-status-running-bg px-1.5 py-0.5 text-[10px] font-medium text-status-running-fg">
                                       <Repeat2 className="h-2.5 w-2.5" />
                                       复用 {cluster.steps.length} 阶段
                                     </span>
@@ -1453,7 +1457,7 @@ export function CommanderPage() {
                                     {cluster.targetRepoName}
                                   </span>
                                   {!cluster.isReused && d.riskLevel && (
-                                    <span className="rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-blue-400">
+                                    <span className="rounded bg-status-info-bg px-1.5 py-0.5 font-mono text-status-info-fg">
                                       {d.riskLevel}
                                     </span>
                                   )}
@@ -1462,7 +1466,7 @@ export function CommanderPage() {
                                       className={clsx(
                                         "rounded px-1.5 py-0.5 font-mono",
                                         (d.followupCount ?? 0) >= (d.maxRounds ?? 3)
-                                          ? "bg-red-500/12 text-danger"
+                                          ? "bg-status-error-bg text-status-error-fg"
                                           : "bg-elevated text-fg-4",
                                       )}
                                       title="追问轮次 / 熔断上限"
@@ -1475,7 +1479,7 @@ export function CommanderPage() {
                             </div>
 
                             {cluster.isReused && (
-                              <div className="mt-2 ml-1.5 space-y-1 border-l border-violet-500/30 pl-2.5">
+                              <div className="mt-2 ml-1.5 space-y-1 border-l border-status-running-border/40 pl-2.5">
                                 {cluster.steps.map((step) => (
                                   <div key={step.key} className="rounded-md bg-base/60 px-2 py-1 text-[11px]">
                                     <div className="flex items-center gap-1.5 text-[10px] text-fg-4">
@@ -1483,19 +1487,19 @@ export function CommanderPage() {
                                         className={clsx(
                                           "h-1.5 w-1.5 shrink-0 rounded-full",
                                           step.status === "running"
-                                            ? "animate-pulse bg-blue-500"
+                                            ? "animate-pulse bg-status-running-solid"
                                             : step.status === "completed"
-                                              ? "bg-emerald-500"
+                                              ? "bg-status-success-solid"
                                               : step.status === "failed"
-                                                ? "bg-red-500"
+                                                ? "bg-status-error-solid"
                                                 : step.status === "needs_input"
-                                                  ? "bg-amber-500"
+                                                  ? "bg-status-warning-solid"
                                                   : "bg-fg-5",
                                         )}
                                       />
-                                      <span className="font-mono text-violet-300">第 {step.globalRound} 轮</span>
+                                      <span className="font-mono text-status-running-fg">第 {step.globalRound} 轮</span>
                                       <span className="font-mono">阶段 {step.phase}</span>
-                                      <span className="rounded bg-blue-500/12 px-1 font-mono text-blue-400">
+                                      <span className="rounded bg-status-info-bg px-1 font-mono text-status-info-fg">
                                         {step.riskLevel}
                                       </span>
                                       <span className="ml-auto font-mono text-fg-5">
@@ -1535,7 +1539,7 @@ export function CommanderPage() {
                                       `/run?repo=${encodeURIComponent(cluster.qualifiedRepoId)}&session=${encodeURIComponent(cluster.childSessionId)}`,
                                     )
                                   }
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:underline"
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-link hover:underline"
                                 >
                                   <ExternalLink className="h-3 w-3" />
                                   查看子会话

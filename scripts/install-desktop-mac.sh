@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/install-desktop-mac.sh [options]
 
-Build a local macOS Fourth Spark Desktop app from source (zero Apple Developer
+Build a local macOS Vianes Desktop app from source (zero Apple Developer
 account or GitHub Release download required).
 
 Options:
@@ -24,8 +24,8 @@ Options:
   --arch <arm64|x64>    Target architecture (default: host uname -m)
   --output-dir <dir>    Copy built artifact (.dmg in --dmg mode, .app in --dir mode)
                         into <dir> (e.g. ~/Desktop)
-  --install             Safely back up and replace /Applications/Fourth Spark.app
-  --open                Open /Applications/Fourth Spark.app after --install
+  --install             Safely back up and replace /Applications/Vianes.app
+  --open                Open /Applications/Vianes.app after --install
   --version <semver>    Override packaged app version (default: git describe)
   --skip-install-deps   Skip automatic bun install check for desktop workspace
   -h, --help            Show this help message
@@ -167,7 +167,7 @@ else
   EXPECTED_FILE_ARCH="x86_64"
 fi
 
-echo "=== Fourth Spark macOS Local Desktop Build ==="
+echo "=== Vianes macOS Local Desktop Build ==="
 echo "  Mode:    $MODE"
 echo "  Arch:    $ARCH ($BUN_TARGET)"
 echo "  Version: $VERSION"
@@ -212,7 +212,7 @@ EB_ARGS+=("--${ARCH}" --publish never "-c.extraMetadata.version=${VERSION}")
 
 (cd "$ROOT/packages/desktop" && bunx electron-builder "${EB_ARGS[@]}")
 
-APP_PATH="$ROOT/dist/desktop/${APP_SUBDIR}/Fourth Spark.app"
+APP_PATH="$ROOT/dist/desktop/${APP_SUBDIR}/Vianes.app"
 PACKAGED_SIDECAR="$APP_PATH/Contents/Resources/bin/fourth-spark"
 
 if [ ! -d "$APP_PATH" ]; then
@@ -240,7 +240,7 @@ echo "  Quarantine: none"
 
 DMG_PATH=""
 if [ "$MODE" = "dmg" ]; then
-  DMG_PATH="$ROOT/dist/desktop/Fourth-Spark-${VERSION}-darwin-${ARCH}.dmg"
+  DMG_PATH="$ROOT/dist/desktop/Vianes-${VERSION}-darwin-${ARCH}.dmg"
   if [ ! -f "$DMG_PATH" ]; then
     echo "Error: expected DMG installer not found at $DMG_PATH" >&2
     exit 1
@@ -258,7 +258,7 @@ if [ -n "$OUTPUT_DIR" ]; then
     echo "✓ Copied DMG to: $DEST_DMG"
     ls -lh "$DEST_DMG"
   else
-    DEST_APP="$OUTPUT_DIR/Fourth Spark.app"
+    DEST_APP="$OUTPUT_DIR/Vianes.app"
     rm -rf "$DEST_APP"
     ditto "$APP_PATH" "$DEST_APP"
     assert_no_quarantine "$DEST_APP"
@@ -266,13 +266,22 @@ if [ -n "$OUTPUT_DIR" ]; then
   fi
 fi
 
-if [ "$DO_INSTALL" = "1" ]; then
-  DEST="/Applications/Fourth Spark.app"
-  if pgrep -f "/Applications/Fourth Spark.app/Contents/MacOS/Fourth Spark" >/dev/null 2>&1; then
-    echo "Error: /Applications/Fourth Spark.app is currently running." >&2
-    echo "Please quit Fourth Spark completely (Cmd+Q or tray Quit) before running --install." >&2
+assert_no_running_desktop_apps() {
+  if pgrep -f "/Applications/Vianes.app/Contents/MacOS/Vianes" >/dev/null 2>&1; then
+    echo "Error: /Applications/Vianes.app is currently running." >&2
+    echo "请先完全退出 Vianes（Cmd+Q 或托盘菜单「完全退出 Vianes」），再执行 --install / --open。" >&2
     exit 1
   fi
+  if pgrep -f "Fourth Spark\.app/Contents/MacOS/" >/dev/null 2>&1; then
+    echo "Error: Legacy 'Fourth Spark.app' is currently running." >&2
+    echo "请先完全退出旧版 Fourth Spark.app（Cmd+Q 或托盘菜单「完全退出」），再执行 --install / --open，避免与新版 Vianes.app 并发竞争 ~/.fourth-spark 锁与活态 userData 数据库。" >&2
+    exit 1
+  fi
+}
+
+if [ "$DO_INSTALL" = "1" ]; then
+  DEST="/Applications/Vianes.app"
+  assert_no_running_desktop_apps
   if [ ! -w "/Applications" ]; then
     echo "Error: /Applications is not writable by the current user." >&2
     echo "Copy \"$APP_PATH\" into /Applications via Finder instead." >&2
@@ -280,11 +289,11 @@ if [ "$DO_INSTALL" = "1" ]; then
   fi
 
   STAGE="$(mktemp -d /Applications/.fourth-spark.XXXXXX)"
-  ditto "$APP_PATH" "$STAGE/Fourth Spark.app"
+  ditto "$APP_PATH" "$STAGE/Vianes.app"
   if [ -e "$DEST" ]; then
     mv "$DEST" "$STAGE/previous.app"
   fi
-  if ! mv "$STAGE/Fourth Spark.app" "$DEST"; then
+  if ! mv "$STAGE/Vianes.app" "$DEST"; then
     if [ -e "$STAGE/previous.app" ]; then
       mv "$STAGE/previous.app" "$DEST"
     fi
@@ -293,12 +302,16 @@ if [ "$DO_INSTALL" = "1" ]; then
   fi
   assert_no_quarantine "$DEST"
   echo "✓ Installed to: $DEST"
+  if [ -e "/Applications/Fourth Spark.app" ]; then
+    echo "  Note: Legacy '/Applications/Fourth Spark.app' is still present; your ~/.fourth-spark data and userData preferences are preserved automatically. Remove the old app after verifying Vianes.app."
+  fi
   if [ -e "$STAGE/previous.app" ]; then
     echo "  Previous app backup: $STAGE/previous.app"
   else
     rmdir "$STAGE" 2>/dev/null || true
   fi
   if [ "$DO_OPEN" = "1" ]; then
+    assert_no_running_desktop_apps
     open "$DEST"
   fi
 fi

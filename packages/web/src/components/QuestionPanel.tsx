@@ -70,11 +70,11 @@ function QuestionCard({
                 className={clsx(
                   "rounded-lg border px-3 py-1.5 text-left text-xs transition-all duration-150",
                   isSelected
-                    ? "border-emerald-500/55 bg-emerald-500/15 text-success ring-1 ring-emerald-500/25 shadow-2xs"
+                    ? "border-status-success-border bg-status-success-bg text-status-success-fg ring-1 ring-status-success-border/35 shadow-2xs"
                     : pending
                       ? isPersistAllow
-                        ? "border-emerald-500/35 bg-emerald-500/8 text-success hover:border-emerald-500/55 hover:bg-emerald-500/15"
-                        : "border-blue-500/35 bg-blue-500/8 text-accent hover:border-blue-500/55 hover:bg-blue-500/15"
+                        ? "border-status-success-border/50 bg-status-success-bg text-status-success-fg hover:border-status-success-border hover:bg-status-success-bg/80"
+                        : "border-selected/40 bg-brand-tint text-selected hover:border-selected/75 hover:bg-brand-tint/80"
                       : "cursor-default border-line bg-surface/60 text-fg-4",
                 )}
               >
@@ -100,8 +100,8 @@ function QuestionCard({
               className={clsx(
                 "rounded-lg border px-3 py-1.5 text-left text-xs transition-all duration-150",
                 isCustomActive
-                  ? "border-emerald-500/55 bg-emerald-500/15 text-success ring-1 ring-emerald-500/25"
-                  : "border-dashed border-blue-500/40 text-accent hover:bg-blue-500/10",
+                  ? "border-status-success-border bg-status-success-bg text-status-success-fg ring-1 ring-status-success-border/35"
+                  : "border-dashed border-selected/50 text-link hover:bg-brand-tint hover:text-selected",
               )}
             >
               {isCustomActive && <Check className="mr-1 inline h-3 w-3" />}
@@ -135,8 +135,8 @@ function QuestionCard({
               className={clsx(
                 "flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150",
                 customText.trim()
-                  ? "bg-blue-600 text-white shadow-xs hover:bg-blue-500 active:scale-[0.98]"
-                  : "cursor-not-allowed bg-elevated text-fg-5",
+                  ? "bg-action-primary text-action-on-primary shadow-xs hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98]"
+                  : "cursor-not-allowed bg-action-disabled text-text-disabled",
               )}
             >
               <Send className="h-3 w-3" />
@@ -345,19 +345,27 @@ export function QuestionPanel({
     <div
       className={clsx(
         "fs-card my-1 overflow-hidden rounded-xl",
-        active ? (blacklistRule ? "border-amber-500/50" : "border-blue-500/40") : "border-line",
+        active ? (blacklistRule ? "border-status-warning-border/60" : "border-selected/50") : "border-line",
       )}
     >
       <div
         className={clsx(
           "flex items-center gap-2 px-3.5 py-2 font-mono text-xs",
-          active ? (blacklistRule ? "bg-amber-500/8" : "bg-blue-500/8") : "bg-base/40",
+          active ? (blacklistRule ? "bg-status-warning-bg" : "bg-brand-tint") : "bg-base/40",
         )}
       >
         <MessageCircleQuestion
-          className={clsx("h-3.5 w-3.5 shrink-0", active ? (blacklistRule ? "text-warn" : "text-accent") : "text-fg-4")}
+          className={clsx(
+            "h-3.5 w-3.5 shrink-0",
+            active ? (blacklistRule ? "text-status-warning-fg" : "text-selected") : "text-fg-4",
+          )}
         />
-        <span className={clsx("font-medium", active ? (blacklistRule ? "text-warn" : "text-accent") : "text-fg-3")}>
+        <span
+          className={clsx(
+            "font-medium",
+            active ? (blacklistRule ? "text-status-warning-fg" : "text-selected") : "text-fg-3",
+          )}
+        >
           {statusLabel}
         </span>
         {!isSingle && active && (
@@ -369,7 +377,7 @@ export function QuestionPanel({
           <button
             type="button"
             onClick={handleDismiss}
-            className="ml-auto flex items-center gap-1 rounded-md px-2 py-0.5 text-fg-4 transition-colors hover:bg-red-500/10 hover:text-danger"
+            className="ml-auto flex items-center gap-1 rounded-md px-2 py-0.5 text-fg-4 transition-colors hover:bg-status-error-bg hover:text-status-error-fg"
           >
             <X className="h-3 w-3" />
             <span>取消</span>
@@ -401,8 +409,8 @@ export function QuestionPanel({
               className={clsx(
                 "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-all duration-150",
                 allAnswered
-                  ? "bg-blue-600 text-white shadow-xs hover:bg-blue-500 active:scale-[0.98]"
-                  : "cursor-not-allowed bg-elevated text-fg-5",
+                  ? "bg-action-primary text-action-on-primary shadow-xs hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98]"
+                  : "cursor-not-allowed bg-action-disabled text-text-disabled",
               )}
             >
               <Send className="h-3 w-3" />

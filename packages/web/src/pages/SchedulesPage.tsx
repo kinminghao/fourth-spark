@@ -449,7 +449,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
                     className={clsx(
                       "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
                       cronExpr.trim() === p.expr
-                        ? "border-blue-500/40 bg-blue-500/12 font-medium text-accent"
+                        ? "border-selected/50 bg-brand-tint font-medium text-selected"
                         : "border-line bg-surface text-fg-4 hover:border-line-hard hover:text-fg-2",
                     )}
                   >
@@ -629,7 +629,7 @@ function ScheduledTaskModal({ open, editing, defaultTimezone, onClose, onSaved }
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-2 text-xs text-danger">
+          <div className="flex items-center gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{error}</span>
           </div>
@@ -915,7 +915,7 @@ export function SchedulesPage() {
                       onClick={() => setSelectedId(task.id)}
                       className={clsx(
                         "group relative flex w-full flex-col gap-1.5 rounded-xl px-3 py-2.5 text-left transition-all duration-150",
-                        active ? "bg-blue-500/10 shadow-2xs" : "hover:bg-elevated/70",
+                        active ? "bg-brand-tint shadow-2xs" : "hover:bg-elevated/70",
                       )}
                     >
                       <ActiveIndicator active={active} />
@@ -926,15 +926,15 @@ export function SchedulesPage() {
                             !task.enabled
                               ? "bg-fg-5"
                               : task.lastStatus === "running"
-                                ? "animate-pulse bg-blue-500"
+                                ? "animate-pulse bg-status-running-solid"
                                 : task.consecutiveFailures > 0
-                                  ? "bg-amber-500"
-                                  : "bg-emerald-500",
+                                  ? "bg-status-warning-solid"
+                                  : "bg-status-success-solid",
                           )}
                         />
                         <span className="min-w-0 flex-1 truncate text-xs font-semibold text-fg">{task.name}</span>
                         {task.createdBy === "ai" && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-purple-500/12 px-1.5 py-0.5 text-[9px] font-medium text-purple ring-1 ring-inset ring-purple-500/20">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-status-running-bg px-1.5 py-0.5 text-[9px] font-medium text-status-running-fg ring-1 ring-inset ring-status-running-border/35">
                             <Sparkles className="h-2.5 w-2.5" />
                             AI
                           </span>
@@ -1058,7 +1058,7 @@ export function SchedulesPage() {
                   onClick={() => setConfirmDelete(selectedTask)}
                   title="删除定时任务"
                   aria-label="删除定时任务"
-                  className="hover:bg-red-500/10 hover:text-danger"
+                  className="hover:bg-status-error-bg hover:text-status-error-fg"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </IconButton>
@@ -1069,7 +1069,7 @@ export function SchedulesPage() {
               <div className="mx-auto max-w-4xl space-y-5">
                 {/* Auto-paused / Failure Banner */}
                 {selectedTask.lastError && (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/8 px-4 py-3 text-xs text-warn">
+                  <div className="flex items-start gap-2.5 rounded-xl border border-status-warning-border/40 bg-status-warning-bg px-4 py-3 text-xs text-status-warning-fg">
                     <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="font-medium">最近一次异常 / 跳过说明</p>
@@ -1151,7 +1151,7 @@ export function SchedulesPage() {
                           onChange={(e) =>
                             void handleChangeNotifyPolicy(selectedTask, e.target.value as InboxNotifyPolicy)
                           }
-                          className="rounded-md border border-line bg-base px-1.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-line-hard focus:border-blue-500 focus:outline-none disabled:opacity-60"
+                          className="rounded-md border border-strong bg-base px-1.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-fg-3 focus:border-focus focus:outline-none disabled:opacity-60"
                         >
                           {INBOX_NOTIFY_POLICY_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>

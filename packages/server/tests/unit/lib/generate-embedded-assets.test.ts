@@ -170,4 +170,43 @@ describe("generate-embedded-assets script", () => {
     })
     expect(readFileSync(fixture.outputFile, "utf-8")).toBe(renderEmptyStub())
   })
+
+  test("embeds all Vianes web public assets (woff2 fonts, OFL licenses, icons, site.webmanifest)", () => {
+    const fixture = setupFixtureRoot()
+    rmSync(join(fixture.webDistDir, "fonts", "inter.woff2"), { force: true })
+    mkdirSync(join(fixture.webDistDir, "fonts", "licenses"), { recursive: true })
+    writeFileSync(join(fixture.webDistDir, "favicon.svg"), "<svg></svg>")
+    writeFileSync(join(fixture.webDistDir, "favicon-16.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    writeFileSync(join(fixture.webDistDir, "apple-touch-icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    writeFileSync(join(fixture.webDistDir, "vianes-any-192.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    writeFileSync(join(fixture.webDistDir, "vianes-maskable-512.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    writeFileSync(join(fixture.webDistDir, "site.webmanifest"), '{"name":"Vianes"}')
+    writeFileSync(join(fixture.webDistDir, "fonts", "Geist.woff2"), Buffer.from("wOF2"))
+    writeFileSync(join(fixture.webDistDir, "fonts", "GeistMono.woff2"), Buffer.from("wOF2"))
+    writeFileSync(join(fixture.webDistDir, "fonts", "Inter.woff2"), Buffer.from("wOF2"))
+    writeFileSync(join(fixture.webDistDir, "fonts", "licenses", "Geist-OFL.txt"), "OFL")
+
+    generateEmbeddedAssets({
+      webDistDir: fixture.webDistDir,
+      drizzleDir: fixture.drizzleDir,
+      outputFile: fixture.outputFile,
+    })
+    const content = readFileSync(fixture.outputFile, "utf-8")
+
+    for (const expectedRoute of [
+      "/favicon.svg",
+      "/favicon.ico",
+      "/favicon-16.png",
+      "/apple-touch-icon.png",
+      "/vianes-any-192.png",
+      "/vianes-maskable-512.png",
+      "/site.webmanifest",
+      "/fonts/Geist.woff2",
+      "/fonts/GeistMono.woff2",
+      "/fonts/Inter.woff2",
+      "/fonts/licenses/Geist-OFL.txt",
+    ]) {
+      expect(content).toContain(`${JSON.stringify(expectedRoute)}:`)
+    }
+  })
 })

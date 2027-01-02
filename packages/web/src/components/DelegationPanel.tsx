@@ -45,26 +45,26 @@ function statusBadgeMeta(status: DelegationStatus): {
     case "running":
       return {
         label: "运行中",
-        className: "bg-blue-500/12 text-blue-400 ring-blue-500/25",
+        className: "bg-status-running-bg text-status-running-fg ring-status-running-border/35",
         icon: Loader2,
         spin: true,
       }
     case "needs_input":
       return {
         label: "需确认",
-        className: "bg-amber-500/15 text-amber-400 ring-amber-500/30",
+        className: "bg-status-warning-bg text-status-warning-fg ring-status-warning-border/35",
         icon: HelpCircle,
       }
     case "completed":
       return {
         label: "已完成",
-        className: "bg-emerald-500/12 text-emerald-400 ring-emerald-500/25",
+        className: "bg-status-success-bg text-status-success-fg ring-status-success-border/35",
         icon: CheckCircle2,
       }
     case "failed":
       return {
         label: "失败",
-        className: "bg-red-500/12 text-danger ring-red-500/25",
+        className: "bg-status-error-bg text-status-error-fg ring-status-error-border/35",
         icon: XCircle,
       }
     case "cancelled":
@@ -277,7 +277,7 @@ export function DelegationPanel({
             ) : (
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-4" />
             )}
-            <GitFork className="h-3.5 w-3.5 shrink-0 text-violet-400" />
+            <GitFork className="h-3.5 w-3.5 shrink-0 text-status-running-fg" />
             <span>
               委派子任务 (
               {orchestration.totalPhases !== orchestration.clusters.length
@@ -286,31 +286,31 @@ export function DelegationPanel({
               )
             </span>
             {orchestration.waves.length > 1 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-normal text-violet-300">
+              <span className="inline-flex items-center gap-1 rounded-full bg-status-running-bg px-1.5 py-0.5 text-[10px] font-normal text-status-running-fg">
                 <Layers className="h-2.5 w-2.5" />
                 {orchestration.waves.length} 轮编排
               </span>
             )}
             <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-normal">
               {runningCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/12 px-1.5 py-0.5 text-blue-400">
+                <span className="inline-flex items-center gap-1 rounded-full bg-status-running-bg px-1.5 py-0.5 text-status-running-fg">
                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
                   {runningCount} 运行中
                 </span>
               )}
               {needsInputCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-amber-400">
+                <span className="inline-flex items-center gap-1 rounded-full bg-status-warning-bg px-1.5 py-0.5 text-status-warning-fg">
                   <AlertTriangle className="h-2.5 w-2.5" />
                   {needsInputCount} 需确认
                 </span>
               )}
               {completedCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-emerald-400">
+                <span className="inline-flex items-center gap-1 rounded-full bg-status-success-bg px-1.5 py-0.5 text-status-success-fg">
                   {completedCount} 完成
                 </span>
               )}
               {failedCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-red-500/12 px-1.5 py-0.5 text-danger">
+                <span className="inline-flex items-center gap-1 rounded-full bg-status-error-bg px-1.5 py-0.5 text-status-error-fg">
                   {failedCount} 失败
                 </span>
               )}
@@ -322,7 +322,7 @@ export function DelegationPanel({
               <button
                 type="button"
                 onClick={onOpenDispatch}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 text-[11px] font-medium text-violet-300 transition-colors hover:bg-violet-500/18"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-selected/40 bg-brand-tint px-2 text-[11px] font-medium text-selected transition-colors hover:border-selected"
               >
                 <Plus className="h-3 w-3" />
                 派发
@@ -388,12 +388,12 @@ export function DelegationPanel({
                           会话 #{cluster.sessionIndex}
                         </span>
 
-                        <span className="shrink-0 rounded bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                        <span className="shrink-0 rounded bg-status-running-bg px-1.5 py-0.5 font-mono text-[10px] text-status-running-fg">
                           {formatRoundRange(cluster.roundRange)}
                         </span>
 
                         {cluster.isReused ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300 ring-1 ring-inset ring-violet-500/25">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-status-running-bg px-1.5 py-0.5 text-[10px] font-medium text-status-running-fg ring-1 ring-inset ring-status-running-border/35">
                             <Repeat2 className="h-2.5 w-2.5" />
                             复用 {cluster.steps.length} 阶段
                           </span>
@@ -403,7 +403,7 @@ export function DelegationPanel({
                             onClick={() => hasDetail && toggleExpand(item.id)}
                             className={clsx(
                               "min-w-0 truncate text-left font-medium text-fg",
-                              hasDetail && "hover:text-blue-400",
+                              hasDetail && "hover:text-link",
                             )}
                             title={item.title}
                           >
@@ -412,7 +412,7 @@ export function DelegationPanel({
                         )}
 
                         {!cluster.isReused && item.riskLevel && (
-                          <span className="shrink-0 rounded bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] text-blue-400">
+                          <span className="shrink-0 rounded bg-status-info-bg px-1.5 py-0.5 font-mono text-[10px] text-status-info-fg">
                             {item.riskLevel}
                           </span>
                         )}
@@ -421,7 +421,7 @@ export function DelegationPanel({
                             className={clsx(
                               "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
                               (item.followupCount ?? 0) >= item.maxRounds
-                                ? "bg-red-500/12 text-danger"
+                                ? "bg-status-error-bg text-status-error-fg"
                                 : "bg-elevated text-fg-4",
                             )}
                             title="追问轮次 / 熔断上限"
@@ -479,7 +479,7 @@ export function DelegationPanel({
                             type="button"
                             disabled={cancellingId === item.id}
                             onClick={() => void handleCancel(item)}
-                            className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/8 px-2 py-0.5 text-[11px] text-danger transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-status-error-border/40 bg-status-error-bg px-2 py-0.5 text-[11px] text-status-error-fg transition-colors hover:border-status-error-border disabled:opacity-50"
                           >
                             {cancellingId === item.id ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
@@ -495,7 +495,7 @@ export function DelegationPanel({
 
                     {/* Multi-phase timeline inside reused Session cluster */}
                     {cluster.isReused && (
-                      <div className="mt-2 ml-2 space-y-1.5 border-l border-violet-500/30 pl-3">
+                      <div className="mt-2 ml-2 space-y-1.5 border-l border-status-running-border/40 pl-3">
                         {shownSteps.map((step) => {
                           const sMeta = statusBadgeMeta(step.status)
                           const StepIcon = sMeta.icon
@@ -509,21 +509,21 @@ export function DelegationPanel({
                                   className={clsx(
                                     "h-3 w-3 shrink-0",
                                     step.status === "running"
-                                      ? "animate-spin text-blue-400"
+                                      ? "animate-spin text-status-running-fg"
                                       : step.status === "completed"
-                                        ? "text-emerald-400"
+                                        ? "text-status-success-fg"
                                         : step.status === "failed"
-                                          ? "text-danger"
+                                          ? "text-status-error-fg"
                                           : step.status === "needs_input"
-                                            ? "text-amber-400"
+                                            ? "text-status-warning-fg"
                                             : "text-fg-4",
                                   )}
                                 />
-                                <span className="shrink-0 rounded bg-violet-500/12 px-1 py-0.5 font-mono text-[10px] text-violet-300">
+                                <span className="shrink-0 rounded bg-status-running-bg px-1 py-0.5 font-mono text-[10px] text-status-running-fg">
                                   第 {step.globalRound} 轮
                                 </span>
                                 <span className="shrink-0 font-mono text-[10px] text-fg-4">阶段 {step.phase}</span>
-                                <span className="shrink-0 rounded bg-blue-500/12 px-1 py-0.5 font-mono text-[10px] text-blue-400">
+                                <span className="shrink-0 rounded bg-status-info-bg px-1 py-0.5 font-mono text-[10px] text-status-info-fg">
                                   {step.riskLevel}
                                 </span>
                                 <span className="min-w-0 truncate font-medium text-fg" title={step.title}>
@@ -552,12 +552,12 @@ export function DelegationPanel({
                           value={followupDraft}
                           onChange={(e) => setFollowupDraft(e.target.value)}
                           placeholder={`向「${item.title}」发送追加指令或 Review 意见…`}
-                          className="h-7 min-w-0 flex-1 rounded-md border border-line bg-base px-2.5 text-[11px] text-fg outline-none focus:border-violet-500"
+                          className="h-7 min-w-0 flex-1 rounded-md border border-strong bg-base px-2.5 text-[11px] text-fg outline-none focus:border-focus"
                         />
                         <button
                           type="submit"
                           disabled={sendingFollowup || !followupDraft.trim()}
-                          className="inline-flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-500 disabled:opacity-50"
+                          className="inline-flex h-7 items-center gap-1 rounded-md bg-action-primary px-2.5 text-[11px] font-medium text-action-on-primary hover:bg-action-primary-hover disabled:opacity-50"
                         >
                           {sendingFollowup ? (
                             <Loader2 className="h-3 w-3 animate-spin" />

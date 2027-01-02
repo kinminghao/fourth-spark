@@ -55,16 +55,16 @@ export function BoardPage() {
       {/* Top Toolbar */}
       <header className="fs-glass-base flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2 md:px-4">
         <div className="flex items-center gap-2">
-          <Kanban className="h-4 w-4 text-blue-500" />
+          <Kanban className="h-4 w-4 text-link" />
           <h1 className="text-sm font-semibold text-fg">任务看板</h1>
           {counts && counts.running > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-400">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1 rounded-full bg-status-running-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-status-running-fg">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-status-running-solid" aria-hidden="true" />
               {counts.running} 运行中
             </span>
           )}
           {counts && counts.needsAction > 0 && (
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-400">
+            <span className="rounded-full bg-status-warning-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-status-warning-fg">
               {counts.needsAction} 待确认
             </span>
           )}
@@ -75,7 +75,7 @@ export function BoardPage() {
           aria-label="按仓库筛选"
           value={repoFilter ?? ""}
           onChange={(e) => setRepoFilter(e.target.value || null)}
-          className="h-8 max-w-[168px] truncate rounded-lg border border-line bg-base px-2.5 text-xs text-fg-2 outline-none focus:border-blue-500"
+          className="h-8 max-w-[168px] truncate rounded-lg border border-strong bg-base px-2.5 text-xs text-fg-2 outline-none focus:border-focus"
         >
           <option value="">全部仓库 ({repos.length})</option>
           {repos.map((r) => (
@@ -111,7 +111,7 @@ export function BoardPage() {
                   className={clsx(
                     "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
                     active
-                      ? "border-blue-500 bg-blue-500/12 text-fg"
+                      ? "border-selected bg-brand-tint text-selected"
                       : "border-transparent bg-surface text-fg-3 hover:border-line hover:text-fg",
                   )}
                 >

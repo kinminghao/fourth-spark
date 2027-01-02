@@ -324,7 +324,7 @@ export function SessionConversationBody({
                 </div>
               )}
               <p className="py-10 text-center font-mono text-xs text-fg-6">
-                <span className="text-emerald-500/60">❯</span> waiting for input
+                <span className="text-status-success-fg/70">❯</span> waiting for input
                 <span className="fs-blink"> ▋</span>
               </p>
             </div>
@@ -381,7 +381,7 @@ export function SessionConversationBody({
                           aria-label="回退到此处"
                           disabled={revertingId !== null}
                           onClick={() => setConfirmRevert({ messageId: message.id, count: messages.length - index })}
-                          className="fs-glass absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-line px-2.5 py-1 font-mono text-[11px] text-fg-4 opacity-70 shadow-xs transition-all duration-150 hover:border-amber-500/45 hover:text-warn md:opacity-0 md:group-hover/revert:opacity-100 disabled:opacity-50"
+                          className="fs-glass absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-line px-2.5 py-1 font-mono text-[11px] text-fg-4 opacity-70 shadow-xs transition-all duration-150 hover:border-status-warning-border/60 hover:text-status-warning-fg md:opacity-0 md:group-hover/revert:opacity-100 disabled:opacity-50"
                         >
                           {revertingId === message.id ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -407,7 +407,12 @@ export function SessionConversationBody({
               {stoppable && messages[messages.length - 1]?.role === "user" && (
                 <section
                   aria-label="实时运行状态"
-                  className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-warn"
+                  className={clsx(
+                    "flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs",
+                    retrying
+                      ? "border-status-warning-border/40 bg-status-warning-bg text-status-warning-fg"
+                      : "border-status-running-border/40 bg-status-running-bg text-status-running-fg",
+                  )}
                 >
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                   <span>{retrying ? "正在重试中…" : "Agent 正在处理中…"}</span>
@@ -441,13 +446,13 @@ export function SessionConversationBody({
       </div>
 
       {mode === "transcript" && status === "error" && errorReason && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/8 px-4 py-2 font-mono text-xs text-danger">
+        <div className="flex items-center gap-2 border-t border-status-error-border/30 bg-status-error-bg px-4 py-2 font-mono text-xs text-status-error-fg">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{errorReason}</span>
         </div>
       )}
       {sendError && (
-        <div className="flex items-center gap-2 border-t border-red-500/20 bg-red-500/8 px-4 py-2 font-mono text-xs text-danger">
+        <div className="flex items-center gap-2 border-t border-status-error-border/30 bg-status-error-bg px-4 py-2 font-mono text-xs text-status-error-fg">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{sendError}</span>
         </div>

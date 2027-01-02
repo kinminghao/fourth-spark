@@ -166,13 +166,13 @@ export function IssueFilters({
               expandedFilter === "type"
                 ? "bg-elevated text-fg"
                 : typeFilter !== "all"
-                  ? "bg-blue-500/8 text-fg-2"
+                  ? "bg-brand-tint/70 text-selected"
                   : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
             类型
             {typeFilter !== "all" && (
-              <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">
+              <span className="rounded-md bg-brand-tint px-1.5 py-0.5 text-[10px] text-selected">
                 {typeFilter === "epic" ? "Epic" : typeFilter === "task" ? "任务" : "游离"}
               </span>
             )}
@@ -187,13 +187,13 @@ export function IssueFilters({
               expandedFilter === "tag"
                 ? "bg-elevated text-fg"
                 : tagFilterMode.size > 0
-                  ? "bg-blue-500/8 text-fg-2"
+                  ? "bg-brand-tint/70 text-selected"
                   : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
             标签
             {tagFilterMode.size > 0 && (
-              <span className="rounded-full bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-accent">
+              <span className="rounded-full bg-brand-tint px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-selected">
                 {tagFilterMode.size}
               </span>
             )}
@@ -207,7 +207,7 @@ export function IssueFilters({
               expandedFilter === "milestone"
                 ? "bg-elevated text-fg"
                 : selectedMilestoneId
-                  ? "bg-blue-500/8 text-fg-2"
+                  ? "bg-brand-tint/70 text-selected"
                   : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
@@ -216,7 +216,7 @@ export function IssueFilters({
               (() => {
                 const ms = milestones.find((m) => m.id === selectedMilestoneId)
                 return ms ? (
-                  <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">{ms.title}</span>
+                  <span className="rounded-md bg-brand-tint px-1.5 py-0.5 text-[10px] text-selected">{ms.title}</span>
                 ) : null
               })()}
             <ChevronDown
@@ -231,13 +231,13 @@ export function IssueFilters({
               expandedFilter === "author"
                 ? "bg-elevated text-fg"
                 : selectedAuthor
-                  ? "bg-blue-500/8 text-fg-2"
+                  ? "bg-brand-tint/70 text-selected"
                   : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
             作者
             {selectedAuthor && (
-              <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">{selectedAuthor}</span>
+              <span className="rounded-md bg-brand-tint px-1.5 py-0.5 text-[10px] text-selected">{selectedAuthor}</span>
             )}
             <ChevronDown
               className={clsx("h-3 w-3 transition-transform", expandedFilter === "author" && "rotate-180")}
@@ -251,13 +251,13 @@ export function IssueFilters({
               expandedFilter === "assignee"
                 ? "bg-elevated text-fg"
                 : selectedAssignee
-                  ? "bg-blue-500/8 text-fg-2"
+                  ? "bg-brand-tint/70 text-selected"
                   : "text-fg-4 hover:bg-elevated/70 hover:text-fg-2",
             )}
           >
             指派人
             {selectedAssignee && (
-              <span className="rounded-md bg-blue-500/12 px-1.5 py-0.5 text-[10px] text-accent">
+              <span className="rounded-md bg-brand-tint px-1.5 py-0.5 text-[10px] text-selected">
                 {selectedAssignee}
               </span>
             )}
@@ -286,11 +286,11 @@ export function IssueFilters({
                   "flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors",
                   active
                     ? key === "epic"
-                      ? "bg-amber-400/15 text-amber-400"
+                      ? "bg-status-warning-bg text-status-warning-fg"
                       : key === "stray"
-                        ? "bg-sky-400/15 text-sky-400"
+                        ? "bg-status-info-bg text-status-info-fg"
                         : key === "task"
-                          ? "bg-violet-400/15 text-violet-400"
+                          ? "bg-status-running-bg text-status-running-fg"
                           : "bg-fg-6/20 text-fg-3"
                     : "bg-elevated/60 text-fg-5 hover:bg-elevated hover:text-fg-3",
                 )}
@@ -387,7 +387,7 @@ export function IssueFilters({
                     className={clsx(
                       "shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                       active
-                        ? "bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-400/50 shadow-sm"
+                        ? "bg-status-running-bg text-status-running-fg ring-1 ring-status-running-border/45 shadow-sm"
                         : "bg-elevated/60 text-fg-5 hover:bg-elevated hover:text-fg-3",
                     )}
                   >
@@ -429,7 +429,7 @@ export function IssueFilters({
                   className={clsx(
                     "flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                     selectedAuthor === a.login
-                      ? "bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30 shadow-sm"
+                      ? "bg-brand-tint text-selected ring-1 ring-selected/35 shadow-sm"
                       : "bg-elevated/60 text-fg-5 hover:bg-elevated hover:text-fg-3",
                   )}
                 >
@@ -467,7 +467,7 @@ export function IssueFilters({
                   className={clsx(
                     "flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                     selectedAssignee === a.login
-                      ? "bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30 shadow-sm"
+                      ? "bg-brand-tint text-selected ring-1 ring-selected/35 shadow-sm"
                       : "bg-elevated/60 text-fg-5 hover:bg-elevated hover:text-fg-3",
                   )}
                 >

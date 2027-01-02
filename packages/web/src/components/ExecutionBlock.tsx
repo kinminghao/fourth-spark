@@ -22,7 +22,7 @@ function ThinkingBlock({ text }: { text: string }) {
         className="flex w-full items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs text-fg-4 transition-colors hover:text-fg-2"
       >
         <ChevronRight className={clsx("h-3 w-3 shrink-0 transition-transform duration-150", open && "rotate-90")} />
-        <Brain className="h-3 w-3 shrink-0 text-purple" />
+        <Brain className="h-3 w-3 shrink-0 text-status-running-fg" />
         <span>thinking</span>
       </button>
       {open && (
@@ -46,7 +46,7 @@ function ThinkingIndicator() {
 
   return (
     <div className="my-1.5 inline-flex items-center gap-1.5 rounded-lg border border-line/70 bg-surface/60 px-2.5 py-1 font-mono text-xs text-fg-4">
-      <Brain className="h-3 w-3 shrink-0 animate-pulse text-purple" />
+      <Brain className="h-3 w-3 shrink-0 animate-pulse text-status-running-fg" />
       <span>thinking</span>
       {elapsed > 0 && <span className="tabular-nums text-fg-5">{elapsed}s</span>}
     </div>
@@ -155,7 +155,7 @@ function SpeechButton({ messageId, text, disabled }: { messageId: string; text: 
           aria-pressed={paused}
           title={paused ? "继续朗读" : "暂停朗读"}
           onClick={paused ? resume : pause}
-          className={clsx(SPEECH_CONTROL_CLASS, "text-success hover:bg-emerald-500/10")}
+          className={clsx(SPEECH_CONTROL_CLASS, "text-status-success-fg hover:bg-status-success-bg")}
         >
           {paused ? <Play className="h-3 w-3 fill-current" /> : <Pause className="h-3 w-3 fill-current" />}
           <span>{paused ? "继续" : "暂停"}</span>
@@ -165,7 +165,7 @@ function SpeechButton({ messageId, text, disabled }: { messageId: string; text: 
           aria-label="停止朗读"
           title="停止朗读"
           onClick={stop}
-          className={clsx(SPEECH_CONTROL_CLASS, "text-success hover:bg-emerald-500/10")}
+          className={clsx(SPEECH_CONTROL_CLASS, "text-status-success-fg hover:bg-status-success-bg")}
         >
           <Square className="h-3 w-3 fill-current" />
           <span>停止</span>
@@ -228,9 +228,12 @@ export function ExecutionBlock({
       : null
     return (
       <div className="fs-fade-in relative overflow-hidden rounded-xl border border-line/80 bg-surface/85 px-4 py-3 shadow-2xs">
-        <span aria-hidden="true" className="absolute left-0 top-2.5 bottom-2.5 w-0.5 rounded-r bg-emerald-500" />
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-2.5 bottom-2.5 w-0.5 rounded-r bg-status-success-solid"
+        />
         <div className="mb-1.5 flex items-center gap-2 font-mono text-[11px]">
-          <span className="font-semibold text-success">You</span>
+          <span className="font-semibold text-status-success-fg">You</span>
           {timeStr && (
             <>
               <span className="text-fg-5">·</span>
@@ -238,7 +241,7 @@ export function ExecutionBlock({
             </>
           )}
           {queued && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-warn ring-1 ring-inset ring-amber-500/20">
+            <span className="inline-flex items-center gap-1 rounded-full bg-status-warning-bg px-2 py-0.5 text-[10px] font-medium text-status-warning-fg ring-1 ring-inset ring-status-warning-border/30">
               <span>queued</span>
             </span>
           )}
@@ -286,7 +289,7 @@ export function ExecutionBlock({
         </div>
       )}
       {msgError && (
-        <div className="my-1.5 flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/8 px-3 py-2 text-xs text-danger">
+        <div className="my-1.5 flex items-start gap-2 rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <div className="min-w-0">
             <span className="font-semibold">{msgError.name ?? "Error"}</span>

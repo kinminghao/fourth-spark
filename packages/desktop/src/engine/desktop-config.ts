@@ -1,4 +1,15 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import type { DesktopPublicConfig, EngineMode } from "../shared/engine-types"
@@ -18,6 +29,243 @@ export interface DesktopConfig extends DesktopPublicConfig {
 const VALID_MODES = new Set<EngineMode>(["local", "remote", "wsl"])
 
 export const DEFAULT_PREFERRED_PORT = 3000
+
+export const LEGACY_USER_DATA_DIR_NAME = "Fourth Spark"
+export const VIANES_USER_DATA_DIR_NAME = "Vianes"
+export const USER_DATA_MIGRATION_MARKER = ".migrated-from-fourth-spark"
+export const USER_DATA_MIGRATION_IN_PROGRESS_MARKER = ".migrating-from-fourth-spark"
+
+// Transient Chromium / Electron lock, socket, and disposable cache entries that must not be
+// copied across userData directories or treated as existing user profile state.
+const TRANSIENT_USER_DATA_ENTRIES = new Set([
+  ".DS_Store",
+  "Thumbs.db",
+  "SingletonLock",
+  "SingletonSocket",
+  "SingletonCookie",
+  "LOCK",
+  "lockfile",
+  "RunningChromeVersion",
+  "Crashpad",
+  "Cache",
+  "Code Cache",
+  "GPUCache",
+  "ShaderCache",
+  "GrShaderCache",
+  "GraphiteDawnCache",
+  "DawnWebGPUCache",
+  "DawnGraphiteCache",
+  USER_DATA_MIGRATION_MARKER,
+  USER_DATA_MIGRATION_IN_PROGRESS_MARKER,
+])
+
+function isTransientUserDataEntry(name: string): boolean {
+  return TRANSIENT_USER_DATA_ENTRIES.has(name) || name.startsWith("Singleton")
+}
+
+export interface LegacyUserDataMigrationOptions {
+  appDataDir: string
+  currentUserDataDir?: string
+  argv?: readonly string[]
+  legacyDirName?: string
+  targetDirName?: string
+  /** Optional copy implementation override for deterministic testing. */
+  copyEntry?: typeof cpSync
+}
+
+export type LegacyUserDataMigrationStatus =
+  | "migrated"
+  | "partial_failure"
+  | "already_migrated"
+  | "target_already_initialized"
+  | "no_legacy_dir"
+  | "skipped_custom_dir"
+
+export interface LegacyUserDataMigrationResult {
+  status: LegacyUserDataMigrationStatus
+  legacyDir: string
+  targetDir: string
+  copiedEntries: string[]
+  skippedEntries: string[]
+  failedEntries: string[]
+}
+
+function hasCustomUserDataDirArg(argv: readonly string[]): boolean {
+  return argv.some((arg) => arg === "--user-data-dir" || arg.startsWith("--user-data-dir="))
+}
+
+function hasInitializedProfileData(dir: string): boolean {
+  if (!existsSync(dir)) return false
+  try {
+    if (!statSync(dir).isDirectory()) return false
+    const entries = readdirSync(dir)
+    return entries.some((entry) => !isTransientUserDataEntry(entry))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Non-destructively migrate Chromium/Electron userData (e.g. Local Storage theme & UI preferences,
+ * cookies, session state) from legacy ".../Fourth Spark" to ".../Vianes" on first launch after
+ * upgrading to Vianes.app. Leaves "~/.fourth-spark" (DB + desktop.json) and the legacy userData
+ * directory intact so upgrades never lose user state and rollbacks stay safe.
+ */
+export function migrateLegacyUserDataIfNeeded(options: LegacyUserDataMigrationOptions): LegacyUserDataMigrationResult {
+  const legacyDirName = options.legacyDirName ?? LEGACY_USER_DATA_DIR_NAME
+  const targetDirName = options.targetDirName ?? VIANES_USER_DATA_DIR_NAME
+  const legacyDir = join(options.appDataDir, legacyDirName)
+  const targetDir = join(options.appDataDir, targetDirName)
+  const copyFn = options.copyEntry ?? cpSync
+
+  if (options.argv && hasCustomUserDataDirArg(options.argv)) {
+    return {
+      status: "skipped_custom_dir",
+      legacyDir,
+      targetDir,
+      copiedEntries: [],
+      skippedEntries: [],
+      failedEntries: [],
+    }
+  }
+  if (options.currentUserDataDir && resolve(options.currentUserDataDir) !== resolve(targetDir)) {
+    return {
+      status: "skipped_custom_dir",
+      legacyDir,
+      targetDir,
+      copiedEntries: [],
+      skippedEntries: [],
+      failedEntries: [],
+    }
+  }
+
+  const markerPath = join(targetDir, USER_DATA_MIGRATION_MARKER)
+  if (existsSync(markerPath)) {
+    return {
+      status: "already_migrated",
+      legacyDir,
+      targetDir,
+      copiedEntries: [],
+      skippedEntries: [],
+      failedEntries: [],
+    }
+  }
+
+  if (!existsSync(legacyDir)) {
+    return {
+      status: "no_legacy_dir",
+      legacyDir,
+      targetDir,
+      copiedEntries: [],
+      skippedEntries: [],
+      failedEntries: [],
+    }
+  }
+  try {
+    if (!statSync(legacyDir).isDirectory()) {
+      return {
+        status: "no_legacy_dir",
+        legacyDir,
+        targetDir,
+        copiedEntries: [],
+        skippedEntries: [],
+        failedEntries: [],
+      }
+    }
+  } catch {
+    return {
+      status: "no_legacy_dir",
+      legacyDir,
+      targetDir,
+      copiedEntries: [],
+      skippedEntries: [],
+      failedEntries: [],
+    }
+  }
+
+  const inProgressMarkerPath = join(targetDir, USER_DATA_MIGRATION_IN_PROGRESS_MARKER)
+  const isResumingPartialMigration = existsSync(inProgressMarkerPath)
+
+  if (!isResumingPartialMigration && hasInitializedProfileData(targetDir)) {
+    return {
+      status: "target_already_initialized",
+      legacyDir,
+      targetDir,
+      copiedEntries: [],
+      skippedEntries: [],
+      failedEntries: [],
+    }
+  }
+
+  mkdirSync(targetDir, { recursive: true })
+  writeFileSync(inProgressMarkerPath, `${new Date().toISOString()}\n`, { mode: 0o600 })
+
+  const copiedEntries: string[] = []
+  const skippedEntries: string[] = []
+  const failedEntries: string[] = []
+
+  for (const entry of readdirSync(legacyDir)) {
+    if (isTransientUserDataEntry(entry)) {
+      skippedEntries.push(entry)
+      continue
+    }
+
+    const srcPath = join(legacyDir, entry)
+    const dstPath = join(targetDir, entry)
+    try {
+      const lstat = lstatSync(srcPath)
+      if (!lstat.isFile() && !lstat.isDirectory()) {
+        skippedEntries.push(entry)
+        continue
+      }
+      copyFn(srcPath, dstPath, {
+        recursive: true,
+        force: false,
+        errorOnExist: false,
+        dereference: false,
+        filter: (src) => {
+          const name = src.split(/[\\/]/).pop() ?? ""
+          if (isTransientUserDataEntry(name)) return false
+          try {
+            const st = lstatSync(src)
+            return st.isFile() || st.isDirectory()
+          } catch {
+            return false
+          }
+        },
+      })
+      copiedEntries.push(entry)
+    } catch {
+      failedEntries.push(entry)
+    }
+  }
+
+  if (failedEntries.length > 0) {
+    return { status: "partial_failure", legacyDir, targetDir, copiedEntries, skippedEntries, failedEntries }
+  }
+
+  try {
+    unlinkSync(inProgressMarkerPath)
+  } catch {
+    // best-effort cleanup
+  }
+
+  writeFileSync(
+    markerPath,
+    `${JSON.stringify(
+      {
+        migratedAt: new Date().toISOString(),
+        from: legacyDir,
+        copiedEntries,
+      },
+      null,
+      2,
+    )}\n`,
+    { mode: 0o600 },
+  )
+
+  return { status: "migrated", legacyDir, targetDir, copiedEntries, skippedEntries, failedEntries }
+}
 
 export function getDesktopDataDir(env: Record<string, string | undefined> = process.env): string {
   const custom = env.FOURTH_SPARK_DATA_DIR?.trim()

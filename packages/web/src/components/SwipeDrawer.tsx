@@ -29,7 +29,7 @@ export function SwipeDrawer({ side, open, onClose, children, width = "w-80" }: S
       {/* Backdrop */}
       <div
         className={clsx(
-          "fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px] transition-opacity duration-200",
+          "fixed inset-0 z-40 bg-surface-scrim/45 backdrop-blur-[2px] transition-opacity duration-200",
           open ? "opacity-100" : "pointer-events-none opacity-0",
         )}
         onClick={onClose}

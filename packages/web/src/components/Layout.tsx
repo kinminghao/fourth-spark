@@ -23,7 +23,6 @@ import {
   Search,
   Settings,
   Sun,
-  Zap,
 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
@@ -35,6 +34,7 @@ import { useLayoutStore } from "../stores/layout-store"
 import { selectActiveRepoName, useRepoStore } from "../stores/repo-store"
 import { useThemeStore } from "../stores/theme-store"
 import { AssignTaskModal } from "./AssignTaskModal"
+import { BrandLockup, BrandMark } from "./brand/BrandLogo"
 import { CommandPalette } from "./CommandPalette"
 import { GuideTour } from "./GuideTour"
 import { sectionFromPath } from "./guide-steps"
@@ -243,7 +243,7 @@ export function BranchSwitcher({
       <button
         type="button"
         onClick={handleOpen}
-        className="flex max-w-full items-center gap-1 rounded-md bg-elevated px-2 py-1 text-xs text-fg-3 transition-colors hover:bg-blue-500/10 hover:text-blue-600"
+        className="flex max-w-full items-center gap-1 rounded-md bg-elevated px-2 py-1 text-xs text-fg-3 transition-colors hover:bg-brand-tint hover:text-selected"
       >
         <GitBranch className="h-3 w-3 shrink-0" />
         <span className="truncate">{currentBranch}</span>
@@ -271,7 +271,9 @@ export function BranchSwitcher({
                   onClick={() => handleCheckout(b)}
                   className={clsx(
                     "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors",
-                    b === currentBranch ? "font-medium text-blue-600" : "text-fg-2 hover:bg-elevated",
+                    b === currentBranch
+                      ? "bg-brand-tint font-medium text-selected"
+                      : "text-fg-2 hover:bg-surface-hover",
                   )}
                 >
                   {b === currentBranch ? (
@@ -308,7 +310,7 @@ export function BranchSwitcher({
               )}
             </div>
           ) : null}
-          {error && <div className="border-t border-line px-3 py-2 text-xs text-red-500">{error}</div>}
+          {error && <div className="border-t border-line px-3 py-2 text-xs text-status-error-fg">{error}</div>}
         </div>
       )}
     </div>
@@ -327,7 +329,7 @@ export function PullRepoButton({ repoId, compact = false }: { repoId: string; co
       aria-label="拉取代码"
       title="拉取代码"
       className={clsx(
-        "flex shrink-0 items-center justify-center gap-1 rounded-md bg-elevated text-xs text-fg-3 transition-colors hover:bg-blue-500/10 hover:text-blue-600 disabled:opacity-50",
+        "flex shrink-0 items-center justify-center gap-1 rounded-md bg-elevated text-xs text-fg-3 transition-colors hover:bg-brand-tint hover:text-selected disabled:opacity-50",
         compact ? "h-6 px-2" : "h-8 px-2",
       )}
     >
@@ -403,7 +405,7 @@ function RepoSwitcher({
         aria-label="切换仓库"
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="flex max-w-[140px] items-center gap-1 rounded-md border border-line bg-base px-2 py-1 text-xs text-fg-2 transition-colors hover:border-blue-500 sm:max-w-[200px]"
+        className="flex max-w-[140px] items-center gap-1 rounded-md border border-strong bg-surface-elevated px-2 py-1 text-xs text-fg-2 transition-colors hover:border-focus sm:max-w-[200px]"
       >
         <Box className="h-3 w-3 shrink-0 text-fg-4" />
         <span className="truncate">
@@ -428,8 +430,10 @@ function RepoSwitcher({
                 }}
                 className={clsx(
                   "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors",
-                  r.id === activeRepoId ? "font-medium text-blue-600" : "text-fg-2 hover:bg-elevated",
-                  focusedIndex === i && "bg-elevated",
+                  r.id === activeRepoId
+                    ? "bg-brand-tint font-medium text-selected"
+                    : "text-fg-2 hover:bg-surface-hover",
+                  focusedIndex === i && "bg-surface-hover",
                 )}
               >
                 {r.id === activeRepoId ? <Check className="h-3 w-3 shrink-0" /> : <span className="h-3 w-3 shrink-0" />}
@@ -553,12 +557,12 @@ function RailRepoPopover({
             "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold transition-[transform,colors,box-shadow] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
             dockIconScale(dockIndex, open ? dockIndex : hoveredIndex),
             open
-              ? "border-blue-500 bg-blue-500/15 text-blue-500 shadow-sm"
+              ? "border-selected bg-brand-tint text-selected shadow-sm"
               : activeRepo
                 ? focused
-                  ? "border-blue-500/60 bg-base/70 text-fg shadow-xs"
-                  : "border-line bg-elevated/80 text-fg-2"
-                : "border-dashed border-line text-fg-4",
+                  ? "border-strong bg-surface-canvas text-fg shadow-xs"
+                  : "border-default bg-elevated/80 text-fg-2"
+                : "border-dashed border-default text-fg-4",
           )}
         >
           {activeRepo ? (
@@ -611,8 +615,10 @@ function RailRepoPopover({
                   }}
                   className={clsx(
                     "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors",
-                    r.id === activeRepoId ? "font-medium text-blue-500" : "text-fg-2 hover:bg-elevated",
-                    focusedIndex === i && "bg-elevated",
+                    r.id === activeRepoId
+                      ? "bg-brand-tint font-medium text-selected"
+                      : "text-fg-2 hover:bg-surface-hover",
+                    focusedIndex === i && "bg-surface-hover",
                   )}
                 >
                   {r.id === activeRepoId ? (
@@ -693,29 +699,29 @@ function RailBrandBadge({
         onClick={() => setPopoverOpen(!open)}
         onMouseEnter={() => onHover(dockIndex)}
         onFocus={() => onHover(dockIndex)}
-        aria-label="Fourth Spark 版本信息"
+        aria-label="Vianes 版本信息"
         title={
           expanded
             ? undefined
             : latestVersion
-              ? `Fourth Spark v${__APP_VERSION__} (v${latestVersion} 可用)`
-              : `Fourth Spark v${__APP_VERSION__}`
+              ? `Vianes v${__APP_VERSION__} (v${latestVersion} 可用)`
+              : `Vianes v${__APP_VERSION__}`
         }
         className={railRowClass({ active: open, focused })}
       >
-        <span className={clsx(railIconBoxClass({ dockIndex, hoveredIndex, active: open, focused }), "text-blue-500")}>
-          <Zap className="h-4 w-4" />
+        <span className={railIconBoxClass({ dockIndex, hoveredIndex, active: open, focused })}>
+          <BrandMark size={18} />
           {latestVersion && (
             <span
               aria-hidden="true"
-              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-surface"
+              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-status-warning-solid ring-2 ring-surface"
             />
           )}
         </span>
         <RailLabel
           expanded={expanded}
           focused={focused}
-          label="Fourth Spark"
+          label="Vianes"
           description={latestVersion ? `v${latestVersion} 可用` : `v${__APP_VERSION__}`}
           highlight={open}
           alwaysShowDescription={Boolean(latestVersion)}
@@ -725,19 +731,18 @@ function RailBrandBadge({
       {open && (
         <div className="fs-popover absolute left-full top-0 z-50 ml-2 w-60 rounded-xl p-3">
           <div className="flex items-center gap-2">
-            <Zap className="h-4 w-4 text-blue-500" />
-            <span className="text-xs font-bold tracking-tight text-fg">Fourth Spark</span>
-            <span className="ml-auto rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-4">
+            <BrandLockup size={15} title="Vianes" />
+            <span className="ml-auto rounded-[5px] bg-elevated px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-3">
               v{__APP_VERSION__}
             </span>
           </div>
           {latestVersion ? (
-            <div className="mt-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-500">
+            <div className="mt-2 rounded-md border border-status-warning-border/35 bg-status-warning-bg px-2.5 py-2 text-[11px] leading-relaxed text-status-warning-fg">
               新版本 <span className="font-mono font-semibold">v{latestVersion}</span> 可用，运行{" "}
-              <code className="rounded bg-amber-500/15 px-1 font-mono">fourth-spark upgrade</code> 更新
+              <code className="rounded bg-status-warning-border/15 px-1 font-mono">fourth-spark upgrade</code> 更新
             </div>
           ) : (
-            <p className="mt-1.5 text-[11px] text-fg-5">当前已是最新版本</p>
+            <p className="mt-1.5 text-[11px] text-fg-4">当前已是最新版本</p>
           )}
         </div>
       )}
@@ -885,8 +890,8 @@ function MobileHeader({
     <header className="fs-glass shrink-0 border-b border-line pt-[var(--safe-top)] md:hidden">
       <div className="flex h-11 items-center justify-between px-3">
         <div className="flex items-center gap-2">
-          <Zap className="h-4 w-4 text-blue-500" />
-          <span className="hidden text-sm font-bold tracking-tight text-fg sm:inline">Fourth Spark</span>
+          <BrandMark size={20} className="sm:hidden" title="Vianes" />
+          <BrandLockup size={16} className="hidden sm:block" title="Vianes" />
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -915,10 +920,10 @@ function MobileHeader({
         </div>
       </div>
       {latestVersion && (
-        <div className="border-t border-line px-3 py-1">
-          <span className="text-[10px] text-amber-500">
+        <div className="border-t border-default bg-status-warning-bg px-3 py-1">
+          <span className="text-[10px] text-status-warning-fg">
             → v{latestVersion} 可用，运行{" "}
-            <code className="rounded bg-amber-500/10 px-1 font-mono">fourth-spark upgrade</code> 更新
+            <code className="rounded bg-status-warning-border/15 px-1 font-mono">fourth-spark upgrade</code> 更新
           </span>
         </div>
       )}
@@ -1063,7 +1068,7 @@ function DesktopIconRail({
         className={clsx(
           "absolute inset-y-0 left-0 flex flex-col border-r border-line px-1 py-2 transition-[width,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           expanded
-            ? "w-[192px] bg-surface/95 shadow-[8px_0_28px_-6px_rgba(0,0,0,0.28)] backdrop-blur-md"
+            ? "w-[192px] bg-surface/95 shadow-[8px_0_28px_-6px_color-mix(in_srgb,var(--surface-scrim)_28%,transparent)] backdrop-blur-md"
             : "w-12 bg-surface",
         )}
       >
@@ -1139,13 +1144,15 @@ function DesktopIconRail({
                   const active = isActive || forceActive
                   return (
                     <>
-                      {active && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                      {active && (
+                        <span className="absolute -left-1 top-2 bottom-2 w-[3px] rounded-r bg-action-primary" />
+                      )}
                       <span className={railIconBoxClass({ dockIndex: dockIdx, hoveredIndex, active, focused })}>
                         <item.icon className="h-4 w-4 shrink-0" />
                         {item.segment === "inbox" && inboxUnread > 0 && (
                           <span
                             aria-hidden="true"
-                            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 font-mono text-[9px] font-semibold leading-none text-white ring-2 ring-surface"
+                            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-action-primary px-1 font-mono text-[9px] font-semibold leading-none text-action-on-primary ring-2 ring-surface"
                           >
                             {inboxUnread > 99 ? "99+" : inboxUnread}
                           </span>
@@ -1153,7 +1160,7 @@ function DesktopIconRail({
                         {item.segment === "commander" && pendingApprovals > 0 && (
                           <span
                             aria-hidden="true"
-                            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-semibold leading-none text-white ring-2 ring-surface"
+                            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warning-solid px-1 font-mono text-[9px] font-semibold leading-none text-status-on-solid ring-2 ring-surface"
                           >
                             {pendingApprovals > 99 ? "99+" : pendingApprovals}
                           </span>
@@ -1195,7 +1202,7 @@ function DesktopIconRail({
               const focused = hoveredIndex === dockIdxRepos
               return (
                 <>
-                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-[3px] rounded-r bg-action-primary" />}
                   <span
                     className={railIconBoxClass({ dockIndex: dockIdxRepos, hoveredIndex, active: isActive, focused })}
                   >
@@ -1230,7 +1237,7 @@ function DesktopIconRail({
               const focused = hoveredIndex === dockIdxAnalytics
               return (
                 <>
-                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-[3px] rounded-r bg-action-primary" />}
                   <span
                     className={railIconBoxClass({
                       dockIndex: dockIdxAnalytics,
@@ -1362,7 +1369,7 @@ function DesktopIconRail({
               const focused = hoveredIndex === dockIdxSettings
               return (
                 <>
-                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-0.5 rounded-r bg-blue-500" />}
+                  {isActive && <span className="absolute -left-1 top-2 bottom-2 w-[3px] rounded-r bg-action-primary" />}
                   <span
                     className={railIconBoxClass({
                       dockIndex: dockIdxSettings,
@@ -1408,8 +1415,8 @@ function BottomBar({ pendingApprovals }: { pendingApprovals: number }) {
                 clsx(
                   "relative flex h-10 w-12 items-center justify-center rounded-xl transition-all duration-150 active:scale-95",
                   isActive || forceActive
-                    ? "bg-blue-500/12 text-accent"
-                    : "text-fg-4 hover:bg-elevated/70 hover:text-fg",
+                    ? "bg-brand-tint text-selected"
+                    : "text-fg-4 hover:bg-surface-hover hover:text-fg",
                 )
               }
             >
@@ -1417,7 +1424,7 @@ function BottomBar({ pendingApprovals }: { pendingApprovals: number }) {
               {item.segment === "inbox" && inboxUnread > 0 && (
                 <span
                   aria-hidden="true"
-                  className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 font-mono text-[9px] font-semibold leading-none text-white"
+                  className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-action-primary px-1 font-mono text-[9px] font-semibold leading-none text-action-on-primary"
                 >
                   {inboxUnread > 99 ? "99+" : inboxUnread}
                 </span>
@@ -1425,7 +1432,7 @@ function BottomBar({ pendingApprovals }: { pendingApprovals: number }) {
               {item.segment === "commander" && pendingApprovals > 0 && (
                 <span
                   aria-hidden="true"
-                  className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-semibold leading-none text-white"
+                  className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warning-solid px-1 font-mono text-[9px] font-semibold leading-none text-status-on-solid"
                 >
                   {pendingApprovals > 99 ? "99+" : pendingApprovals}
                 </span>

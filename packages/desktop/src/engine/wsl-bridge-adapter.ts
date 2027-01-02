@@ -669,7 +669,7 @@ export class WslBridgeAdapter implements EngineAdapter {
             }
           : {
               code: "SIDECAR_NOT_FOUND",
-              message: "未找到内置 Linux (x64) fourth-spark 引擎二进制文件，请重新安装 Fourth Spark 桌面版。",
+              message: "未找到内置 Linux (x64) fourth-spark 引擎二进制文件，请重新安装 Vianes 桌面版。",
               fatal: true,
             }
       this.updateStatus({ mode: "wsl", state: "error", phase: "wsl_sync", error })
@@ -2159,7 +2159,7 @@ function buildPreflightErrorInfo(preflight: WslPreflightResult): EngineErrorInfo
       const names = preflight.wsl1Distros.map((d) => d.name).join(", ")
       return {
         code: "WSL_VERSION_1_ONLY",
-        message: `检测到已安装的发行版（${names}）均运行在 WSL 1，Fourth Spark 嵌入式 PostgreSQL 16 需要 WSL 2。`,
+        message: `检测到已安装的发行版（${names}）均运行在 WSL 1，Vianes 嵌入式 PostgreSQL 16 需要 WSL 2。`,
         fatal: true,
         wslPreflight: meta,
       }

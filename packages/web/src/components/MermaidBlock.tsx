@@ -21,6 +21,124 @@ function loadMermaid() {
   return mermaidModulePromise
 }
 
+function normalizeMermaidColor(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ""
+  if (/^#[0-9a-f]{3,8}$/i.test(trimmed)) return trimmed
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/i.exec(trimmed)
+  if (rgbMatch) {
+    const hex = [rgbMatch[1], rgbMatch[2], rgbMatch[3]]
+      .map((channel) =>
+        Math.max(0, Math.min(255, Number(channel)))
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+    return `#${hex}`
+  }
+  return ""
+}
+
+function readThemeTokenMap(theme: MermaidTheme, varNames: readonly string[]): Record<string, string> {
+  const result: Record<string, string> = {}
+  if (typeof window === "undefined" || typeof document === "undefined") return result
+
+  const root = document.documentElement
+  const currentAttr = root.getAttribute("data-theme")
+  const systemDark =
+    typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches
+  const activeTheme: MermaidTheme =
+    currentAttr === "dark" || currentAttr === "light" ? currentAttr : systemDark ? "dark" : "light"
+
+  let target: Element = root
+  let probe: HTMLSpanElement | null = null
+  if (activeTheme !== theme) {
+    probe = document.createElement("span")
+    probe.setAttribute("data-theme", theme)
+    probe.style.display = "none"
+    root.appendChild(probe)
+    target = probe
+  }
+
+  try {
+    const computed = window.getComputedStyle(target)
+    for (const varName of varNames) {
+      const value = computed.getPropertyValue(varName).trim()
+      if (value) result[varName] = value
+    }
+  } finally {
+    probe?.remove()
+  }
+
+  return result
+}
+
+function buildMermaidThemeVariables(theme: MermaidTheme): Record<string, string | boolean> {
+  const tokenMap = readThemeTokenMap(theme, [
+    "--surface-canvas",
+    "--surface-panel",
+    "--surface-elevated",
+    "--surface-selected",
+    "--text-primary",
+    "--text-secondary",
+    "--text-muted",
+    "--border-default",
+    "--border-strong",
+    "--border-selected",
+    "--status-info-background",
+    "--status-info-border",
+    "--status-info-foreground",
+    "--font-ui",
+  ])
+
+  const vars: Record<string, string | boolean> = {
+    darkMode: theme === "dark",
+  }
+
+  const assignColor = (key: string, cssVar: string) => {
+    const resolved = normalizeMermaidColor(tokenMap[cssVar] ?? "")
+    if (resolved) vars[key] = resolved
+  }
+
+  assignColor("background", "--surface-canvas")
+  assignColor("mainBkg", "--surface-elevated")
+  assignColor("primaryColor", "--surface-selected")
+  assignColor("primaryTextColor", "--text-primary")
+  assignColor("primaryBorderColor", "--border-selected")
+  assignColor("secondaryColor", "--surface-panel")
+  assignColor("secondaryTextColor", "--text-secondary")
+  assignColor("secondaryBorderColor", "--border-default")
+  assignColor("tertiaryColor", "--surface-elevated")
+  assignColor("tertiaryTextColor", "--text-primary")
+  assignColor("tertiaryBorderColor", "--border-strong")
+  assignColor("lineColor", "--border-strong")
+  assignColor("defaultLinkColor", "--border-strong")
+  assignColor("textColor", "--text-primary")
+  assignColor("nodeBorder", "--border-strong")
+  assignColor("nodeTextColor", "--text-primary")
+  assignColor("clusterBkg", "--surface-panel")
+  assignColor("clusterBorder", "--border-default")
+  assignColor("titleColor", "--text-primary")
+  assignColor("edgeLabelBackground", "--surface-canvas")
+  assignColor("actorBkg", "--surface-elevated")
+  assignColor("actorBorder", "--border-selected")
+  assignColor("actorTextColor", "--text-primary")
+  assignColor("signalColor", "--text-secondary")
+  assignColor("signalTextColor", "--text-primary")
+  assignColor("labelBoxBkgColor", "--surface-panel")
+  assignColor("labelBoxBorderColor", "--border-default")
+  assignColor("labelTextColor", "--text-primary")
+  assignColor("noteBkgColor", "--status-info-background")
+  assignColor("noteBorderColor", "--status-info-border")
+  assignColor("noteTextColor", "--status-info-foreground")
+
+  if (tokenMap["--font-ui"]) {
+    vars.fontFamily = tokenMap["--font-ui"]
+  }
+
+  return vars
+}
+
 function defaultRenderMermaid(code: string, theme: MermaidTheme): Promise<string> {
   const run = async () => {
     const mod = await loadMermaid()
@@ -29,7 +147,8 @@ function defaultRenderMermaid(code: string, theme: MermaidTheme): Promise<string
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
-      theme: theme === "dark" ? "dark" : "default",
+      theme: "base",
+      themeVariables: buildMermaidThemeVariables(theme),
       suppressErrorRendering: true,
     })
     try {
@@ -98,7 +217,7 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
       aria-modal="true"
       aria-label="Mermaid 图表预览"
       onClick={onClose}
-      className="fs-backdrop fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black/75 p-4 backdrop-blur-sm sm:p-6"
+      className="fs-backdrop fixed inset-0 z-[60] flex flex-col items-center justify-center bg-surface-scrim/75 p-4 backdrop-blur-sm sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -217,7 +336,7 @@ export function MermaidBlock({ code }: { code: string }) {
               </button>
             )}
             <button type="button" onClick={handleCopy} className="md-mermaid-btn" title="复制 Mermaid 源码">
-              {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+              {copied ? <Check className="h-3 w-3 text-status-success-fg" /> : <Copy className="h-3 w-3" />}
               <span>{copied ? "已复制" : "复制"}</span>
             </button>
             {svg && !showingSource && (
@@ -236,7 +355,7 @@ export function MermaidBlock({ code }: { code: string }) {
         </div>
 
         {error && (
-          <div className="flex items-start gap-2 border-b border-amber-500/20 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-600 dark:text-amber-300">
+          <div className="flex items-start gap-2 border-b border-status-warning-border/35 bg-status-warning-bg px-3 py-2 text-[11px] text-status-warning-fg">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 break-words">Mermaid 渲染失败，已回退显示源码：{error}</span>
           </div>

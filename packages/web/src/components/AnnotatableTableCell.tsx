@@ -86,7 +86,7 @@ function PopoverDraftItem({
 
   if (editing) {
     return (
-      <div className="rounded-lg border border-blue-500/40 bg-surface p-2">
+      <div className="rounded-lg border border-focus/60 bg-surface p-2">
         <textarea
           ref={editRef}
           rows={2}
@@ -120,7 +120,7 @@ function PopoverDraftItem({
             type="button"
             disabled={!text.trim()}
             onClick={save}
-            className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+            className="rounded bg-action-primary px-2 py-0.5 text-[11px] font-medium text-action-on-primary hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
           >
             保存
           </button>
@@ -130,8 +130,8 @@ function PopoverDraftItem({
   }
 
   return (
-    <div className="group/cellcard flex items-start gap-1.5 rounded-lg border border-blue-500/25 bg-blue-500/[0.06] px-2 py-1.5 text-xs">
-      <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-accent" />
+    <div className="group/cellcard flex items-start gap-1.5 rounded-lg border border-selected/35 bg-brand-tint/70 px-2 py-1.5 text-xs">
+      <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-selected" />
       <p className="m-0! min-w-0 flex-1 whitespace-pre-wrap break-words leading-snug text-fg">{item.comment}</p>
       <div className="flex shrink-0 items-center gap-0.5">
         <button
@@ -148,7 +148,7 @@ function PopoverDraftItem({
           aria-label="删除单元格备注"
           title="删除"
           onClick={onDelete}
-          className="flex h-5 w-5 items-center justify-center rounded text-fg-4 hover:bg-red-500/12 hover:text-danger"
+          className="flex h-5 w-5 items-center justify-center rounded text-fg-4 hover:bg-status-error-bg hover:text-status-error-fg"
         >
           <Trash2 className="h-3 w-3" />
         </button>
@@ -298,7 +298,7 @@ export function AnnotatableTableCell({
     "fs-annotatable-cell group/cell relative",
     hasDraft && "fs-annotatable-cell-draft",
     !hasDraft && hasSent && "fs-annotatable-cell-sent",
-    isOpen && "ring-2 ring-inset ring-blue-500/60",
+    isOpen && "ring-2 ring-inset ring-focus/70",
     cellProps.className,
   )
 
@@ -326,13 +326,13 @@ export function AnnotatableTableCell({
           className={clsx(
             "absolute right-1 top-1 z-10 inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[10px] leading-none transition-all duration-150",
             hasDraft
-              ? "border border-blue-500/40 bg-blue-500/15 text-accent opacity-100 hover:bg-blue-500/25"
+              ? "border border-selected/45 bg-brand-tint text-selected opacity-100 hover:border-selected/75"
               : hasSent
                 ? allSentResolved
-                  ? "border border-emerald-500/35 bg-emerald-500/12 text-success opacity-95 hover:bg-emerald-500/20"
+                  ? "border border-status-success-border/45 bg-status-success-bg text-status-success-fg opacity-95 hover:bg-status-success-bg/80"
                   : "border border-line bg-surface/95 text-fg-4 opacity-95 hover:border-line-hard hover:text-fg-2"
                 : clsx(
-                    "fs-glass border border-line text-fg-4 shadow-2xs hover:border-blue-500/50 hover:text-accent",
+                    "fs-glass border border-line text-fg-4 shadow-2xs hover:border-focus hover:text-link",
                     annotationMode || isOpen
                       ? "opacity-90"
                       : "opacity-0 group-hover/cell:opacity-100 focus-visible:opacity-100",
@@ -406,7 +406,7 @@ export function AnnotatableTableCell({
                   className={clsx(
                     "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
                     allSentResolved
-                      ? "border-emerald-500/30 bg-emerald-500/8 text-success hover:bg-emerald-500/14"
+                      ? "border-status-success-border/40 bg-status-success-bg text-status-success-fg hover:bg-status-success-bg/80"
                       : "border-line bg-surface text-fg-4 hover:border-line-hard hover:text-fg-2",
                   )}
                 >
@@ -425,7 +425,7 @@ export function AnnotatableTableCell({
                         className={clsx(
                           "flex items-start gap-1.5 rounded-lg border px-2 py-1.5 text-xs",
                           item.resolved
-                            ? "border-emerald-500/20 bg-emerald-500/[0.04] text-fg-4"
+                            ? "border-status-success-border/30 bg-status-success-bg/50 text-fg-4"
                             : "border-line/80 bg-surface/80 text-fg-2",
                         )}
                       >
@@ -433,10 +433,10 @@ export function AnnotatableTableCell({
                           type="button"
                           onClick={() => toggleResolved(sessionId, item.id)}
                           aria-label={item.resolved ? "标为未核对" : "标为已核对"}
-                          className="mt-0.5 shrink-0 text-fg-4 hover:text-success"
+                          className="mt-0.5 shrink-0 text-fg-4 hover:text-status-success-fg"
                         >
                           {item.resolved ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-success" />
+                            <CheckCircle2 className="h-3.5 w-3.5 text-status-success-fg" />
                           ) : (
                             <Circle className="h-3.5 w-3.5" />
                           )}
@@ -453,7 +453,7 @@ export function AnnotatableTableCell({
                           type="button"
                           aria-label="删除已发批注"
                           onClick={() => deleteComment(sessionId, item.id)}
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-5 hover:bg-red-500/12 hover:text-danger"
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-5 hover:bg-status-error-bg hover:text-status-error-fg"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -465,7 +465,7 @@ export function AnnotatableTableCell({
             )}
 
             {!disabled && (
-              <div className="rounded-lg border border-blue-500/40 bg-surface/60 p-2 focus-within:border-blue-500/70 focus-within:bg-base focus-within:ring-2 focus-within:ring-blue-500/12">
+              <div className="rounded-lg border border-strong bg-surface/60 p-2 focus-within:border-focus focus-within:bg-base focus-within:ring-2 focus-within:ring-focus/20">
                 <textarea
                   ref={textareaRef}
                   rows={2}
@@ -493,7 +493,7 @@ export function AnnotatableTableCell({
                       type="button"
                       disabled={!inputText.trim()}
                       onClick={submitComment}
-                      className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded bg-action-primary px-2 py-0.5 text-[11px] font-medium text-action-on-primary hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
                     >
                       <Check className="h-3 w-3" />
                       保存备注

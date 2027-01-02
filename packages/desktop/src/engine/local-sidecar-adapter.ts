@@ -277,7 +277,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
     if (!sidecar) {
       const error: EngineErrorInfo = {
         code: "SIDECAR_NOT_FOUND",
-        message: "未找到内置 fourth-spark 引擎二进制文件，请重新安装 Fourth Spark 桌面版。",
+        message: "未找到内置 fourth-spark 引擎二进制文件，请重新安装 Vianes 桌面版。",
         fatal: true,
       }
       this.updateStatus({ mode: "local", state: "error", error })
@@ -643,7 +643,7 @@ export class LocalSidecarAdapter implements EngineAdapter {
     if (!sidecar) {
       const error: EngineErrorInfo = {
         code: "SIDECAR_NOT_FOUND",
-        message: "未找到内置 fourth-spark 引擎二进制文件，请重新安装 Fourth Spark 桌面版。",
+        message: "未找到内置 fourth-spark 引擎二进制文件，请重新安装 Vianes 桌面版。",
         fatal: true,
       }
       this.updateStatus({ mode: "local", state: "error", phase: "db_migrating", error })

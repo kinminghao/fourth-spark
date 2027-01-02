@@ -100,7 +100,7 @@ export function IssueCreateForm({ defaultRepoId, onDone }: { defaultRepoId?: str
       <div className="border-b border-line px-3 py-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-fg-4">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            <Sparkles className="h-3.5 w-3.5 text-status-warning-fg" />
             AI 润色结果
           </h4>
           {targetRepo && (
@@ -110,7 +110,7 @@ export function IssueCreateForm({ defaultRepoId, onDone }: { defaultRepoId?: str
             </span>
           )}
         </div>
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
+        <div className="rounded-lg border border-status-warning-border/40 bg-status-warning-bg/60 px-3 py-2.5">
           <input
             type="text"
             value={polished.title}
@@ -131,7 +131,7 @@ export function IssueCreateForm({ defaultRepoId, onDone }: { defaultRepoId?: str
             type="button"
             disabled={!effectiveRepoId || !polished.title.trim() || busy}
             onClick={() => void submitPolished()}
-            className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-md bg-action-primary px-3 py-1 text-xs font-medium text-action-on-primary transition-colors hover:bg-action-primary-hover active:bg-action-primary-pressed disabled:opacity-40"
           >
             <Plus className="h-3.5 w-3.5" />
             创建 Issue
@@ -241,7 +241,7 @@ export function IssueCreateForm({ defaultRepoId, onDone }: { defaultRepoId?: str
           type="button"
           disabled={!effectiveRepoId || !title.trim() || phase === "polishing"}
           onClick={() => void polish()}
-          className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-warn transition-colors hover:bg-amber-500/18 disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-3 py-1.5 text-xs font-medium text-status-warning-fg transition-colors hover:border-status-warning-border/70 disabled:opacity-40"
         >
           <Sparkles className="h-3.5 w-3.5" />
           {phase === "polishing" ? "润色中..." : "AI 润色"}
@@ -250,7 +250,7 @@ export function IssueCreateForm({ defaultRepoId, onDone }: { defaultRepoId?: str
           type="button"
           onClick={() => void submit()}
           disabled={!effectiveRepoId || !title.trim() || busy || phase === "polishing"}
-          className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-blue-500 active:scale-[0.98] disabled:opacity-40"
+          className="rounded-lg bg-action-primary px-3.5 py-1.5 text-xs font-medium text-action-on-primary shadow-xs transition-all duration-150 hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98] disabled:opacity-40"
         >
           直接创建
         </button>

@@ -1,6 +1,6 @@
 appId: com.fourthspark.desktop
-productName: Fourth Spark
-copyright: Copyright © 2026 Fourth Spark Contributors
+productName: Vianes
+copyright: Copyright © 2026 Vianes Contributors
 asar: true
 npmRebuild: false
 nodeGypRebuild: false
@@ -40,7 +40,7 @@ mac:
         - x64
 
 dmg:
-  artifactName: "Fourth-Spark-${version}-darwin-${arch}.${ext}"
+  artifactName: "Vianes-${version}-darwin-${arch}.${ext}"
   contents:
     - x: 130
       y: 220
@@ -50,19 +50,19 @@ dmg:
       path: /Applications
 
 linux:
-  executableName: fourth-spark-desktop
-  maintainer: "Fourth Spark Contributors <maintainers@fourthspark.dev>"
+  executableName: vianes-desktop
+  maintainer: "Vianes Contributors <maintainers@fourthspark.dev>"
   category: Development
   icon: build-resources/icon.png
-  artifactName: "Fourth-Spark-${version}-linux-${arch}.${ext}"
+  artifactName: "Vianes-${version}-linux-${arch}.${ext}"
   extraResources:
     - from: "build/staged-bin/linux-${arch}/fourth-spark"
       to: "bin/fourth-spark"
   desktop:
     entry:
-      Name: Fourth Spark
+      Name: Vianes
       Comment: Multi-agent coding workbench with embedded PostgreSQL 16
-      StartupWMClass: fourth-spark-desktop
+      StartupWMClass: vianes-desktop
       Categories: Development;IDE;
   target:
     - target: AppImage
@@ -75,7 +75,7 @@ linux:
         - arm64
 
 deb:
-  packageName: fourth-spark-desktop
+  packageName: vianes-desktop
   recommends:
     - git
 
@@ -83,7 +83,7 @@ win:
   icon: build-resources/icon.ico
   signAndEditExecutable: false
   verifyUpdateCodeSignature: false
-  artifactName: "Fourth-Spark-${version}-win-${arch}-setup.${ext}"
+  artifactName: "Vianes-${version}-win-${arch}-setup.${ext}"
   extraResources:
     - from: "build/staged-bin/win-${arch}/fourth-spark-linux-${arch}"
       to: "bin/fourth-spark-linux-${arch}"
@@ -100,6 +100,6 @@ nsis:
   perMachine: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Fourth Spark
+  shortcutName: Vianes
   deleteAppDataOnUninstall: false
   unicode: true

@@ -390,7 +390,7 @@ export class EngineManager {
   buildDiagnosticsReport(): string {
     const status = this.getStatus()
     const lines = [
-      "Fourth Spark Desktop Diagnostics",
+      "Vianes Desktop Diagnostics",
       `Timestamp: ${new Date().toISOString()}`,
       `App Version: ${this.appVersion}`,
       `Platform: ${this.platform} (${process.arch})`,

@@ -1,11 +1,11 @@
 {
   "name": "desktop",
-  "productName": "Fourth Spark",
+  "productName": "Vianes",
   "version": "0.0.0",
   "private": true,
-  "description": "Fourth Spark desktop application (Electron shell for macOS, Linux & Windows WSL2)",
+  "description": "Vianes desktop application (Electron shell for macOS, Linux & Windows WSL2)",
   "homepage": "https://github.com/kinminghao/fourth-spark",
-  "author": "Fourth Spark Contributors <maintainers@fourthspark.dev>",
+  "author": "Vianes Contributors <maintainers@fourthspark.dev>",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "bun run scripts/bundle.ts",

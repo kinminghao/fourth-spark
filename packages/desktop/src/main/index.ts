@@ -7,6 +7,7 @@ import {
   installCliFromBundledBinary,
   syncInstalledCliIfNeeded,
 } from "../engine/cli-installer"
+import { migrateLegacyUserDataIfNeeded } from "../engine/desktop-config"
 import { EngineManager } from "../engine/engine-manager"
 import { LocalSidecarAdapter, resolveSidecarCommand } from "../engine/local-sidecar-adapter"
 import { RemoteServerAdapter } from "../engine/remote-server-adapter"
@@ -22,8 +23,27 @@ import { WindowManager } from "./window-manager"
 // Aligned above LocalSidecarAdapter escalation total (12s stdin + 5s SIGTERM + 2s SIGKILL = 19s)
 const MAX_QUIT_WAIT_MS = 20_000
 
-// Ensure Electron derives userData as ".../Fourth Spark" instead of workspace package name "desktop"
-app.setName("Fourth Spark")
+// Ensure Electron derives userData as ".../Vianes" instead of workspace package name "desktop"
+app.setName("Vianes")
+
+// Smoothly inherit Chromium userData (Local Storage, cookies, preferences) from legacy
+// ".../Fourth Spark" on first launch after upgrading to Vianes.app. Must run before
+// requestSingleInstanceLock() creates SingletonLock in target userData.
+try {
+  const migration = migrateLegacyUserDataIfNeeded({
+    appDataDir: app.getPath("appData"),
+    currentUserDataDir: app.getPath("userData"),
+    argv: process.argv,
+  })
+  if (migration.status === "partial_failure") {
+    console.warn(
+      "[desktop] Legacy userData migration incomplete; will retry on next launch. Failed entries:",
+      migration.failedEntries,
+    )
+  }
+} catch (err) {
+  console.warn("[desktop] Legacy userData migration skipped:", err)
+}
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
@@ -131,7 +151,7 @@ function bootstrapDesktopApp(): void {
       const { response } = await dialog.showMessageBox({
         type: "info",
         title: "WSL CLI 安装完成",
-        message: `已在 WSL (${activeDistro}) 中安装 Fourth Spark CLI`,
+        message: `已在 WSL (${activeDistro}) 中安装 Vianes CLI (fourth-spark)`,
         detail: details.join("\n\n"),
         buttons,
         defaultId: 0,
@@ -236,7 +256,7 @@ function bootstrapDesktopApp(): void {
     const { response } = await dialog.showMessageBox({
       type: "info",
       title: "CLI 安装完成",
-      message: `Fourth Spark CLI (${appVersion}) 已安装`,
+      message: `Vianes CLI (${appVersion}) 已安装`,
       detail: details.join("\n\n"),
       buttons,
       defaultId: 0,
@@ -330,7 +350,7 @@ function bootstrapDesktopApp(): void {
         bodyParts.push(`原内置库已备份至：${report.preMigrateBackupPath}`)
       }
       new Notification({
-        title: "Fourth Spark 数据迁移完成",
+        title: "Vianes 数据迁移完成",
         body: bodyParts.join("\n"),
       }).show()
     }

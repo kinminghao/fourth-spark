@@ -278,8 +278,8 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
                   onClick={() => setShowCloneDirPicker((v) => !v)}
                   className={`shrink-0 rounded-lg border px-2.5 py-2 text-sm transition-colors ${
                     showCloneDirPicker
-                      ? "border-blue-500/50 bg-blue-500/12 text-accent"
-                      : "border-line bg-base text-fg-4 hover:bg-elevated hover:text-fg"
+                      ? "border-selected/50 bg-brand-tint text-selected"
+                      : "border-strong bg-base text-fg-4 hover:bg-elevated hover:text-fg"
                   }`}
                 >
                   <ChevronDown
@@ -295,7 +295,7 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
               type="button"
               onClick={handleClone}
               disabled={cloning || !gitUrl.trim()}
-              className="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-all duration-150 hover:bg-emerald-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+              className="w-full rounded-lg bg-action-primary px-4 py-2 text-sm font-medium text-action-on-primary shadow-xs transition-all duration-150 hover:bg-action-primary-hover active:bg-action-primary-pressed active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {cloning ? (
                 <span className="flex items-center justify-center gap-1.5">
@@ -308,7 +308,7 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
             </button>
 
             {localPath && (
-              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-success">
+              <div className="rounded-lg border border-status-success-border/40 bg-status-success-bg px-3 py-2 text-xs text-status-success-fg">
                 克隆完成: <span className="font-mono">{localPath}</span>
               </div>
             )}
@@ -344,7 +344,7 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
         )}
 
         {hostWarning && (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-warn">
+          <div className="flex items-start gap-2 rounded-lg border border-status-warning-border/40 bg-status-warning-bg px-3 py-2 text-xs text-status-warning-fg">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               源站 <strong>{hostWarning}</strong> 尚未配置访问凭证，Issue/PR 同步将不可用。
@@ -396,8 +396,8 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
                   className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-all duration-150 ${
                     runtimeType === opt.id
                       ? unavailable
-                        ? "border-amber-500/50 bg-amber-500/10 text-warn shadow-2xs"
-                        : "border-blue-500/50 bg-blue-500/12 text-accent shadow-2xs"
+                        ? "border-status-warning-border/50 bg-status-warning-bg text-status-warning-fg shadow-2xs"
+                        : "border-selected/50 bg-brand-tint text-selected shadow-2xs"
                       : unavailable
                         ? "border-line/70 bg-base/50 text-fg-5 hover:border-line hover:text-fg-3"
                         : "border-line bg-base text-fg-3 hover:border-line-hard hover:bg-elevated hover:text-fg"
@@ -450,7 +450,9 @@ export function AddRepoModal({ onClose }: { onClose: () => void }) {
         </div>
 
         {error && (
-          <p className="rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-danger">{error}</p>
+          <p className="rounded-lg border border-status-error-border/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg">
+            {error}
+          </p>
         )}
       </div>
     </ModalShell>

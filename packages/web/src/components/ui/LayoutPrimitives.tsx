@@ -27,7 +27,7 @@ export function PageHeader({
           </IconTile>
         )}
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold tracking-tight text-fg">{title}</h1>
+          <h1 className="font-display text-lg font-semibold tracking-tight text-fg">{title}</h1>
           {description && <p className="mt-0.5 text-xs text-fg-4">{description}</p>}
         </div>
       </div>
@@ -50,10 +50,12 @@ export function PanelHeader({
   className?: string
 }) {
   return (
-    <div className={clsx("flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-3", className)}>
+    <div
+      className={clsx("flex h-11 shrink-0 items-center justify-between gap-2 border-b border-default px-3", className)}
+    >
       <div className="flex min-w-0 items-center gap-2">
-        {icon && <span className="shrink-0 text-accent">{icon}</span>}
-        <span className="truncate text-xs font-semibold tracking-tight text-fg">{title}</span>
+        {icon && <span className="shrink-0 text-link">{icon}</span>}
+        <span className="truncate font-display text-xs font-semibold tracking-tight text-fg">{title}</span>
         {badge}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
@@ -85,7 +87,7 @@ export function EmptyState({
       )}
     >
       {icon && (
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-line/80 bg-surface text-fg-4 shadow-2xs">
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-default bg-surface-panel text-fg-4 shadow-2xs">
           {icon}
         </div>
       )}
@@ -118,7 +120,10 @@ export function ActiveIndicator({ active, className }: { active: boolean; classN
   return (
     <span
       aria-hidden="true"
-      className={clsx("pointer-events-none absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-blue-500", className)}
+      className={clsx(
+        "pointer-events-none absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-action-primary",
+        className,
+      )}
     />
   )
 }

@@ -57,9 +57,9 @@ export function installApplicationMenu(actions: AppMenuActions): void {
     ...(isMac
       ? [
           {
-            label: "Fourth Spark",
+            label: "Vianes",
             submenu: [
-              { role: "about" as const, label: "关于 Fourth Spark" },
+              { role: "about" as const, label: "关于 Vianes" },
               { type: "separator" as const },
               {
                 label: "切换到远程服务器...",
@@ -78,7 +78,7 @@ export function installApplicationMenu(actions: AppMenuActions): void {
               { role: "unhide" as const },
               { type: "separator" as const },
               {
-                label: "退出 Fourth Spark",
+                label: "退出 Vianes",
                 accelerator: "CommandOrControl+Q",
                 click: () => actions.quitApp(),
               },
