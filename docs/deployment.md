@@ -20,10 +20,10 @@ GitHub Releases 提供开箱即用的 Electron 桌面客户端（内置 `fourth-
 
 | 平台 | 安装包 |
 |------|--------|
-| macOS Apple Silicon (`arm64`) | `Fourth-Spark-<version>-darwin-arm64.dmg` |
-| macOS Intel (`x64`) | `Fourth-Spark-<version>-darwin-x64.dmg` |
-| Linux `x64` / `arm64` | `Fourth-Spark-<version>-linux-<arch>.deb`（推荐 Ubuntu/Debian）或 `.AppImage` |
-| Windows `x64`（WSL2 桥接） | `Fourth-Spark-<version>-win-x64-setup.exe` |
+| macOS Apple Silicon (`arm64`) | `Vianes-<version>-darwin-arm64.dmg` |
+| macOS Intel (`x64`) | `Vianes-<version>-darwin-x64.dmg` |
+| Linux `x64` / `arm64` | `Vianes-<version>-linux-<arch>.deb`（推荐 Ubuntu/Debian）或 `.AppImage` |
+| Windows `x64`（WSL2 桥接） | `Vianes-<version>-win-x64-setup.exe` |
 
 核心能力与注意事项：
 - **首次启动**：启动页会实时展示嵌入式 PostgreSQL 16 下载校验进度与迁移状态；就绪后无缝切换至工作台，并在本地稳定复用端口以保留界面偏好。

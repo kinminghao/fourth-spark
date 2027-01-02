@@ -240,7 +240,7 @@ echo "  Quarantine: none"
 
 DMG_PATH=""
 if [ "$MODE" = "dmg" ]; then
-  DMG_PATH="$ROOT/dist/desktop/Fourth-Spark-${VERSION}-darwin-${ARCH}.dmg"
+  DMG_PATH="$ROOT/dist/desktop/Vianes-${VERSION}-darwin-${ARCH}.dmg"
   if [ ! -f "$DMG_PATH" ]; then
     echo "Error: expected DMG installer not found at $DMG_PATH" >&2
     exit 1
